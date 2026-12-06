@@ -9,7 +9,7 @@
  */
 import { RUN_PLAN_FORMAT } from '@flowbench/contracts';
 import type { AgentStep, CheckStep, Connection, EndStep, GateStep, ScriptStep, Slug, Step, TriggerStep, WorkflowStep } from '@flowbench/schema';
-import { decisionsOf } from '../graph/index.js';
+import { decisionsOf, shownName } from '../graph/index.js';
 import { needsOf, type Need } from '../needs/index.js';
 import { briefOf, definitionParams, type PlanBrief } from './brief.js';
 import { CHECK_FAIL, CHECK_PASS, type Model, type WfInfo } from './model.js';
@@ -229,7 +229,7 @@ function planWf(m: Model, info: WfInfo, runs: ReadonlyMap<string, AgentRun>): Pl
 
 function planStep(m: Model, info: WfInfo, s: Step, runs: ReadonlyMap<string, AgentRun>): PlanStep {
   const wf = info.wf.id;
-  const base = { id: s.id, key: keyOf(wf, s.id), name: s.name };
+  const base = { id: s.id, key: keyOf(wf, s.id), name: shownName(s) };
   switch (s.kind) {
     case 'trigger':
       return triggerPlan(m, info, s, base);

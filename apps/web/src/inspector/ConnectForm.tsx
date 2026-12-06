@@ -4,6 +4,7 @@
  * Used by the Outline and by the inspector's port rows. Started from a port, it fills that port:
  * the Picker lists only blocks with a fitting port, and it never falls back to After.
  */
+import { nameOf as stepNameOf } from '../store/names';
 import type { ConnectionKind, Slug, WorkflowFile } from '@flowbench/schema';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { editor } from '../store/editor';
@@ -28,7 +29,7 @@ export function useConnectFlow(wf: Slug) {
       // From a port: only blocks that can fill it (a port of the right type, or one made on the way).
       const steps = origin.port ? all.filter((id) => pairOptions(st.doc, wf, origin, id).some((p) => p.ok)) : all;
       if (!steps.length) return st.toast(origin.dir === 'in' ? `No block here can send what "${origin.port}" takes. Add one, or change the input's type.` : `No block here can take what "${origin.port}" gives out. Add one, or change the output's type.`);
-      const what = origin.port ? `"${me?.name ?? origin.step}" · ${origin.port}` : `"${me?.name ?? origin.step}"`;
+      const what = origin.port ? `"${me ? stepNameOf(st.doc, wf, me.id) : origin.step}" · ${origin.port}` : `"${me ? stepNameOf(st.doc, wf, me.id) : origin.step}"`;
       st.pick({ kind: 'step', title: origin.dir === 'out' ? `Connect ${what} to…` : `Connect ${what} from…`, steps, onPick: (other) => setState({ origin, other }) });
     });
   return { state, start, close: () => setState(null) };
@@ -61,8 +62,7 @@ export function ConnectForm({ doc, wf, origin, other, onDone, onCancel }: { doc:
     return () => clearTimeout(t);
   }, []);
 
-  const w = wfOf(doc, wf);
-  const nameOf = (id: Slug) => w?.steps.find((s) => s.id === id)?.name ?? id;
+  const nameOf = (id: Slug) => stepNameOf(doc, wf, id);
   const srcId = origin.dir === 'out' ? origin.step : other;
   const dstId = origin.dir === 'out' ? other : origin.step;
   const okPairs = pairs.filter((p) => p.ok);

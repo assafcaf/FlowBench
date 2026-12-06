@@ -2,7 +2,7 @@
  *  fixtures/pad-like (ship runs build as a Workflow block). */
 import { describe, expect, it } from 'vitest';
 import type { StepKind } from '@flowbench/schema';
-import { blankStep, nestedPorts, removeStep, resyncCallers, syncWorkflowPorts, workflowPortsStale } from '../../src/index.js';
+import { blankStep, nestedPorts, removeStep, workflowPorts } from '../../src/index.js';
 import { padLike } from '../validate/helpers.js';
 import { must } from '../../src/fault.js';
 
@@ -20,7 +20,10 @@ describe('blankStep', () => {
       { id: 'x', kind: 'workflow', name: 'X', workflow: '' },
       { id: 'x', kind: 'end', name: 'X', inputs: [] },
     ]);
-    expect(Object.keys(blankStep('agent', 'a', 'A', { agent: 'planner' }))).toEqual(['id', 'kind', 'name', 'agent', 'task', 'inputs', 'outputs']);
+    expect(Object.keys(blankStep('agent', 'a', 'A', { agent: 'planner' }))).toEqual(['id', 'kind', 'agent', 'task', 'inputs', 'outputs', 'name']);
+  });
+  it('stores no name unless the person chose one (ADR-0052)', () => {
+    expect(blankStep('gate', 'g', undefined)).toEqual({ id: 'g', kind: 'gate', question: 'Go ahead?', inputs: [] });
   });
   it('the root workflow\'s Trigger is started by people; references are filled in', () => {
     expect(blankStep('trigger', 's', 'Start', { root: true })).toMatchObject({ on: 'manual' });
@@ -64,28 +67,16 @@ describe('Workflow block ports', () => {
     });
     expect(nestedPorts(d, 'nope')).toBeUndefined();
   });
-  it('go stale when the nested workflow changes, and sync back', () => {
+  it('follow the nested workflow at once: nothing stored on the block to go stale (ADR-0052)', () => {
     const d = padLike();
-    const block = must(wf(d, 'ship').steps.find((s) => s.id === 'build'), 'wf(d, \'ship\').steps.find((s) => s.id === \'build\')');
-    expect(workflowPortsStale(d, block)).toBe(false);
-    const fin = must(wf(d, 'build').steps.find((s) => s.id === 'finish'), 'wf(d, \'build\').steps.find((s) => s.id === \'finish\')');
+    const block = must(wf(d, 'ship').steps.find((s) => s.id === 'build'), 'the build block');
+    delete block.inputs;
+    delete block.outputs;
+    const fin = must(wf(d, 'build').steps.find((s) => s.id === 'finish'), 'the finish End');
     must(fin.inputs, 'fin.inputs').push({ name: 'log', artifact: 'note', required: false });
-    expect(workflowPortsStale(d, block)).toBe(true);
-    syncWorkflowPorts(d, block);
-    expect(block.outputs?.map((p) => p.name)).toEqual(['change', 'tests', 'log']);
-    expect(block.outputs?.[2]).toEqual({ name: 'log', artifact: 'note' });
-    expect(workflowPortsStale(d, block)).toBe(false);
-  });
-  it('resyncCallers updates every block that runs the workflow; other kinds are left alone', () => {
-    const d = padLike();
-    const trig = must(wf(d, 'build').steps.find((s) => s.kind === 'trigger'), 'wf(d, \'build\').steps.find((s) => s.kind === \'trigger\')');
-    trig.outputs = [{ name: 'plan', artifact: 'plan' }];
-    resyncCallers(d, 'build');
-    expect(wf(d, 'ship').steps.find((s) => s.id === 'build')?.inputs).toEqual([{ name: 'plan', artifact: 'plan' }]);
-    const spec = must(wf(d, 'ship').steps.find((s) => s.id === 'spec'), 'wf(d, \'ship\').steps.find((s) => s.id === \'spec\')');
-    const before = JSON.stringify(spec);
-    syncWorkflowPorts(d, spec);
-    syncWorkflowPorts(d, undefined);
-    expect(JSON.stringify(spec)).toBe(before);
+    const shown = must(workflowPorts(wf(d, 'ship'), d).get('build'), 'the build block\'s ports');
+    expect(shown.outputs.map((p) => [p.name, p.artifact])).toEqual([['change', 'diff'], ['tests', 'test-suite'], ['log', 'note']]);
+    expect(shown.inputs.map((p) => p.name)).toEqual(['plan', 'tasks']);
+    expect(block.outputs).toBeUndefined();
   });
 });

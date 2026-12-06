@@ -3,6 +3,8 @@
  * one. Pure; the functions that change the file mutate the draft they are given.
  */
 import type { AgentDef, ArtifactType, PluginDef, RuleDef, ScriptDef, SkillDef, Slug, StepKind, WorkflowFile } from '@flowbench/schema';
+import { stepNames } from '../graph/index.js';
+import { must } from '../fault.js';
 
 export const ENTITY_KINDS = ['agent', 'skill', 'rule', 'artifact', 'script', 'plugin'] as const;
 export type EntityKind = (typeof ENTITY_KINDS)[number];
@@ -97,9 +99,11 @@ export interface Usage {
 export function usagesOf(doc: WorkflowFile, kind: EntityKind, name: Slug): Usage[] {
   const out: Usage[] = [];
   const agent = (n: Slug) => doc.library.agents.find((a) => a.name === n);
+  const names = stepNames(doc);
   for (const w of doc.workflows) {
+    const shown = names.get(w.id);
     for (const s of w.steps) {
-      const push = (via: string, direct = true) => out.push({ workflow: w.id, workflowName: w.name, step: s.id, stepName: s.name, kind: s.kind, via, direct });
+      const push = (via: string, direct = true) => out.push({ workflow: w.id, workflowName: w.name, step: s.id, stepName: must(shown?.get(s.id), `the name of block "${s.id}"`), kind: s.kind, via, direct });
       switch (kind) {
         case 'agent':
           if (s.kind === 'agent' && s.agent === name) push('runs it');

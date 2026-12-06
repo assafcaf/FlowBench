@@ -60,7 +60,6 @@
         {
           "id": "start",
           "kind": "trigger",
-          "name": "Start",
           "on": "manual",
           "command": "review-loop",
           "argumentHint": "<request>",
@@ -121,7 +120,6 @@
         {
           "id": "done",
           "kind": "end",
-          "name": "Done",
           "inputs": [
             {
               "name": "change",

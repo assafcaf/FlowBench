@@ -13,6 +13,7 @@
  */
 import type { AgentStep, GateStep, Slug, Step, TriggerStep, Workflow, WorkflowFile } from '@flowbench/schema';
 import { must } from '../fault.js';
+import { shownName, withStepNames } from '../graph/names.js';
 
 /* ───────── what is searched ───────── */
 
@@ -78,7 +79,7 @@ function ordered(wf: Workflow): Step[] {
 const startedBy = (wf: Workflow): TriggerStep | undefined => wf.steps.find((s): s is TriggerStep => s.kind === 'trigger' && s.on !== 'called');
 
 export function digestOf(e: SearchEntry): Digest {
-  const wf = e.doc.workflows.find((w) => w.id === e.workflow);
+  const wf = withStepNames(e.doc).workflows.find((w) => w.id === e.workflow);
   if (!wf) throw new Error(`No workflow ${e.workflow}.`);
   const trig = startedBy(wf);
   const ns = e.doc.harness.namespace ?? '';
@@ -87,7 +88,7 @@ export function digestOf(e: SearchEntry): Digest {
   const loops = wf.connections.filter((c) => c.kind === 'loop');
   const parallel = wf.connections.some((c) => c.kind === 'dispatch' && ((c.fanOut ?? 1) > 1 || !!c.forEach));
   const agents = [...new Set(work.filter((s): s is AgentStep => s.kind === 'agent').map((s) => s.agent))];
-  const nested = work.filter((s) => s.kind === 'workflow').map((s) => s.name);
+  const nested = work.filter((s) => s.kind === 'workflow').map((s) => shownName(s));
   const end = wf.steps.find((s) => s.kind === 'end' && s.deliver);
   const traits: string[] = [];
   if (gates.length) traits.push(gates.length === 1 ? 'a human approval gate' : `${gates.length} human approval gates`);
@@ -107,9 +108,9 @@ export function digestOf(e: SearchEntry): Digest {
     ...(trig ? { command: `/${ns}${trig.command ?? trig.id}` } : {}),
     startable: !!trig,
     inputs: startInputs.map((p, i) => ({ port: p.name, ...(i === 0 && trig?.argumentHint ? { hint: trig.argumentHint } : {}) })),
-    steps: work.map((s) => `${KIND_WORD[s.kind]} ${s.name}${s.kind === 'agent' ? ` (${s.agent})` : ''}`),
+    steps: work.map((s) => `${KIND_WORD[s.kind]} ${shownName(s)}${s.kind === 'agent' ? ` (${s.agent})` : ''}`),
     agents,
-    gates: gates.map((g) => g.name),
+    gates: gates.map((g) => shownName(g)),
     loops: loops.length,
     parallel,
     ...(end && end.kind === 'end' && end.deliver ? { delivers: end.deliver } : {}),
@@ -119,7 +120,7 @@ export function digestOf(e: SearchEntry): Digest {
 
 /** The searchable items of a workflow. */
 function itemsOf(e: SearchEntry, d: Digest): Item[] {
-  const wf = must(e.doc.workflows.find((w) => w.id === e.workflow), 'e.doc.workflows.find((w) => w.id === e.workflow)');
+  const wf = must(withStepNames(e.doc).workflows.find((w) => w.id === e.workflow), 'e.doc.workflows.find((w) => w.id === e.workflow)');
   const L = e.doc.library;
   const out: Item[] = [];
   const add = (field: SearchField, label: string, text: string, quote: boolean, extra = '') => {
@@ -139,7 +140,7 @@ function itemsOf(e: SearchEntry, d: Digest): Item[] {
   if (work >= 8) add('traits', `Thorough: ${plural(work, 'step')}`, '', false, 'thorough full large complete');
   for (const s of wf.steps) {
     if (s.kind === 'end') {
-      if (s.deliver) add('detail', `${s.name} delivers`, s.deliver, true);
+      if (s.deliver) add('detail', `${shownName(s)} delivers`, s.deliver, true);
       continue;
     }
     if (s.kind === 'trigger') {
@@ -147,11 +148,11 @@ function itemsOf(e: SearchEntry, d: Digest): Item[] {
       if (s.argumentHint) add('inputs', `Asks for ${s.argumentHint}`, s.argumentHint, false);
       continue;
     }
-    add('steps', `${KIND_WORD[s.kind]}: ${s.name}`, s.name, false);
-    if (s.description) add('detail', s.name, s.description, true);
+    add('steps', `${KIND_WORD[s.kind]}: ${shownName(s)}`, shownName(s), false);
+    if (s.description) add('detail', shownName(s), s.description, true);
     if (s.kind === 'agent') {
-      add('detail', s.name, s.task, true);
-      for (const w of s.doneWhen ?? []) add('detail', `${s.name} is done when`, w.text, true);
+      add('detail', shownName(s), s.task, true);
+      for (const w of s.doneWhen ?? []) add('detail', `${shownName(s)} is done when`, w.text, true);
       const a = L.agents.find((x) => x.name === s.agent);
       add('agents', `Agent ${s.agent}`, a?.description ?? '', !!a?.description, s.agent);
       for (const k of new Set([...(a?.skills ?? []), ...(s.skills ?? [])])) {
@@ -159,14 +160,14 @@ function itemsOf(e: SearchEntry, d: Digest): Item[] {
         add('skills', `Skill ${k}`, sk?.description ?? '', !!sk?.description, k);
       }
     }
-    if (s.kind === 'gate') add('detail', `${s.name} asks`, s.question, true);
+    if (s.kind === 'gate') add('detail', `${shownName(s)} asks`, s.question, true);
     if (s.kind === 'script' || s.kind === 'check') {
       const sc = L.scripts.find((x) => x.name === s.script);
-      add('detail', `${s.name} runs ${s.script}`, sc?.description ?? '', !!sc?.description, s.script);
+      add('detail', `${shownName(s)} runs ${s.script}`, sc?.description ?? '', !!sc?.description, s.script);
     }
     if (s.kind === 'workflow') {
       const inner = e.doc.workflows.find((w) => w.id === s.workflow);
-      if (inner) add('detail', `${s.name} runs ${inner.name}`, inner.description, !!inner.description, inner.name);
+      if (inner) add('detail', `${shownName(s)} runs ${inner.name}`, inner.description, !!inner.description, inner.name);
     }
   }
   // Same label twice (an agent used by two steps): keep one.

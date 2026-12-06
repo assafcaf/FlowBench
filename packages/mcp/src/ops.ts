@@ -18,9 +18,8 @@ import {
   removeEntity,
   removeStep as removeBlock,
   renameEntity,
-  resyncCallers,
   slugify,
-  syncWorkflowPorts,
+  stepName,
   uniqueName,
   usagesOf as coreUsagesOf,
   workflowPorts,
@@ -388,7 +387,6 @@ function stepRefs(doc: WorkflowFile, wf: Workflow, s: Step, notes: string[] = []
   }
 }
 
-export { syncWorkflowPorts };
 
 /** Keeps a complete layout complete: a new block goes right of the rightmost one. An empty or
  *  partial layout is left for the editor's Tidy up. Positions of other blocks never move. */
@@ -407,7 +405,8 @@ function place(wf: Workflow, id: Slug, position?: { x: number; y: number }): voi
 
 export interface StepSpec {
   kind: StepKind;
-  name: string;
+  /** The block's own name. Absent: it shows the name it gets from what it runs (ADR-0052). */
+  name?: string;
   id?: Slug;
   /** Every other field of the block (agent, task, inputs, question…), as types.ts names them. */
   fields?: Record<string, unknown>;
@@ -418,16 +417,17 @@ export function addStep(doc: WorkflowFile, wfId: Slug | undefined, spec: StepSpe
   const wf = wfOf(doc, wfId);
   if (!STEP_KINDS.includes(spec.kind)) throw new ToolError(`"${spec.kind}" is not a block kind. Pick one of: ${STEP_KINDS.join(', ')}.`, STEP_KINDS);
   const fields = spec.fields ?? {};
-  checkFields(spec.kind, Object.keys(fields), spec.name);
+  checkFields(spec.kind, Object.keys(fields), spec.name ?? spec.kind);
   const has = spec.kind === 'trigger' ? wf.steps.find((s) => s.kind === 'trigger') : undefined;
-  if (has) throw new ToolError(`"${wf.name}" already has Trigger "${has.name}"; a workflow starts at one. For another way in (another slash command), add a workflow with add_workflow and give its Trigger on "manual".`);
-  const id = spec.id ?? uniqueName(slugify(spec.name, spec.kind), wf.steps.map((s) => s.id));
+  if (has) throw new ToolError(`"${wf.name}" already has Trigger "${stepName(doc, wf.id, has.id)}"; a workflow starts at one. For another way in (another slash command), add a workflow with add_workflow and give its Trigger on "manual".`);
+  const ref = ['agent', 'script', 'workflow'].map((k) => fields[k]).find((v): v is string => typeof v === 'string');
+  const id = spec.id ?? uniqueName(slugify(spec.name ?? ref ?? spec.kind, spec.kind), wf.steps.map((s) => s.id));
   if (wf.steps.some((s) => s.id === id)) throw new ToolError(`Workflow "${wf.id}" already has a step "${id}". Pick another id.`, wf.steps.map((s) => s.id));
   const { id: _i, kind: _k, name: _n, ...defaults } = blankStep(spec.kind, id, spec.name, { root: wf.id === doc.root }) as unknown as Record<string, unknown>;
   const merged: Record<string, unknown> = { ...defaults };
   for (const [k, v] of Object.entries(fields)) if (v !== null && v !== undefined) merged[k] = v;
   // Key order as in types.ts: base, kind fields, ports.
-  const step: Record<string, unknown> = { id, kind: spec.kind, name: spec.name };
+  const step: Record<string, unknown> = { id, kind: spec.kind, ...(spec.name !== undefined ? { name: spec.name } : {}) };
   if (fields.description !== undefined) step.description = fields.description;
   for (const k of STEP_FIELDS[spec.kind]) if (merged[k] !== undefined) step[k] = merged[k];
   const s = step as unknown as Step;
@@ -436,8 +436,6 @@ export function addStep(doc: WorkflowFile, wfId: Slug | undefined, spec: StepSpe
   let at = wf.steps.length;
   if (s.kind !== 'end') while (at > 0 && wf.steps[at - 1]!.kind === 'end') at--;
   wf.steps.splice(at, 0, s);
-  if (s.kind === 'workflow') syncWorkflowPorts(doc, s);
-  if (s.kind === 'trigger' || s.kind === 'end') resyncCallers(doc, wf.id);
   place(wf, id, spec.position);
   return id;
 }
@@ -457,21 +455,18 @@ export function updateStep(
   if (set.kind !== undefined && set.kind !== kind)
     throw new ToolError(`A step's kind cannot change ("${id}" is a ${kind}). Remove it and add a ${String(set.kind)} block instead.`);
   const { id: newId, kind: _k, ...rest } = set;
-  checkFields(kind, Object.keys(rest), String(s.name));
+  checkFields(kind, Object.keys(rest), stepName(doc, wf.id, id));
+  // A null name clears the block's own name: it shows the one it gets from what it runs (ADR-0052).
   for (const [k, v] of Object.entries(rest)) {
-    if (v === null) {
-      if (k === 'name') throw new ToolError('A step needs a name.');
-      delete s[k];
-    } else s[k] = v;
+    if (v === null) delete s[k];
+    else s[k] = v;
   }
   stepRefs(doc, wf, s as unknown as Step, notes);
-  if (kind === 'workflow') syncWorkflowPorts(doc, s as unknown as Step);
   let final = id;
   if (typeof newId === 'string' && newId !== id) {
     renameStep(wf, id, newId);
     final = newId;
   }
-  if (kind === 'trigger' || kind === 'end') resyncCallers(doc, wf.id);
   if (position) place(wf, final, position);
   return final;
 }
@@ -497,10 +492,8 @@ function renameStep(wf: Workflow, from: Slug, to: Slug): void {
  *  removed connection ids. */
 export function removeStep(doc: WorkflowFile, wfId: Slug | undefined, id: Slug): Slug[] {
   const wf = wfOf(doc, wfId);
-  const s = stepOf(wf, id);
-  const gone = removeBlock(wf, id);
-  if (s.kind === 'trigger' || s.kind === 'end') resyncCallers(doc, wf.id);
-  return gone;
+  stepOf(wf, id); // refuses a step the workflow does not have
+  return removeBlock(wf, id);
 }
 
 /* ───────── connections ───────── */
@@ -577,7 +570,7 @@ export function connect(doc: WorkflowFile, wfId: Slug | undefined, spec: Connect
   if (kind === 'after') {
     if (from.port || to.port) throw new ToolError('An "after" connection is order only: give two step ids without ports ("plan" → "review").');
   } else {
-    const ports = workflowPorts(wf, doc.library);
+    const ports = workflowPorts(wf, doc);
     const outs = ports.get(src.id)!.outputs;
     const ins = ports.get(dst.id)!.inputs;
     // A single port on a side may be left out.
@@ -620,7 +613,6 @@ export function connect(doc: WorkflowFile, wfId: Slug | undefined, spec: Connect
     };
     if (!out) create(src, 'outputs', from.port);
     if (!inp) create(dst, 'inputs', to.port);
-    if (src.kind === 'trigger' || dst.kind === 'end') resyncCallers(doc, wf.id);
     if (spec.forEach !== undefined && !outs.some((p) => p.name === spec.forEach) && spec.forEach !== from.port)
       throw new ToolError(`forEach names "${spec.forEach}", which "${src.id}" does not output. Its outputs: ${list(outs.map((p) => p.name))}.`, outs.map((p) => p.name));
   }

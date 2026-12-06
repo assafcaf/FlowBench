@@ -3,11 +3,12 @@
  * "This step adds"), its task, its connections. Every empty or rarely used field sits under one
  * "More" (Figma's properties panel, n8n's Parameters vs Settings). View only renders values as text.
  */
-import { buildGraph, downstreamOf, needsOf, workflowPorts } from '@flowbench/core';
+import { nameOf as stepNameOf } from '../store/names';
+import { buildGraph, downstreamOf, namesIn, needsOf, workflowPorts } from '@flowbench/core';
 import type { AgentStep, Slug, Step, WorkflowFile } from '@flowbench/schema';
-import type { ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { editor } from '../store/editor';
-import { nestedPorts, setDecisions, slugify, syncWorkflowPorts, wfOf, workflowPortsStale, workflowUsers } from '../store/ops';
+import { setDecisions, slugify, wfOf, workflowUsers } from '../store/ops';
 import { moveToOwnWorkflow } from '../store/split';
 import { Chip, StepChip, Token } from '../ui/Chip';
 import { Button, Field, Fold, ReadOnly, Segmented, Stepper, TagInput, TextArea, TextInput } from '../ui/controls';
@@ -25,6 +26,13 @@ interface Parts {
 export function StepDetails({ doc, wf, step }: { doc: WorkflowFile; wf: Slug; step: Step }) {
   const locked = useLocked();
   const parts = kindParts(doc, wf, step, locked);
+  const derived = useMemo(() => {
+    const w = wfOf(doc, wf);
+    if (!w) return step.id;
+    const plain: Step = { ...step };
+    delete plain.name;
+    return namesIn({ ...w, steps: w.steps.map((x) => (x.id === step.id ? plain : x)) }, doc, workflowPorts(w, doc)).get(step.id) ?? step.id;
+  }, [doc, wf, step]);
   const note = step.description ?? '';
   const noteField = locked ? (
     <Text>{note}</Text>
@@ -37,8 +45,9 @@ export function StepDetails({ doc, wf, step }: { doc: WorkflowFile; wf: Slug; st
     <>
       {!locked ? (
         <div className="x-name">
-          <Field label="Name">
-            <TextInput value={step.name} ariaLabel="Block name" onChange={(v) => editStep(wf, step.id, (s) => (s.name = v), 'name')} />
+          {/* ADR-0052: a block shows the name it gets from what it runs unless the person types one. */}
+          <Field label="Name" hint={step.name === undefined ? `Shows "${derived}", from what it runs. Type to give it a name of its own.` : `Clear it to show "${derived}", from what it runs.`}>
+            <TextInput value={step.name ?? ''} ariaLabel="Block name" onChange={(v) => editStep(wf, step.id, (s) => (v.trim() ? (s.name = v) : delete s.name), 'name')} />
           </Field>
         </div>
       ) : null}
@@ -102,7 +111,6 @@ function kindParts(doc: WorkflowFile, wf: Slug, step: Step, locked: boolean): Pa
     }
     case 'workflow': {
       const nested = wfOf(doc, step.workflow);
-      const stale = workflowPortsStale(doc, step);
       return {
         main: (
           <>
@@ -114,19 +122,9 @@ function kindParts(doc: WorkflowFile, wf: Slug, step: Step, locked: boolean): Pa
                 {...(nested ? {} : { missing: true })}
                 {...(locked
                   ? {}
-                  : { picks: true, 'aria-label': `Runs ${nested?.name ?? step.workflow}. Change the sub-workflow`, onClick: () => pickThen({ kind: 'workflow', title: 'Which sub-workflow does this block run?', allowNew: true, onPick: (n) => editStep<'workflow'>(wf, step.id, (s, d) => ((s.workflow = n), syncWorkflowPorts(d, wf, s.id))) }) })}
+                  : { picks: true, 'aria-label': `Runs ${nested?.name ?? step.workflow}. Change the sub-workflow`, onClick: () => pickThen({ kind: 'workflow', title: 'Which sub-workflow does this block run?', allowNew: true, onPick: (n) => editStep<'workflow'>(wf, step.id, (s) => (s.workflow = n)) }) })}
               />
             </Row>
-            {stale && nestedPorts(doc, step.workflow) ? (
-              <div className="fb-callout">
-                The ports no longer match &quot;{nested?.name}&quot;.
-                {!locked ? (
-                  <Button size="md" onClick={() => editStep<'workflow'>(wf, step.id, (_s, d) => syncWorkflowPorts(d, wf, step.id))}>
-                    Update ports
-                  </Button>
-                ) : null}
-              </div>
-            ) : null}
           </>
         ),
         more: null,
@@ -225,7 +223,7 @@ function triggerParts(doc: WorkflowFile, wf: Slug, step: Extract<Step, { kind: '
 
 function scriptParts(doc: WorkflowFile, wf: Slug, step: Extract<Step, { kind: 'script' | 'check' }>, locked: boolean): Parts {
   const w = wfOf(doc, wf);
-  const ports = w ? workflowPorts(w, doc.library).get(step.id) : undefined;
+  const ports = w ? workflowPorts(w, doc).get(step.id) : undefined;
   const args = step.args ?? [];
   const refs = [...(ports?.inputs ?? []).map((p) => ({ ref: `{{in.${p.name}}}`, label: p.name })), ...(ports?.outputs ?? []).filter((p) => step.kind === 'script' || p.name !== 'pass').map((p) => ({ ref: `{{out.${p.name}}}`, label: p.name }))].filter((r) => !args.includes(r.ref));
   const def = doc.library.scripts.find((x) => x.name === step.script);
@@ -301,7 +299,11 @@ function swapAgent(wf: Slug, step: AgentStep, to: Slug): void {
   editStep<'agent'>(wf, step.id, (s) => {
     s.agent = to;
   });
-  const parts = [now && !now.system.trim() ? `"${step.name}" now uses ${to}; its role prompt is empty.` : `"${step.name}" now uses ${to}.`];
+  const parts = [
+    now && !now.system.trim()
+      ? `"${stepNameOf(editor().getState().doc, wf, step.id)}" now uses ${to}; its role prompt is empty.`
+      : `"${stepNameOf(editor().getState().doc, wf, step.id)}" now uses ${to}.`,
+  ];
   if (lost.length) parts.push(`${list(lost)} came with ${step.agent} and ${lost.length > 1 ? 'are' : 'is'} no longer on this step.`);
   if (gained.length) parts.push(`${list(gained)} ${gained.length > 1 ? 'come' : 'comes'} with ${to}.`);
   editor().getState().toast(parts.join(' '), true);
@@ -341,7 +343,7 @@ function DoneWhen({ wf, step }: { wf: Slug; step: AgentStep }) {
         <ul>
           {items.map((d, i) => {
             const judge = d.judgedBy ? w.steps.find((s) => s.id === d.judgedBy) : undefined;
-            const by = judge ? judge.name : d.judgedBy ? 'a missing block' : 'the agent itself';
+            const by = judge ? stepNameOf(doc, wf, judge.id) : d.judgedBy ? 'a missing block' : 'the agent itself';
             return (
               <li key={i}>
                 {locked ? (
@@ -510,7 +512,7 @@ function AgentMore({ doc, wf, step }: { doc: WorkflowFile; wf: Slug; step: Agent
             return locked ? (
               <StepChip key={id} step={p} workflow={wf} />
             ) : (
-              <Removable key={id} label={`Remove ${p.name}`} onRemove={() => setPeers(peers.filter((x) => x !== id))}>
+              <Removable key={id} label={`Remove ${stepNameOf(doc, wf, p.id)}`} onRemove={() => setPeers(peers.filter((x) => x !== id))}>
                 <StepChip step={p} workflow={wf} />
               </Removable>
             );
@@ -521,7 +523,7 @@ function AgentMore({ doc, wf, step }: { doc: WorkflowFile; wf: Slug; step: Agent
         </Row>
       ) : null}
       <Fold title="Prompt">
-        <PromptPreview doc={doc} step={step} />
+        <PromptPreview doc={doc} workflow={wf} step={step} />
       </Fold>
     </>
   );

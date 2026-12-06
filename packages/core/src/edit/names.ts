@@ -32,11 +32,7 @@ export function uniqueName(base: string, taken: Iterable<string>, sep = '-'): st
   }
 }
 
-/** "code-reviewer" → "Code reviewer". */
-export function titleCase(slug: string): string {
-  const s = slug.replace(/[-_]+/g, ' ').trim();
-  return s.charAt(0).toUpperCase() + s.slice(1);
-}
+export { titleCase } from '../graph/names.js';
 
 /** A port name for an artifact type: "bug-report" → "bug_report". */
 export const portFor = (artifact: string): string => artifact.replace(/-/g, '_').slice(0, 32);

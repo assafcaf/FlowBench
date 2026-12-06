@@ -179,7 +179,7 @@ export const PortSchema = z.strictObject({
 
 const stepBase = {
   id: slug(),
-  name: z.string().min(1),
+  name: z.string().min(1).exactOptional(),
   description: z.string().exactOptional(),
   inputs: z.array(PortSchema).exactOptional(),
   outputs: z.array(PortSchema).exactOptional(),

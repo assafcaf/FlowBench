@@ -21,6 +21,13 @@ const PENDING: Record<string, string> = {
   pi: 'to be recorded on a signed-in machine (test/transcripts/README.md)',
 };
 
+/**
+ * TODO(2026-12-13): the PC QA thread records claude, codex and pi in the follow-up PR to #154
+ * (tech-lead ruling on ADR-0051 item 3). Past this date a PENDING entry fails the suite: record the
+ * harness, or move this date with a reason in that PR.
+ */
+const PENDING_UNTIL = '2026-12-13';
+
 const all = transcripts();
 
 describe('recorded agent turns (ADR-0051 item 3)', () => {
@@ -28,6 +35,13 @@ describe('recorded agent turns (ADR-0051 item 3)', () => {
     const recorded = new Set(all.map((x) => x.t.harness));
     for (const h of HARNESSES) expect(recorded.has(h) !== Object.hasOwn(PENDING, h), `${h}: recorded and pending must not both hold, nor neither`).toBe(true);
     for (const h of Object.keys(PENDING)) expect(HARNESSES).toContain(h);
+  });
+
+  it('no harness stays pending past its dated TODO', () => {
+    const left = Object.keys(PENDING);
+    const due = Date.parse(`${PENDING_UNTIL}T23:59:59Z`);
+    expect(Number.isNaN(due)).toBe(false);
+    expect(left.length === 0 || Date.now() <= due, `Still not recorded after ${PENDING_UNTIL}: ${left.join(', ')}. Record them (test/transcripts/README.md) or move PENDING_UNTIL with a reason.`).toBe(true);
   });
 
   for (const { name, t } of all) {

@@ -6,7 +6,7 @@
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Story, modelsOf, ranOn, tokensOf, type ModelUse, type Report } from '../src/index.js';
+import { Story, ranOn, tokensOf, type Report } from '../src/index.js';
 
 export const TRANSCRIPTS = join(import.meta.dirname, 'transcripts');
 
@@ -18,8 +18,8 @@ export interface Transcript {
   recordedAt: string;
   /** The model option's value when the turn began (what the session says before anything ran). */
   option?: unknown;
-  /** Whether the step chose a model (the recorder never does: it records what the harness reports by itself). */
-  chosen: boolean;
+  /** Where the harness's configuration says it reports its model (`modelAt`), when it says. */
+  modelAt?: string[];
   updates: unknown[];
   answer: unknown;
 }
@@ -30,7 +30,6 @@ export interface Folded {
   last: string;
   tokens?: { input: number; output: number; cacheRead?: number; cacheWrite?: number };
   model?: string;
-  models: ModelUse[];
 }
 
 type Obj = Record<string, unknown>;
@@ -38,15 +37,14 @@ const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !
 
 /** The engine's reading of a transcript, as the runner reads a live turn. */
 export function fold(t: Transcript): Folded {
-  const story = new Story();
+  const story = new Story(t.modelAt);
   const reports: Report[] = [];
   for (const u of t.updates) reports.push(...story.take(u));
   reports.push(...story.end());
   const answer = isObj(t.answer) ? t.answer : {};
-  const models = modelsOf(answer['_meta']);
   const tokens = tokensOf(answer['usage']);
-  const model = ranOn(models, story.model(), t.option, t.chosen);
-  return { reports, last: story.last(), ...(tokens !== undefined ? { tokens } : {}), ...(model !== undefined ? { model } : {}), models };
+  const model = ranOn(story.model(), t.modelAt !== undefined, story.optionsNow() ?? t.option);
+  return { reports, last: story.last(), ...(tokens !== undefined ? { tokens } : {}), ...(model !== undefined ? { model } : {}) };
 }
 
 /** Every recorded transcript in the folder, by file name (`<harness>-<what>.json`). */

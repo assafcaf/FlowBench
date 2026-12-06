@@ -595,6 +595,21 @@ describe('every halt goes on through one command (ADR-0051)', () => {
     await expect(d.run.resumeHalt({ halt, action: 'retry' })).rejects.toThrow(/has ended/);
   });
 
+  it('retry, the deprecated alias, is resumeHalt {action: retry} on the step\'s open halt, on the same path', async () => {
+    let fail = true;
+    const d = await drive(planOf([agent('a')], [['a']]), (i) => (fail ? nothing(i) : undefined));
+    const halt = haltOf(d.run.state, 'main:a');
+    await expect(d.run.retry({ inst: 'main:nope' })).rejects.toThrow(/No step main:nope/);
+    fail = false;
+    await d.run.retry({ inst: 'main:a', note: 'Write out/a.md this time.', key: 'k1' });
+    await d.settle();
+    expect(d.log.of('r1').filter((e) => e.type === 'HaltResumed')).toEqual([expect.objectContaining({ halt, inst: 'main:a', action: 'retry', note: 'Write out/a.md this time.', key: 'k1' })]);
+    expect(turns(d).at(-1)).toMatchObject({ fresh: true, prompt: 'Do a.\n\nWrite out/a.md this time.' });
+    // the same key again is answered as the first time, writing nothing
+    await d.run.retry({ inst: 'main:a', key: 'k1' });
+    expect(d.log.of('r1').filter((e) => e.type === 'HaltResumed')).toHaveLength(1);
+  });
+
   it('a script takes no note: nobody would read it', async () => {
     let fail = true;
     const plan = planOf([{ id: 's', key: 'main.s', name: 'Build', kind: 'script', script: 'build.sh', args: [], tries: [], pass: { go: { skip: [] } }, fail: { halt: true } }], [['s']]);

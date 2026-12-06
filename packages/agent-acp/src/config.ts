@@ -39,6 +39,13 @@ export const AgentCommand = z.strictObject({
    * `claude` (`harnessOf`). The Run dialog checks the workflow compiles for it (ADR-0034).
    */
   target: z.string().regex(/^[a-z][a-z0-9-]{0,39}$/, 'a target id is a lowercase word such as "claude", "codex" or "pi"').optional(),
+  /**
+   * Where in a session update this agent reports the model that answered, as a JSON path, e.g.
+   * claude-agent-acp's `["_meta", "_claude/model"]` on its usage updates (ADR-0051, AC15). Declared
+   * here, never known to the engine by the harness's name (ADR-0026). Absent: ACP's own session
+   * model state is the model.
+   */
+  modelAt: z.array(z.string().min(1)).min(1).max(8).optional(),
 });
 export type AgentCommand = z.infer<typeof AgentCommand>;
 

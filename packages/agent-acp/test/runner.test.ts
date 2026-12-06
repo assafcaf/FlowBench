@@ -30,7 +30,6 @@ describe('one agent turn over ACP', () => {
   it('starts the agent as configured, opens a session with the bound servers, and reports what it does', async () => {
     const f = fake({
       usage: { inputTokens: 10, outputTokens: 5, cachedReadTokens: 2 },
-      meta: { quota: { model_usage: [{ model: 'haiku-x', token_count: { inputTokens: 3, outputTokens: 1 } }, { model: 'opus-x', token_count: { inputTokens: 10, outputTokens: 5, cachedInputTokens: 2 } }] } },
       prompt: async ({ sessionId, client }) => {
         const up = (update: unknown) => client.notify(methods.client.session.update, { sessionId, update: update as never });
         await up({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Let me see.' } });
@@ -45,17 +44,13 @@ describe('one agent turn over ACP', () => {
     });
     const c = ctx();
     const end = await acpRunner(options(f)).run(call(c, { bindings: [{ capability: 'tracker', servers: ['tracker'] }] }));
-    // the model is the one the harness says did the work, not the session's option the step left alone (ADR-0051)
+    // a harness that declares no place where it reports its model: ACP's own session model state (ADR-0051, AC15)
     expect(end).toEqual({
       stopReason: 'end_turn',
       last: 'Done.',
       session: 's1',
       tokens: { input: 10, output: 5, cacheRead: 2 },
-      model: 'opus-x',
-      models: [
-        { model: 'haiku-x', tokens: { input: 3, output: 1 } },
-        { model: 'opus-x', tokens: { input: 10, output: 5, cacheRead: 2 } },
-      ],
+      model: 'small',
     });
     expect(f.log.launches).toEqual([{ command: 'my-agent', args: ['--as', 'writer'], cwd: '/runs/r1/checkout', env: { HOME: '/home/x', WHO: 'writer' } }]);
     expect(f.log.news[0]).toMatchObject({
@@ -77,21 +72,29 @@ describe('one agent turn over ACP', () => {
     expect(f.log.closed).toBe(1);
   });
 
-  it('reports no model when the harness names none and the step chose none: its option then only says "default"', async () => {
-    const f = fake({});
-    const end = await acpRunner(options(f)).run(call(ctx()));
-    expect(end.model).toBeUndefined();
-    expect(end).not.toHaveProperty('models');
-  });
-
-  it('a step that chose no model still gets the model the harness named on its usage report', async () => {
-    const f = fake({
+  it('a harness that declares where it reports its model is read only there: its session option may name an alias', async () => {
+    const declared = AgentCommand.parse({ ...agent, modelAt: ['_meta', 'reported/model'] });
+    const silent = fake({ options: [{ id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'default', options: [{ value: 'default', name: 'Default' }] }] });
+    expect((await acpRunner(options(silent, { agent: declared })).run(call(ctx()))).model).toBeUndefined();
+    const says = fake({
       prompt: async ({ sessionId, client }) => {
-        await client.notify(methods.client.session.update, { sessionId, update: { sessionUpdate: 'usage_update', used: 1, size: 2, _meta: { '_claude/model': 'sonnet-x' } } as never });
+        const up = (update: unknown) => client.notify(methods.client.session.update, { sessionId, update: update as never });
+        await up({ sessionUpdate: 'usage_update', used: 1, size: 2, _meta: { 'reported/model': 'sonnet-x' } });
+        await up({ sessionUpdate: 'usage_update', used: 2, size: 2, _meta: { other: 1 } });
         return 'end_turn';
       },
     });
-    expect((await acpRunner(options(f)).run(call(ctx()))).model).toBe('sonnet-x');
+    expect((await acpRunner(options(says, { agent: declared })).run(call(ctx()))).model).toBe('sonnet-x');
+  });
+
+  it('ACP session model state follows a config_option_update during the turn', async () => {
+    const f = fake({
+      prompt: async ({ sessionId, client }) => {
+        await client.notify(methods.client.session.update, { sessionId, update: { sessionUpdate: 'config_option_update', configOptions: [{ id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'big', options: [] }] } as never });
+        return 'end_turn';
+      },
+    });
+    expect((await acpRunner(options(f)).run(call(ctx()))).model).toBe('big');
   });
 
   it('continues the session the engine names: resume, or load without replaying the history', async () => {

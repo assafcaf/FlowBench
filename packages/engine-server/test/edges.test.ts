@@ -85,8 +85,7 @@ describe('the engine at its edges', () => {
     try {
       await settled(b, 'r1');
       // the turn that had begun halts (D6); its Retry needs the clone the engine no longer has
-      const halt = b.host.get('r1')?.state.insts.get('main:write')?.halt?.id ?? 'no halt';
-      expect((await b.send(command('resumeHalt', 'r1', { halt, action: 'retry' }))).status).toBe(200);
+      expect((await b.send(command('retry', 'r1', { inst: 'main:write' }))).status).toBe(200);
       await settled(b, 'r1');
       const page = await b.get('/v1/runs/r1/events');
       const failed = (page.body as { events: unknown[] }).events.map((l) => checkEvent(l)).flatMap((x) => (x.ok ? [x.value] : [])).filter((x: EngineEvent) => x.type === 'EffectFailed');

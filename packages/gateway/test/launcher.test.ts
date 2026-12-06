@@ -98,7 +98,7 @@ describe('the Run dialog through the Gateway (GW14)', () => {
 
   it('passes the launch progress stream through', async () => {
     const { w, s } = await gw(await launcher([]));
-    const r = await fetch(`${w.gw.url}/v1/launch/stream`, { headers: { authorization: `Bearer ${s}`, 'flowbench-contract': 'gateway/2.0' } });
+    const r = await fetch(`${w.gw.url}/v1/launch/stream`, { headers: { authorization: `Bearer ${s}`, 'flowbench-contract': 'gateway/1.2' } });
     expect(r.headers.get('content-type')).toMatch(/^text\/event-stream/);
     expect(await r.text()).toBe('data: {"type":"launch"}\n\n');
   });

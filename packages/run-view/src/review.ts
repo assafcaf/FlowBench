@@ -589,7 +589,7 @@ export class ReviewFold {
         r.reported = true;
       }
       // the models the harness says the turn ran on; when it says none, the model the step asked for, marked so (ADR-0051)
-      const ran = res.models?.map((m) => m.model) ?? (res.model !== undefined ? [res.model] : []);
+      const ran = res.model !== undefined ? [res.model] : [];
       for (const m of ran) r.models.add(m);
       if (ran.length === 0 && ef.model !== undefined) r.models.add(`${ef.model} (requested)`);
     }

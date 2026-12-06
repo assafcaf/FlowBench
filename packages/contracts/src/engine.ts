@@ -13,7 +13,7 @@ import { check, fail, ok, type Result } from './envelope.js';
 import { PLAN_LIMITS, RunPlanSchema } from './runplan.js';
 
 // 1.1: RunStarted carries the run folder's layout (ADR-0049).
-// 1.2: a halt names its kind, `HaltResumed` (ADR-0051), tool calls reported from their start (`call`, `status`), the models a turn ran on (`models`). A log started at 1.0 or 1.1 stays readable.
+// 1.2: a halt names its kind, `HaltResumed` (ADR-0051), tool calls reported from their start (`call`, `status`). A log started at 1.0 or 1.1 stays readable.
 export const ENGINE_CONTRACT = 'engine/1.2';
 /** Every event contract a run's log may name in its RunStarted: a minor only adds. */
 export const ENGINE_CONTRACTS = ['engine/1.0', 'engine/1.1', ENGINE_CONTRACT] as const;
@@ -125,6 +125,13 @@ export type HaltAction = z.infer<typeof HaltAction>;
 /** The one way on from a halt (ADR-0051): the halt's id, how, and the person's note for the next turn. */
 export const ResumeHalt = z.object({ halt: z.string().min(1), action: HaltAction, note: z.string().optional(), key });
 export type ResumeHalt = z.infer<typeof ResumeHalt>;
+/**
+ * Deprecated since engine-api/1.8 (ADR-0051): `resumeHalt` with `action: 'retry'` on the
+ * instance's open halt, taken on the same path, so a client that has not updated keeps working
+ * through a rollout. It goes in a later major that collects several breaks.
+ */
+export const Retry = z.object({ inst: z.string().min(1), note: z.string().optional(), key });
+export type Retry = z.infer<typeof Retry>;
 
 /** Words for an agent while it works (steering); refused when it is not working. */
 export const Message = z.object({ inst: z.string().min(1), text: z.string().min(1), key });
@@ -138,7 +145,7 @@ export type Resume = z.infer<typeof Resume>;
 export const Abandon = z.object({ why: z.string().min(1), key });
 export type Abandon = z.infer<typeof Abandon>;
 
-export const EngineCommands = { start: StartRun, answer: Answer, resumeHalt: ResumeHalt, message: Message, stop: Stop, resume: Resume, abandon: Abandon } as const;
+export const EngineCommands = { start: StartRun, answer: Answer, resumeHalt: ResumeHalt, retry: Retry, message: Message, stop: Stop, resume: Resume, abandon: Abandon } as const;
 
 /* ─────────── effects: what the engine asks a worker to do ─────────── */
 
@@ -225,9 +232,6 @@ export const EffectInput = z.discriminatedUnion('kind', [
 export type EffectInput = z.infer<typeof EffectInput>;
 export type EffectKind = EffectInput['kind'];
 
-/** The most models one turn reports (a harness's per-model accounting: the main model, a small one, subagents' own). */
-export const MODELS_MAX = 16;
-
 export const EffectResult = z.union([
   z.strictObject({ kind: z.literal('commit') }),
   z.strictObject({ kind: z.literal('worktree'), dir: nonEmpty, branch: nonEmpty }),
@@ -235,9 +239,8 @@ export const EffectResult = z.union([
   /**
    * `model`: the model the turn ran on, as the harness reports it after the step's model was applied
    * (absent when it says none: the run page then shows the model the step asked for, marked so).
-   * `models` (1.1): every model the turn's work ran on with its tokens, when the harness reports them.
    */
-  z.strictObject({ kind: z.literal('turn'), stopReason: nonEmpty, last: str, session: nonEmpty.optional(), error: nonEmpty.optional(), hashes, tokens: tokens.optional(), model: nonEmpty.optional(), models: z.array(z.strictObject({ model: nonEmpty, tokens: tokens.optional() })).max(MODELS_MAX).optional() }),
+  z.strictObject({ kind: z.literal('turn'), stopReason: nonEmpty, last: str, session: nonEmpty.optional(), error: nonEmpty.optional(), hashes, tokens: tokens.optional(), model: nonEmpty.optional() }),
   z.strictObject({ kind: z.literal('check'), passed: z.boolean(), output: str }),
   z.strictObject({ kind: z.literal('script'), passed: z.boolean(), output: str, report: str.optional() }),
   z.strictObject({ kind: z.literal('list'), lines: z.array(str).max(PLAN_LIMITS.items + 1).nullable() }),

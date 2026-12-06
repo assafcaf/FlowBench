@@ -66,7 +66,7 @@ const Schema = z.object({
   FLOWBENCH_ENGINE_EFFECT_DEADLINE_MS: ms(1_000, 7 * 24 * 60 * 60 * 1000).default(DEFAULT_EFFECT_DEADLINE_MS),
   FLOWBENCH_ENGINE_BASH: z.string().min(1).optional(),
   FLOWBENCH_ENGINE_PYTHON: z.string().min(1).optional(),
-  FLOWBENCH_ENGINE_AGENT: jsonVar(AgentCommand, 'a JSON object naming the ACP agent: {"command", "args", "env", "meta", "options", "target"}'),
+  FLOWBENCH_ENGINE_AGENT: jsonVar(AgentCommand, 'a JSON object naming the ACP agent: {"command", "args", "env", "meta", "options", "target", "modelAt"}'),
   FLOWBENCH_ENGINE_AGENTS: jsonVar(AgentCommands, 'a JSON object of harness (a target id such as "codex") to an ACP agent: {"command", "args", "env", "meta", "options"}').default({}),
   FLOWBENCH_ENGINE_USER: z.string().regex(/^[a-z_][a-z0-9_-]{0,31}$/, 'a user name such as "node"').optional(),
   FLOWBENCH_ENGINE_SERVERS: jsonVar(ServerDefs, 'a JSON object of tool server name to {"type": "stdio", "command", …} or {"type": "http", "url", …}').default({}),

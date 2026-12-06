@@ -1,5 +1,5 @@
 /**
- * The engine service's API, `engine-api/2` (docs/engine-service-spec.md §3): how a client (the
+ * The engine service's API, `engine-api/1` (docs/engine-service-spec.md §3): how a client (the
  * Gateway) reaches the engine process over HTTP. The engine core's own contract (`engine/1`,
  * engine.ts) says what a command and an event are; this file says how they travel: a command in
  * an envelope with a required idempotency key, an answer, bounded pages, and stream frames.
@@ -12,8 +12,8 @@ import { Actor, type ErrorCode } from './envelope.js';
 import { EngineCommands } from './engine.js';
 
 // 1.7: RunStarted carries the run folder's layout (ADR-0049).
-// 2.0: `retry` is gone; every halt goes on through `resumeHalt` (ADR-0051). Not additive, so a new major (ADR-0055).
-export const ENGINE_API_CONTRACT = 'engine-api/2.0';
+// 1.8: `resumeHalt`, one way on from every halt (ADR-0051); `retry` stays as its deprecated alias.
+export const ENGINE_API_CONTRACT = 'engine-api/1.8';
 export const ENGINE_API_SERVICE = 'engine-api';
 
 /** The header every request names its contract in, and the one that carries the service token. */

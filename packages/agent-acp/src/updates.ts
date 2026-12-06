@@ -8,7 +8,7 @@
  * still running is on the page while it runs (ADR-0051). Once it has ended it is never reported
  * again.
  */
-import { MODELS_MAX, type Progress } from '@flowbench/contracts';
+import type { Progress } from '@flowbench/contracts';
 
 /** A report the engine records (a permission is asked another way). */
 export type Report = Exclude<Progress, { kind: 'permission' }>;
@@ -88,8 +88,15 @@ function errorOf(content: unknown): string | undefined {
 export class Story {
   private said = '';
   private thought = '';
-  /** The model the agent named on its last usage report, when it names one. */
+  /** The model the agent last reported at the path its configuration declares (`modelAt`). */
   private named: string | undefined;
+
+  /** The session's config options as the agent last sent them in a `config_option_update`. */
+  private options: unknown;
+
+  /** `modelAt`: where in a session update this harness reports the model that answered (its configuration says; the engine names no harness). */
+  constructor(private readonly modelAt?: readonly string[]) {}
+
   /** What the agent said since its last tool call: at the end, its last message. */
   private sinceTool = '';
   private readonly calls = new Map<string, Call>();
@@ -97,6 +104,7 @@ export class Story {
   /** The reports one session update makes, in order. */
   take(update: unknown): Report[] {
     if (!isObj(update)) return [];
+    if (this.modelAt !== undefined) this.named = stringAt(update, this.modelAt) ?? this.named;
     switch (update['sessionUpdate']) {
       case 'agent_message_chunk': {
         const t = textOf(update['content']);
@@ -121,10 +129,10 @@ export class Story {
         const e = entries.flatMap((x) => (isObj(x) && typeof x['content'] === 'string' && typeof x['status'] === 'string' ? [{ content: x['content'], status: x['status'] }] : []));
         return [{ kind: 'plan', entries: e }];
       }
+      case 'config_option_update':
+        if (Array.isArray(update['configOptions'])) this.options = update['configOptions'];
+        return [];
       case 'usage_update': {
-        const meta = update['_meta'];
-        const named = isObj(meta) ? str(meta['_claude/model']) : undefined;
-        if (named !== undefined) this.named = named;
         const used = num(update['used']);
         const size = num(update['size']);
         if (used === undefined && size === undefined) return [];
@@ -140,9 +148,14 @@ export class Story {
     return [...this.flushThought(), ...this.flushSaid()];
   }
 
-  /** The model the agent named on its last usage report. */
+  /** The model the agent last reported where its configuration says it reports it. */
   model(): string | undefined {
     return this.named;
+  }
+
+  /** The session's config options as the agent last updated them during the turn, if it did. */
+  optionsNow(): unknown {
+    return this.options;
   }
 
   /** The agent's last message: what it said after its last tool call. */
@@ -225,57 +238,24 @@ export function tokensOf(u: unknown): { input: number; output: number; cacheRead
   return { input, output, ...(cacheRead !== undefined ? { cacheRead } : {}), ...(cacheWrite !== undefined ? { cacheWrite } : {}) };
 }
 
-/** A harness's per-model token count (`token_count`, the shape codex-acp and claude-agent-acp share). */
-function countOf(t: unknown): { input: number; output: number; cacheRead?: number; cacheWrite?: number } | undefined {
-  if (!isObj(t)) return undefined;
-  const input = num(t['inputTokens']);
-  const output = num(t['outputTokens']);
-  if (input === undefined || output === undefined) return undefined;
-  const cacheRead = num(t['cachedInputTokens']);
-  const cacheWrite = num(t['cachedWriteTokens']);
-  return { input, output, ...(cacheRead !== undefined ? { cacheRead } : {}), ...(cacheWrite !== undefined ? { cacheWrite } : {}) };
-}
-
-export interface ModelUse {
-  model: string;
-  tokens?: { input: number; output: number; cacheRead?: number; cacheWrite?: number };
+/** The value at a JSON path in an object (`['_meta', '_claude/model']`), when it is a non-empty string. */
+export function stringAt(o: unknown, path: readonly string[]): string | undefined {
+  let v: unknown = o;
+  for (const k of path) v = isObj(v) && Object.hasOwn(v, k) ? v[k] : undefined;
+  return str(v);
 }
 
 /**
- * Every model a turn's work ran on, with its tokens, as the harness reports them on the prompt's
- * answer (`_meta.quota.model_usage`: the turn's own accounting, subagents included). Empty when the
- * harness reports none. Bounded by what the harness sent (at most MODELS_LIMIT rows kept).
+ * The model a turn ran on, as the harness says it (ADR-0051, AC15). A harness whose configuration
+ * declares where it reports the model that answered (`modelAt`) is read only there: its session
+ * model state is then its picker, which can name an alias such as "default". A harness that
+ * declares none is read from ACP's own session model state: the current value of its "model"
+ * config option (session/new, set_config_option, or a later `config_option_update`; ACP keeps
+ * the session's model there). Undefined when it says nothing: the review then shows the model the
+ * step asked for, marked "(requested)", or no model.
  */
-export function modelsOf(meta: unknown): ModelUse[] {
-  const quota = isObj(meta) ? meta['quota'] : undefined;
-  const rows = isObj(quota) && Array.isArray(quota['model_usage']) ? quota['model_usage'] : [];
-  const out: ModelUse[] = [];
-  for (const r of rows.slice(0, MODELS_LIMIT)) {
-    const model = isObj(r) ? str(r['model']) : undefined;
-    if (model === undefined || !isObj(r)) continue;
-    const tokens = countOf(r['token_count']);
-    out.push({ model, ...(tokens !== undefined ? { tokens } : {}) });
-  }
-  return out;
-}
-
-/** The most model rows one turn keeps: the contract's bound. */
-export const MODELS_LIMIT = MODELS_MAX;
-
-/** All of a count's tokens, cache included. */
-const sum = (t: ModelUse['tokens']): number => (t === undefined ? 0 : t.input + t.output + (t.cacheRead ?? 0) + (t.cacheWrite ?? 0));
-
-/**
- * The model a turn ran on, as the harness says it: the model that did most of the turn's work by
- * the harness's own accounting; else the model it named on its last usage report; else the
- * session's model option, only when the step chose a model (an option the step left alone names
- * the harness's default, such as "default", which says nothing about the model that ran).
- * Undefined when the harness tells nothing: the page then shows the model the step asked for.
- */
-export function ranOn(models: readonly ModelUse[], named: string | undefined, options: unknown, chosen: boolean): string | undefined {
-  let best: ModelUse | undefined;
-  for (const m of models) if (best === undefined || sum(m.tokens) > sum(best.tokens)) best = m;
-  return best?.model ?? named ?? (chosen ? modelOf(options) : undefined);
+export function ranOn(reported: string | undefined, declared: boolean, options: unknown): string | undefined {
+  return declared ? reported : modelOf(options);
 }
 
 /** The current value of the session's model option (category "model"), as the agent names it. */

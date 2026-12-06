@@ -64,6 +64,6 @@ describe.skipIf(!contracts)(`the handshake${contracts ? '' : ` (${missing('@flow
   });
 
   it('lists every engine/1 command of the spec', () => {
-    for (const c of ['start', 'answer', 'resumeHalt', 'stop', 'resume']) expect(Object.keys(C().EngineCommands)).toContain(c);
+    for (const c of ['start', 'answer', 'resumeHalt', 'retry', 'stop', 'resume']) expect(Object.keys(C().EngineCommands)).toContain(c);
   });
 });

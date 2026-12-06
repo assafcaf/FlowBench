@@ -9,7 +9,7 @@
  * Nothing is kept beside the log: after a crash, `open` folds it again and appends `Resumed`,
  * which gives up what was in flight; the scheduler asks for it again.
  */
-import { Abandon, Answer, ContractError, RUN_LAYOUT, Resume, ResumeHalt, Stop, ENGINE_CONTRACT, Message, Progress, StartRun, check, checkResult, checkRunPlan, checkEvent, type RunLayout, type StartRunInput, type RunPlace, type RunPlanContract, type EffectInput, type EffectResult, type PlanStep, type EngineEvent, type EngineEventBody, type InstanceId, type ServiceError } from '@flowbench/contracts';
+import { Abandon, Answer, ContractError, RUN_LAYOUT, Resume, ResumeHalt, Retry, Stop, ENGINE_CONTRACT, Message, Progress, StartRun, check, checkResult, checkRunPlan, checkEvent, type RunLayout, type StartRunInput, type RunPlace, type RunPlanContract, type EffectInput, type EffectResult, type PlanStep, type EngineEvent, type EngineEventBody, type InstanceId, type ServiceError } from '@flowbench/contracts';
 import { decide, wentBack } from './decide.js';
 import { EngineFault, must } from './fault.js';
 import { parseInst } from './ids.js';
@@ -208,6 +208,24 @@ export class Run {
    */
   resumeHalt(cmd: ResumeHalt): Promise<void> {
     return this.serial(() => this.resumeHaltNow(cmd));
+  }
+
+  /**
+   * Deprecated (engine-api/1.8, ADR-0051): `resumeHalt {action: 'retry'}` on the instance's open
+   * halt, on the same path; nothing of its own.
+   */
+  retry(cmd: Retry): Promise<void> {
+    return this.serial(() => {
+      const c = proven(check(Retry, cmd));
+      // a key it was sent with already: answered as the first time, as resumeHalt answers it
+      if (this.repeat(c.key, 'HaltResumed')) return Promise.resolve();
+      // refused in the order it was before 1.8: a run that is not running, then the step
+      this.running_();
+      const st = this.state.insts.get(c.inst);
+      if (!st) return refuse('not_found', `No step ${c.inst} in this run.`);
+      if (!st.halt) return refuse('conflict', 'Only a halted step can be retried.');
+      return this.resumeHaltNow({ halt: st.halt.id, action: 'retry', ...(c.note !== undefined ? { note: c.note } : {}), ...(c.key !== undefined ? { key: c.key } : {}) });
+    });
   }
 
   private async resumeHaltNow(cmd: ResumeHalt): Promise<void> {

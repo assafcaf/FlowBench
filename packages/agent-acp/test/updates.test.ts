@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Story, TEXT_LIMIT, callName, detailOf, fillJson, fillParams, fillVars, modelChoices, modelOf, modelsOf, MODELS_LIMIT, ranOn, textOf, tokensOf } from '../src/index.js';
+import { Story, TEXT_LIMIT, callName, detailOf, fillJson, fillParams, fillVars, modelChoices, modelOf, ranOn, stringAt, textOf, tokensOf } from '../src/index.js';
 
 const said = (text: string, nested = false) => ({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text }, ...(nested ? { _meta: { claudeCode: { parentToolUseId: 'p' } } } : {}) });
 const thought = (text: string, nested = false) => ({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text }, ...(nested ? { _meta: { claudeCode: { parentToolUseId: 'p' } } } : {}) });
@@ -100,26 +100,29 @@ describe('what a turn ends with', () => {
     expect(modelOf(undefined)).toBeUndefined();
   });
 
-  it('reads every model the turn ran on from the harness\'s own accounting, and picks the one that did most', () => {
-    const meta = { quota: { model_usage: [{ model: 'a', token_count: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 50, cachedWriteTokens: 2 } }, { model: 'b', token_count: { inputTokens: 40, outputTokens: 1 } }, { model: 'c' }, { model: '' }, 'x'] } };
-    const models = modelsOf(meta);
-    expect(models).toEqual([{ model: 'a', tokens: { input: 1, output: 1, cacheRead: 50, cacheWrite: 2 } }, { model: 'b', tokens: { input: 40, output: 1 } }, { model: 'c' }]);
-    // cache reads count as work done: a counts 54, b 41
-    expect(ranOn(models, 'named', [{ category: 'model', currentValue: 'opt' }], true)).toBe('a');
-    expect(ranOn([], 'named', [{ category: 'model', currentValue: 'opt' }], true)).toBe('named');
-    expect(ranOn([], undefined, [{ category: 'model', currentValue: 'opt' }], true)).toBe('opt');
-    expect(ranOn([], undefined, [{ category: 'model', currentValue: 'default' }], false)).toBeUndefined();
-    expect(modelsOf({ quota: { model_usage: Array.from({ length: MODELS_LIMIT + 4 }, (_, i) => ({ model: `m${String(i)}` })) } })).toHaveLength(MODELS_LIMIT);
-    for (const m of [undefined, {}, { quota: 1 }, { quota: { model_usage: 'x' } }]) expect(modelsOf(m)).toEqual([]);
+  it('reads the model where the harness declares it reports it, else from ACP\'s session model state', () => {
+    const opt = [{ category: 'model', currentValue: 'opt' }];
+    expect(ranOn('named', true, opt)).toBe('named');
+    expect(ranOn(undefined, true, opt)).toBeUndefined();
+    expect(ranOn(undefined, false, opt)).toBe('opt');
+    expect(ranOn(undefined, false, undefined)).toBeUndefined();
+    expect(stringAt({ a: { b: 'x' } }, ['a', 'b'])).toBe('x');
+    for (const o of [{ a: { b: '' } }, { a: { b: 1 } }, { a: 'b' }, null, {}]) expect(stringAt(o, ['a', 'b'])).toBeUndefined();
   });
 
-  it('remembers the model the harness named on its last usage report', () => {
-    const s = new Story();
+  it('remembers the model the harness last reported at its declared path, and the options it last updated', () => {
+    const s = new Story(['_meta', 'm']);
     expect(s.model()).toBeUndefined();
-    s.take({ sessionUpdate: 'usage_update', used: 1, _meta: { '_claude/model': 'x' } });
+    s.take({ sessionUpdate: 'usage_update', used: 1, _meta: { m: 'x' } });
     s.take({ sessionUpdate: 'usage_update', used: 2, _meta: { other: 1 } });
     s.take({ sessionUpdate: 'usage_update', used: 2, _meta: 'odd' });
     expect(s.model()).toBe('x');
+    expect(new Story().take({ sessionUpdate: 'usage_update', used: 1, _meta: { m: 'x' } })).toHaveLength(1);
+    expect(s.optionsNow()).toBeUndefined();
+    expect(s.take({ sessionUpdate: 'config_option_update', configOptions: 'odd' })).toEqual([]);
+    expect(s.optionsNow()).toBeUndefined();
+    s.take({ sessionUpdate: 'config_option_update', configOptions: [] });
+    expect(s.optionsNow()).toEqual([]);
   });
 
   it('lists the models an agent offers, groups flattened, names falling back to the value', () => {

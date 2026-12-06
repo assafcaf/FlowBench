@@ -1,7 +1,7 @@
 /**
  * Records one real agent turn as a transcript (ADR-0051 item 3). Skipped unless asked:
  *
- *   FLOWBENCH_RECORD=claude FLOWBENCH_RECORD_AGENT='{"command":"claude-agent-acp"}' npx vitest run test/record.test.ts
+ *   FLOWBENCH_RECORD=claude FLOWBENCH_RECORD_AGENT='{"command":"claude-agent-acp","modelAt":["_meta","_claude/model"]}' npx vitest run test/record.test.ts
  *
  * `FLOWBENCH_RECORD_AGENT` is the agent's command, as the engine's configuration writes it. The turn
  * runs in a new git folder of its own, with a fixed prompt that reads, writes and runs a command, and
@@ -72,7 +72,7 @@ describe.skipIf(harness === undefined || command === undefined)('record a real a
       agent: `${typeof info['name'] === 'string' ? info['name'] : String(command)} ${typeof info['version'] === 'string' ? info['version'] : ''}`.trim(),
       recordedAt: new Date().toISOString(),
       ...(option !== undefined ? { option } : {}),
-      chosen: false,
+      ...(agent.modelAt !== undefined ? { modelAt: agent.modelAt } : {}),
       updates: heard.filter((m) => isObj(m) && (m as Obj)['method'] === 'session/update').map((m) => params(m)['update']),
       answer: heard.map(result).find((r) => typeof r['stopReason'] === 'string'),
     };

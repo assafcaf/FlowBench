@@ -180,20 +180,20 @@ describe('RR8 each of the run\'s own steps as it ran', () => {
     expect(r.steps.every((s) => s.kind !== 'trigger')).toBe(true);
   });
 
-  it('RR8: cache reads count among the tokens; every model the harness reports; the requested model, marked so, when it reports none (ADR-0051)', async () => {
+  it('RR8: cache reads count among the tokens; the model the harness reports; the requested model, marked so, when it reports none (ADR-0051)', async () => {
     const plan = planOf([agent('design'), agent('build', { model: 'gpt-x' })], [['design'], ['build']]);
     const d = await drive(plan, {
       answer: (i, _ctx, files) => {
         if (i.kind !== 'turn') return undefined;
         const hashes = Object.fromEntries(i.outputs.map((o) => [o, String(files.size + 1)]));
         return i.inst === 'main:design'
-          ? { kind: 'turn', stopReason: 'end_turn', last: 'Done.', session: 's', hashes, tokens: { input: 10, output: 5, cacheRead: 100, cacheWrite: 1 }, model: 'opus-x', models: [{ model: 'opus-x' }, { model: 'haiku-x' }] }
+          ? { kind: 'turn', stopReason: 'end_turn', last: 'Done.', session: 's', hashes, tokens: { input: 10, output: 5, cacheRead: 100, cacheWrite: 1 }, model: 'opus-x' }
           : { kind: 'turn', stopReason: 'end_turn', last: 'Done.', session: 's', hashes };
       },
     });
     await toEnd(d);
     const r = reviewOf(d.log);
-    expect(step(r, 'design')).toMatchObject({ tokens: 116, models: ['haiku-x', 'opus-x'] });
+    expect(step(r, 'design')).toMatchObject({ tokens: 116, models: ['opus-x'] });
     expect(step(r, 'build').models).toEqual(['gpt-x (requested)']);
   });
 

@@ -29,6 +29,13 @@ function libraryFacts(def: McpServerDef): ServerFacts {
   return factsOfServer(def.name, d);
 }
 
+/** Every server the file's Library plugins define, as facts (ADR-0047): what Settings › Runs shows per server. */
+export function libraryServers(file: WorkflowFile): Array<ServerFacts & { plugin: string }> {
+  const out: Array<ServerFacts & { plugin: string }> = [];
+  for (const p of file.library.plugins ?? []) for (const x of p.servers) if (!out.some((o) => o.name === x.name)) out.push({ ...libraryFacts(x), plugin: p.name });
+  return out;
+}
+
 /**
  * What a run of `file` asks of a machine: every harness its agent steps run on, every server the
  * bindings give a step and every server of its agents' own plugins (ADR-0047), with the harnesses

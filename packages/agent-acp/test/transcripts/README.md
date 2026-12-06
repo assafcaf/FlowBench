@@ -5,17 +5,20 @@ What a real agent sent the engine in one turn (ADR-0051 item 3). `transcripts.te
 
 ## Record one
 
-On a machine where the agent is installed and signed in:
+With the agent installed and signed in, in the engine's container (or anywhere `FLOWBENCH_ENGINE_AGENT` and `FLOWBENCH_ENGINE_AGENTS` are
+set as the engine's), so the agent starts exactly as a run starts it, with its env, meta,
+`modelAt` and options:
 
 ```sh
 cd packages/agent-acp
-FLOWBENCH_RECORD=claude FLOWBENCH_RECORD_AGENT='{"command":"claude-agent-acp","modelAt":["_meta","_claude/model"]}' npx vitest run test/record.test.ts
-FLOWBENCH_RECORD=codex  FLOWBENCH_RECORD_AGENT='{"command":"codex-acp","target":"codex"}' npx vitest run test/record.test.ts
-FLOWBENCH_RECORD=pi     FLOWBENCH_RECORD_AGENT='{"command":"pi-acp","target":"pi"}' npx vitest run test/record.test.ts
+FLOWBENCH_RECORD=claude FLOWBENCH_RECORD_OUT=/data/engine/transcripts npx vitest run test/record.test.ts
+FLOWBENCH_RECORD=codex  FLOWBENCH_RECORD_OUT=/data/engine/transcripts npx vitest run test/record.test.ts
+FLOWBENCH_RECORD=pi     FLOWBENCH_RECORD_OUT=/data/engine/transcripts npx vitest run test/record.test.ts
 ```
 
-Use the agent's command as the engine's configuration writes it (`FLOWBENCH_ENGINE_AGENT` in
-`compose.yaml`), `modelAt` included, so the transcript is read the way a run reads it.
+`FLOWBENCH_RECORD_OUT` is a folder that outlives the container (`/data/engine` is the engine's volume); without it the
+file goes to `test/transcripts/`. `FLOWBENCH_RECORD_AGENT` names another agent command instead of
+the engine's. Copy the file into `test/transcripts/` in a checkout.
 
 Then pin the fold, read both files, and take the harness out of `PENDING` in `transcripts.test.ts`:
 
@@ -27,4 +30,4 @@ A transcript keeps the agent's own messages only: its `session/update` notificat
 to the prompt. It holds the temporary folder's path and the agent's words; nothing else of the machine.
 
 `PENDING_UNTIL` in `transcripts.test.ts` is a dated TODO: after that date any harness still in
-`PENDING` fails the suite. The PC QA thread records all three in the follow-up PR to #154.
+`PENDING` fails the suite. Claude Code was recorded on 2026-12-06 (claude-agent-acp 0.113.0); Codex and Pi wait for a signed-in agent with credits.

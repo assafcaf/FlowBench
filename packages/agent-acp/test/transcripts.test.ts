@@ -16,7 +16,6 @@ const HARNESSES = ['claude', 'codex', 'pi'];
  * transcript lands; the test below holds the two lists to every harness.
  */
 const PENDING: Record<string, string> = {
-  claude: 'to be recorded on a signed-in machine (test/transcripts/README.md)',
   codex: 'to be recorded on a signed-in machine (test/transcripts/README.md)',
   pi: 'to be recorded on a signed-in machine (test/transcripts/README.md)',
 };

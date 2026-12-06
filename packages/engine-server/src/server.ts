@@ -69,7 +69,7 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
   // ADR-0044: a repository by name, from FLOWBENCH_ENGINE_REPOS or the repositories folder, read when asked (one added since this engine started is found)
   const repoOf = (name: string): string | undefined => repoFolder(cfg.repos, cfg.reposRoot, name);
   const machine = d.machine;
-  const store = new SqliteLogStore(join(cfg.dataDir, 'engine.db'), { owner: cfg.instance });
+  const store = new SqliteLogStore(join(cfg.dataDir, 'engine.db'), { owner: cfg.instance, now: () => new Date(d.clock.ms()) });
   const commands = new CommandStore(join(cfg.dataDir, 'commands.db'));
   const calls = new CallSecrets();
   const runner = d.runner(calls);

@@ -28,6 +28,46 @@ describe('engine database (SQLite)', () => {
     b.close();
   });
 
+  it('names itself once, dated when it was made; a store that already held runs is dated by its own earliest first line, never by an imported one (engine-api 1.13)', async () => {
+    const now = () => new Date('2026-12-06T12:00:00.000Z');
+    const path = join(tmp('fb-db-'), 'engine.db');
+    const a = new SqliteLogStore(path, { now });
+    expect(a.identity).toEqual({ id: expect.stringMatching(/^[0-9a-f-]{36}$/) as string, createdAt: '2026-12-06T12:00:00.000Z' });
+    a.close();
+    // reopened, later: the same store
+    const b = new SqliteLogStore(path, { now: () => new Date('2026-12-07T00:00:00.000Z') });
+    expect(b.identity).toEqual(a.identity);
+    b.close();
+    // a store from before it named itself: its earliest first line it wrote, as a time (an offset is read as one)
+    const old = join(tmp('fb-db-'), 'engine.db');
+    const c = new SqliteLogStore(old);
+    await c.append('r1', [{ ...ev(1), at: '2026-12-01T10:00:00+02:00' }, { ...ev(2), at: '2026-11-01T00:00:00.000Z' }]);
+    await c.append('r2', [{ ...ev(1), at: '2026-12-01T09:00:00.000Z' }]);
+    const same = (x: unknown, y: unknown): boolean => JSON.stringify(x) === JSON.stringify(y);
+    expect(await c.importPart('r3', 1, [{ ...ev(1), at: '2020-01-01T00:00:00.000Z' }], { by: 'assaf', at: '2026-12-01T00:00:00.000Z', last: true, same, prove: () => undefined })).toEqual({ seq: 1 });
+    c.close();
+    const raw = new Database(old);
+    raw.exec(`DELETE FROM meta WHERE k IN ('store', 'created')`);
+    raw.close();
+    const d = new SqliteLogStore(old, { now });
+    expect(d.identity.createdAt).toBe('2026-12-01T08:00:00.000Z');
+    d.close();
+    const bad = new Database(old);
+    bad.exec(`DELETE FROM meta WHERE k IN ('store', 'created'); UPDATE events SET at = 'whenever' WHERE run = 'r2'`);
+    bad.close();
+    expect(() => new SqliteLogStore(old, { now })).toThrow(new StoreError('The engine database holds a first line whose time is not a time.'));
+  });
+
+  it('knows a run it holds any trace of: a line, or a part of an import not yet whole', async () => {
+    const s = new SqliteLogStore(':memory:');
+    await s.append('r1', [ev(1)]);
+    const same = (x: unknown, y: unknown): boolean => JSON.stringify(x) === JSON.stringify(y);
+    expect(await s.importPart('r2', 1, [ev(1)], { by: 'assaf', at: ev(1).at, last: false, same, prove: () => undefined })).toEqual({ seq: 1 });
+    expect(await s.headsOf(['r2'])).toEqual([]);
+    expect([await s.traces('r1'), await s.traces('r2'), await s.traces('r9')]).toEqual([true, true, false]);
+    s.close();
+  });
+
   it('takes only the next seq of the run, all or nothing', async () => {
     const s = new SqliteLogStore(':memory:');
     await s.append('r1', [ev(1)]);

@@ -18,7 +18,7 @@ export const keep = (secret: string): string => createHash('sha256').update(secr
 
 const PersonRow = z.object({ person: z.string().min(1) });
 const SessionRow = z.object({ person: z.string().min(1), expires_at: z.number().int() });
-const RunRow = z.object({ n: z.number().int(), run: z.string().min(1), person: z.string().min(1), fingerprint: z.string().min(1), project: z.string().min(1).nullable(), version: z.number().int().nullable(), created_at: z.number().int(), deleted_at: z.number().int().nullable(), refused_at: z.number().int().nullable(), unproven: z.number().int().nullable() });
+const RunRow = z.object({ n: z.number().int(), run: z.string().min(1), person: z.string().min(1), fingerprint: z.string().min(1), project: z.string().min(1).nullable(), version: z.number().int().nullable(), created_at: z.number().int(), deleted_at: z.number().int().nullable(), refused_at: z.number().int().nullable(), unproven: z.number().int().nullable(), engine_store: z.string().min(1).nullable() });
 const NRow = z.object({ n: z.number().int() });
 
 /** A run as the Gateway recorded its start. */
@@ -35,9 +35,11 @@ export interface RunRecord {
   /**
    * Recorded before schema 4, when a refused start still left a record that named a run (QA P6-4):
    * not yet checked against the engine. The engine having its log proves it; the engine answering
-   * it has none marks it refused.
+   * it has none marks it refused, but only a store that already existed when this record was made.
    */
   unproven?: true;
+  /** The engine store the run was written to (engine-api 1.13), as the engine named it at the start or when it proved the record. */
+  store?: string;
 }
 
 function proven<T>(schema: z.ZodType<T>, row: unknown, what: string): T {
@@ -55,6 +57,7 @@ const record = (r: z.infer<typeof RunRow>): RunRecord => ({
   createdAt: r.created_at,
   ...(r.deleted_at !== null ? { deletedAt: r.deleted_at } : {}),
   ...(r.unproven !== null ? { unproven: true as const } : {}),
+  ...(r.engine_store !== null ? { store: r.engine_store } : {}),
 });
 
 export class GatewayStore {
@@ -99,7 +102,8 @@ export class GatewayStore {
           created_at  INTEGER NOT NULL,
           deleted_at  INTEGER,
           refused_at  INTEGER,
-          unproven    INTEGER
+          unproven    INTEGER,
+          engine_store TEXT
         );
         CREATE INDEX IF NOT EXISTS runs_person ON runs (person, n);
       `);
@@ -136,11 +140,12 @@ export class GatewayStore {
       }).immediate();
       // schema 3 → 4 (QA P6-4): a start refused before schema 3 left a record that names a run the
       // engine never had. The store alone cannot tell it from one the engine has, so every live
-      // record from before is marked unproven, once; the engine's answer settles each (settle()).
+      // record from before is marked unproven, once; the engine's answer settles each (Gateway.settle).
+      // Each record also gets the engine store it was written to, unknown for these (engine-api 1.13).
       this.db.transaction(() => {
         const v3 = proven(z.object({ v: z.string() }), this.db.prepare(`SELECT v FROM meta WHERE k = 'schema'`).get(), 'its schema version').v;
         if (v3 !== '3') return;
-        this.db.exec(`ALTER TABLE runs ADD COLUMN unproven INTEGER; UPDATE runs SET unproven = 1 WHERE refused_at IS NULL AND deleted_at IS NULL; UPDATE meta SET v = '4' WHERE k = 'schema';`);
+        this.db.exec(`ALTER TABLE runs ADD COLUMN unproven INTEGER; ALTER TABLE runs ADD COLUMN engine_store TEXT; UPDATE runs SET unproven = 1 WHERE refused_at IS NULL AND deleted_at IS NULL; UPDATE meta SET v = '4' WHERE k = 'schema';`);
       }).immediate();
       const v = proven(z.object({ v: z.string() }), this.db.prepare(`SELECT v FROM meta WHERE k = 'schema'`).get(), 'its schema version').v;
       if (v !== SCHEMA_VERSION) throw new Error(`The Gateway database ${path} has schema ${v}; this Gateway reads schema ${SCHEMA_VERSION}.`);
@@ -262,25 +267,23 @@ export class GatewayStore {
     this.db.prepare('UPDATE runs SET refused_at = ? WHERE key = ? AND run = ? AND refused_at IS NULL').run(at, key, run);
   }
 
-  /** A start the same key made again, and the engine took: its run is one again. */
-  unrefuse(key: string, run: string): void {
-    this.db.prepare('UPDATE runs SET refused_at = NULL, unproven = NULL WHERE key = ? AND run = ? AND refused_at IS NOT NULL').run(key, run);
+  /** A start the engine took (the same key again, too): its run is one, written to `store` (engine-api 1.13; an older engine names none). */
+  started(key: string, run: string, store: string | undefined): void {
+    this.db.prepare('UPDATE runs SET refused_at = NULL, unproven = NULL, engine_store = COALESCE(?, engine_store) WHERE key = ? AND run = ?').run(store ?? null, key, run);
+  }
+
+  /** An unproven record (schema 4, QA P6-4) whose run the engine has: proven, in `store`. */
+  proved(run: string, store: string | undefined): void {
+    this.db.prepare('UPDATE runs SET unproven = NULL, engine_store = COALESCE(?, engine_store) WHERE run = ? AND unproven IS NOT NULL').run(store ?? null, run);
   }
 
   /**
-   * Settle unproven records (schema 4, QA P6-4) by what the engine answered for `asked`: one it has
-   * a log of is proven; one it has none of was a refused start, and is marked refused at `at`.
-   * Answers the runs marked refused.
+   * An unproven record (schema 4, QA P6-4) the engine definitely has no run of, from a store that
+   * existed when the record was made: it was a refused start, marked refused at `at`. Answers
+   * whether this marked it (a record proven or refused meanwhile is left as it is).
    */
-  settle(asked: readonly string[], found: ReadonlySet<string>, at: number): Set<string> {
-    return this.db.transaction(() => {
-      const refused = new Set<string>();
-      for (const run of asked) {
-        if (found.has(run)) this.db.prepare('UPDATE runs SET unproven = NULL WHERE run = ? AND unproven IS NOT NULL').run(run);
-        else if (this.db.prepare('UPDATE runs SET refused_at = ?, unproven = NULL WHERE run = ? AND unproven IS NOT NULL AND refused_at IS NULL').run(at, run).changes > 0) refused.add(run);
-      }
-      return refused;
-    })();
+  refuseUnproven(run: string, at: number): boolean {
+    return this.db.prepare('UPDATE runs SET refused_at = ?, unproven = NULL WHERE run = ? AND unproven IS NOT NULL AND refused_at IS NULL').run(at, run).changes > 0;
   }
 
   /** The run, if the Gateway started it (a refused start is none). */

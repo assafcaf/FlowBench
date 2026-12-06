@@ -36,6 +36,9 @@ import {
   type PreflightAnswer,
   type PreflightRequest,
   type StartDress,
+  NoRunDetails,
+  REASONS,
+  refusedFor,
 } from '@flowbench/contracts';
 import { createHash } from 'node:crypto';
 import { fingerprint } from '@flowbench/service-node';
@@ -160,7 +163,7 @@ export class Gateway {
     const found = await this.d.engine.lookup(page.map((r) => r.run));
     if (!found.ok) return found;
     const byId = new Map(found.value.map((s) => [s.runId, s]));
-    const refused = this.settle(page, byId);
+    const refused = await this.settle(page, byId);
     const runs: MyRun[] = page.filter((r) => !refused.has(r.run)).map((r) => myRun(r, byId.get(r.run) ?? null));
     const last = page.at(-1);
     return ok(rows.length > limit && last !== undefined ? { runs, next: last.run } : { runs });
@@ -172,17 +175,37 @@ export class Gateway {
     if (!r.ok) return r;
     const found = await this.d.engine.lookup([runId]);
     if (!found.ok) return found;
-    if (this.settle([r.value], new Map(found.value.map((s) => [s.runId, s]))).has(runId)) return fail('not_found', `You have no run ${runId}.`);
+    if ((await this.settle([r.value], new Map(found.value.map((s) => [s.runId, s])))).has(runId)) return fail('not_found', `You have no run ${runId}.`);
     return ok(myRun(r.value, found.value[0] ?? null));
   }
 
   /**
-   * QA P6-4: records from before schema 4 are checked against the engine's answer once. One the
-   * engine has no log of was a start it refused: it is marked refused, and no list shows it.
+   * QA P6-4: records from before schema 4 are checked against the engine once. One the engine has
+   * is proven. One it has none of is marked refused, and no list shows it, only on the engine's
+   * definite "no such run" (its reason, never the HTTP status) from a store that already existed when
+   * the record was made: a store made later (a fresh volume, another engine) says nothing about it.
+   * Any other answer (a timeout, a fault, another setup) leaves it unproven, asked again on a later read.
    */
-  private settle(records: readonly RunRecord[], found: ReadonlyMap<string, RunSummary>): Set<string> {
-    const unproven = records.filter((r) => r.unproven === true).map((r) => r.run);
-    return unproven.length === 0 ? new Set() : this.d.store.settle(unproven, new Set(found.keys()), this.d.now());
+  private async settle(records: readonly RunRecord[], found: ReadonlyMap<string, RunSummary>): Promise<Set<string>> {
+    const refused = new Set<string>();
+    for (const r of records) {
+      if (r.unproven !== true) continue;
+      if (found.has(r.run)) this.d.store.proved(r.run, undefined);
+      else if ((await this.noRun(r)) && this.d.store.refuseUnproven(r.run, this.d.now())) refused.add(r.run);
+    }
+    return refused;
+  }
+
+  /** Whether the engine definitely has no run `r` names: its reason says so, from a store made no later than `r`. */
+  private async noRun(r: RunRecord): Promise<boolean> {
+    const a = await this.d.engine.find(r.run);
+    if (a.ok) {
+      this.d.store.proved(r.run, a.value.store.id);
+      return false;
+    }
+    if (!refusedFor(a.error, REASONS.noRun)) return false;
+    const d = NoRunDetails.safeParse(a.error.details);
+    return d.success && Date.parse(d.data.store.createdAt) <= r.createdAt;
   }
 
   /**
@@ -213,16 +236,13 @@ export class Gateway {
     if (rec.deletedAt !== undefined) return fail('conflict', `The idempotency key "${key}" started run ${rec.run}, which you deleted. Use a new key to start a new run.`);
     const answer = await this.launch(by, scoped, rec.run, workflow, plan.value, req);
     // a start that made no run leaves no record: a refusal answers the start, it is not a run (QA P6-4)
-    if (!answer.ok) await this.forgetIfNone(scoped, rec.run);
-    // the same key asked again, and the engine took it this time: the run shows again
-    else this.d.store.unrefuse(scoped, rec.run);
-    return answer;
-  }
-
-  /** Mark refused a start whose run the engine does not have; one it cannot answer for stays a run, so the same key reaches it again. */
-  private async forgetIfNone(key: string, runId: string): Promise<void> {
-    const found = await this.d.engine.lookup([runId]);
-    if (found.ok && found.value.length === 0) this.d.store.refuse(key, runId, this.d.now());
+    if (!answer.ok) {
+      if (await this.noRun(rec)) this.d.store.refuse(scoped, rec.run, this.d.now());
+      return answer;
+    }
+    // the engine took it (the same key again, too): the run shows, with the store it is written to
+    this.d.store.started(scoped, rec.run, answer.value.store);
+    return ok({ runId: answer.value.runId, seq: answer.value.seq });
   }
 
   /** Plan the dress of a claimed start and send it to the engine. */

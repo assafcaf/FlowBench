@@ -114,17 +114,22 @@ describe('the Gateway\'s database', () => {
     expect(s.run('deleted')).not.toHaveProperty('unproven');
     s.claim('assaf:k4', { run: 'new', person: 'assaf', fingerprint: 'f', project: 'p1', version: 1, createdAt: 7 });
     expect(s.run('new')).not.toHaveProperty('unproven');
-    // the engine has a log of 'ran', none of 'old-refused'
-    expect([...s.settle(['ran', 'old-refused'], new Set(['ran']), 8)]).toEqual(['old-refused']);
-    expect(s.run('ran')).not.toHaveProperty('unproven');
+    // the engine has 'ran' in store s1, and definitely none of 'old-refused'
+    s.proved('ran', 's1');
+    expect(s.refuseUnproven('old-refused', 8)).toBe(true);
+    expect(s.run('ran')).toEqual({ run: 'ran', person: 'assaf', fingerprint: 'f', project: 'p1', version: 1, createdAt: 1, store: 's1' });
     expect(s.run('old-refused')).toBeUndefined();
     expect(s.runsOf('assaf', undefined, 10).map((r) => r.run)).toEqual(['new', 'ran']);
-    // settled once: asking again changes nothing, even for a run the engine no longer has
-    expect([...s.settle(['ran'], new Set(), 9)]).toEqual([]);
-    expect(s.run('ran')).toMatchObject({ run: 'ran' });
-    // its key started again, and the engine took it: the run shows again
-    s.unrefuse('assaf:k1', 'old-refused');
-    expect(s.run('old-refused')).toMatchObject({ run: 'old-refused' });
+    // settled once: neither changes again, whatever the engine says later
+    expect(s.refuseUnproven('ran', 9)).toBe(false);
+    s.proved('ran', 's2');
+    expect(s.run('ran')).toMatchObject({ run: 'ran', store: 's1' });
+    // its key started again, and the engine took it: the run shows again, in the store that took it
+    s.started('assaf:k1', 'old-refused', 's2');
+    expect(s.run('old-refused')).toMatchObject({ run: 'old-refused', store: 's2' });
+    // an engine from before engine-api 1.13 names no store: the one known stays
+    s.started('assaf:k1', 'old-refused', undefined);
+    expect(s.run('old-refused')).toMatchObject({ store: 's2' });
     s.close();
     const again = new GatewayStore(path);
     expect(again.runsOf('assaf', undefined, 10).map((r) => r.run)).toEqual(['new', 'old-refused', 'ran']);

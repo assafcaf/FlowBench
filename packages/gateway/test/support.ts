@@ -4,8 +4,10 @@
  * Gateway started in front of them with two people who may sign in.
  */
 import { execFileSync } from 'node:child_process';
+import { createServer, type IncomingMessage } from 'node:http';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { urlOf } from '@flowbench/service-node';
 import { join } from 'node:path';
 import { CONTRACT_HEADER, GATEWAY_CONTRACT, IDEMPOTENCY_HEADER, MyRun, fail, ok, type PlanAgent, type PlanStep, type Readiness, type RequestEnvelope, type Result, type RunPlanContract } from '@flowbench/contracts';
 import { Machine, SetupStore, startEngine, type EngineConfig, type EngineDeps, type RunningEngine } from '@flowbench/engine-server';
@@ -134,7 +136,55 @@ export async function folderOf(w: World, session: string, runId: string): Promis
   return folder;
 }
 
-export async function world(o: { hold?: boolean; registry?: TableRegistry; library?: LibraryPort; compiler?: CompilerPort; repo?: { dir: string; base: string }; gateway?: Partial<GatewayConfig>; timers?: Array<() => void>; assistantToken?: string; launcherKey?: string } = {}): Promise<World> {
+/**
+ * What a stand-in in front of the engine does with one request: answer it itself (a status and a
+ * JSON body), drop the connection, or pass it on (undefined).
+ */
+export type EngineFront = (method: string, path: string) => { status: number; body: unknown } | 'drop' | undefined;
+
+/** A server in front of the engine: each request goes to `front` first, then on to the engine as it came. */
+async function frontOf(engineUrl: string, front: EngineFront): Promise<{ url: string; close: () => Promise<void> }> {
+  const body = async (req: IncomingMessage): Promise<string> => {
+    const parts: Buffer[] = [];
+    for await (const part of req) if (Buffer.isBuffer(part)) parts.push(part);
+    return Buffer.concat(parts).toString('utf8');
+  };
+  const server = createServer((req, res) => {
+    const method = req.method ?? 'GET';
+    const own = front(method, new URL(req.url ?? '/', 'http://front').pathname);
+    if (own === 'drop') {
+      req.socket.destroy();
+      return;
+    }
+    if (own !== undefined) {
+      res.writeHead(own.status, { 'content-type': 'application/json' }).end(JSON.stringify(own.body));
+      return;
+    }
+    void body(req).then(async (text) => {
+      const headers: Record<string, string> = {};
+      for (const [k, v] of Object.entries(req.headers)) if (typeof v === 'string' && k !== 'host' && k !== 'content-length') headers[k] = v;
+      const r = await fetch(`${engineUrl}${req.url ?? '/'}`, { method, headers, ...(method === 'GET' || method === 'HEAD' ? {} : { body: text }) });
+      const out: Record<string, string> = {};
+      r.headers.forEach((v, k) => {
+        if (k !== 'content-length' && k !== 'transfer-encoding' && k !== 'connection') out[k] = v;
+      });
+      res.writeHead(r.status, out).end(await r.text());
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return {
+    url: urlOf(server.address()),
+    close: () =>
+      new Promise((resolve) => {
+        server.closeAllConnections();
+        server.close(() => {
+          resolve();
+        });
+      }),
+  };
+}
+
+export async function world(o: { hold?: boolean; registry?: TableRegistry; library?: LibraryPort; compiler?: CompilerPort; repo?: { dir: string; base: string }; gateway?: Partial<GatewayConfig>; timers?: Array<() => void>; assistantToken?: string; launcherKey?: string; engineFront?: EngineFront } = {}): Promise<World> {
   const c = o.repo ?? clone();
   const data = tmp();
   const engineCfg: EngineConfig = {
@@ -182,9 +232,10 @@ export async function world(o: { hold?: boolean; registry?: TableRegistry; libra
   );
   const registry = o.registry ?? new TableRegistry();
   const clock = new TestClock();
+  const front = o.engineFront !== undefined ? await frontOf(engine.url, o.engineFront) : undefined;
   let ids = 0;
   const gw = await startGateway(
-    { dataDir: join(data, 'gateway'), host: '127.0.0.1', port: 0, engineUrl: engine.url, engineTokenFile: join(data, 'token'), sessionMs: 60 * 60 * 1000, shutdownMs: 10_000, ...o.gateway },
+    { dataDir: join(data, 'gateway'), host: '127.0.0.1', port: 0, engineUrl: front?.url ?? engine.url, engineTokenFile: join(data, 'token'), sessionMs: 60 * 60 * 1000, shutdownMs: 10_000, ...o.gateway },
     {
       engineToken: ENGINE_TOKEN,
       ...(o.assistantToken !== undefined ? { assistantToken: o.assistantToken } : {}),
@@ -227,6 +278,7 @@ export async function world(o: { hold?: boolean; registry?: TableRegistry; libra
     call,
     async close() {
       await gw.close();
+      await front?.close();
       await engine.close();
     },
   };

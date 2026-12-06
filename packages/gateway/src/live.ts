@@ -37,6 +37,7 @@ import {
   type ServiceError,
   type SseEvent,
   type TopicOf,
+  asServiceError,
 } from '@flowbench/contracts';
 
 /** P7: a comment line every 15 s keeps proxies from closing an idle stream (as the engine's, ES10). */
@@ -274,8 +275,7 @@ export class LiveHub {
       this.drop(s);
       if (view.started) s.res.end();
       else {
-        const { details, ...error } = frame.error;
-        view.refuse(details !== undefined ? { ...error, details } : error);
+        view.refuse(asServiceError(frame.error));
       }
       return;
     }

@@ -17,6 +17,7 @@ import {
   RunDeleted,
   RunFilesAnswer,
   RunLookupAnswer,
+  RunFound,
   RepoReadAnswer,
   StartCheckAnswer,
   ServiceErrorSchema,
@@ -35,6 +36,7 @@ import {
   type ReadinessAsk,
   type SecretWrite,
   type SetupHarness,
+  asServiceError,
 } from '@flowbench/contracts';
 import { z } from 'zod';
 import { probeService } from './probe.js';
@@ -140,6 +142,14 @@ export class EngineClient {
     return a.ok ? ok(a.value.runs) : this.broken('a lookup', a.error.message);
   }
 
+  /** One run and the store it is in (engine-api 1.13), or the engine's refusal as it gave it (its reason kept). */
+  async find(run: string): Promise<Result<RunFound>> {
+    const r = await this.call(`/v1/runs/${encodeURIComponent(run)}`, { method: 'GET' });
+    if (!r.ok) return r;
+    const a = readAnswer(RunFound, r.value);
+    return a.ok ? a : this.broken('a run', a.error.message);
+  }
+
   async events(run: string, after: number, limit: number): Promise<Result<EventPage>> {
     const r = await this.call(`/v1/runs/${encodeURIComponent(run)}/events?after=${String(after)}&limit=${String(limit)}`, { method: 'GET' });
     if (!r.ok) return r;
@@ -224,8 +234,7 @@ export class EngineClient {
     if (!e.ok) return this.broken(`HTTP ${String(res.status)}`, e.error.message);
     // the engine refuses the Gateway's token only when the two were given different ones: the Gateway's fault, not the person's
     if (res.status === 401) return fail('unavailable', 'The engine refused the Gateway\'s service token. The two must read the same token file; restart both after changing it.');
-    const { details, ...rest } = e.value;
-    return { ok: false, error: details === undefined ? rest : { ...rest, details } };
+    return { ok: false, error: asServiceError(e.value) };
   }
 
   /** An answer the Gateway cannot read: another version of the engine, said in plain words (ADR-0055), or the engine's fault. */

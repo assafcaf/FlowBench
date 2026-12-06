@@ -19,7 +19,9 @@ import { RunPlanSchema } from './runplan.js';
 // 1.10: a harness's readiness says what tool servers it takes and its folder slots; plans pin tool servers (ADR-0047)
 // 1.11: /v1/repos/read, /v1/check and a start's dress (ADR-0048, ADR-0056)
 // 1.12: a run's folder on the engine's disk (`RunSummary.folder`, ADR-0049 amendment 1).
-export const ENGINE_API_CONTRACT = 'engine-api/1.12';
+// 1.13: the engine's store names itself (`EngineStore`: on /readyz, a start's answer and `GET /v1/runs/<id>`),
+//       and `GET /v1/runs/<id>` answers one run, or refuses with reason `no-such-run` (QA P6-4).
+export const ENGINE_API_CONTRACT = 'engine-api/1.13';
 export const ENGINE_API_SERVICE = 'engine-api';
 
 /** The header every request names its contract in, and the one that carries the service token. */
@@ -80,7 +82,17 @@ export const CommandRequest = z.strictObject({
 export type CommandRequest = z.infer<typeof CommandRequest>;
 
 /** What a command answers when it is done: the run, and the last seq of its log once the command was recorded. */
-export const CommandAnswer = z.strictObject({ runId: RunId, seq: z.number().int().nonnegative() });
+/**
+ * The engine's store (1.13): an id made once, with the time, when its log is made. A store that
+ * already held runs when it learned to name itself takes the time of its earliest line it wrote
+ * itself, never earlier than it was made. "No such run" from a store is true of that store only:
+ * a client's record made before the store existed may belong to another store.
+ */
+export const EngineStore = z.strictObject({ id: z.string().min(1).max(100), createdAt: z.iso.datetime() });
+export type EngineStore = z.infer<typeof EngineStore>;
+
+/** `store` (1.13): the store the run was written to. */
+export const CommandAnswer = z.strictObject({ runId: RunId, seq: z.number().int().nonnegative(), store: z.string().min(1).max(100).optional() });
 export type CommandAnswer = z.infer<typeof CommandAnswer>;
 
 /** Where a run is, as a list shows it: the fold's own words (engine core), never a second guess. */
@@ -115,6 +127,15 @@ export const RunLookup = z.strictObject({ runs: z.array(RunId).min(1).max(ENGINE
 export type RunLookup = z.infer<typeof RunLookup>;
 export const RunLookupAnswer = z.strictObject({ runs: z.array(RunSummary).max(ENGINE_API_LIMITS.page) });
 export type RunLookupAnswer = z.infer<typeof RunLookupAnswer>;
+
+/**
+ * `GET /v1/runs/<id>` (1.13): one run, from the store named. A run the store has no line of, and no
+ * import of, is refused with reason `no-such-run` (`REASONS.noRun`) and the store in `details.store`.
+ */
+export const RunFound = z.strictObject({ run: RunSummary, store: EngineStore });
+export type RunFound = z.infer<typeof RunFound>;
+/** What a `no-such-run` refusal carries in its details. */
+export const NoRunDetails = z.object({ store: EngineStore });
 
 /**
  * `GET /v1/agent` (1.2): what the engine's agents need of a workflow, from the engine's own

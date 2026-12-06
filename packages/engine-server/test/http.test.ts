@@ -16,7 +16,7 @@ describe('the engine over HTTP', () => {
     const e = await engine();
     try {
       const r = await e.send(command('start', 'run1', startBody(e.clone.base)));
-      expect(r).toEqual({ status: 200, body: { runId: 'run1', seq: expect.any(Number) as number } });
+      expect(r).toEqual({ status: 200, body: { runId: 'run1', seq: expect.any(Number) as number, store: expect.any(String) as string } });
       await settled(e, 'run1');
       const page = await e.get('/v1/runs/run1/events');
       expect(page.status).toBe(200);
@@ -214,7 +214,7 @@ describe('the engine over HTTP', () => {
       expect(r.status).toBe(503);
       // ADR-0055: every answer names the contract it is in
       expect(r.headers.get('flowbench-contract')).toBe(ENGINE_API_CONTRACT);
-      expect(await r.json()).toEqual({ service: 'engine', version: '0.1.0', ready: false, checks: [{ name: 'store', ok: true }, { name: 'runs', ok: true }, { name: 'runner', ok: false, reason: 'No agent is installed.' }], contracts: [ENGINE_API_CONTRACT, ENGINE_CONTRACT] });
+      expect(await r.json()).toEqual({ service: 'engine', version: '0.1.0', ready: false, checks: [{ name: 'store', ok: true }, { name: 'runs', ok: true }, { name: 'runner', ok: false, reason: 'No agent is installed.' }], contracts: [ENGINE_API_CONTRACT, ENGINE_CONTRACT], store: { id: expect.any(String) as string, createdAt: expect.any(String) as string } });
     } finally {
       await e.close();
     }
@@ -323,6 +323,25 @@ describe('the engine over HTTP', () => {
       expect((await e.get('/v1/runs/lookup')).status).toBe(405);
       const bad = await fetch(`${e.url}/v1/runs/lookup`, { method: 'POST', headers: { authorization: `Bearer ${TOKEN}`, 'flowbench-contract': ENGINE_API_CONTRACT }, body: '{' });
       expect(bad.status).toBe(400);
+    } finally {
+      await e.close();
+    }
+  });
+
+  it('answers one run with the store it is in, or refuses by its reason, naming the store; a start\'s answer and /readyz name the store too (engine-api 1.13)', async () => {
+    const e = await engine();
+    try {
+      const ready = (await fetch(`${e.url}/readyz`).then((r) => r.json())) as { store: { id: string; createdAt: string } };
+      expect(ready.store).toEqual({ id: expect.stringMatching(/^[0-9a-f-]{36}$/) as string, createdAt: expect.any(String) as string });
+      expect(await e.send(command('start', 'run1', startBody(e.clone.base)))).toMatchObject({ status: 200, body: { runId: 'run1', store: ready.store.id } });
+      await settled(e, 'run1');
+      expect(await e.get('/v1/runs/run1')).toMatchObject({ status: 200, body: { run: { runId: 'run1', status: 'ended' }, store: ready.store } });
+      const none = { status: 404, body: { code: 'not_found', message: 'There is no run nobody.', retryable: false, reason: 'no-such-run', details: { store: ready.store } } };
+      expect(await e.get('/v1/runs/nobody')).toEqual(none);
+      // a run's files: the same answer for a run it has no trace of
+      expect(await e.get('/v1/runs/nobody/files?path=')).toEqual(none);
+      const put = await fetch(`${e.url}/v1/runs/run1`, { method: 'PUT', headers: { authorization: `Bearer ${TOKEN}`, 'flowbench-contract': ENGINE_API_CONTRACT } });
+      expect([put.status, put.headers.get('allow')]).toEqual([405, 'GET, DELETE']);
     } finally {
       await e.close();
     }

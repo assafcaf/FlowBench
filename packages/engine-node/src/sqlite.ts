@@ -8,10 +8,11 @@
  * they own a run can never write the same place twice or leave a gap: the second append fails,
  * and that engine lets go of the run (W14).
  */
+import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import Database from 'better-sqlite3';
-import type { EngineEvent } from '@flowbench/contracts';
+import type { EngineEvent, EngineStore } from '@flowbench/contracts';
 import type { LogStore } from '@flowbench/engine';
 import { z } from 'zod';
 import { settle } from './fail.js';
@@ -53,6 +54,8 @@ const LeaseRow = z.object({ run: z.string().min(1), owner: z.string().min(1), un
 
 const HeadRow = z.object({ run: z.string().min(1), first: z.string(), lastType: z.string().min(1), seq: z.number().int().positive(), imported: z.number().int().nullable() });
 const ImportRow = z.object({ complete: z.number().int() });
+const MetaRow = z.object({ k: z.string(), v: z.string() });
+const AtRow = z.object({ at: z.string() });
 
 /** A run as a list shows it, from the store alone. */
 export interface RunHead {
@@ -74,6 +77,8 @@ export interface SqliteLogStoreOptions {
    * Without it there is no fencing: only for a store one process uses alone (tests, tools).
    */
   owner?: string;
+  /** The clock the store's identity is dated by when it is made (engine-api 1.13); the machine's by default. */
+  now?: () => Date;
 }
 
 function proven<T>(schema: z.ZodType<T>, row: unknown, what: string): T {
@@ -102,6 +107,8 @@ export class SqliteLogStore implements LogStore {
 
   private readonly owner: string | undefined;
   private readonly leaseOf: Database.Statement;
+  /** Which store this is (engine-api 1.13): made once, kept in `meta`. */
+  readonly identity: EngineStore;
 
   /** `path`: the engine's database file, or `:memory:` (tests). */
   constructor(path: string, o: SqliteLogStoreOptions = {}) {
@@ -145,6 +152,7 @@ export class SqliteLogStore implements LogStore {
       }).immediate();
       const { v } = proven(SchemaRow, this.db.prepare(`SELECT v FROM meta WHERE k = 'schema'`).get(), 'its schema version');
       if (v !== SCHEMA_VERSION) throw new StoreError(`The engine database ${path} has schema ${v}; this engine reads schema ${SCHEMA_VERSION}.`);
+      this.identity = this.named(o.now ?? (() => new Date()));
     } catch (e) {
       this.db.close();
       throw e;
@@ -167,6 +175,32 @@ export class SqliteLogStore implements LogStore {
     this.appendAll = (runId, events) => {
       tx.immediate(runId, events);
     };
+  }
+
+  /**
+   * The store's identity, made once (engine-api 1.13). Two rows of `meta`, added like any data
+   * (ADR-0012), so the schema stays. A store that already holds lines it wrote itself (not imported)
+   * is dated by its earliest such line: it existed then, perhaps earlier, never later, so the date is
+   * never before the store was made. A store with none is dated now.
+   */
+  private named(now: () => Date): EngineStore {
+    return this.db.transaction((): EngineStore => {
+      const rows = this.db.prepare(`SELECT k, v FROM meta WHERE k IN ('store', 'created')`).all().map((r) => proven(MetaRow, r, 'its identity'));
+      const id = rows.find((r) => r.k === 'store')?.v;
+      const created = rows.find((r) => r.k === 'created')?.v;
+      if (id !== undefined && created !== undefined) return { id, createdAt: created };
+      // a run's earliest line is its first; times may carry an offset, so they are compared as times, not as text
+      const firsts = this.db.prepare('SELECT at FROM events WHERE seq = 1 AND run NOT IN (SELECT run FROM imports)').all().map((r) => Date.parse(proven(AtRow, r, 'the time of a first line').at));
+      if (firsts.some((t) => Number.isNaN(t))) throw new StoreError('The engine database holds a first line whose time is not a time.');
+      const made = { id: randomUUID(), createdAt: new Date(firsts.reduce((a, t) => Math.min(a, t), now().getTime())).toISOString() };
+      this.db.prepare(`INSERT OR REPLACE INTO meta (k, v) VALUES ('store', ?), ('created', ?)`).run(made.id, made.createdAt);
+      return made;
+    }).immediate();
+  }
+
+  /** Whether the store holds any line of the run, or any part of an import of it (a run imported part by part, not yet whole). */
+  traces(runId: string): Promise<boolean> {
+    return settle(() => this.db.prepare('SELECT 1 FROM events WHERE run = ? UNION ALL SELECT 1 FROM imports WHERE run = ? LIMIT 1').get(runId, runId) !== undefined);
   }
 
   /** The run's lines as stored. Each is parsed JSON, not yet proven: the engine proves it. */

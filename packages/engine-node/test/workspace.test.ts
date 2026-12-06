@@ -1,10 +1,10 @@
 /** The workspace worker on real git repos: every answer, and every failure named (R6). */
-import { RUN_LAYOUT } from '@flowbench/contracts';
+import { DRESS_LIMITS, RUN_LAYOUT } from '@flowbench/contracts';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { Workspace, commitAll, git, hashOf, itemsIn, filesInCheckout, makeRunPlace, removeRunPlace, runFolder, runPlaceIn, type Git } from '../src/index.js';
+import { Workspace, changedPaths, commitAll, git, hashOf, itemsIn, filesInCheckout, makeRunPlace, removeRunPlace, runFolder, runPlaceIn, type Git } from '../src/index.js';
 import { repo, sh, tmp } from './support.js';
 
 describe('items of a list (W6)', () => {
@@ -269,9 +269,20 @@ describe('the workspace', () => {
     await commitAll(p.dir, 'x');
     writeFileSync(join(p.dir, 'dirty.md'), 'd\n');
     ws.write('.work/runs/r1/ignored.md', 'i');
-    expect(await ws.perform({ kind: 'work' })).toEqual({ kind: 'work', branch: 'run-1', dirty: 1, commits: 1 });
+    expect(await ws.perform({ kind: 'work' })).toEqual({ kind: 'work', branch: 'run-1', dirty: 1, commits: 1, files: ['dirty.md'] });
     sh(p.dir, 'checkout', '-q', '--detach');
-    expect(await ws.perform({ kind: 'work' })).toEqual({ kind: 'work', dirty: 1 });
+    expect(await ws.perform({ kind: 'work' })).toEqual({ kind: 'work', dirty: 1, files: ['dirty.md'] });
+  });
+
+  it('names every kind of uncommitted change once, a rename by its new path, and at most the limit of them', async () => {
+    expect(changedPaths(' M a.md\0?? new dir/b c.md\0R  to.md\0from.md\0 D gone.md\0')).toEqual(['a.md', 'new dir/b c.md', 'to.md', 'gone.md']);
+    expect(changedPaths('')).toEqual([]);
+    const p = repo();
+    const ws = new Workspace(p);
+    for (let i = 0; i <= DRESS_LIMITS.workFiles; i++) writeFileSync(join(p.dir, `f${String(i)}.md`), 'x\n');
+    const r = await ws.perform({ kind: 'work' });
+    expect(r).toMatchObject({ kind: 'work', dirty: DRESS_LIMITS.workFiles + 1 });
+    expect(r.kind === 'work' ? r.files?.length : 0).toBe(DRESS_LIMITS.workFiles);
   });
 
   it('names a base that is not a commit instead of counting from nowhere', async () => {

@@ -110,6 +110,16 @@ export function liveSteps(plan: LaunchStep[], heard: LaunchStep[] | undefined): 
   return rows;
 }
 
+/**
+ * The rows while the dialog looks again (QA P10-2): the last answer's Compile stays, Check is under
+ * way and Start waits, so no row shows an answer from before the repo or version picked now.
+ */
+export function checkingSteps(plan: LaunchStep[], repo: string): LaunchStep[] {
+  return plan.map((s) =>
+    s.stage === 'compile' ? s : s.stage === 'check' ? { stage: 'check', state: 'running', text: `Checking ${repo}…` } : { stage: s.stage, state: s.state === 'skip' ? 'skip' : 'todo', text: s.text },
+  );
+}
+
 /** The workflow's commands in the saved version: "/<namespace><command>" for each started Trigger, with its inputs. */
 export function commandsOf(
   doc: WorkflowFile,

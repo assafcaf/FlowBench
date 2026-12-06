@@ -70,7 +70,7 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [cmd, setCmd] = useState(commands[0]?.command);
   const [inputs, setInputs] = useState<Record<string, string>>({});
-  const { lookAgain, folders, canAdd, addHow, place, creating, setCreating, adding, addNote, loadErr, path, setPath, fixing, fixNote, stateOf, fix, addExisting, changePlace, create, into, clones, adder, setAdder, addIn, dismiss } = useFolders({ project, ...(folder ? { folder } : {}) });
+  const { lookAgain, picks, folders, canAdd, addHow, place, creating, setCreating, adding, addNote, loadErr, path, setPath, fixing, fixNote, stateOf, fix, addExisting, changePlace, create, into, clones, adder, setAdder, addIn, dismiss } = useFolders({ project, ...(folder ? { folder } : {}) });
   // the server's name rule for a new repository, checked as you type
   const taken = useMemo(() => (folders ?? []).map((f) => f.name), [folders]);
   const creatingTyped = creating?.name.trim() ? repoNameProblem(creating.name, taken) : undefined;
@@ -80,6 +80,7 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
     workflow,
     version,
     path,
+    picks,
     onStarted: (rid) => {
       void loadRuns();
       onClose();

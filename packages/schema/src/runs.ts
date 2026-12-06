@@ -127,6 +127,12 @@ export interface RunSummary {
   restartedAs?: string;        // the rid that restarted this one
   continues?: string;          // the rid this run continues on a newer version (docs/runs-update.md)
   continuedAs?: string;        // the rid that continues this one on a newer version
+  /**
+   * What an ended run left uncommitted in its checkout (ADR-0048 item 6), as the engine last read
+   * it: the count, the first files, and the name of the last step that worked, for the commit
+   * message. `committing`: a person's commit of it is under way. Absent: nothing is left.
+   */
+  uncommitted?: { n: number; files: string[]; step?: string; committing?: true };
   engineFolder?: string;       // where the engine keeps the run on its own disk (ADR-0049), for an operator; never shown to an agent
   match?: { where: string; text: string };   // on a search: where a word matched, when not on the row
   driver?: 'engine';           // the app walks the run itself (docs/engine.md): each agent step is its own session, no orchestrator

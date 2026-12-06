@@ -213,22 +213,36 @@ describe('what a run leaves uncommitted is the person\'s to commit (ADR-0048 ite
       writeFileSync(join(call.cwd, 'left.txt'), 'left\n');
       return Promise.resolve({ stopReason: 'end_turn', last: 'Done.', session: 's1' });
     });
+    // the harness adds new files and changes one the repository tracks: neither may ever be staged
+    const effects: Effect[] = [...EFFECTS, { op: 'write', path: 'README.md', content: 'hello\n\n## Harness\n', mode: 'plain' }];
     const e = await engine({ clone: c, runner });
     try {
       expect((await e.send(command('commitWork', 'r1', { message: 'too early' }))).status).not.toBe(200);
-      await e.send(command('start', 'r1', startBody(c.base, [agent('write')], { dress: dress() })));
+      await e.send(command('start', 'r1', startBody(c.base, [agent('write')], { dress: dress(effects) })));
       await settled(e, 'r1');
       const ended = await events(e, 'r1');
       const left = ended.flatMap((x) => (x.type === 'EffectDone' && x.result.kind === 'work' ? [x.result] : []));
+      // the run page is told which files: the run's own, never the harness laid over the checkout
       expect(left.at(-1)?.dirty).toBe(2);
+      expect([...(left.at(-1)?.files ?? [])].sort()).toEqual(['left.txt', 'write.md']);
+      for (const h of [...HARNESS, 'README.md']) expect(left.at(-1)?.files).not.toContain(h);
       const r = await e.send(command('commitWork', 'r1', { message: 'Keep what the run left' }));
       expect(r.status).toBe(200);
       await settled(e, 'r1');
       const log = await events(e, 'r1');
+      // the person is the actor in the log, in their own words
+      const asked = log.flatMap((x) => (x.type === 'EffectRequested' && x.input.kind === 'work' && x.input.commit ? [x.input.commit] : []));
+      expect(asked).toEqual([{ message: 'Keep what the run left', by: 'assaf' }]);
       const work = log.flatMap((x) => (x.type === 'EffectDone' && x.result.kind === 'work' ? [x.result] : []));
       expect(work.at(-1)).toMatchObject({ dirty: 0, branch: 'flowbench/run' });
+      expect(work.at(-1)?.files).toBeUndefined();
       expect(sh(c.dir, 'log', '-1', '--format=%s', 'flowbench/run').trim()).toBe('Keep what the run left');
       expect(sh(c.dir, 'show', 'flowbench/run:left.txt')).toBe('left\n');
+      // the commit holds the run's files and none of the harness: excluded files are never staged
+      const committed = sh(c.dir, 'show', '--name-only', '--format=', 'flowbench/run').trim().split('\n');
+      expect(committed).toContain('left.txt');
+      for (const h of [...HARNESS, 'README.md']) expect(committed).not.toContain(h);
+      expect(sh(c.dir, 'show', 'flowbench/run:README.md')).toBe('hello\n');
       // nothing left: a second ask is refused, and the same key answers the same
       expect((await e.send(command('commitWork', 'r1', { message: 'again' }))).body).toMatchObject({ code: 'conflict' });
     } finally {

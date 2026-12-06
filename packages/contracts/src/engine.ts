@@ -20,9 +20,10 @@ import { PLAN_LIMITS, PlanServer, RunPlanSchema } from './runplan.js';
 // 1.4: RunStarted carries the run's dress, its harness overlay (ADR-0048, ADR-0056).
 // 1.5: RunStarted.layout 3, an opaque run folder; `layout` is must-understand (ADR-0049 amendment 1, ADR-0055). Logs started at 1.0 to 1.4 stay readable.
 // 1.6: `HaltResumed` names who resumed the halt (`by`), as `Answered` does, so their own page reads it as theirs. Logs started at 1.0 to 1.5 stay readable.
-export const ENGINE_CONTRACT = 'engine/1.6';
+// 1.7: a `work` result names the uncommitted files (`files`, at most DRESS_LIMITS.workFiles), so the run page shows what a person would commit. Logs started at 1.0 to 1.6 stay readable.
+export const ENGINE_CONTRACT = 'engine/1.7';
 /** Every event contract a run's log may name in its RunStarted: a minor only adds. */
-export const ENGINE_CONTRACTS = ['engine/1.0', 'engine/1.1', 'engine/1.2', 'engine/1.3', 'engine/1.4', 'engine/1.5', ENGINE_CONTRACT] as const;
+export const ENGINE_CONTRACTS = ['engine/1.0', 'engine/1.1', 'engine/1.2', 'engine/1.3', 'engine/1.4', 'engine/1.5', 'engine/1.6', ENGINE_CONTRACT] as const;
 
 export type ScopeId = string;
 export type InstanceId = string;
@@ -54,6 +55,8 @@ export const DRESS_LIMITS = {
   effects: 10_000,
   /** A commit message the person gives (commitWork). */
   messageChars: 500,
+  /** Uncommitted files a `work` result names; `dirty` counts them all. */
+  workFiles: 200,
 } as const;
 
 /**
@@ -297,7 +300,8 @@ export const EffectResult = z.union([
   z.strictObject({ kind: z.literal('integrate'), ok: z.literal(true) }),
   z.strictObject({ kind: z.literal('integrate'), ok: z.literal(false), branch: nonEmpty, files: z.array(nonEmpty) }),
   z.strictObject({ kind: z.literal('gather'), ok: z.boolean(), error: nonEmpty.optional() }),
-  z.strictObject({ kind: z.literal('work'), branch: nonEmpty.optional(), commits: z.number().int().nonnegative().optional(), dirty: z.number().int().nonnegative() }),
+  /** `files`: the uncommitted files, `git status` paths from the checkout's root, the first DRESS_LIMITS.workFiles of `dirty` (absent before engine/1.7). */
+  z.strictObject({ kind: z.literal('work'), branch: nonEmpty.optional(), commits: z.number().int().nonnegative().optional(), dirty: z.number().int().nonnegative(), files: z.array(nonEmpty).max(DRESS_LIMITS.workFiles).optional() }),
   z.strictObject({ kind: z.literal('deliver'), delivered: z.literal(true) }),
   z.strictObject({ kind: z.literal('deliver'), delivered: z.literal(false), why: nonEmpty }),
 ]);

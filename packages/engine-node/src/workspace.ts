@@ -15,7 +15,7 @@
 import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, lstatSync, mkdirSync, promises as fsp, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { RUN_LAYOUT, type EffectInput, type EffectResult, type RunLayout } from '@flowbench/contracts';
+import { DRESS_LIMITS, RUN_LAYOUT, type EffectInput, type EffectResult, type RunLayout } from '@flowbench/contracts';
 import { asError, settle, unlessAbsent } from './fail.js';
 import { git as machineGit, gitOk, gitSaid, type Git } from './git.js';
 
@@ -270,6 +270,22 @@ export function hashOf(abs: string): string | null {
  * Commit everything in a folder (the engine never asks an agent to commit) and say its branch.
  * Commits are the repository's own: its configured identity. With none, git's error is the answer (W3).
  */
+/**
+ * The paths `git status --porcelain -z` names: one entry per path, `XY path`, and a rename or copy
+ * followed by the path it came from, which is not a change of its own.
+ */
+export function changedPaths(z: string): string[] {
+  const parts = z.split('\0');
+  const out: string[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const e = parts[i] ?? '';
+    if (e.length < 4) continue;
+    out.push(e.slice(3));
+    if (e[0] === 'R' || e[0] === 'C') i++;
+  }
+  return out;
+}
+
 export async function commitAll(dir: string, message: string, git: Git = machineGit): Promise<string | null> {
   await gitOk(git, dir, ['add', '-A'], `Could not stage the work in ${dir}`);
   // `.work/` is the platform's own folder in every checkout (the link to the run's files, the run
@@ -644,12 +660,13 @@ export class Workspace {
   /** What the repository holds as the run ends: the branch, commits since the run's base, uncommitted files (W8). */
   async work(): Promise<EffectResult> {
     const co = this.place.checkout;
-    const dirty = (await gitOk(this.git, co, ['status', '--porcelain', '--untracked-files=all'], `Could not read the state of ${co}`))
-      .split(/\r?\n/)
-      .filter((l) => l.trim() && !/ \.work\//.test(l)).length;
+    // the harness is never uncommitted work: its new files are excluded and its changed ones skip the worktree (ADR-0056), so git does not list them
+    const paths = changedPaths(await gitOk(this.git, co, ['status', '--porcelain', '-z', '--untracked-files=all'], `Could not read the state of ${co}`)).filter((p) => p !== '.work' && !p.startsWith('.work/'));
+    const dirty = paths.length;
+    const files = dirty ? { files: paths.slice(0, DRESS_LIMITS.workFiles) } : {};
     const b = (await gitOk(this.git, co, ['rev-parse', '--abbrev-ref', 'HEAD'], `Could not read the branch of ${co}`)).trim();
-    if (!b || b === 'HEAD') return { kind: 'work', dirty };
+    if (!b || b === 'HEAD') return { kind: 'work', dirty, ...files };
     const commits = Number((await gitOk(this.git, co, ['rev-list', '--count', `${this.place.base}..HEAD`], `Could not count the commits since ${this.place.base}`)).trim());
-    return { kind: 'work', branch: b, dirty, commits };
+    return { kind: 'work', branch: b, dirty, commits, ...files };
   }
 }

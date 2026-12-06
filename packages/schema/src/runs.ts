@@ -127,6 +127,7 @@ export interface RunSummary {
   restartedAs?: string;        // the rid that restarted this one
   continues?: string;          // the rid this run continues on a newer version (docs/runs-update.md)
   continuedAs?: string;        // the rid that continues this one on a newer version
+  engineFolder?: string;       // where the engine keeps the run on its own disk (ADR-0049), for an operator; never shown to an agent
   match?: { where: string; text: string };   // on a search: where a word matched, when not on the row
   driver?: 'engine';           // the app walks the run itself (docs/engine.md): each agent step is its own session, no orchestrator
   /** A run the retired studio engine made, imported to be read (docs/cutover-spec.md §6): nothing can resume, answer, stop or restart it. */

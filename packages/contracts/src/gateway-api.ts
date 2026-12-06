@@ -18,7 +18,8 @@ import { DressOptions } from './compiler.js';
 
 // 1.7: the run command `resumeHalt` (ADR-0051); `retry` stays as its deprecated alias.
 // 1.8: `POST /v1/runs/preflight` and a start's `dress` (ADR-0048, ADR-0056, GW19).
-export const GATEWAY_CONTRACT = 'gateway/1.8';
+// 1.9: a run's engine summary names its folder on the engine's disk (ADR-0049 amendment 1).
+export const GATEWAY_CONTRACT = 'gateway/1.9';
 export const GATEWAY_SERVICE = 'gateway';
 
 /** The header a request names its idempotency key in (every POST but sign-in, GW6). */

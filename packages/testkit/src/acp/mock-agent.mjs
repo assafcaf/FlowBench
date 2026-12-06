@@ -254,7 +254,7 @@ const handlers = {
   'session/new': (p) => {
     const sessionId = `mock-${process.pid}-${++sessionN}`;
     sessions.set(sessionId, { n: 0, cwd: p?.cwd, meta: p?._meta, mcpServers: p?.mcpServers });
-    record({ kind: 'session', sessionId, cwd: p?.cwd ?? null, meta: p?._meta ?? null, mcpServers: p?.mcpServers ?? [] });
+    record({ kind: 'session', sessionId, cwd: p?.cwd ?? null, dirs: p?.additionalDirectories ?? [], meta: p?._meta ?? null, mcpServers: p?.mcpServers ?? [] });
     return { sessionId, configOptions: modelOptions() };
   },
   'session/load': (p) => {

@@ -37,13 +37,25 @@ export interface RunPlace {
   overlay?: readonly DressEffect[];
 }
 
-/** The layout of a run's own folder (ADR-0022): `<dir>/files`, `<dir>/checkout`, `<dir>/wt`. */
+/**
+ * Where a run's own folder is in the engine's data folder (ADR-0049). Layout 3: `places/<id>`, an id
+ * from the run's id that names neither `runs/` nor the run, so no absolute path an agent sees
+ * shares a segment with a plan path (`.work/runs/<run>/…`): real agents spliced the two where they
+ * met (QA 2026-12-06). Layouts 2 and before: `runs/<run>`, where those runs already are.
+ */
+export function runFolder(dataDir: string, runId: string, layout: RunLayout | undefined): string {
+  return layout === RUN_LAYOUT ? join(dataDir, 'places', createHash('sha256').update(runId).digest('hex').slice(0, PLACE_ID_HEX)) : join(dataDir, 'runs', runId);
+}
+/** 48 bits: two runs of one engine meeting in one folder would be refused (the checkout is on another branch), never mixed. */
+const PLACE_ID_HEX = 12;
+
+/** The layout of a run's own folder (ADR-0022): `<dir>/checkout`, `<dir>/wt`, and before layout 2 `<dir>/files`. */
 export function runPlaceIn(dir: string, runId: string, base: string, layout: RunLayout | undefined, overlay?: readonly DressEffect[]): RunPlace {
   const checkout = join(dir, 'checkout');
   // ADR-0049: the run's files live in the run checkout, exactly where the plan names them (W1): an
   // agent there sees one folder, its own, and no second folder whose path it could join a plan path
   // onto. A run started before (its RunStarted names no layout) keeps its `files/` folder beside the checkout.
-  return { runId, files: layout === RUN_LAYOUT ? join(checkout, '.work', 'runs', runId) : join(dir, 'files'), checkout, worktrees: join(dir, 'wt'), base, ...(overlay !== undefined ? { overlay } : {}) };
+  return { runId, files: layout !== undefined ? join(checkout, '.work', 'runs', runId) : join(dir, 'files'), checkout, worktrees: join(dir, 'wt'), base, ...(overlay !== undefined ? { overlay } : {}) };
 }
 
 /** Whether the run's files are inside its checkout (every run made since 2026-12-06), so an agent needs no folder of its own for them. */

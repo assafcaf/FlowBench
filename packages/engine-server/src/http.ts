@@ -46,7 +46,7 @@ export interface ApiOptions {
   hub: StreamHub;
   idempotent: Idempotent;
   /** The folder of a run's own files (ADR-0022). */
-  filesOf: (runId: string) => string;
+  filesOf: (runId: string) => Promise<string>;
   /** The service token the Gateway presents (ADR-0024). */
   token: string;
   /** ES28: what the engine's agent needs of a workflow (`GET /v1/agent`), from its setup. */
@@ -210,7 +210,7 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
       const q = check(RunFilesQuery, query(url));
       if (!q.ok) return error(res, q.error);
       if ((await o.host.lookup([run.value])).length === 0) return error(res, fail('not_found', `There is no run ${run.value}.`).error);
-      const r = await runFiles(o.filesOf(run.value), q.value.path, q.value.after);
+      const r = await runFiles(await o.filesOf(run.value), q.value.path, q.value.after);
       return r.ok ? send(res, 200, r.value) : error(res, r.error);
     }
     if (what === 'events') {

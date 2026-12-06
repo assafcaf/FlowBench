@@ -17,7 +17,7 @@ MCP / CLI ──GatewayClient (own session)──▶ Gateway
 | Catalog for Find and MCP | `PUT /__flowbench/claude/catalog`, `.flowbench/catalog.json` | Registry `catalog.list`; then the Library service's `find.*` |
 | Run list, run page, live updates | studio `GET /runs`, `/runs/<rid>`, `/runs/stream` from `.work/runs` and `log.md` | Gateway `GET /v1/runs`, `/v1/runs/<id>/events`, and the run's topic on the browser's one live stream (`/v1/live`, ADR-0050), folded by `@flowbench/run-view` |
 | Answer, retry, message, stop, resume, abandon | studio routes | Gateway `POST /v1/runs/<id>/commands` |
-| Start, restart, continue | studio `POST /runs/launch` (it also drove the run) | studio prepares the repository (dress, commit, preflight) and answers `{repo, base, branch}`; the browser starts the run with Gateway `POST /v1/runs` naming the published version |
+| Start, restart, continue | studio `POST /runs/launch` (it also drove the run) | studio checks the repository through the Gateway's preflight (`POST /v1/runs/preflight`, writing nothing) and starts the run with Gateway `POST /v1/runs` from the branch's commit, naming the published version; the engine lays the harness on the run's own branch (ADR-0048, ADR-0056) |
 | Ask (talks), Review | studio talks | Assistant service routes on the Gateway (`/v1/assistant`), when they land |
 | Credentials | none | the person's access token in a file the dev server reads on use; the session lives only in the dev server's memory |
 

@@ -38,3 +38,7 @@ The platform owns the infrastructure; the person owns their repository. Writing 
 
 - **Keep dressing the person's branch, but only after preflight**: removes the half-written start, keeps every other bug in the list.
 - **Commit the harness as the run branch's first commit**: simple and diffable, but every branch, merge or pull request the workflow makes from the run then carries FlowBench's files into the person's repository.
+
+## Amendments
+
+- **2026-12-06, the run's branch is the one ref a run adds (tech lead, after QA P8-1).** Item 6's mirror is not a write this ADR forbids: the person's working tree, their branches and their history are never touched, and the run's own `flowbench/` branch is added to their repository as a ref after every commit, integrate and work effect. A push the repository refuses halts the step with git's reason; it is never skipped in silence. Slice 1 of part 2 (the Run dialog's stages Compile → Check → Start through the Gateway's preflight) removes the last path that dressed and committed on the person's branch.

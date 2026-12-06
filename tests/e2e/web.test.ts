@@ -470,16 +470,15 @@ async function bothThemes(p: PW, name: string, clip?: { x: number; y: number; wi
 }
 
 /** The studio's routes that stay after the cut-over (docs/cutover-spec.md §6): the Run dialog's
- *  repositories, the launch plan, the fixes and the launch. Runs themselves come from the Gateway
- *  (gateway.ts). `launched` makes the run the launch starts. */
+ *  repositories, the launch plan and the launch (ADR-0048: nothing writes the repository). Runs
+ *  themselves come from the Gateway (gateway.ts). `launched` makes the run the launch starts. */
 function runsStub(o: { rid: string; launched: () => Promise<void> }) {
   const st = {
     plans: [] as Array<Record<string, unknown>>,
     launches: [] as Array<Record<string, unknown>>,
     launchFails: 1,
-    /** The repo has an uncommitted file of yours: 'clash' the dress writes it, 'aside' it does not. */
+    /** 'clash': a file of the repo conflicts with the harness's until the plan asks to replace it; 'aside': an uncommitted file, a note. */
     dirty: undefined as 'clash' | 'aside' | undefined,
-    fixes: [] as Array<Record<string, unknown>>,
   };
   const { rid } = o;
   const step = (stage: string, state: string, text: string, more: Record<string, unknown> = {}) => ({ stage, state, text, ...more });
@@ -493,10 +492,9 @@ function runsStub(o: { rid: string; launched: () => Promise<void> }) {
     command: '/ship',
     workflowName: 'Spec to tested change',
     inputs: [{ port: 'request', path: '', label: 'request' }],
-    dress: 'new',
+    base: 'ef3671c8aa11ef3671c8aa11ef3671c8aa11ef36',
     files,
-    commit: { message: 'Dress with ship 0.1.0 (#ef3671c8)', branch: 'main', paths: [...files.map((f) => f.path), '.flowbench/base/CLAUDE.md', '.flowbench/lock.json'] },
-    steps: [step('compile', 'done', 'v1 compiles (#ef3671c8)'), step('check', 'done', 'app · on main · clean'), step('dress', 'todo', 'Writes 14 files'), step('commit', 'todo', 'On main: Dress with ship 0.1.0 (#ef3671c8)'), step('preflight', 'todo', 'PREFLIGHT OK'), step('start', 'todo', 'Starts the run')],
+    steps: [step('compile', 'done', 'v1 compiles (#ef3671c8)'), step('check', 'done', 'app · main at ef3671c8'), step('start', 'todo', 'Starts /ship on a new branch · the harness laid on its branch (14 files)')],
     ok: true,
   });
   const route = async (r: PW) => {
@@ -521,23 +519,18 @@ function runsStub(o: { rid: string; launched: () => Promise<void> }) {
       const body = JSON.parse(req.postData() ?? '{}');
       st.plans.push(body);
       const pl = plan(`t${st.plans.length}`);
-      if (st.dirty === 'clash')
-        Object.assign(pl, { ok: false, commit: undefined, files: [], steps: pl.steps.map((x) => (x.stage === 'check' ? step('check', 'failed', 'CLAUDE.md has changes not committed yet', { fix: 'This run would write over it. Commit to keep it on main, or set it aside to bring it back later.', dirty: ['CLAUDE.md'] }) : x.stage === 'compile' ? x : { ...x, state: 'todo' })) });
+      if (st.dirty === 'clash' && body.replace !== true)
+        Object.assign(pl, { ok: false, steps: pl.steps.map((x) => (x.stage === 'check' ? step('check', 'failed', "1 file of app conflicts with the workflow's", { fix: { text: "The run can use the workflow's CLAUDE.md instead; yours stays as it is on main.", act: 'replace' } }) : x)) });
+      if (st.dirty === 'clash' && body.replace === true) Object.assign(pl, { replace: true, steps: pl.steps.map((x) => (x.stage === 'check' ? step('check', 'done', 'app · main at ef3671c8', { note: "The run uses the workflow's version of the files that conflicted; yours stay on your branch." }) : x)) });
       if (st.dirty === 'aside')
-        Object.assign(pl, { steps: pl.steps.map((x) => (x.stage === 'check' ? step('check', 'done', 'app · on main · 1 file not committed', { note: "run-dashboard.cmd isn't committed, so this run won't see it.", dirty: ['run-dashboard.cmd'] }) : x)) });
+        Object.assign(pl, { steps: pl.steps.map((x) => (x.stage === 'check' ? step('check', 'done', 'app · main at ef3671c8', { note: "run-dashboard.cmd isn't committed, so this run won't see it." }) : x)) });
       return json({ ok: true, plan: pl });
-    }
-    if (path === '/folders/fix') {
-      const body = JSON.parse(req.postData() ?? '{}');
-      st.fixes.push(body);
-      if (body.action === 'commit') st.dirty = 'aside';
-      return json({ ok: true, text: body.action === 'commit' ? 'Committed CLAUDE.md on main.' : 'Set aside CLAUDE.md. `git stash pop` brings it back.' });
     }
     if (path === '/launch') {
       const body = JSON.parse(req.postData() ?? '{}');
       st.launches.push(body);
       if (st.launchFails-- > 0)
-        return json({ ok: false, error: 'The commit failed', steps: [step('compile', 'done', 'v1 compiles (#ef3671c8)'), step('check', 'done', 'app · on main · clean'), step('dress', 'done', 'Wrote 14 files'), step('commit', 'failed', 'Author identity unknown', { fix: 'Set git user.name and user.email, then Run again.' }), step('preflight', 'todo', 'PREFLIGHT OK'), step('start', 'todo', 'Starts the run')] });
+        return json({ ok: false, error: 'The Gateway does not answer.', steps: [step('compile', 'done', 'v1 compiles (#ef3671c8)'), step('check', 'done', 'app · main at ef3671c8'), step('start', 'failed', 'The Gateway does not answer.', { fix: { text: 'Check that FlowBench is running.', act: 'look' } })] });
       // the studio started it through the Gateway: the run is the engine's
       await o.launched();
       return json({ ok: true, rid });
@@ -583,8 +576,8 @@ async function runsPage(width: number, scheme: 'light' | 'dark', errors: string[
   return { browser, p, stub, gw, project: () => project };
 }
 
-describe.skipIf(!pw)('Run dialog: uncommitted files', () => {
-  it('a file the dress writes stops Check with one-press fixes; a file it does not touch is a note, and the run goes on', async () => {
+describe.skipIf(!pw)('Run dialog: a file that conflicts with the harness', () => {
+  it('stops Check with its fix and the button that does it; pressing it plans on the workflow\'s version, and the run goes on', async () => {
     const errors: string[] = [];
     const { browser, p, stub, project } = await runsPage(1440, 'light', errors);
     try {
@@ -594,18 +587,15 @@ describe.skipIf(!pw)('Run dialog: uncommitted files', () => {
       const dlg = p.locator('.fb-launch');
       const check = dlg.locator('.x-stage').nth(1);
       await check.locator('.x-sfix').waitFor();
-      expect(await check.locator('.x-sfix button').allTextContents()).toEqual(['Commit it', 'Set it aside']);
-      // a blocked row's fix sits on the row's own line, never a scroll away from it
-      const row = dlg.locator('.x-fwrap', { hasText: 'old' });
-      const [a, b] = await Promise.all([row.locator('.x-folder').boundingBox(), row.locator('.x-ffix button').boundingBox()]);
-      expect(Math.abs(a!.y + a!.height / 2 - (b!.y + b!.height / 2))).toBeLessThan(4);
+      expect(await check.locator('.x-fix').textContent()).toBe("The run can use the workflow's CLAUDE.md instead; yours stays as it is on main.");
+      expect(await check.locator('.x-sfix button').allTextContents()).toEqual(["Use the workflow's version"]);
       await bothThemes(p, 'runs-dialog-dirty');
-      await check.locator('.x-sfix button', { hasText: 'Commit it' }).click();
-      await check.locator('.x-fix', { hasText: "won't see it" }).waitFor();
-      expect(stub.st.fixes[0]).toMatchObject({ folder: '/w/app', action: 'commit', paths: ['CLAUDE.md'] });
+      await check.locator('.x-sfix button').click();
+      await check.locator('.x-fix', { hasText: 'yours stay on your branch' }).waitFor();
       expect(stub.st.plans.length).toBe(2);
+      expect(stub.st.plans[1]).toMatchObject({ folder: '/w/app', replace: true });
       expect(await check.getAttribute('class')).toContain('is-done');
-      expect(await dlg.locator('footer .fb-btn.is-primary').textContent()).toBe('Dress, commit and run');
+      expect(await dlg.locator('footer .fb-btn.is-primary').textContent()).toBe('Run');
       await bothThemes(p, 'runs-dialog-dirty-aside');
       expect(errors).toEqual([]);
     } finally {
@@ -748,36 +738,35 @@ describe.skipIf(!pw)('Runs screens', () => {
         expect(await dlg.locator('h2').textContent()).toMatch(/^Run Spec to tested change\s*v1 · ship 0\.1\.0 · #ef3671c8$/);
         await dlg.locator('.x-stage').first().waitFor();
         expect(stub.st.plans[0]).toMatchObject({ project: project(), workflow: 'ship', version: 1, folder: '/w/app' });
-        expect(await dlg.locator('.x-folder').allTextContents()).toEqual(['appRecentNot dressed · will dress', 'siteDressed with 0.0.9 · will update', 'notesNot a git repository yet', 'oldOn the run branch flowbench/ship-1 · a new run starts from your own branch']);
+        // ADR-0048: a run never writes the repository, so its harness, its branch and its changes stop nothing
+        expect(await dlg.locator('.x-folder').allTextContents()).toEqual(['appRecentRuns from main', 'oldRuns from flowbench/ship-1', 'siteRuns from main', 'notesNot a git repository']);
         expect(await dlg.locator('.x-folder', { hasText: 'notes' }).isDisabled()).toBe(true);
-        // a blocked row that one press can clear offers that press under it
-        expect(await dlg.locator('.x-ffix button').allTextContents()).toEqual(['Make it a git repository', 'Switch to main']);
-        expect(await dlg.locator('.x-stage .x-n').allTextContents()).toEqual(['Compile', 'Check', 'Dress', 'Commit', 'Preflight', 'Start']);
-        // the one confirm: 8 files, the rest folded, the branch and the commit message
-        const confirm = dlg.locator('.x-confirm');
-        expect(await confirm.locator('p').first().textContent()).toBe('Writes these files in app and commits them on main:');
-        expect(await confirm.locator('> .x-files li').count()).toBe(8);
-        expect(await confirm.locator('summary').allTextContents()).toEqual([expect.stringContaining('and 6 more'), expect.stringContaining('Also commits 2 FlowBench files')]);
-        expect(await confirm.locator('.x-msg').textContent()).toBe('Dress with ship 0.1.0 (#ef3671c8)');
+        // ADR-0048 item 4: the dialog does not make a folder a repository; the row says why it cannot run
+        expect(await dlg.locator('.x-ffix button').count()).toBe(0);
+        expect(await dlg.locator('.x-stage .x-n').allTextContents()).toEqual(['Compile', 'Check', 'Start']);
+        // nothing is written: no list of files to confirm, the start says where the harness goes
+        expect(await dlg.locator('.x-confirm').count()).toBe(0);
+        expect(await dlg.locator('.x-stage').nth(2).locator('.x-line').textContent()).toBe('Starts /ship on a new branch · the harness laid on its branch (14 files)');
         const primary = dlg.locator('footer .fb-btn.is-primary');
-        expect(await primary.textContent()).toBe('Dress, commit and run');
+        expect(await primary.textContent()).toBe('Run');
         await dlg.locator('textarea').fill('Add a dark mode');
         if (width === 1440) {
           await bothThemes(p, 'runs-dialog');
           await shot(p, 'runs-dialog');
         }
 
-        // a failed stage: it shows its fix; the primary becomes Look again, which plans again
+        // a failed stage: it shows its fix with the button that does it (QA P5-4); the primary becomes Look again
         await primary.click();
         await dlg.locator('.x-stage.is-failed').waitFor();
         expect(stub.st.launches[0]).toMatchObject({ token: 't1', inputs: { request: 'Add a dark mode' }, command: '/ship' });
-        expect(await dlg.locator('.x-stage.is-failed .x-fix').textContent()).toBe('Set git user.name and user.email, then Run again.');
-        expect(await dlg.locator('.x-confirm').count()).toBe(0);
+        expect(await dlg.locator('.x-stage.is-failed .x-fix').textContent()).toBe('Check that FlowBench is running.');
+        expect(await dlg.locator('.x-stage.is-failed .x-sfix button').allTextContents()).toEqual(['Look again']);
         expect(await primary.textContent()).toBe('Look again');
         if (width === 1440) await bothThemes(p, 'runs-dialog-failed');
-        await primary.click();
-        await dlg.locator('.x-confirm').waitFor();
+        await dlg.locator('.x-stage.is-failed .x-sfix button').click();
+        await dlg.locator('.x-stage.is-failed').waitFor({ state: 'detached' });
         expect(stub.st.plans.length).toBe(2);
+        expect(await primary.textContent()).toBe('Run');
         await primary.click();
 
         // started: the run page, in the project

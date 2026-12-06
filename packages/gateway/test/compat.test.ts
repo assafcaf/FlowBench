@@ -96,7 +96,7 @@ describe('readiness compares contracts on every check (ADR-0055)', () => {
 
   it('an engine from before ADR-0055 names no contracts and is judged by its readiness alone; one that is down or not ready says so', async () => {
     const before = await at(readyz(undefined));
-    const notReady = await at(readyz(['engine-api/1.6'], false), 503);
+    const notReady = await at(readyz([ENGINE_API_CONTRACT], false), 503);
     const notJson = await at('<html>', 503);
     try {
       expect(await before.probe([ENGINE_API_CONTRACT])).toEqual({ name: 'engine', ok: true });

@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { CONTRACT_HEADER, GATEWAY_CONTRACT, GATEWAY_LIMITS, LIBRARY_CONTRACT, REGISTRY_CONTRACT, fail, ok } from '@flowbench/contracts';
+import { CONTRACT_HEADER, ENGINE_API_CONTRACT, GATEWAY_CONTRACT, GATEWAY_LIMITS, LIBRARY_CONTRACT, REGISTRY_CONTRACT, fail, ok } from '@flowbench/contracts';
 import { urlOf } from '@flowbench/service-node';
 import { describe, expect, it } from 'vitest';
 import { EngineClient, startGateway } from '../src/index.js';
@@ -129,7 +129,7 @@ describe('the engine as the Gateway reaches it', () => {
     try {
       answer = (res) => res.writeHead(200).end('not json');
       expect(await client.lookup(['r1'])).toMatchObject({ ok: false, error: { code: 'unavailable', message: expect.stringContaining('its answer is not JSON') as string } });
-      expect(await client.hello()).toMatchObject({ ok: false, error: { message: expect.stringContaining('hello with something engine-api/1.6 does not allow: its answer is not JSON') as string } });
+      expect(await client.hello()).toMatchObject({ ok: false, error: { message: expect.stringContaining(`hello with something ${ENGINE_API_CONTRACT} does not allow: its answer is not JSON`) as string } });
       answer = json(200, { runs: [{ nope: 1 }] });
       expect(await client.lookup(['r1'])).toMatchObject({ ok: false, error: { code: 'unavailable', message: expect.stringContaining('a lookup') as string } });
       expect(await client.lookup([])).toEqual({ ok: true, value: [] });

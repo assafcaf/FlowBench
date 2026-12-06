@@ -56,7 +56,7 @@ export function ConnectionDetails({ doc, wf, conn }: { doc: WorkflowFile; wf: Sl
     <Row label="Only when">{conn.when}</Row>
   ) : (
     <Field label="Only when (in words)">
-      <TextInput value={conn.when ?? ''} placeholder="e.g. when the plan has UI work" onChange={(v) => editConn(wf, conn.id, (c) => (v ? (c.when = v) : delete c.when), 'when')} />
+      <TextInput value={conn.when ?? ''} hint="In words, e.g. when the plan has UI work. Empty: always." onChange={(v) => editConn(wf, conn.id, (c) => (v ? (c.when = v) : delete c.when), 'when')} />
     </Field>
   );
   return (
@@ -103,7 +103,7 @@ export function ConnectionDetails({ doc, wf, conn }: { doc: WorkflowFile; wf: Sl
         ) : (
           <>
             <Row label="Tries">
-              <Stepper ariaLabel="Most tries" min={1} max={MAX_ATTEMPTS} value={conn.maxAttempts} placeholder="3" onChange={(v) => editConn(wf, conn.id, (c) => (v === undefined ? delete c.maxAttempts : (c.maxAttempts = v)))} />
+              <Stepper ariaLabel="Most tries" min={1} max={MAX_ATTEMPTS} value={conn.maxAttempts} hint="Empty: 3 tries." onChange={(v) => editConn(wf, conn.id, (c) => (v === undefined ? delete c.maxAttempts : (c.maxAttempts = v)))} />
             </Row>
             <Row label="Then">
               {target ? (

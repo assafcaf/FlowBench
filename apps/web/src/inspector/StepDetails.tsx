@@ -81,7 +81,7 @@ function kindParts(doc: WorkflowFile, wf: Slug, step: Step, locked: boolean): Pa
         <Row label="Who decides">{approvers.join(', ')}</Row>
       ) : (
         <Field label="Who decides">
-          <TagInput values={approvers} placeholder="Whoever runs it" onChange={(v) => editStep<'gate'>(wf, step.id, (s) => prune(Object.assign(s, { approvers: v })))} />
+          <TagInput values={approvers} hint="Empty: whoever runs it approves." onChange={(v) => editStep<'gate'>(wf, step.id, (s) => prune(Object.assign(s, { approvers: v })))} />
         </Field>
       );
       return {
@@ -149,8 +149,8 @@ function kindParts(doc: WorkflowFile, wf: Slug, step: Step, locked: boolean): Pa
                 options={(['success', 'failure', 'cancelled'] as const).map((v) => ({ value: v, label: word[v] }))}
               />
             </Field>
-            <Field label="Deliver">
-              <TextArea rows={2} value={step.deliver ?? ''} placeholder="e.g. open a PR" onChange={(v) => editStep<'end'>(wf, step.id, (s) => (v ? (s.deliver = v) : delete s.deliver), 'deliver')} />
+            <Field label="Deliver" hint="What to do with what arrives, in words, e.g. open a PR.">
+              <TextArea rows={2} value={step.deliver ?? ''} onChange={(v) => editStep<'end'>(wf, step.id, (s) => (v ? (s.deliver = v) : delete s.deliver), 'deliver')} />
             </Field>
           </>
         ),
@@ -172,7 +172,7 @@ function triggerParts(doc: WorkflowFile, wf: Slug, step: Extract<Step, { kind: '
   const many = (wfOf(doc, wf)?.steps.filter((x) => x.kind === 'trigger').length ?? 0) > 1;
   const hint = (
     <Field label="What to type after the command">
-      <TextInput mono value={step.argumentHint ?? ''} placeholder="<ticket key or file>" onChange={(v) => editStep<'trigger'>(wf, step.id, (s) => (v ? (s.argumentHint = v) : delete s.argumentHint), 'arg')} />
+      <TextInput mono value={step.argumentHint ?? ''} hint="Shown after the command, e.g. <ticket key or file>. Empty: none." onChange={(v) => editStep<'trigger'>(wf, step.id, (s) => (v ? (s.argumentHint = v) : delete s.argumentHint), 'arg')} />
     </Field>
   );
   const consequence = !users.length
@@ -198,7 +198,7 @@ function triggerParts(doc: WorkflowFile, wf: Slug, step: Extract<Step, { kind: '
             </Field>
             {step.on !== 'called' ? (
               <Field label="Slash command">
-                <TextInput mono value={step.command ?? ''} placeholder={step.id} onChange={(v) => editStep<'trigger'>(wf, step.id, (s) => (v ? (s.command = slugify(v)) : delete s.command), 'cmd')} />
+                <TextInput mono value={step.command ?? ''} hint={`Empty: /${step.id}.`} onChange={(v) => editStep<'trigger'>(wf, step.id, (s) => (v ? (s.command = slugify(v)) : delete s.command), 'cmd')} />
               </Field>
             ) : null}
             {step.on !== 'called' && step.argumentHint ? hint : null}
@@ -253,7 +253,7 @@ function scriptParts(doc: WorkflowFile, wf: Slug, step: Extract<Step, { kind: 's
     <Row label="Time limit">{step.timeoutSeconds} s</Row>
   ) : (
     <Field label="Time limit (seconds)">
-      <Stepper ariaLabel="Time limit" min={1} max={7200} value={step.timeoutSeconds} placeholder="none" onChange={(v) => editStep<'script' | 'check'>(wf, step.id, (s) => prune(Object.assign(s, { timeoutSeconds: v })))} />
+      <Stepper ariaLabel="Time limit" min={1} max={7200} value={step.timeoutSeconds} hint="Seconds. Empty: no time limit." onChange={(v) => editStep<'script' | 'check'>(wf, step.id, (s) => prune(Object.assign(s, { timeoutSeconds: v })))} />
     </Field>
   );
   return {
@@ -349,7 +349,7 @@ function DoneWhen({ wf, step }: { wf: Slug; step: AgentStep }) {
                 {locked ? (
                   <Text>{d.text}</Text>
                 ) : (
-                  <TextInput value={d.text} placeholder="What must be true when it is done" ariaLabel={`Done when, criterion ${i + 1}`} onChange={(v) => editStep<'agent'>(wf, step.id, (s) => (s.doneWhen![i]!.text = v), `done${i}`)} />
+                  <TextInput value={d.text} hint="What must be true when it is done." ariaLabel={`Done when, criterion ${i + 1}`} onChange={(v) => editStep<'agent'>(wf, step.id, (s) => (s.doneWhen![i]!.text = v), `done${i}`)} />
                 )}
                 <div className="x-by">
                   checked by{' '}
@@ -460,7 +460,7 @@ function Needs({ doc, wf, step }: { doc: WorkflowFile; wf: Slug; step: AgentStep
       <TagInput
         mono
         values={needs.map((n) => n.capability)}
-        placeholder={kinds[0] ?? 'tracker'}
+        hint={`e.g. ${kinds[0] ?? 'tracker'}`}
         suggestions={kinds}
         clean={(w) => w.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '')}
         onChange={(v) =>
@@ -496,7 +496,7 @@ function AgentMore({ doc, wf, step }: { doc: WorkflowFile; wf: Slug; step: Agent
       ) : (
         <>
           <Field label="Max turns">
-            <Stepper ariaLabel="Max turns" min={1} max={500} value={step.limits?.maxTurns} placeholder={agent?.limits?.maxTurns ? String(agent.limits.maxTurns) : "agent's"} onChange={(v) => editStep<'agent'>(wf, step.id, (s) => (v ? (s.limits = { maxTurns: v }) : delete s.limits))} />
+            <Stepper ariaLabel="Max turns" min={1} max={500} value={step.limits?.maxTurns} hint={agent?.limits?.maxTurns ? `Empty: the agent's ${String(agent.limits.maxTurns)}.` : "Empty: the agent's limit."} onChange={(v) => editStep<'agent'>(wf, step.id, (s) => (v ? (s.limits = { maxTurns: v }) : delete s.limits))} />
           </Field>
           <label className="fb-check">
             <input type="checkbox" checked={!!step.canAskHuman} onChange={(e) => editStep<'agent'>(wf, step.id, (s) => (e.target.checked ? (s.canAskHuman = true) : delete s.canAskHuman))} />

@@ -6,6 +6,7 @@
  * · the Assistant · at most one primary. Each fact is said once. Projects and Assistant settings
  * are not in a project: a plain header. A page that is not there keeps the project's crumb only.
  */
+import { useProjectName } from '../store/projects';
 import { StatusPill } from '../validate/StatusPill';
 import type { Slug } from '@flowbench/schema';
 import type { ReactNode } from 'react';
@@ -40,7 +41,7 @@ const libCrumb = (): Crumb => ({ label: titled('library', 'Library'), href: href
 const setCrumb = (): Crumb => ({ label: titled('settings', 'Project settings'), href: href({ screen: 'project' }) });
 
 function ProjectCrumb() {
-  const name = useEditor((s) => (s.draft ? s.draft.base : s.doc).harness.name);
+  const name = useProjectName();
   return (
     <a className="x-proj" href={href({ screen: 'home' })}>
       <Icon name="project" className="x-g" />

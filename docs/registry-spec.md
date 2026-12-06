@@ -1,10 +1,11 @@
+| REG61 | A project's name is unique among live projects, compared without case or extra spaces; create, rename and import with a name in use are refused with a free one to use; `project.create` may leave the id to the Registry (G17, ADR-0052). | `packages/registry/test/refusals.test.ts` › a name a live project uses is refused on create, whatever its case and spacing, with a free one to use (REG61) | — |
 # The Registry (`registry/1`)
 
 The Registry keeps what people design: projects, the one shared draft of each, and the versions they publish. It keeps them in its own database, and nothing else reads that database (ADR-0008). Every client reaches it only through the `registry/1.1` contract (ADR-0003). This file is the contract the code and its tests hold to (rule D1).
 
 - **Contract:** `packages/contracts/src/registry.ts`.
 - **Service:** `packages/registry` (`Registry.handle`, `SqliteRegistryStore`, `openRegistry`).
-- **Decision:** ADR-0013. **Failure modes:** `docs/failure-modes/registry.md`. **Assumptions:** G1–G16 in `docs/assumptions.md`.
+- **Decision:** ADR-0013. **Failure modes:** `docs/failure-modes/registry.md`. **Assumptions:** G1–G17 in `docs/assumptions.md`.
 
 ## 1. What it keeps, and what it does not
 

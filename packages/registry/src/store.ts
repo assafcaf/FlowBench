@@ -77,6 +77,8 @@ export interface Write {
   expected: number | 'new';
   /** The project as it is after the change. */
   project: ProjectRow;
+  /** Refuse the change when another live project's name has the same `nameKey` as `project.name` (G17). Checked inside the change, so two writes cannot both take one name. */
+  uniqueName?: true;
   /** The draft's document after the change, when the change sets it. */
   draft?: { doc: WorkflowDocument; text: string };
   /** Versions the change adds, each with its document's text as sent. */
@@ -91,7 +93,12 @@ export type WriteOutcome =
   /** `expected` was 'new' and a project with that id exists, or existed (G8). */
   | { kind: 'taken' }
   /** The project is no longer at `expected`. */
-  | { kind: 'stale'; revision: number };
+  | { kind: 'stale'; revision: number }
+  /** `uniqueName` was asked and another live project has that name: every live project's name, to suggest a free one. */
+  | { kind: 'nameTaken'; names: string[] };
+
+/** What two project names are compared by (G17); one rule for the Registry and its clients. */
+export { projectNameKey as nameKey } from '@flowbench/contracts';
 
 export interface RegistryStore {
   /** The answer kept under `key`, when it was given at or after `since` (ISO 8601, UTC); an older one is forgotten (G7). */

@@ -96,7 +96,11 @@ export function useSuite(name: string, o: { repos: Readonly<Record<string, Reado
 export const BY_DESIGN: readonly { re: RegExp; why: string }[] = [
   {
     re: /^POST \/__flowbench\/gateway\/v1\/registry → 422: .*"code":"refused".*is taken/,
-    why: 'two people pick the same new project id at once: ids are never reused, so the Registry refuses and the web retries the next id (P5, makeProject)',
+    why: 'two tabs boot on an empty Registry at once and both make the example as p1: ids are never reused, so the Registry refuses one and that tab opens the project the other made (bootRegistry)',
+  },
+  {
+    re: /^POST \/__flowbench\/gateway\/v1\/registry → 422: .*"code":"refused".*already exists\. Pick another name/,
+    why: 'two people open the example (a name nobody typed) at once and both pick the same free name: names are unique (G17), so the Registry refuses one and the web takes the free name it suggests (createProject freeName)',
   },
 ];
 

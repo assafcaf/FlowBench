@@ -176,7 +176,9 @@ describe('projects', () => {
   let made = '';
   it('creates a blank project and opens it; switching back keeps both', async () => {
     made = (await P.createProject('Data pipeline'))!;
-    expect(made).toBe('data-pipeline');
+    // the id is the Registry's; the name stays as typed (ADR-0052)
+    expect(made).toMatch(/^[a-z0-9][a-z0-9-]*$/);
+    expect(P.projects.getState().items.find((p) => p.id === made)?.name).toBe('Data pipeline');
     expect(P.projects.getState().current).toBe(made);
     expect(editor().getState().doc.workflows.map((w) => w.id)).toEqual(['main']);
     expect(versions.getState().list.map((v) => v.n)).toEqual([1]);
@@ -184,6 +186,14 @@ describe('projects', () => {
     expect(describe_(editor().getState().doc)).toBe('v2');
     expect(versions.getState().list.map((v) => v.n)).toEqual([3, 2, 1]);
     expect(P.projectDoc(made)?.harness.name).toBe('data-pipeline');
+  });
+
+  it('a name in use is refused, offering the free one the Registry suggests', async () => {
+    expect(await P.createProject('data PIPELINE')).toBeUndefined();
+    const t = editor().getState().ui.toast!;
+    expect(t.text).toMatch(/"data PIPELINE" already exists/);
+    expect(t.action?.label).toBe('Use "data PIPELINE 2"');
+    expect(P.projects.getState().current).toBe('q1');
   });
 
   it('refuses to switch while a draft is open, but opens another project\'s run', async () => {

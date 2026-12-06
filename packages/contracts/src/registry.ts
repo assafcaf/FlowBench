@@ -12,7 +12,7 @@ import { z } from 'zod';
 import { RunPlanSchema } from './runplan.js';
 
 /** The contract this file defines (ADR-0003: a minor only adds, a major breaks). */
-export const REGISTRY_CONTRACT = 'registry/1.1';
+export const REGISTRY_CONTRACT = 'registry/1.2';
 /** The service name in a hello. */
 export const REGISTRY_SERVICE = 'registry';
 /** The one event stream the Registry writes: every change of every project, in one order (G13). */
@@ -87,14 +87,25 @@ export type Problem = z.infer<typeof Problem>;
 
 /* ─────────── commands: they change state; each carries an idempotency key ─────────── */
 
-/** Make a project: its first version (v1) is `doc`, and its draft starts there. */
-export const CreateProject = z.strictObject({ project: ProjectId, name: Name, doc: WorkflowDocument, note: Note });
+/**
+ * Make a project: its first version (v1) is `doc`, and its draft starts there. The Registry makes
+ * its id when `project` is left out (ADR-0052; registry/1.2): the name is free text, the id is
+ * the system's. A name already used by a live project, compared case-insensitively, is refused
+ * with a free one to use instead (`details.suggestion`, G17).
+ */
+export const CreateProject = z.strictObject({ project: ProjectId.optional(), name: Name, doc: WorkflowDocument, note: Note });
 /** Replace the project's draft with `doc`, if nobody changed the project since `expectedRevision`. */
 export const SaveDraft = z.strictObject({ project: ProjectId, expectedRevision: Revision, doc: WorkflowDocument });
 /** Freeze the draft as the next version. Refused when the draft equals the newest version (G11). */
 export const PublishVersion = z.strictObject({ project: ProjectId, expectedRevision: Revision, note: Note });
 /** Set the draft to what version `version` holds (discard a draft, or start from an earlier version). */
 export const ResetDraft = z.strictObject({ project: ProjectId, expectedRevision: Revision, version: VersionNumber });
+/** What two project names are compared by (G17): case and spacing do not make a name new. */
+export function projectNameKey(name: string): string {
+  return name.normalize('NFC').trim().replace(/\s+/gu, ' ').toLowerCase();
+}
+
+/** Rename a project; a name another live project uses is refused as on create (G17). */
 export const RenameProject = z.strictObject({ project: ProjectId, expectedRevision: Revision, name: Name });
 /** Retire a project (G8): it leaves every list, its id is never reused, and its versions are kept. */
 export const DeleteProject = z.strictObject({ project: ProjectId, expectedRevision: Revision });

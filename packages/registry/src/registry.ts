@@ -46,7 +46,7 @@ import {
 import type { z } from 'zod';
 import { REQUEST_BOUNDS, canonicalOf, hashText, type Canonical } from './canonical.js';
 import { compileProven, DefinitionsFault, type Definitions } from './definitions.js';
-import type { ProjectRow, RegistryStore, VersionHead, VersionRow, Write } from './store.js';
+import { nameKey, type ProjectRow, type RegistryStore, type VersionHead, type VersionRow, type Write } from './store.js';
 
 export interface RegistryOptions {
   store: RegistryStore;
@@ -187,16 +187,19 @@ export class Registry {
     const checked = docOf(act.type, b.doc, 'doc');
     if (!checked.ok) return checked;
     const doc = checked.value;
-    if ((await this.o.store.project(b.project)) !== undefined) return taken(b.project);
-    const version = await this.versionRow(b.project, 1, b.doc, doc, b.note, act.by, act.at);
-    const project: ProjectRow = { project: b.project, name: b.name, revision: 1, latest: 1, latestHash: doc.hash, basedOn: 1, draftHash: doc.hash, savedAt: act.at, createdAt: act.at, updatedAt: act.at, deletedAt: null };
+    // The id is the system's (ADR-0052): made here unless an older client still names one.
+    const id = b.project ?? this.o.newId().toLowerCase();
+    if ((await this.o.store.project(id)) !== undefined) return taken(id);
+    const version = await this.versionRow(id, 1, b.doc, doc, b.note, act.by, act.at);
+    const project: ProjectRow = { project: id, name: b.name, revision: 1, latest: 1, latestHash: doc.hash, basedOn: 1, draftHash: doc.hash, savedAt: act.at, createdAt: act.at, updatedAt: act.at, deletedAt: null };
     const answer = summaryOf(project);
     return this.write(act, answer, {
       expected: 'new',
       project,
+      uniqueName: true,
       draft: { doc: b.doc, text: doc.text },
       versions: [{ row: version, text: doc.text }],
-      event: { ...this.eventBase(act), type: 'ProjectCreated', body: { project: b.project, revision: 1, name: b.name, version: 1, hash: doc.hash } },
+      event: { ...this.eventBase(act), type: 'ProjectCreated', body: { project: id, revision: 1, name: b.name, version: 1, hash: doc.hash } },
     });
   }
 
@@ -234,6 +237,7 @@ export class Registry {
     return this.write(act, summaryOf(project), {
       expected: 'new',
       project,
+      uniqueName: true,
       draft: { doc: b.draft, text: draft.text },
       versions,
       event: { ...this.eventBase(act), type: 'ProjectImported', body: { project: b.project, revision: 1, name: b.name, versions: versions.length, latest: newest.row.version, hash: newest.row.hash } },
@@ -299,7 +303,7 @@ export class Registry {
     const p = await this.live(b.project, b.expectedRevision);
     if (!p.ok) return p;
     const project: ProjectRow = { ...p.value, name: b.name, revision: p.value.revision + 1, updatedAt: act.at };
-    return this.write(act, summaryOf(project), { expected: p.value.revision, project, versions: [], event: { ...this.eventBase(act), type: 'ProjectRenamed', body: { project: b.project, revision: project.revision, name: b.name } } });
+    return this.write(act, summaryOf(project), { expected: p.value.revision, project, uniqueName: true, versions: [], event: { ...this.eventBase(act), type: 'ProjectRenamed', body: { project: b.project, revision: project.revision, name: b.name } } });
   }
 
   private async remove(act: Act, b: Body<typeof DeleteProject>): Promise<Result<unknown>> {
@@ -420,6 +424,8 @@ export class Registry {
         return taken(change.project.project);
       case 'stale':
         return stale(change.project.project, change.expected === 'new' ? 0 : change.expected, out.revision);
+      case 'nameTaken':
+        return nameTaken(change.project.name, out.names);
     }
   }
 
@@ -451,6 +457,16 @@ function badQuery(type: string, e: z.ZodError): Failure {
 
 function taken(project: string): Failure {
   return fail('refused', `The project id ${project} is taken (ids are never reused, even after a delete). Pick another id.`);
+}
+
+/** G17: a name another live project uses, with the first free "<name> <n>" to use instead. */
+function nameTaken(name: string, names: readonly string[]): Failure {
+  const used = new Set(names.map(nameKey));
+  const base = name.trim().replace(/\s+\d+$/u, '');
+  let n = 2;
+  while (used.has(nameKey(`${base} ${String(n)}`))) n++; // ends: each pass skips one used name, and there are names.length of them
+  const suggestion = `${base} ${String(n)}`;
+  return fail('refused', `A project named "${name.trim()}" already exists. Pick another name, such as "${suggestion}".`, { suggestion });
 }
 
 function stale(project: string, expected: number, now: number): Failure {

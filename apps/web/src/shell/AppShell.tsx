@@ -7,6 +7,7 @@
  *  window (below 900 CSS px, so 400% zoom keeps the page) it is the rail; Expand opens it there
  *  until you leave. Pages
  *  outside a project (Projects, Assistant settings) show no project places, only the way back. */
+import { useProjectName } from '../store/projects';
 import { KEYS, readText, writeText } from '../storage';
 import type { CSSProperties, ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
@@ -106,7 +107,7 @@ function PreferencesMenu({ rail, tip }: { rail: boolean; tip: (label: string) =>
 
 function Sidebar({ rail, setRail }: { rail: boolean; setRail: (v: boolean) => void }) {
   const route = useEditor((s) => s.route);
-  const name = useEditor((s) => (s.draft ? s.draft.base : s.doc).harness.name);
+  const name = useProjectName();
   const nav = useRef<HTMLElement>(null);
   // One row per place; Versions sit under Project settings (as the header's crumb says).
   const on = (s: string) =>

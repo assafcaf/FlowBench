@@ -771,12 +771,17 @@ describe.skipIf(!pw)('Runs screens', () => {
         await dlg.locator('.x-stage.is-failed').waitFor({ state: 'detached' });
         expect(stub.st.plans.length).toBe(2);
         expect(await primary.textContent()).toBe('Run');
+        // picking the same repository again checks it again (QA P9-1)
+        await dlg.locator('.x-folder[aria-checked="true"]').click();
+        await p.waitForFunction(() => document.querySelector('.fb-launch .x-folder[aria-checked="true"]') !== null);
+        await expect.poll(() => stub.st.plans.length).toBe(3);
+        await dlg.locator('.x-stage').first().waitFor();
         await primary.click();
 
         // started: the run page, in the project
         await p.waitForURL(`**#/p/${project()}/runs/${RID}`);
         await p.locator('section.fb-needs.is-gate').waitFor();
-        expect(stub.st.launches[1]).toMatchObject({ token: 't2' });
+        expect(stub.st.launches[1]).toMatchObject({ token: 't3' });
         // the run as a plan at every width: the gate that asks is in its open phase, saying so
         await p.locator('[data-run-graph]').waitFor();
         // the step that asks is selected; the list and the graph say it needs you

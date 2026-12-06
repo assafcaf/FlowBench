@@ -201,6 +201,13 @@ export function NeedsCard({
           {item.tool.detail ? <pre className="x-detail">{item.tool.detail}</pre> : null}
         </div>
       ) : null}
+      {item.stderr ? (
+        // the agent process's own last words on stderr, as it wrote them: the run adds no reading (ADR-0051)
+        <div className="x-tool x-stderr">
+          <span className="x-tt">What the agent said on its way out</span>
+          <pre className="x-detail">{item.stderr}</pre>
+        </div>
+      ) : null}
       {item.show.length ? <Evidence rid={item.rid} show={item.show} onFile={onFile} /> : null}
       {offer ? (
         <ol className="x-choices" aria-label="Answers it offers">

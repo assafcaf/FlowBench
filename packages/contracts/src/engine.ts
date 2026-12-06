@@ -21,9 +21,10 @@ import { PLAN_LIMITS, PlanServer, RunPlanSchema } from './runplan.js';
 // 1.5: RunStarted.layout 3, an opaque run folder; `layout` is must-understand (ADR-0049 amendment 1, ADR-0055). Logs started at 1.0 to 1.4 stay readable.
 // 1.6: `HaltResumed` names who resumed the halt (`by`), as `Answered` does, so their own page reads it as theirs. Logs started at 1.0 to 1.5 stay readable.
 // 1.7: a `work` result names the uncommitted files (`files`, at most DRESS_LIMITS.workFiles), so the run page shows what a person would commit. Logs started at 1.0 to 1.6 stay readable.
-export const ENGINE_CONTRACT = 'engine/1.7';
+// 1.8: a turn's result keeps the end of the agent process's stderr (`stderr`, ADR-0051), shown on a halt after it. Logs started at 1.0 to 1.7 stay readable.
+export const ENGINE_CONTRACT = 'engine/1.8';
 /** Every event contract a run's log may name in its RunStarted: a minor only adds. */
-export const ENGINE_CONTRACTS = ['engine/1.0', 'engine/1.1', 'engine/1.2', 'engine/1.3', 'engine/1.4', 'engine/1.5', 'engine/1.6', ENGINE_CONTRACT] as const;
+export const ENGINE_CONTRACTS = ['engine/1.0', 'engine/1.1', 'engine/1.2', 'engine/1.3', 'engine/1.4', 'engine/1.5', 'engine/1.6', 'engine/1.7', ENGINE_CONTRACT] as const;
 
 export type ScopeId = string;
 export type InstanceId = string;
@@ -283,6 +284,27 @@ export const EffectInput = z.discriminatedUnion('kind', [
 export type EffectInput = z.infer<typeof EffectInput>;
 export type EffectKind = EffectInput['kind'];
 
+/**
+ * The most of an agent process's stderr a turn's result keeps (ADR-0051): its last characters, with
+ * secret values redacted as everything a worker reports is. The engine adds nothing of its own to it.
+ */
+export const STDERR_MAX = 8_192;
+
+/**
+ * The end of an agent's stderr within `STDERR_MAX` (ADR-0051). Text that fits and was not cut stays
+ * as written. Otherwise the start goes, up to and with the first whole line break, so no part of
+ * a line is kept without its start (a secret's end could not be matched by redaction, and a
+ * redaction mark would be broken), and "…" on a line of its own says words came before.
+ * `cut` says the caller already lost the start (a runner keeps only a tail as the process writes).
+ */
+export function stderrEnd(text: string, cut: boolean): string {
+  if (!cut && text.length <= STDERR_MAX) return text;
+  const room = text.slice(-(STDERR_MAX - ELLIPSIS_LINE.length));
+  const nl = room.indexOf('\n');
+  return nl === -1 ? '…' : `${ELLIPSIS_LINE}${room.slice(nl + 1)}`;
+}
+const ELLIPSIS_LINE = '…\n';
+
 export const EffectResult = z.union([
   z.strictObject({ kind: z.literal('commit') }),
   z.strictObject({ kind: z.literal('worktree'), dir: nonEmpty, branch: nonEmpty }),
@@ -290,8 +312,9 @@ export const EffectResult = z.union([
   /**
    * `model`: the model the turn ran on, as the harness reports it after the step's model was applied
    * (absent when it says none: the run page then shows the model the step asked for, marked so).
+   * `stderr` (1.5): the last of what the agent process wrote to stderr during the turn, as it wrote it.
    */
-  z.strictObject({ kind: z.literal('turn'), stopReason: nonEmpty, last: str, session: nonEmpty.optional(), error: nonEmpty.optional(), hashes, tokens: tokens.optional(), model: nonEmpty.optional() }),
+  z.strictObject({ kind: z.literal('turn'), stopReason: nonEmpty, last: str, session: nonEmpty.optional(), error: nonEmpty.optional(), hashes, tokens: tokens.optional(), model: nonEmpty.optional(), stderr: z.string().min(1).max(STDERR_MAX).optional() }),
   z.strictObject({ kind: z.literal('check'), passed: z.boolean(), output: str }),
   z.strictObject({ kind: z.literal('script'), passed: z.boolean(), output: str, report: str.optional() }),
   z.strictObject({ kind: z.literal('list'), lines: z.array(str).max(PLAN_LIMITS.items + 1).nullable() }),

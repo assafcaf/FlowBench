@@ -55,6 +55,8 @@ interface InstRec {
   startedAt?: string;
   endedAt?: string;
   line?: string;
+  /** Its try's last turn's stderr (ADR-0051): shown on a halt that follows it; a new try's record has none. */
+  stderr?: string;
 }
 
 interface LaneRec {
@@ -276,6 +278,7 @@ export class RunFold {
         if (lane) lane.lastAt = e.at;
         const st = need(this.core.insts.get(e.inst), `The halted step ${e.inst}`);
         const h = need(st.halt, `The halt of ${e.inst}`);
+        const said = this.insts.get(e.inst)?.stderr;
         const ways = haltActions(this.core, st);
         this.haltWays.set(h.id, ways);
         this.putItem(h.id, e, {
@@ -288,6 +291,8 @@ export class RunFold {
           step: this.stepName(e.inst),
           asks: 'the run',
           question: e.why,
+          // what the agent said on its way out, when a turn of this try left words on stderr (ADR-0051)
+          ...(said !== undefined ? { stderr: said } : {}),
           answers: [...ways.map((w) => this.wayOn(st, w)), { id: HALT_ABANDON, label: 'Abandon…', needsComment: true, consequence: 'Ends the run for good' }],
           show: [],
           since: e.at,
@@ -325,6 +330,7 @@ export class RunFold {
         break;
       case 'EffectDone':
         this.closeCalls(e.at, e.id);
+        this.keepStderr(e.id, e.result);
         if (live) this.effectDone(e);
         break;
       case 'EffectFailed':
@@ -551,6 +557,16 @@ export class RunFold {
       }
       if (!ok) return;
     }
+  }
+
+  /** A turn's stderr, kept on its instance's record for this try (the last turn's wins); a new try's record starts without it. */
+  private keepStderr(id: string, r: Extract<EngineEvent, { type: 'EffectDone' }>['result']): void {
+    const input = this.core.effects.get(id)?.input;
+    if (input?.kind !== 'turn' || r.kind !== 'turn') return;
+    // a turn runs only in a try that InstanceReady opened, so its record is there
+    const rec = need(this.insts.get(input.inst), `The instance ${input.inst} of a turn`);
+    if (r.stderr === undefined) delete rec.stderr;
+    else rec.stderr = r.stderr;
   }
 
   private wrote(id: string, r: Extract<EngineEvent, { type: 'EffectDone' }>['result']): void {

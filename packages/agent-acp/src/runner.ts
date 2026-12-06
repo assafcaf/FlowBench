@@ -14,7 +14,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { client, methods, ndJsonStream, PROTOCOL_VERSION, type ClientApp, type ClientContext, type InitializeResponse, type McpServer, type NewSessionRequest, type Stream } from '@agentclientprotocol/sdk';
-import type { HarnessReadiness, Probe, SignInState, ToolServers } from '@flowbench/contracts';
+import { STDERR_MAX, stderrEnd, type HarnessReadiness, type Probe, type SignInState, type ToolServers } from '@flowbench/contracts';
 import type { TurnCall, TurnEnd, TurnRunner } from '@flowbench/engine-node';
 import { agentEnv, envRefsOf, fillEnv, fillJson, fillParams, fillVars, harnessOf, usesRole, type AgentCommand, type MachineSetup, type ServerDefs, type TurnVars } from './config.js';
 import { isAuthRequired, openSignedIn, signInHelp, signInMethods, type SignInMethods } from './signin.js';
@@ -22,8 +22,8 @@ import { Story, detailOf, ranOn, selectChoices, tokensOf } from './updates.js';
 
 /** P16: after Stop, the agent has 2 s to end its turn before its process is ended. */
 export const STOP_GRACE_MS = 2_000;
-/** The last 4,000 characters of the agent's stderr are kept, to say why it stopped. */
-export const STDERR_TAIL = 4_000;
+/** The last characters of the agent's stderr kept, to say why it stopped and to keep in the turn's result (ADR-0051). */
+export const STDERR_TAIL = STDERR_MAX;
 /** How long a readiness check waits for an agent to start, initialize and answer `auth/status` (or open and close its checking session), or for its readiness command to end. */
 export const SIGN_IN_DEADLINE_MS = 20_000;
 /** ACP's `auth/status` request (unstable in the SDK we pin, hence named here): whether the agent can start sessions without a sign-in. */
@@ -38,6 +38,12 @@ export interface Connection {
   agent: ClientContext;
   /** Rejects when the agent's process ends, naming how. */
   exited: Promise<never>;
+  /**
+   * Ends the agent after a turn that answered, and gives the last `STDERR_TAIL` characters its
+   * process wrote to stderr: once its stderr has closed, so all it wrote is in, or after
+   * `EXIT_WAIT_MS` when the process does not end ('' when it wrote nothing).
+   */
+  finish(): Promise<string>;
   /** Why a request failed: the process's own end when that is the cause (its stdout closes before it exits), else `e`. */
   explain(e: unknown): Promise<unknown>;
   close(): void;
@@ -86,9 +92,14 @@ export const spawnAgent: Connect = (app, l) => {
   /* c8 ignore next: a child spawned with three pipes always has them */
   if (stdin === null || stdout === null || stderr === null) throw new Error('The agent process has no standard streams.');
   let tail = '';
+  let cut = false;
   stderr.on('data', (d: Buffer) => {
-    tail = (tail + d.toString('utf8')).slice(-STDERR_TAIL);
+    const all = tail + d.toString('utf8');
+    if (all.length > STDERR_TAIL) cut = true;
+    tail = all.slice(-STDERR_TAIL);
   });
+  // stderr closes once the process has ended and everything it wrote was read
+  const drained = new Promise<void>((r) => stderr.once('close', r));
   const exited = new Promise<never>((_, reject) => {
     proc.on('error', (e) => {
       reject(new Error(`The agent could not be started (${l.command}): ${e.message}`));
@@ -108,6 +119,14 @@ export const spawnAgent: Connect = (app, l) => {
   return {
     agent: conn.agent,
     exited,
+    finish: async () => {
+      conn.close();
+      proc.kill();
+      let timer: NodeJS.Timeout | undefined;
+      await Promise.race([drained, new Promise<void>((r) => (timer = setTimeout(r, EXIT_WAIT_MS)))]);
+      clearTimeout(timer);
+      return stderrEnd(tail, cut);
+    },
     explain: async (e) => {
       if (ended === undefined && proc.exitCode === null && proc.signalCode === null) {
         let timer: NodeJS.Timeout | undefined;
@@ -308,6 +327,8 @@ async function turn(o: AcpRunnerOptions, cmd: AgentCommand, connect: Connect, c:
   let signIns: SignInMethods | undefined;
   let ended = false;
   let stopped = false;
+  /** The turn answered and its agent was ended with `finish`. */
+  let finished = false;
   /** Read afresh after every await: Stop can come at any time (a plain read would be narrowed). */
   const isStopped = (): boolean => stopped || c.ctx.signal.aborted;
   const onStop = (): void => {
@@ -403,12 +424,17 @@ async function turn(o: AcpRunnerOptions, cmd: AgentCommand, connect: Connect, c:
     const tokens = tokensOf((done as { usage?: unknown }).usage);
     // ADR-0051, AC17: where the harness's configuration says it reports the model, else ACP's session model state
     const model = ranOn(story.model(), cmd.modelAt !== undefined, story.optionsNow() ?? options);
+    // what the agent's process wrote to stderr, as it wrote it: an agent may end its turn as a
+    // success and say only there why it did nothing (ADR-0051); the engine adds no reading of its own
+    finished = true;
+    const stderr = (await conn.finish()).trim();
     return {
       stopReason: done.stopReason,
       last: story.last(),
       session: sid,
       ...(tokens !== undefined ? { tokens } : {}),
       ...(model !== undefined ? { model } : {}),
+      ...(stderr !== '' ? { stderr } : {}),
     };
   } catch (e) {
     for (const r of story.end()) c.ctx.progress(r);
@@ -417,7 +443,7 @@ async function turn(o: AcpRunnerOptions, cmd: AgentCommand, connect: Connect, c:
   } finally {
     ended = true;
     c.ctx.signal.removeEventListener('abort', onStop);
-    if (!isStopped()) conn.close();
+    if (!isStopped() && !finished) conn.close();
   }
 }
 

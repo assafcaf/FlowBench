@@ -22,6 +22,8 @@ export interface Script {
   /** The answer to a steering request. */
   steer?: 'injected' | 'idle' | 'fail' | undefined;
   usage?: unknown;
+  /** What the agent's process wrote to stderr during the turn. */
+  stderr?: string;
   /** Advertises ACP `auth/status` and answers it with this state ('fail': the request fails; 'hang': it never answers). */
   auth?: string;
   /** Announces these sign-in methods; with `signIn`, refuses `session/new` (authRequired) until `authenticate` names one of its `env_var` methods. */
@@ -155,6 +157,11 @@ export function fake(script: Script): { connect: Connect; log: Log; exit: (e: Er
       agent: c.agent,
       exited,
       explain: (e) => Promise.resolve(e),
+      finish: () => {
+        log.closed += 1;
+        c.close();
+        return Promise.resolve(script.stderr ?? '');
+      },
       close: () => {
         log.closed += 1;
         c.close();

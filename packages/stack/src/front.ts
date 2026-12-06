@@ -45,7 +45,7 @@ export function openFront(env: Env, o: { definitions?: Definitions; report: (wha
   const compiler = openCompiler({ nodeVersion: process.versions.node, env, kit: KIT, onError: o.report.bind(undefined, 'compiler'), version: '0.1.0' });
   if (!compiler.ok) throw new Error(compiler.error.message);
   const definitions = o.definitions ?? definitionsOf(compiler.value);
-  const opened = openRegistry({ nodeVersion: process.versions.node, env, definitions, now: o.now, newId: randomUUID, onError: o.report.bind(undefined, 'registry'), version: '0.1.0' });
+  const opened = openRegistry({ nodeVersion: process.versions.node, env, definitions, now: o.now, newId: randomUUID, onError: o.report.bind(undefined, 'registry'), version: '0.1.0', upgrade: adoptDerivedDoc });
   if (!opened.ok) throw new Error(opened.error.message);
   const registry = opened.value;
   // the Library beside the Registry (docs/library-spec.md §6): Find reads the Registry's catalog
@@ -111,7 +111,7 @@ export function adoptDerivedDoc(doc: WorkflowDocument): { doc: WorkflowDocument;
  */
 export async function upgradeDrafts(front: Front, note: (line: string) => void, report: (what: string, error?: unknown) => void): Promise<void> {
   try {
-    for (const u of await front.registry.registry.upgradeDrafts(DERIVED_NAMES_FIX, adoptDerivedDoc)) note(draftUpgradeLine(DERIVED_NAMES_FIX, u));
+    for (const u of await front.registry.registry.upgradeDrafts(DERIVED_NAMES_FIX)) note(draftUpgradeLine(DERIVED_NAMES_FIX, u));
   } catch (e) {
     report('registry: upgrading drafts to the current format', e);
   }

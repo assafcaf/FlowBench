@@ -115,6 +115,7 @@ export async function registryDoor(ctx: any): Promise<void> {
     newId: () => randomUUID(),
     onError: () => {},
     version: '0.0.0',
+    upgrade: () => undefined,
   });
   const status: Record<string, number> = { invalid: 400, not_found: 404, conflict: 409, refused: 422, incompatible: 426, unavailable: 503 };
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

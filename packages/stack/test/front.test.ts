@@ -5,6 +5,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { WorkflowDocument } from '@flowbench/contracts';
+import { openRegistry, type Registry } from '@flowbench/registry';
 import { DERIVED_NAMES_FIX, adoptDerivedDoc, openFront, upgradeDrafts } from '../src/front.js';
 
 const TMP = mkdtempSync(join(tmpdir(), 'fb-front-'));
@@ -42,21 +43,36 @@ describe('the drafts upgrade at start (QA P13-4)', () => {
   const named = (s: unknown): unknown => (isRecord(s) && s['kind'] === 'end' && s['name'] === undefined ? { ...s, name: 'Done' } : s);
   const older: WorkflowDocument = { ...migrated, workflows: migrated.workflows.map((w) => (isRecord(w) && Array.isArray(w['steps']) ? { ...w, steps: w['steps'].map(named) } : w)) };
 
-  it('a stray draft the old editor wrote on open reads as no change, once', async () => {
-    const f = openFront({ FLOWBENCH_REGISTRY_DATA_DIR: join(TMP, 'r5'), FLOWBENCH_LIBRARY_DATA_DIR: join(TMP, 'l5') }, { definitions: { compiler: 'test', compile: () => Promise.resolve({ runnable: false, problems: [{ message: 'not compiled here' }] }) }, ...quiet });
+  const ask = async (registry: Registry, type: string, body: unknown) => {
+    const r = await registry.handle({ id: randomUUID(), type, v: 1, at: quiet.now(), by: { client: 'test' }, idempotencyKey: randomUUID(), body });
+    if (!r.ok) throw new Error(r.error.message);
+    return r.value;
+  };
+  const env = { FLOWBENCH_REGISTRY_DATA_DIR: join(TMP, 'r5'), FLOWBENCH_LIBRARY_DATA_DIR: join(TMP, 'l5') };
+  const definitions = { compiler: 'test', compile: () => Promise.resolve({ runnable: false, problems: [{ message: 'not compiled here' }] }) };
+
+  it('a stray draft the old editor wrote on open reads as no change once upgraded, and a save in the old format is upgraded as it is written', async () => {
+    // the store as the PC has it: written before the upgrade, with the draft the old editor saved on open
+    const old = openRegistry({ nodeVersion: process.versions.node, env, definitions, now: quiet.now, newId: randomUUID, onError: () => undefined, version: '0.1.0', upgrade: () => undefined });
+    if (!old.ok) throw new Error(old.error.message);
+    await ask(old.value.registry, 'project.create', { project: 'mp', name: 'matt-peacock', doc: older, note: 'imported' });
+    await ask(old.value.registry, 'draft.save', { project: 'mp', expectedRevision: 1, doc: migrated });
+    expect(await ask(old.value.registry, 'project.get', { project: 'mp' })).toMatchObject({ draftChanged: true });
+    old.value.store.close();
+
+    const f = openFront(env, { definitions, ...quiet });
     try {
-      const ask = async (type: string, body: unknown) => {
-        const r = await f.registry.registry.handle({ id: randomUUID(), type, v: 1, at: quiet.now(), by: { client: 'test' }, idempotencyKey: randomUUID(), body });
-        if (!r.ok) throw new Error(r.error.message);
-        return r.value;
-      };
-      await ask('project.create', { project: 'mp', name: 'matt-peacock', doc: older, note: 'imported' });
-      await ask('draft.save', { project: 'mp', expectedRevision: 1, doc: migrated });
-      expect(await ask('project.get', { project: 'mp' })).toMatchObject({ draftChanged: true });
       const lines: string[] = [];
       await upgradeDrafts(f, (l) => lines.push(l), (what, e) => { throw new Error(`${what}: ${String(e)}`); });
       expect(lines).toEqual([`Registry: ${DERIVED_NAMES_FIX}: project mp's draft differed from its newest version only in format; it is that version again.`]);
-      expect(await ask('project.get', { project: 'mp' })).toMatchObject({ draftChanged: false });
+      expect(await ask(f.registry.registry, 'project.get', { project: 'mp' })).toMatchObject({ draftChanged: false });
+      await upgradeDrafts(f, (l) => lines.push(l), (what, e) => { throw new Error(`${what}: ${String(e)}`); });
+      expect(lines.length).toBe(1);
+      // the same save again, now: upgraded as it is written, so still no change
+      const p = await ask(f.registry.registry, 'project.get', { project: 'mp' });
+      const revision = typeof p === 'object' && p !== null && 'revision' in p && typeof p.revision === 'number' ? p.revision : 0;
+      await ask(f.registry.registry, 'draft.save', { project: 'mp', expectedRevision: revision, doc: migrated });
+      expect(await ask(f.registry.registry, 'project.get', { project: 'mp' })).toMatchObject({ draftChanged: false });
       expect(adoptDerivedDoc(older)?.what).toMatch(/^\d+ block names? and \d+ port lists? the app works out were dropped$/);
       expect(adoptDerivedDoc(migrated)).toBeUndefined();
     } finally {

@@ -1,21 +1,29 @@
 /**
- * Contracts evolve by the version rule (ADR-0055, rule A8): a change older readers accept bumps the
- * minor, any other change bumps the major. Older readers read answers tolerantly (they drop fields
- * they do not know, and skip event types of an open union), and services read commands strictly.
+ * Contracts evolve by the version rule (ADR-0055, rule A8): a change older parties accept bumps the
+ * minor, any other change bumps the major. Which changes those are depends on the direction a shape
+ * travels:
  *
- * What an older reader accepts, so what counts as **additive**:
- * - a new optional field;
- * - a new option of an open union (one marked `open`: the event unions, whose readers skip a type they do not know);
- * - a new exported shape (a new endpoint, a new event body).
- *
- * Everything else is **breaking**: a field removed, made required or made optional; a new required
- * field; a new option of a closed union or a new enum value (an older reader refuses it); a type, a
- * bound or a pattern changed; a shape removed.
+ * - An **answer** (a reply, an event, anything a client reads; the default) is read tolerantly:
+ *   readers drop fields they do not know and skip the event types of an open union. So a new field
+ *   (optional or not), a field now always sent, a union option or enum value no longer sent, and a
+ *   new option of an open union are **additive**. A field removed or made optional, and a new option
+ *   of a closed union or a new enum value (an older reader refuses it), are **breaking**.
+ * - A **command** (what a service accepts; marked `.meta({ direction: 'command' })`) is read
+ *   strictly by the service, so the service may only accept more: a new optional field, a field it
+ *   no longer requires, a new union option or enum value are **additive**. A field removed (older
+ *   clients still send it), a new required field, a field now required, or an option or value no
+ *   longer accepted are **breaking**.
+ * - Either way: a new exported shape is additive; a shape removed, or a type, bound or pattern
+ *   changed, is breaking. A string constant that becomes a pattern its old value still matches (a
+ *   version literal opened to its major, `sameMajor`) is additive.
  *
  * Pure: the shapes come in as JSON (`contractShapes()` now, `shapes.json` on main), findings go out.
  */
 import type { ContractShape, Json } from '@flowbench/contracts';
 import type { Finding } from './findings.js';
+
+/** Which way a shape travels: read by clients (`answer`) or accepted by a service (`command`). */
+export type Direction = 'answer' | 'command';
 
 /** What a change does to an older reader. */
 export interface Change {
@@ -34,10 +42,10 @@ function same(a: Json | undefined, b: Json | undefined): boolean {
 const names = (o: Json | undefined): Set<string> => new Set(Array.isArray(o) ? o.filter((x): x is string => typeof x === 'string') : []);
 
 /** The keywords compared one by one; any other keyword that differs is a breaking change of its node. */
-const WALKED = new Set(['properties', 'required', 'anyOf', 'oneOf', '$defs', 'items', 'additionalProperties', 'open', 'description']);
+const WALKED = new Set(['properties', 'required', 'anyOf', 'oneOf', '$defs', 'items', 'additionalProperties', 'open', 'description', 'direction', 'enum', 'const', 'pattern']);
 
 /** Compare one node of an old and a new JSON Schema, adding each change found under `at`. */
-export function compareSchema(old: Json, now: Json, at: string, out: Change[]): void {
+export function compareSchema(old: Json, now: Json, at: string, out: Change[], dir: Direction = 'answer'): void {
   if (same(old, now)) return;
   if (!isObj(old) || !isObj(now)) {
     out.push({ kind: 'breaking', what: `${at} changed` });
@@ -46,36 +54,80 @@ export function compareSchema(old: Json, now: Json, at: string, out: Change[]): 
   const keys = new Set([...Object.keys(old), ...Object.keys(now)]);
   const other = [...keys].filter((k) => !WALKED.has(k) && !same(old[k], now[k]));
   if (other.length > 0) out.push({ kind: 'breaking', what: `${at} changed its ${other.sort().join(', ')}` });
-  compareObject(old, now, at, out);
-  compareOptions(old, now, at, out);
-  compareDefs(old, now, at, out);
+  compareValue(old, now, at, out);
+  compareEnum(old, now, at, out, dir);
+  compareObject(old, now, at, out, dir);
+  compareOptions(old, now, at, out, dir);
+  compareDefs(old, now, at, out, dir);
   for (const k of ['items', 'additionalProperties'] as const) {
     const a = old[k];
     const b = now[k];
     if (a === undefined && b === undefined) continue;
     if (a === undefined || b === undefined) out.push({ kind: 'breaking', what: `${at} changed its ${k}` });
-    else compareSchema(a, b, k === 'items' ? `${at}[]` : `${at}.*`, out);
+    else compareSchema(a, b, k === 'items' ? `${at}[]` : `${at}.*`, out, dir);
   }
 }
 
-function compareObject(old: Obj, now: Obj, at: string, out: Change[]): void {
+/** A constant or a pattern: the same, or a constant opened to a pattern its old value still matches. */
+function compareValue(old: Obj, now: Obj, at: string, out: Change[]): void {
+  if (same(old['const'], now['const']) && same(old['pattern'], now['pattern'])) return;
+  const was = old['const'];
+  const pattern = now['pattern'];
+  if (typeof was === 'string' && now['const'] === undefined && old['pattern'] === undefined && typeof pattern === 'string' && matches(pattern, was)) {
+    out.push({ kind: 'additive', what: `${at} accepts more than ${JSON.stringify(was)} (${pattern})` });
+    return;
+  }
+  const what = !same(old['const'], now['const']) ? 'value' : 'pattern';
+  out.push({ kind: 'breaking', what: `${at} changed its ${what}` });
+}
+
+function matches(pattern: string, value: string): boolean {
+  try {
+    return new RegExp(pattern, 'u').test(value);
+  } catch {
+    return false;
+  }
+}
+
+/** The values of an enum: an answer may send fewer, a command may accept more. */
+function compareEnum(old: Obj, now: Obj, at: string, out: Change[], dir: Direction): void {
+  const a = old['enum'];
+  const b = now['enum'];
+  if (same(a, b)) return;
+  if (!Array.isArray(a) || !Array.isArray(b)) {
+    out.push({ kind: 'breaking', what: `${at} changed what it may be` });
+    return;
+  }
+  const was = new Set(a.map((v) => JSON.stringify(v)));
+  const is = new Set(b.map((v) => JSON.stringify(v)));
+  const added = [...is].filter((v) => !was.has(v));
+  const gone = [...was].filter((v) => !is.has(v));
+  if (added.length > 0)
+    out.push(dir === 'command' ? { kind: 'additive', what: `${at} accepts ${added.join(', ')} too` } : { kind: 'breaking', what: `${at} may be ${added.join(', ')}, which older readers refuse` });
+  if (gone.length > 0)
+    out.push(dir === 'command' ? { kind: 'breaking', what: `${at} no longer accepts ${gone.join(', ')}` } : { kind: 'additive', what: `${at} is no longer ${gone.join(', ')}` });
+}
+
+function compareObject(old: Obj, now: Obj, at: string, out: Change[], dir: Direction): void {
   const was = isObj(old['properties']) ? old['properties'] : {};
   const is = isObj(now['properties']) ? now['properties'] : {};
   const wasReq = names(old['required']);
   const isReq = names(now['required']);
+  const command = dir === 'command';
   for (const [k, v] of Object.entries(was)) {
     const n = is[k];
     if (n === undefined) {
       out.push({ kind: 'breaking', what: `${at}.${k} was removed` });
       continue;
     }
-    if (wasReq.has(k) && !isReq.has(k)) out.push({ kind: 'breaking', what: `${at}.${k} is no longer required` });
-    if (!wasReq.has(k) && isReq.has(k)) out.push({ kind: 'breaking', what: `${at}.${k} became required` });
-    compareSchema(v, n, `${at}.${k}`, out);
+    if (wasReq.has(k) && !isReq.has(k)) out.push(command ? { kind: 'additive', what: `${at}.${k} may be left out` } : { kind: 'breaking', what: `${at}.${k} is no longer required` });
+    if (!wasReq.has(k) && isReq.has(k)) out.push(command ? { kind: 'breaking', what: `${at}.${k} became required` } : { kind: 'additive', what: `${at}.${k} is always sent` });
+    compareSchema(v, n, `${at}.${k}`, out, dir);
   }
   for (const k of Object.keys(is)) {
     if (k in was) continue;
-    out.push(isReq.has(k) ? { kind: 'breaking', what: `${at}.${k} is a new required field` } : { kind: 'additive', what: `${at}.${k} is a new optional field` });
+    if (!isReq.has(k)) out.push({ kind: 'additive', what: `${at}.${k} is a new optional field` });
+    else out.push(command ? { kind: 'breaking', what: `${at}.${k} is a new required field` } : { kind: 'additive', what: `${at}.${k} is a new field, which older readers drop` });
   }
 }
 
@@ -90,7 +142,7 @@ function optionKey(o: Json, i: number): string {
   return `#${String(i)}`;
 }
 
-function compareOptions(old: Obj, now: Obj, at: string, out: Change[]): void {
+function compareOptions(old: Obj, now: Obj, at: string, out: Change[], dir: Direction): void {
   for (const k of ['anyOf', 'oneOf'] as const) {
     const was = old[k];
     const is = now[k];
@@ -104,24 +156,30 @@ function compareOptions(old: Obj, now: Obj, at: string, out: Change[]): void {
     const open = now['open'] === true && old['open'] === true;
     for (const [key, o] of before) {
       const n = after.get(key);
-      if (n === undefined) out.push({ kind: 'breaking', what: `${at} lost its option ${key}` });
-      else compareSchema(o, n, `${at}(${key})`, out);
+      if (n === undefined) out.push(dir === 'command' ? { kind: 'breaking', what: `${at} no longer accepts ${key}` } : { kind: 'additive', what: `${at} no longer sends ${key}` });
+      else compareSchema(o, n, `${at}(${key})`, out, dir);
     }
     for (const key of after.keys()) {
       if (before.has(key)) continue;
-      out.push(open ? { kind: 'additive', what: `${at} has a new option ${key}, which older readers skip` } : { kind: 'breaking', what: `${at} has a new option ${key}, which older readers refuse` });
+      if (dir === 'command') out.push({ kind: 'additive', what: `${at} accepts a new option ${key}` });
+      else out.push(open ? { kind: 'additive', what: `${at} has a new option ${key}, which older readers skip` } : { kind: 'breaking', what: `${at} has a new option ${key}, which older readers refuse` });
     }
   }
 }
 
-function compareDefs(old: Obj, now: Obj, at: string, out: Change[]): void {
+function compareDefs(old: Obj, now: Obj, at: string, out: Change[], dir: Direction): void {
   const was = isObj(old['$defs']) ? old['$defs'] : {};
   const is = isObj(now['$defs']) ? now['$defs'] : {};
   for (const [k, v] of Object.entries(was)) {
     const n = is[k];
     if (n === undefined) out.push({ kind: 'breaking', what: `${at}'s shared part ${k} was removed` });
-    else compareSchema(v, n, `${at}<${k}>`, out);
+    else compareSchema(v, n, `${at}<${k}>`, out, dir);
   }
+}
+
+/** The direction a schema travels: `command` when it is marked so, else `answer`. */
+export function directionOf(schema: Json | undefined): Direction {
+  return isObj(schema) && schema['direction'] === 'command' ? 'command' : 'answer';
 }
 
 /** Compare one contract's shapes, schema by schema. */
@@ -130,7 +188,7 @@ export function compareContract(old: ContractShape, now: ContractShape): Change[
   for (const [name, s] of Object.entries(old.schemas)) {
     const n = now.schemas[name];
     if (n === undefined) out.push({ kind: 'breaking', what: `${name} was removed` });
-    else compareSchema(s, n, name, out);
+    else compareSchema(s, n, name, out, directionOf(n));
   }
   for (const name of Object.keys(now.schemas)) if (!(name in old.schemas)) out.push({ kind: 'additive', what: `${name} is new` });
   return out;
@@ -163,7 +221,9 @@ export function checkVersionRule(where: string, base: ContractShape | undefined,
   const breaking = changes.filter((c) => c.kind === 'breaking');
   if (breaking.length > 0) {
     if (is.major > was.major) return [];
-    return [{ rule: 'A8', where, message: `changes ${now.version} in a way older readers refuse (${listed(breaking)}). Keep the old shape and add beside it, or bump the major to ${is.service}/${String(was.major + 1)}.0.` }];
+    const loosened = breaking.some((c) => c.what.endsWith('is no longer required'));
+    const hint = loosened ? ' A shape a service accepts is a command: mark it .meta({ direction: \'command\' }), and it may loosen.' : '';
+    return [{ rule: 'A8', where, message: `changes ${now.version} in a way older readers refuse (${listed(breaking)}). Keep the old shape and add beside it, or bump the major to ${is.service}/${String(was.major + 1)}.0.${hint}` }];
   }
   if (is.major > was.major || (is.major === was.major && is.minor > was.minor)) return [];
   return [{ rule: 'A8', where, message: `adds to ${now.version} (${listed(changes)}) but keeps its version. Bump the minor to ${is.service}/${String(was.major)}.${String(was.minor + 1)}.` }];

@@ -12,7 +12,7 @@ import { Readable } from 'node:stream';
 import { mintLaunchGrant } from '@flowbench/service-node';
 import { afterAll, describe, expect, it } from 'vitest';
 import { claudeMiddleware, configStore, createRunManager, realPath, reposRoot, type LaunchGrants } from '../src/index.js';
-import { cloneSource, createRootRepos, unwritable, type Cloner } from '../src/runs/root-repos.js';
+import { cloneArgs, cloneSource, createRootRepos, unwritable, type Cloner } from '../src/runs/root-repos.js';
 
 const TMP = realPath(mkdtempSync(join(tmpdir(), 'fb-root-')));
 afterAll(() => rmSync(TMP, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
@@ -80,6 +80,9 @@ describe('adding a repository in the repositories folder (ADR-0044)', { timeout:
     const adds = createRootRepos(root);
     expect(adds.create({ name: 'todo' })).toEqual({ ok: true, path: join(root, 'todo'), text: 'Created todo on main.' });
     expect(sh(join(root, 'todo'), 'symbolic-ref', '--short', 'HEAD').trim()).toBe('main');
+    // RR7: file modes and line endings of the shared folder do not count as changes
+    expect(sh(join(root, 'todo'), 'config', '--local', 'core.filemode').trim()).toBe('false');
+    expect(sh(join(root, 'todo'), 'config', '--local', 'core.autocrlf').trim()).toBe('false');
     expect((await runs.folders()).map((f) => [f.name, f.git.repo])).toEqual([['notes', false], ['todo', true]]);
     expect(() => adds.create({ name: 'todo' })).toThrow(/already in the repositories folder/);
     for (const bad of ['', '../x', 'a/b', '.git', 'con']) expect(() => adds.create({ name: bad })).toThrow(/Name it with letters/);
@@ -192,5 +195,11 @@ describe('a repositories folder FlowBench may not write in', () => {
     expect(() => r.create({ name: 'demo' })).toThrow(/^FlowBench may not write in the repositories folder/u);
     expect(() => r.clone({ url: 'https://example.com/a/demo.git' })).toThrow(/^FlowBench may not write in the repositories folder/u);
     expect(existsSync(root)).toBe(false);
+  });
+});
+
+describe('a clone into the repositories folder (RR7)', () => {
+  it('writes the folder\'s settings into the new repository', () => {
+    expect(cloneArgs('https://example.com/a.git', '/repos/.cloning-a')).toEqual(['clone', '--quiet', '-c', 'core.filemode=false', '-c', 'core.autocrlf=false', '--', 'https://example.com/a.git', '/repos/.cloning-a']);
   });
 });

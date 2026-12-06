@@ -334,6 +334,7 @@ These are choices the tests make where no contract decides yet. A service that a
 | RR4 | **The Run dialog reads the list again every 2 seconds while a clone is under way** (`CLONE_POLL_MS`), and stops when none is. | The clone runs in the background; a read is cheap and bounded to the time a clone takes. | Proposed |
 | RR5 | **A repository in the folder is named by its folder** (`[A-Za-z0-9_][A-Za-z0-9._-]{0,99}`, no Windows device names, no trailing dot); other folders there are left out, and `FLOWBENCH_ENGINE_REPOS` names win. | The name must mean the same folder on every OS and inside every container, and never climb out of the folder. | Proposed |
 | RR6 | **Adding a repository first checks FlowBench may write in the folder** (`unwritable`), and says how to give it access (its uid, `chmod`/`chown`) instead of the system's `EACCES`. | On Linux, Docker makes a missing bind-mount folder as root; the containers run as uid 1000. | Proposed |
+| RR7 | **A repository added to the folder gets `core.filemode=false` and `core.autocrlf=false`** (`FOLDER_REPO_CONFIG`, new and cloned). | The folder is a bind mount shared with the host (often Windows), where files are edited too: modes do not cross it, so without this every host edit shows as a mode change and the Run dialog asks to commit it. Executable bits of new files are then not recorded from the disk; harness scripts run through `bash`. | Proposed |
 
 ## Imported runs (`packages/run-import`, `packages/contracts/src/imported.ts`, docs/cutover-spec.md §6)
 

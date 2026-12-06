@@ -28,9 +28,21 @@ export const URL_CHARS = 2000;
 export type Cloner = (url: string, dest: string) => Promise<{ code: number; output: string }>;
 
 /** `git clone`, never asking for a password (a repository that needs one fails at once instead of waiting). */
+/**
+ * RR7: the settings every repository FlowBench adds to the repositories folder gets. The folder is
+ * shared with the host (a bind mount, often from Windows), where the same files are edited: file
+ * modes do not cross it, so git must not count them as changes, and line endings stay as committed.
+ */
+export const FOLDER_REPO_CONFIG: Readonly<Record<string, string>> = { 'core.filemode': 'false', 'core.autocrlf': 'false' };
+
+/** The `git clone` arguments for `url` into `dest`, with `FOLDER_REPO_CONFIG` written into the new repository. */
+export function cloneArgs(url: string, dest: string): string[] {
+  return ['clone', '--quiet', ...Object.entries(FOLDER_REPO_CONFIG).flatMap(([k, v]) => ['-c', `${k}=${v}`]), '--', url, dest];
+}
+
 export const gitClone: Cloner = (url, dest) =>
   new Promise((resolve) => {
-    execFile('git', ['clone', '--quiet', '--', url, dest], { encoding: 'utf8', windowsHide: true, timeout: CLONE_MS, maxBuffer: 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }, (err, stdout, stderr) => {
+    execFile('git', cloneArgs(url, dest), { encoding: 'utf8', windowsHide: true, timeout: CLONE_MS, maxBuffer: 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }, (err, stdout, stderr) => {
       resolve({ code: err ? 1 : 0, output: `${stderr}${stdout}`.trim().slice(-2000) });
     });
   });
@@ -112,7 +124,7 @@ export function createRootRepos(root: string, o: { clone?: Cloner } = {}) {
       const dir = join(root, name);
       mkdirSync(dir);
       try {
-        initRepo(dir, { readme: `# ${name}\n` });
+        initRepo(dir, { readme: `# ${name}\n`, config: FOLDER_REPO_CONFIG });
       } catch (e) {
         rmSync(dir, { recursive: true, force: true });
         throw e;

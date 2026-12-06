@@ -35,11 +35,15 @@ import {
   type StartRequest,
   REASONS,
   refuse,
+  type PreflightAnswer,
+  type PreflightRequest,
+  type StartDress,
 } from '@flowbench/contracts';
 import { createHash } from 'node:crypto';
 import { fingerprint } from '@flowbench/service-node';
+import { planRunDress, type CompilerPort, type PlannedDress } from './dress.js';
 import type { EngineClient } from './engine.js';
-import type { Plans } from './plans.js';
+import type { Plans, RunnableVersion } from './plans.js';
 import { askLibrary, type LibraryPort } from './library.js';
 import { askRegistry, type RegistryPort } from './registry.js';
 import type { GatewayStore, RunRecord } from './store.js';
@@ -49,6 +53,11 @@ export interface GatewayOptions {
   engine: EngineClient;
   plans: Plans;
   registry: RegistryPort;
+  /**
+   * ADR-0056: the Compiler, which plans the harness a run lays down on its branch. Without one, a run
+   * starts from its base as it is (the base must hold the harness already).
+   */
+  compiler?: CompilerPort;
   /** The Library (docs/library-spec.md §6); without one, `/v1/library` answers that there is none. */
   library?: LibraryPort;
   /** ms since the epoch. */
@@ -193,7 +202,29 @@ export class Gateway {
     if (rec.fingerprint !== fp) return reused(key);
     // a key whose run was deleted never starts it again (ES26)
     if (rec.deletedAt !== undefined) return fail('conflict', `The idempotency key "${key}" started run ${rec.run}, which you deleted. Use a new key to start a new run.`);
-    const p = plan.value;
+    const answer = await this.launch(by, scoped, rec.run, workflow, plan.value, req);
+    // a start that made no run leaves no record: a refusal answers the start, it is not a run (QA P6-4)
+    if (!answer.ok) await this.forgetIfNone(scoped, rec.run);
+    return answer;
+  }
+
+  /** Mark refused a start whose run the engine does not have; one it cannot answer for stays a run, so the same key reaches it again. */
+  private async forgetIfNone(key: string, runId: string): Promise<void> {
+    const found = await this.d.engine.lookup([runId]);
+    if (found.ok && found.value.length === 0) this.d.store.refuse(key, runId, this.d.now());
+  }
+
+  /** Plan the dress of a claimed start and send it to the engine. */
+  private async launch(by: Acting, scoped: string, runId: string, workflow: string, p: RunnableVersion, req: StartRequest): Promise<Result<CommandAnswer>> {
+    // ADR-0048: the harness is laid over the run's checkout, planned from its base, never written into the person's repository
+    let dress: StartDress | undefined;
+    if (this.d.compiler !== undefined) {
+      const planned = await this.dressOf(req.project, req.version, p.harness, { repo: req.place.repo, at: req.place.base, ...(req.dress !== undefined ? { dress: req.dress } : {}) });
+      if (!planned.ok) return planned;
+      const stop = whyNot(planned.value);
+      if (stop !== undefined) return fail('refused', stop, { conflicts: planned.value.conflicts.map((c) => c.path) });
+      dress = planned.value.dress;
+    }
     return this.d.engine.command({
       id: this.d.requestId(),
       type: 'start',
@@ -201,7 +232,7 @@ export class Gateway {
       at: iso(this.d.now()),
       by,
       idempotencyKey: scoped,
-      runId: rec.run,
+      runId,
       body: {
         plan: p.plan,
         project: p.project,
@@ -216,8 +247,49 @@ export class Gateway {
         secrets: req.secrets,
         ...(req.restartOf !== undefined ? { restartOf: req.restartOf } : {}),
         ...(req.continues !== undefined ? { continues: req.continues } : {}),
+        ...(dress !== undefined ? { dress } : {}),
       },
     });
+  }
+
+  /**
+   * ADR-0048 item 3: everything a start checks, writing nothing: the published version, the
+   * engine's admission of its plan on the repository with these bindings, and the dress of the base.
+   */
+  async preflight(req: PreflightRequest): Promise<Result<PreflightAnswer>> {
+    const plan = await this.d.plans.plan(req.project, req.version);
+    if (!plan.ok) return plan;
+    const workflow = req.workflow ?? plan.value.root;
+    if (plan.value.plan.workflows[workflow]?.isRoot !== true) return fail('invalid', `${req.project} v${String(req.version)} cannot start "${workflow}" on its own.`);
+    const problems = await this.d.engine.check({ repo: req.repo, plan: plan.value.plan, bindings: req.bindings });
+    if (!problems.ok) return problems;
+    if (this.d.compiler === undefined) return ok({ ok: problems.value.length === 0, problems: problems.value });
+    const planned = await this.dressOf(req.project, req.version, plan.value.harness, { repo: req.repo, at: req.at, ...(req.dress !== undefined ? { dress: req.dress } : {}) });
+    if (!planned.ok) {
+      // a repository the engine cannot read, a branch it does not have: one more reason, in the same list
+      if (planned.error.code === 'unavailable') return planned;
+      return ok({ ok: false, problems: [...problems.value, planned.error.message] });
+    }
+    const d = planned.value;
+    const stop = whyNot(d);
+    return ok({
+      ok: problems.value.length === 0 && stop === undefined,
+      commit: d.commit,
+      problems: problems.value,
+      dress: { harness: d.harness, ...(d.replaced !== undefined ? { replaced: d.replaced } : {}), files: d.files, conflicts: d.conflicts, blockers: d.blockers },
+    });
+  }
+
+  /** The dress of a version's harness on `at` of a repository (ADR-0056). */
+  private async dressOf(project: string, version: number, harness: string, q: { repo: string; at: string; dress?: StartRequest['dress'] }): Promise<Result<PlannedDress>> {
+    const compiler = this.d.compiler;
+    if (compiler === undefined) return fail('unavailable', 'This Gateway has no Compiler, so it cannot lay a harness down.');
+    const doc = await this.d.plans.doc(project, version);
+    if (!doc.ok) return doc;
+    return planRunDress(
+      { engine: this.d.engine, compiler, requestId: this.d.requestId, now: this.d.now },
+      { repo: q.repo, at: q.at, doc: doc.value, harness, ...(q.dress?.set !== undefined ? { set: q.dress.set } : {}), ...(q.dress?.replace !== undefined ? { replace: q.dress.replace } : {}) },
+    );
   }
 
   /** A command to one of the person's runs, as them (GW3). */
@@ -356,4 +428,15 @@ const scope = (person: string, key: string): string => `${person}:${key}`;
 
 function reused(key: string): Result<never> {
   return fail('conflict', `The idempotency key "${key}" was used for another request. Use a new key for a new request.`);
+}
+
+/** Why a planned dress cannot be laid down, in the person's words; undefined when it can. */
+function whyNot(d: PlannedDress): string | undefined {
+  if (d.blockers.length > 0) return `The harness cannot be laid down on this base: ${d.blockers.join(' ')}`;
+  if (d.conflicts.length > 0) {
+    const n = d.conflicts.length;
+    const shown = d.conflicts.slice(0, 3).map((c) => c.path).join(', ') + (n > 3 ? ` and ${String(n - 3)} more` : '');
+    return `${String(n)} file${n === 1 ? '' : 's'} of yours ${n === 1 ? 'is' : 'are'} where the workflow puts its own: ${shown}. Run on the workflow's version for this run (yours stay on your branch), or rename yours.`;
+  }
+  return undefined;
 }

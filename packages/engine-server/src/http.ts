@@ -20,12 +20,16 @@ import {
   EngineImport, checkImportedLine, RunDeleteQuery, RunFilesQuery,
   RunLookup,
   RunPageQuery,
+  RepoRead,
+  StartCheck,
   ReadinessAsk,
   HarnessId,
   SecretName,
   SecretWrite,
   SetupHarness,
   StreamFrom,
+  type RepoReadAnswer,
+  type Result,
   check,
   checkEvent,
   fail,
@@ -54,6 +58,10 @@ export interface ApiOptions {
   token: string;
   /** ES28: what the engine's agent needs of a workflow (`GET /v1/agent`), from its setup. */
   agent: () => Promise<EngineAgent>;
+  /** 1.11 (ADR-0056): fetch a repository into the engine's clone and read what a dress plan reads at a commit or branch. */
+  read: (r: RepoRead) => Promise<Result<RepoReadAnswer>>;
+  /** 1.11 (ADR-0048 item 3): why this engine could not start a run of a plan on a repository with its bindings now; admission runs the same. */
+  check: (c: StartCheck) => Promise<string[]>;
   /** ADR-0046: the machine's setup and readiness (`/v1/readiness`, `/v1/setup`). */
   machine: Machine;
   /** Readiness checks besides the host's own (the agent runner). */
@@ -110,9 +118,28 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
     return a.ok ? send(res, 200, a) : send(res, HTTP_STATUS.incompatible, a);
   }
 
-  if (path === '/v1/commands') {
+  if (path === '/v1/repos/read') {
     if (method !== 'POST') return wrongMethod(res, 'POST');
     const body = await readBody(req, res, ENGINE_API_LIMITS.bodyBytes);
+    if (body === ANSWERED) return body;
+    const r = check(RepoRead, body.json);
+    if (!r.ok) return error(res, r.error);
+    const a = await o.read(r.value);
+    return a.ok ? send(res, 200, a.value) : error(res, a.error);
+  }
+
+  if (path === '/v1/check') {
+    if (method !== 'POST') return wrongMethod(res, 'POST');
+    const body = await readBody(req, res, ENGINE_API_LIMITS.bodyBytes);
+    if (body === ANSWERED) return body;
+    const c = check(StartCheck, body.json);
+    if (!c.ok) return error(res, c.error);
+    return send(res, 200, { problems: await o.check(c.value) });
+  }
+
+  if (path === '/v1/commands') {
+    if (method !== 'POST') return wrongMethod(res, 'POST');
+    const body = await readBody(req, res, ENGINE_API_LIMITS.commandBytes);
     if (body === ANSWERED) return body;
     const c = check(CommandRequest, body.json);
     if (!c.ok) return error(res, c.error);

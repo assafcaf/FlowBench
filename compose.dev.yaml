@@ -10,8 +10,9 @@
 # it when a file it imported changes; the web app's server is Vite's, which hot-reloads the page and
 # loads its own server-side code (the Gateway door, the Run dialog, the agent panel) again after any
 # package source changes (ADR-0055). A change to package.json, package-lock.json, the Dockerfile or
-# docker/ (entrypoint, build) rebuilds the images. node_modules is never synced: each image keeps its own,
-# installed for Linux.
+# docker/ (entrypoint, build) rebuilds the images: npm run docker:dev does that itself, with the
+# checkout's commit at that rebuild as the images' label (compose watch's own `rebuild` would keep the
+# commit compose started with). node_modules is never synced: each image keeps its own, installed for Linux.
 
 # the commit of the checkout the code was synced from, written by npm run docker:dev into a synced
 # file, so /readyz names the code a service runs (`code`) apart from its image's (ADR-0055)
@@ -33,17 +34,6 @@ x-dev-watch: &dev-watch
   - action: sync
     path: ./examples
     target: /app/examples
-  - action: rebuild
-    path: ./package.json
-  - action: rebuild
-    path: ./package-lock.json
-  # what the images are built from beyond the sources: a change rebuilds them, never runs stale (ADR-0055)
-  - action: rebuild
-    path: ./Dockerfile
-  - action: rebuild
-    path: ./docker/entrypoint.sh
-  - action: rebuild
-    path: ./docker/build.mjs
 
 services:
   engine:

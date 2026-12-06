@@ -9,6 +9,7 @@ import {
   danglingArgs,
   eventsArgs,
   IMAGE_LABEL,
+  IMAGE_SOURCES,
   idsOf,
   inspectArgs,
   isSetupFile,
@@ -228,9 +229,9 @@ describe('a running FlowBench older than the checkout is named, never run stale 
 });
 
 describe('docker:dev keeps its setup, and npm run update is one command (ADR-0055 item 5)', () => {
-  it('IMG12: the setup is the compose files, .env, the tool servers\' env file and the deployment version', () => {
-    for (const f of ['compose.yaml', 'compose.dev.yaml', 'compose.override.yml', '.env', 'docker/tools.env', DEPLOYMENT_SOURCE, '.\\compose.yaml']) expect(isSetupFile(f)).toBe(true);
-    for (const f of ['.env.example', 'README.md', 'docker/entrypoint.sh', 'packages/service-node/src/index.ts', 'compose.yaml.bak', CODE_FILE]) expect(isSetupFile(f)).toBe(false);
+  it('IMG12: the setup is the compose files, .env, the tool servers\' env file, the deployment version and the images\' sources', () => {
+    for (const f of ['compose.yaml', 'compose.dev.yaml', 'compose.override.yml', '.env', 'docker/tools.env', DEPLOYMENT_SOURCE, '.\\compose.yaml', ...IMAGE_SOURCES]) expect(isSetupFile(f)).toBe(true);
+    for (const f of ['.env.example', 'README.md', 'docker/smoke.sh', 'packages/service-node/src/index.ts', 'packages/stack/package.json', 'compose.yaml.bak', CODE_FILE]) expect(isSetupFile(f)).toBe(false);
     // the code's deployment source counts only for its version; line ends do not count
     const before = setupOf({ 'compose.yaml': 'a\r\nb\n', [DEPLOYMENT_SOURCE]: '// x\nexport const DEPLOYMENT_VERSION = 3;\n', 'README.md': 'ignored' });
     expect(before).toEqual({ 'compose.yaml': 'a\nb\n', [DEPLOYMENT_SOURCE]: '3' });
@@ -240,6 +241,13 @@ describe('docker:dev keeps its setup, and npm run update is one command (ADR-005
     expect(setupChanges(before, setupOf({ [DEPLOYMENT_SOURCE]: 'export const DEPLOYMENT_VERSION = 3;', '.env': undefined }))).toEqual(['compose.yaml']);
     expect(setupOf({ [DEPLOYMENT_SOURCE]: 'no version here' })).toEqual({ [DEPLOYMENT_SOURCE]: '' });
     expect(restartNote(['.env', 'compose.yaml'])).toBe('the setup changed (.env, compose.yaml): starting FlowBench again from this checkout. Runs in progress wait and go on once it is up.');
+    expect(restartNote(['package-lock.json'], 'c'.repeat(40))).toBe('the setup changed (package-lock.json): building the images again and starting FlowBench again from this checkout (ccccccc). Runs in progress wait and go on once it is up.');
+  });
+
+  it('IMG15: the images\' sources are rebuilt by docker:dev, not by compose watch, which would keep the commit compose started with (QA P8-5)', () => {
+    const devYaml = readFileSync(join(ROOT, 'compose.dev.yaml'), 'utf8');
+    expect(devYaml).not.toContain('action: rebuild');
+    for (const f of IMAGE_SOURCES) expect(readFileSync(join(ROOT, f), 'utf8').length).toBeGreaterThan(0);
   });
 
   it('IMG13: update starts the stack, leaves it to a docker:dev that runs, or takes over one from before it could restart itself', () => {

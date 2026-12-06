@@ -194,7 +194,10 @@ plain `up`):
   source changes, so it never runs code older than the services it talks to (ADR-0055). It waits
   while a run's turn is in flight in the studio.
 - A change to `package.json`, `package-lock.json`, the `Dockerfile`, `docker/entrypoint.sh` or
-  `docker/build.mjs` rebuilds the images.
+  `docker/build.mjs` rebuilds the images. `docker:dev` does that itself (stop, build, start), so each
+  image is labelled with the checkout's commit at that rebuild, which `/readyz` reports as `image`;
+  compose watch's own rebuild would keep the commit compose started with. A plain
+  `docker compose … up --watch` therefore syncs code but does not rebuild.
 - `git pull` (or `npm run update`) is an edit like any other: the changed files are copied and the
   services restart.
 - A change to the setup itself is something a running watch cannot take in: the compose files,

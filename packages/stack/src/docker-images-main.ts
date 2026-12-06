@@ -195,6 +195,7 @@ async function dev(compose: readonly string[]): Promise<number> {
       });
     };
     const start = (): void => {
+      // FLOWBENCH_COMMIT, the build's label, is the checkout's commit at this start: freshness() read it just before (QA P8-5)
       const child = spawn('docker', compose, { stdio: 'inherit', windowsHide: true });
       stack = child;
       child.on('error', (e) => {
@@ -209,7 +210,7 @@ async function dev(compose: readonly string[]): Promise<number> {
       const now = await readSetup(dir);
       const changed = setupChanges(kept, now);
       if (changed.length === 0 || stopping()) return;
-      say(restartNote(changed));
+      say(restartNote(changed, await commitOf(dir)));
       // a setup that cannot start (no .env) is said, and the stack keeps running as it was
       if ((await setup()) === undefined) {
         say('FlowBench keeps running with its old setup until the setup above is fixed.');

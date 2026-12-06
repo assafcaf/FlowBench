@@ -243,13 +243,20 @@ export function staleNotes(running: readonly Running[], want: { readonly commit:
 export const SETUP_DIRS = ['.', 'docker', 'packages/service-node/src'] as const;
 
 /**
+ * What the images are built from beyond the synced sources. docker:dev rebuilds them itself (not
+ * compose watch's `rebuild`, which keeps the commit compose started with), so each rebuild is
+ * labelled with the checkout's commit at that rebuild (QA P8-5).
+ */
+export const IMAGE_SOURCES = ['package.json', 'package-lock.json', 'Dockerfile', 'docker/entrypoint.sh', 'docker/build.mjs'] as const;
+
+/**
  * Whether a file is part of the setup the stack was started with: a change to it takes effect only
- * when the stack starts again. The compose files, the person's .env, the tool servers' env file and
- * the code's deployment version.
+ * when the stack starts again. The compose files, the person's .env, the tool servers' env file,
+ * the code's deployment version and the images' sources.
  */
 export function isSetupFile(rel: string): boolean {
   const path = rel.split('\\').join('/').replace(/^\.\//u, '');
-  return /^compose(?:\.[A-Za-z0-9_-]+)*\.ya?ml$/u.test(path) || path === '.env' || path === 'docker/tools.env' || path === DEPLOYMENT_SOURCE;
+  return /^compose(?:\.[A-Za-z0-9_-]+)*\.ya?ml$/u.test(path) || path === '.env' || path === 'docker/tools.env' || path === DEPLOYMENT_SOURCE || (IMAGE_SOURCES as readonly string[]).includes(path);
 }
 
 /** The file that holds the code's `DEPLOYMENT_VERSION`. */
@@ -274,8 +281,10 @@ export function setupChanges(before: Readonly<Record<string, string>>, after: Re
 }
 
 /** What `docker:dev` says when it starts the stack again. */
-export function restartNote(changed: readonly string[]): string {
-  return `the setup changed (${changed.join(', ')}): starting FlowBench again from this checkout. Runs in progress wait and go on once it is up.`;
+export function restartNote(changed: readonly string[], commit?: string): string {
+  const at = commit === undefined ? 'this checkout' : `this checkout (${commit.slice(0, 7)})`;
+  const builds = changed.some((c) => (IMAGE_SOURCES as readonly string[]).includes(c));
+  return `the setup changed (${changed.join(', ')}): ${builds ? 'building the images again and ' : ''}starting FlowBench again from ${at}. Runs in progress wait and go on once it is up.`;
 }
 
 /** Dev mode: the synced file where docker:dev writes the commit of the checkout (FLOWBENCH_CODE_FILE in compose.dev.yaml). */

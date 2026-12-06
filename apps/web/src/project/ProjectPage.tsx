@@ -5,7 +5,7 @@
  */
 import { useState } from 'react';
 import { useEditor } from '../store/editor';
-import { createProject, deleteProject, openProject, projectDoc, projectStats, useProjects } from '../store/projects';
+import { createProject, deleteProject, openProject, projectDoc, projectStats, sharedNames, useProjects, type ProjectMeta } from '../store/projects';
 import { href } from '../store/route';
 import { Button } from '../ui/controls';
 import { Icon } from '../ui/Icon';
@@ -22,6 +22,33 @@ export function ProjectPage() {
     <div className="fb-page fb-proj">
       <HarnessIdentityBlock doc={doc} />
     </div>
+  );
+}
+
+/** Names two or more projects share (made before names were unique, G17): one quiet line each,
+ *  linking to the settings where one is renamed. Nothing renames them on its own. */
+export function SharedNames({ items, current }: { items: ReadonlyArray<ProjectMeta>; current: string }) {
+  return (
+    <>
+      {sharedNames(items).map((g) => {
+        // Rename one in its own settings: the open one when it is among them, else the first.
+        const pick = g.ids.includes(current) ? current : g.ids[0];
+        return (
+          <p key={g.name} className="fb-shared-name">
+            {g.ids.length} projects are named “{g.name}”:{' '}
+            {pick === current ? (
+              <a className="fb-link" href={href({ screen: 'project' })}>
+                rename one
+              </a>
+            ) : pick === undefined ? null : (
+              <button type="button" className="fb-link" onClick={() => void openProject(pick, { screen: 'project' })}>
+                rename one
+              </button>
+            )}
+          </p>
+        );
+      })}
+    </>
   );
 }
 
@@ -47,6 +74,7 @@ export function ProjectsPage({ create }: { create?: boolean } = {}) {
           + New project
         </Button>
       </form>
+      <SharedNames items={items} current={current} />
       <ul className="fb-pgrid">
         {items.map((p) => {
           const doc = projectDoc(p.id);

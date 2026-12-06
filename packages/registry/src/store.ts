@@ -117,6 +117,10 @@ export interface RegistryStore {
   /** Events after seq `after`, in order, at most `limit`. */
   events(after: number, limit: number): Promise<RegistryEvent[]>;
   write(change: Write): Promise<WriteOutcome>;
+  /** What a one-time data fix named `fix` recorded when it was done on this store, or undefined when it was not done yet. */
+  fixDone(fix: string): Promise<string | undefined>;
+  /** Records that the one-time data fix `fix` is done, with what it did, so it never runs again on this store. */
+  markFixDone(fix: string, record: string): Promise<void>;
   /** Whether the store can do its work now (readiness). */
   check(): Promise<Probe>;
   close(): void;

@@ -17,7 +17,7 @@ import { isAbsolute } from 'node:path';
 import { checkRuntime } from '@flowbench/contracts';
 import { DEFAULT_HOST, DEFAULT_PORT, GATEWAY_VERSION, gatewayConfig, issueToken, startGateway } from '@flowbench/gateway';
 import { buildOf, dropFirst, readSecretFile, refuseOldSetup } from '@flowbench/service-node';
-import { openFront } from './front.js';
+import { openFront, restoreNames } from './front.js';
 import { secret } from './keys.js';
 
 const EX_CONFIG = 78;
@@ -83,6 +83,7 @@ async function main(): Promise<void> {
     process.exitCode = EX_CONFIG;
     return;
   }
+  await restoreNames(front, (line) => { log('info', line); }, (what, e) => { log('error', what, e); });
   const gateway = await startGateway(cfg, {
     build: () => buildOf(process.env),
     engineToken,
@@ -90,6 +91,7 @@ async function main(): Promise<void> {
     ...(launcherKey !== undefined ? { launcherKey } : {}),
     registry: front.registry.registry,
     library: front.library.library,
+    compiler: front.compiler,
     now: () => Date.now(),
     secret,
     uuid: randomUUID,

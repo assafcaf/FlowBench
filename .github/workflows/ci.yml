@@ -79,6 +79,8 @@ jobs:
       - run: npm ci
       - name: compose.yaml is valid
         run: FLOWBENCH_REPOS_DIR=/tmp docker compose config --quiet
+      - name: The README's Docker quick start, run as written in a fresh folder (ADR-0054)
+        run: npm run docker:quickstart
       - name: Build the four images, run one real run through the Gateway, restart keeping the volumes (ADR-0032)
         run: npm run docker:smoke
       - name: Codex and Pi, one run with a step on each, in the shipped compose with a fake model (ADR-0043)

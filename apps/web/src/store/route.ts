@@ -33,8 +33,9 @@ export type Route =
   | { screen: 'versions' }
   /** One version: what changed from the one before it, or from `vs` (`…/versions/3`, `…/versions/3/vs/1`). */
   | { screen: 'version'; n: number; vs?: number }
-  /** Every project: open, create, delete. Not in a project. */
-  | { screen: 'projects' }
+  /** Every project: open, create, delete. Not in a project. `create` (`#/projects/new`): the
+   *  new-project name field has the focus (the switcher's New project). */
+  | { screen: 'projects'; create?: true }
   /** The project's runs (`…/runs`) and one run (`…/runs/<rid>`), design-2 §2. The old unscoped
    *  `#/runs` means the open project's; `#/runs/<rid>` opens the run's own project (routes.tsx). */
   | { screen: 'runs' }
@@ -94,7 +95,8 @@ function parseParts(parts: string[], scoped: boolean): Route {
     case 'home':
       return { screen: 'home' };
     case 'projects':
-      return { screen: 'projects' };
+      if (a === 'new' && b === undefined) return { screen: 'projects', create: true };
+      return a === undefined ? { screen: 'projects' } : nf();
     case 'runs':
       if (a && b === 'item' && c && d === undefined) return { screen: 'run', rid: a, item: c };
       if (a && b === 'review' && c === undefined) return { screen: 'run', rid: a, review: true };
@@ -185,7 +187,7 @@ export function href(r: Route, project: string = scopeOf()): string {
     case 'settings':
       return '#/settings';
     case 'projects':
-      return '#/projects';
+      return r.create ? '#/projects/new' : '#/projects';
     case 'notfound':
       if (!r.scoped || !project) return `#/${enc(r.path.split('/'))}`;
   }

@@ -3,7 +3,8 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync,
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { gitInfo, gitInfoAsync } from '../src/runs/git.js';
+import { gitInfo, gitInfoAsync, gitPointer } from '../src/runs/git.js';
+import { initRepo } from '../src/runs/repos.js';
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -26,6 +27,33 @@ describe('gitInfo', () => {
     dirs.push(d);
     expect(gitInfo(d)).toEqual({ repo: false, dirty: [] });
     expect(await gitInfoAsync(d)).toEqual({ repo: false, dirty: [] });
+  });
+
+  it('three states: a repository, a plain folder, a .git pointing outside it git cannot follow (never made a repository)', async () => {
+    // a worktree mounted into a container: its .git names a host path the container doesn't have
+    const d = mkdtempSync(join(tmpdir(), 'fb-wt-'));
+    dirs.push(d);
+    writeFileSync(join(d, '.git'), 'gitdir: C:/src/app/.git/worktrees/feature\n');
+    const want = { repo: false, dirty: [], outside: 'C:/src/app/.git/worktrees/feature' };
+    expect(gitInfo(d)).toEqual(want);
+    expect(await gitInfoAsync(d)).toEqual(want);
+    expect(() => initRepo(d, {})).toThrow(/Can't run here: its .git points to C:\/src\/app/);
+    expect(readFileSync(join(d, '.git'), 'utf8')).toMatch(/^gitdir:/); // untouched
+    // a submodule's relative pointer up and out
+    writeFileSync(join(d, '.git'), 'gitdir: ../.git/modules/lib\n');
+    expect(gitInfo(d).outside).toBe('../.git/modules/lib');
+    // a pointer into the folder itself, and a .git folder, are not "outside"
+    writeFileSync(join(d, '.git'), 'gitdir: ./.real-git\n');
+    expect(gitPointer(d)).toBeUndefined();
+    // a worktree git can follow (same disk) stays a repository
+    const main = repo();
+    writeFileSync(join(main, 'a'), 'x');
+    g(main, 'add', '-A');
+    g(main, 'commit', '-qm', 'one');
+    const wt = join(mkdtempSync(join(tmpdir(), 'fb-wt2-')), 'feature');
+    dirs.push(wt);
+    g(main, 'worktree', 'add', '-q', '-b', 'feature', wt);
+    expect(gitInfo(wt)).toMatchObject({ repo: true, branch: 'feature' });
   });
 
   it('before the first commit: the branch, no head, untracked files', async () => {

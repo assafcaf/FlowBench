@@ -42,6 +42,8 @@ export const openNote = (f: Pick<RunFolder, 'open'>): string | undefined => (f.o
 export const onRunBranch = (f: Pick<RunFolder, 'git'>): boolean => !!f.git?.branch?.startsWith('flowbench/');
 
 export function folderState(f: RunFolder, harness: { name: string; hash?: string }): FolderState {
+  // a worktree or submodule whose repository is elsewhere: making it a repository would be wrong
+  if (f.git && !f.git.repo && f.git.outside !== undefined) return { icon: 'error', text: 'Can\'t run here · a worktree or submodule, its repository is outside this folder', ok: false };
   if (f.git && !f.git.repo) return { icon: 'error', text: 'Not a git repository yet', ok: false, fix: { label: 'Make it a git repository', action: 'init' } };
   if (onRunBranch(f))
     return f.git.dirty
@@ -57,14 +59,8 @@ export function folderState(f: RunFolder, harness: { name: string; hash?: string
   return ok('retry', `Dressed with ${h.version} · will update`);
 }
 
-/** Why a new repository's name cannot be used (undefined: it can), as the server checks it. */
-export function repoNameProblem(name: string, taken: string[] = []): string | undefined {
-  const n = name.trim();
-  if (!n) return 'Give it a name.';
-  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(n) || /\.$/.test(n)) return 'Use letters, digits, dots, dashes or underscores.';
-  if (taken.some((t) => t.toLowerCase() === n.toLowerCase())) return `${n} is already in the list.`;
-  return undefined;
-}
+/** Why a new repository's name cannot be used (undefined: it can): the server's own rule (contracts). */
+export { repoNameProblem } from '@flowbench/contracts';
 
 /** The settings the plan asks for that are still empty. */
 export const settingsMissing = (plan: Pick<LaunchPlan, 'settings'> | undefined, values: Record<string, string>): string[] =>
@@ -73,6 +69,13 @@ export const settingsMissing = (plan: Pick<LaunchPlan, 'settings'> | undefined, 
 /** This project's recent repos first, then the ones that can be picked, each by name. */
 export const folderOrder = (fs: RunFolder[], ok: (f: RunFolder) => boolean): RunFolder[] =>
   [...fs].sort((a, b) => Number(!!b.recent) - Number(!!a.recent) || Number(ok(b)) - Number(ok(a)) || a.name.localeCompare(b.name));
+
+/** The repository the dialog picks for you: the one just asked for, else this project's most
+ *  recent, else the only one that can be used (a first run with one repository needs no click). */
+export function defaultFolder(fs: RunFolder[], ok: (f: RunFolder) => boolean, want?: string): string | undefined {
+  const usable = fs.filter(ok);
+  return (usable.find((f) => f.path === want) ?? usable.find((f) => f.recent) ?? (usable.length === 1 ? usable[0] : undefined))?.path;
+}
 
 /** The primary's label says what pressing it does. */
 export function primaryLabel(plan: Pick<LaunchPlan, 'ok' | 'files' | 'commit'> | undefined): string {

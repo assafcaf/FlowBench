@@ -43,12 +43,14 @@ for the `npm run docker:*` helpers (without Node, use the plain `docker compose`
      `ANTHROPIC_API_KEY`. See "Sign in".
    - Optional, `FLOWBENCH_ENGINE_REPOS`: a repository under another name than its folder's, at `/repos/<folder>`, for example `{"org/app":"/repos/app"}`. Every git repository in the folder is already one by its folder's name (ADR-0044).
 3. `npm run docker:up`. It checks the setup first (no `.env` stops it; a missing repositories
-   folder is made, so you own it; a missing sign-in is said), then runs
+   folder or sign-in is said), then runs
    `docker compose up -d --build --wait` and removes old images (see "Old images"). The first build
    takes a few minutes. It ends with `FlowBench is running at http://127.0.0.1:5180`.
-   Without Node: `mkdir repos` (the folder `.env` names), then `docker compose up -d --build --wait`.
-4. Open http://127.0.0.1:5180. The example project opens; make your own under **All projects ·
-   New project**, open a workflow and press **Run**.
+   Without Node, `docker compose up -d --build --wait` starts the same way.
+4. Open http://127.0.0.1:5180. The example project opens; make your own with **New project** in the
+   project menu, open a workflow and press **Run**.
+
+CI runs the README's short version of these steps as written (`npm run docker:quickstart`).
 
 **Is it up?** `docker compose ps` lists `engine`, `assistant`, `gateway` and `web` as `healthy`, and
 `keys` as exited (0): it runs once. `curl http://127.0.0.1:7430/livez` answers `{"live":true}`.
@@ -148,8 +150,9 @@ any workflow:
   `FLOWBENCH_ENGINE_SERVERS='{"github":{"type":"http","url":"https://api.githubcopilot.com/mcp/","headers":{"Authorization":"Bearer ${GITHUB_PERSONAL_ACCESS_TOKEN}"}}}'`
   in `.env` (single quotes, so compose leaves `${…}` for the engine) with
   `GITHUB_PERSONAL_ACCESS_TOKEN=…` in this file. A variable named that way, and every
-  `FLOWBENCH_*` variable, is kept out of the agents' environment, and the engine (started as root,
-  then node: `FLOWBENCH_ENGINE_USER`) keeps its own environment from them too (ADR-0040). A variable
+  `FLOWBENCH_*` variable, is kept out of the agents' environment, and every service (started as
+  root, then becoming its user itself: `FLOWBENCH_RUN_AS`) keeps its own environment from them too
+  (ADR-0040, ADR-0054). A variable
   no server names is still inherited, and so readable by agents.
 
 A server a dressed repository names in its own `.mcp.json` runs the same way, in the engine
@@ -201,11 +204,16 @@ no `npm ci` is needed. Extra arguments go to compose: `npm run docker:up -- engi
 
 - **Ports.** 5180 and 7430 by default (`FLOWBENCH_WEB_PUBLISH`, `FLOWBENCH_GATEWAY_PUBLISH`), so the
   dev previews on 5175/5176 keep working beside it.
-- **Repositories on Linux.** The containers run as uid 1000. If your user is another uid, or Docker
-  made the folder (as root, when it did not exist), give uid 1000 write access:
-  `chmod -R a+rwX <repos folder>` or `sudo chown -R 1000 <repos folder>`. The Run dialog says so
-  when it cannot write there. `npm run docker:up` makes a missing folder as you.
-  Docker Desktop (Windows, macOS) needs nothing.
+- **Who the containers run as.** Every container starts as root, works out one user and becomes
+  it (ADR-0054): the owner of your repositories folder, so what runs write there is yours. A folder
+  that looks root's (Docker Desktop on Windows and macOS shows every folder so, and Docker makes a
+  missing one as root) means the image's `node` user (uid 1000), and an empty one Docker made is
+  given to it. Never root. Each container's log starts with the user and why ("Runs as 1000:1000:
+  the owner of the repositories folder"). The app shows your folder's path (`FLOWBENCH_REPOS_DIR`),
+  never the containers' `/repos`.
+- **A worktree or a submodule** in the repositories folder: its `.git` points to a repository
+  outside the folder, which the containers can't follow. The Run dialog says "Can't run here";
+  put a full clone in the folder instead.
 - **Ports in use.** Another program on 5180 or 7430 stops `up` with "port is already allocated":
   set `FLOWBENCH_WEB_PUBLISH` or `FLOWBENCH_GATEWAY_PUBLISH` in `.env` and run it again.
 - **Windows line endings.** The engine works in its own checkout inside its volume. Keep
@@ -218,8 +226,9 @@ no `npm ci` is needed. Extra arguments go to compose: `npm run docker:up -- engi
   local issuer certificate` while npm installs, or a run halts with "Self-signed certificate
   detected", your network inspects TLS. Set `FLOWBENCH_PROXY_CA` in `.env` to the proxy's CA
   certificate (a PEM file) and run `npm run docker:up` again: the build trusts it while npm installs
-  (it is never kept in an image), and the engine, the Assistant and the web app trust it beside the
-  usual authorities (`NODE_EXTRA_CA_CERTS`), so the agents reach their APIs. Docker itself needs the
+  (it is never kept in an image), and at start each container adds it to its system trust store and
+  names it in `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS` and `GIT_SSL_CAINFO`, so git, Node and the
+  agents all trust it. Docker itself needs the
   proxy set in Docker Desktop (Settings · Resources · Proxies) or the daemon's configuration.
 - **Harness test.** `npm run docker:harnesses` runs one run whose first step's agent runs on Codex
   and whose second runs on Pi, in the shipped compose with its shipped `FLOWBENCH_ENGINE_AGENTS`,

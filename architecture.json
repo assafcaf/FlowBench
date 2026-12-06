@@ -265,6 +265,7 @@
           "node:fs/promises",
           "node:http",
           "node:net",
+          "node:os",
           "node:path"
         ]
       },
@@ -274,6 +275,7 @@
           "vitest"
         ],
         "builtins": [
+          "node:child_process",
           "node:fs",
           "node:http",
           "node:net",

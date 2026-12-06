@@ -25,6 +25,7 @@
     "docker:dev-smoke": "tsx tests/docker/dev-smoke.ts",
     "docker:harnesses": "tsx tests/docker/harnesses.ts",
     "docker:screens": "tsx tests/docker/screens.ts",
+    "docker:quickstart": "tsx tests/docker/quickstart.ts",
     "docker:prune": "node packages/stack/src/docker-images-main.ts prune",
     "docker:up": "node packages/stack/src/docker-images-main.ts up",
     "docker:dev": "node packages/stack/src/docker-images-main.ts dev",

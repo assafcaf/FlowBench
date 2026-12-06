@@ -113,7 +113,8 @@ export class RunsSource {
         }
         for (;;) {
           const page = unwrap(await this.gw.events(h.mine.runId, h.fold.seq, EVENT_PAGE));
-          for (const e of page.events) this.fold(h, e);
+          // events the stream folded while this page was on its way are skipped, never applied twice
+          for (const e of page.events) if (e.seq > h.fold.seq) this.fold(h, e);
           if (!more(page, h.fold.seq)) return;
         }
       } finally {

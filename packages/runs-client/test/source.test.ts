@@ -120,6 +120,29 @@ describe('runs from the Gateway (source.ts)', () => {
     expect(s.foldOf('run-1')?.seq).toBe(2);
   });
 
+  it('a read of the log that was in flight while the stream folded the same events skips them, and catches up', async () => {
+    const f = fakeGateway({ 'run-1': { mine: {}, events: log } }, 10);
+    const s = new RunsSource(f.gw);
+    await s.get('run-1');
+    // the run moves on: two events, a read of the log on its way while the stream delivers them
+    const grown = [...log, ...logOf([started(plan), { type: 'InstanceReady', inst: 'main:design', attempt: 1 }, { type: 'TurnStarted', inst: 'main:design', turn: 1, at: AT }, { type: 'TurnEnded', inst: 'main:design', turn: 1, at: AT, stop: 'end_turn' }] as EngineEventBody[]).slice(2)];
+    f.grow('run-1', grown);
+    const events = f.gw.events.bind(f.gw);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => (release = r));
+    f.gw.events = async (id, after, limit) => {
+      const page = await events(id, after, limit);
+      await held;
+      return page;
+    };
+    const reading = s.get('run-1');
+    await s.follow('run-1', new AbortController().signal, () => undefined, () => undefined);
+    expect(s.foldOf('run-1')?.seq).toBe(4);
+    release();
+    await expect(reading).resolves.toBeDefined();
+    expect(s.foldOf('run-1')?.seq).toBe(4);
+  });
+
   it('commands go to the run; a refusal is thrown in the Gateway’s words', async () => {
     const f = fakeGateway({ 'run-1': { mine: {}, events: log } });
     const s = new RunsSource(f.gw);

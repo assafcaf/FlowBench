@@ -9,10 +9,10 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import type { EngineAgent, EngineEvent } from '@flowbench/contracts';
+import type { EngineEvent, MachineReadiness, ReadinessAsk } from '@flowbench/contracts';
 import { fold, inFlight } from '@flowbench/engine';
 import { planContinue, whyNotContinue } from '@flowbench/run-view';
-import { COMPILER_VERSION, CONFIG_PATH, LOCK_PATH, applySet, needHint, providersOf, runBindings, baseCopies, envValue, basePath, compile, lockChanged, planDress, runPlan, planIsNoop, planUndress, resolveTargets, runHarnesses, validate } from '@flowbench/core';
+import { COMPILER_VERSION, CONFIG_PATH, LOCK_PATH, applySet, needHint, providersOf, runBindings, baseCopies, envValue, basePath, compile, lockChanged, planDress, runPlan, planIsNoop, planUndress, resolveTargets, runHarnesses, validate, pluginEnv } from '@flowbench/core';
 import { KIT } from '@flowbench/kit';
 import { applyPlan, hasLegacyBase, readTarget } from '@flowbench/kit/node';
 import type { DressAction, DressLock, DressPlan, FileTree, Manifest, TargetSnapshot, WorkflowFile } from '@flowbench/schema';
@@ -145,20 +145,28 @@ export type EngineStart = (o: {
 export interface EngineReader {
   run(runId: string): Promise<{ events: EngineEvent[]; dir?: string; continuedAs?: string }>;
   version(project: string, version: number): Promise<unknown>;
-  /** The harness target the engine's agent reads (ES28). */
-  agent(): Promise<EngineAgent>;
+  /** ADR-0046: the machine's readiness, the version's harnesses checked now. */
+  readiness(ask: ReadinessAsk): Promise<MachineReadiness>;
 }
 
-/** What the engine said its agent reads, why it could not say, or nothing when there is no engine. */
-type Harness = EngineAgent | { error: string } | undefined;
+/** The machine as the engine answered, why it could not, or nothing when there is no engine. */
+type Machine = MachineReadiness | { error: string } | undefined;
 
-/** The harnesses a run uses whose agents say they are signed out (engine-api/1.6). */
-function signedOut(h: EngineAgent, used: readonly string[]): string[] {
-  return (h.signIn ?? []).filter((s) => s.state === 'signed-out' && used.includes(s.harness)).map((s) => s.harness);
+/** What a version asks the machine about besides its harnesses: every plugin's secrets and local programs. */
+function askFor(doc: WorkflowFile): ReadinessAsk {
+  const plugins = doc.library.plugins ?? [];
+  const programs = plugins.flatMap((p) => p.servers.flatMap((x) => (x.transport === 'stdio' && x.command !== undefined ? [x.command] : [])));
+  let harnesses: string[] = [];
+  try {
+    harnesses = runHarnesses(doc, resolveTargets(doc).map((t) => t.id));
+  } catch {
+    // a version that does not compile names no harness; its errors come first
+  }
+  return { secrets: [...new Set(plugins.flatMap(pluginEnv))], programs: [...new Set(programs)], harnesses, fresh: false };
 }
 
-/** A target's name as people know it (the agent that reads it), else its id. */
-const targetName = (target: string): string => AGENTS.find((a) => a.target === target)?.name ?? target;
+/** The machine's findings (M1–M6) in a list the plan shows. */
+const said = (ds: ReadonlyArray<{ message: string }>): string => ds.map((d) => d.message).join('\n');
 
 /** What a continue launch carries into the engine's start. */
 interface Continuing {
@@ -176,7 +184,7 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
     for (const [k, v] of plans) if (now() - v.at > PLAN_TTL_MS) plans.delete(k);
   };
 
-  function analyse(body: LaunchBody, harness: Harness): Analysis {
+  function analyse(body: LaunchBody, machine: Machine): Analysis {
     const doc = body.doc;
     const steps: LaunchStep[] = STAGES.map((stage) => ({ stage, state: 'todo', text: '' }));
     const at = (s: LaunchStage) => steps[STAGES.indexOf(s)]!;
@@ -212,24 +220,17 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
       return finish();
     }
     const targets: string[] = resolveTargets(doc).map((t) => t.id);
-    // the harnesses the engine's agents read (ES28): their targets' files (Claude Code's agents, or the exec layer Codex and Pi read)
-    if (harness !== undefined && 'error' in harness) {
-      fail('compile', `The engine could not say which agent runs: ${harness.error}`, 'Check that FlowBench is running, then look again.');
+    if (machine !== undefined && 'error' in machine) {
+      fail('compile', `FlowBench could not check the machine it runs on: ${machine.error}`, 'Check that FlowBench is running, then look again.');
       return finish();
     }
-    // each agent runs on its harness (ADR-0043): the engine must run an agent for every one of them
-    const served = harness === undefined ? undefined : (harness.harnesses ?? [harness.target]);
-    const missing = served === undefined ? [] : runHarnesses(doc, targets).filter((h) => !served.includes(h));
-    if (served !== undefined && missing.length > 0) {
-      const names = missing.map(targetName).join(' and ');
-      fail('compile', `${v} runs agents on ${names}, and FlowBench runs no ${names} agent here (it runs ${served.map(targetName).join(', ')}).`, `Set ${missing.length > 1 ? 'them' : 'it'} up in FLOWBENCH_ENGINE_AGENTS (see docs/docker.md), or run those agents on another harness.`);
-      return finish();
-    }
-    // ES28: an agent that says it is not signed in stops the run here, before the repository is dressed
-    const unsigned = harness === undefined ? [] : signedOut(harness, runHarnesses(doc, targets));
-    if (unsigned.length > 0) {
-      const names = unsigned.map(targetName).join(' and ');
-      fail('compile', `${names} ${unsigned.length > 1 ? 'are' : 'is'} not signed in where FlowBench runs ${unsigned.length > 1 ? 'them' : 'it'}, so this run could not start its agents.`, `Sign ${unsigned.length > 1 ? 'them' : 'it'} in, then Look again. With Docker: put the agent's token or key in .env and run docker compose up -d (docs/docker.md, "Sign in").`);
+    // ADR-0046: the version against the machine, by the compiler's own rules (M1–M3: each harness
+    // has its agent and is signed in); the engine refuses a start for exactly these
+    const ready = machine;
+    const onMachine = ready === undefined ? [] : validate(doc, { targets, machine: { readiness: ready } }).filter((d) => d.rule.startsWith('M'));
+    const stops = onMachine.filter((d) => d.level === 'error');
+    if (stops.length > 0) {
+      fail('compile', `${v} cannot run on this machine yet`, 'Fix it in Settings › Runs, then Look again.', { output: said(stops) });
       return finish();
     }
     const res = compile(doc, { kit: KIT, compilerVersion: COMPILER_VERSION, targets });
@@ -252,7 +253,7 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
     plan.command = entry.command;
     const trig = wf.steps.find((s) => s.id === entry.trigger);
     plan.inputs = (trig?.outputs ?? []).map((p) => ({ port: p.port, ...(p.artifact ? { artifact: p.artifact } : {}), path: p.path ?? '', label: p.artifact ?? p.port }));
-    Object.assign(at('compile'), { state: 'done', text: `${v} compiles (#${tree.hash.slice(0, 8)})` });
+    Object.assign(at('compile'), { state: 'done', text: `${v} compiles (#${tree.hash.slice(0, 8)})`, ...(onMachine.length > 0 ? { note: said(onMachine) } : {}) });
 
     /* 2 · Check */
     const dir = runs.known(body.folder);
@@ -360,6 +361,14 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
     }
     out.candidates = [...new Set(out.candidates)].sort();
 
+    // ADR-0046: the tool servers this repository's picks bind, against the machine (M4–M6); a
+    // pick still to be made in this dialog is checked when the engine admits the start
+    if (ready !== undefined && at('check').state !== 'failed') {
+      const picks = runBindings(doc as WorkflowFile, (k) => envValue(cfgText ?? '', k));
+      const servers = validate(doc, { targets, machine: { readiness: ready, bindings: picks.bindings } }).filter((d) => d.rule.startsWith('M') && d.level === 'error');
+      if (servers.length > 0) fail('check', 'A tool server this repository picks cannot run on this machine yet', 'Fix it in Settings › Runs, or pick another plugin in .flowbench/config.env, then Look again.', { output: said(servers) });
+    }
+
     /* 4 · Commit */
     if (out.candidates.length) {
       const message = out.noop && !recover && out.settings.length ? `Set FlowBench settings: ${out.settings.join(', ')}` : commitMessage(name, plan.harness.version, tree.hash);
@@ -376,13 +385,13 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
   }
 
   /**
-   * The harness target the engine's agent reads, asked of the engine through the Gateway each
-   * time (one source: its own configuration). No engine: no check here, the start stage refuses.
+   * The machine's readiness (ADR-0046), asked of the engine through the Gateway each time, the
+   * version's harnesses checked now. No engine: no check here, the start stage refuses.
    */
-  async function harnessOfEngine(): Promise<Harness> {
+  async function machineOf(doc: WorkflowFile): Promise<Machine> {
     if (!o.engine) return undefined;
     try {
-      return await o.engine.agent();
+      return await o.engine.readiness(askFor(doc));
     } catch (e) {
       return { error: e instanceof Error ? e.message : String(e) };
     }
@@ -390,8 +399,8 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
 
   /** The plan as asked: the token also names the project and version, so two asks of one repo never share it. */
   async function analyseAll(body: LaunchBody): Promise<Analysis> {
-    const harness = await harnessOfEngine();
-    const a = body.continues !== undefined ? await analyseContinue(body, body.continues, harness) : analyse(body, harness);
+    const machine = await machineOf(body.doc);
+    const a = body.continues !== undefined ? await analyseContinue(body, body.continues, machine) : analyse(body, machine);
     a.plan.token = createHash('sha256').update(JSON.stringify([a.plan.token, body.project ?? '', body.version ?? 0])).digest('hex');
     return a;
   }
@@ -403,7 +412,7 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
    * old run's instances folded from its log). The token also covers the carry and the old
    * branch's head, so what was confirmed is what is carried.
    */
-  async function analyseContinue(body: LaunchBody, runId: string, harness: Harness): Promise<Analysis> {
+  async function analyseContinue(body: LaunchBody, runId: string, machine: Machine): Promise<Analysis> {
     const u: UpdatePlan = { from: { rid: runId, runId }, rows: [], carried: 0, dirty: 0 };
     const refuse = (a: Analysis, why: string): Analysis => {
       u.blocked ??= why;
@@ -414,18 +423,18 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
       a.plan.token = createHash('sha256').update(JSON.stringify([a.plan.token, u, body.force ?? []])).digest('hex');
       return a;
     };
-    if (!o.engine) return refuse(analyse(body, harness), NO_ENGINE);
+    if (!o.engine) return refuse(analyse(body, machine), NO_ENGINE);
     let facts: Awaited<ReturnType<EngineReader['run']>>;
     try {
       facts = await o.engine.run(runId);
     } catch (e) {
-      return refuse(analyse(body, harness), `The run could not be read: ${(e as Error).message}`);
+      return refuse(analyse(body, machine), `The run could not be read: ${(e as Error).message}`);
     }
     const state = fold(facts.events);
     if (state.version !== undefined) u.from.version = state.version;
-    if (!facts.dir) return refuse(analyse(body, harness), `This server does not know the run's repository ${state.place?.repo ?? ''}. Add it to FLOWBENCH_ENGINE_REPOS, then look again.`);
+    if (!facts.dir) return refuse(analyse(body, machine), `This server does not know the run's repository ${state.place?.repo ?? ''}. Add it to FLOWBENCH_ENGINE_REPOS, then look again.`);
     const b: LaunchBody = { ...body, folder: facts.dir, workflow: state.workflow };
-    const a = analyse(b, harness);
+    const a = analyse(b, machine);
     a.body = b;
     const finished = state.faulted !== undefined || state.ended !== undefined;
     const why = whyNotContinue({ state: finished ? 'done' : 'stopped', working: !state.stopped && inFlight(state).length > 0, continuedAs: facts.continuedAs, version: state.version, branch: state.place?.branch }, body.version ?? 0);

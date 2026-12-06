@@ -183,8 +183,8 @@ export class Machine implements MachineSetup {
 
   /**
    * The machine's readiness. Every harness is answered from its last check, unless `fresh` or
-   * named in `harnesses` (checked now) or never checked; the secrets and programs asked, and the
-   * secrets the store holds, are answered now.
+   * named in `harnesses` (checked now) or never checked; the secrets and programs asked, those of
+   * the machine's own servers, and the secrets the store holds, are answered now.
    */
   async readiness(ask: Partial<ReadinessAsk> = {}): Promise<MachineReadiness> {
     mkdirSync(this.o.cwd, { recursive: true });
@@ -195,13 +195,14 @@ export class Machine implements MachineSetup {
         return again ? this.probe(h, a) : Promise.resolve(kept);
       }),
     );
-    const names = [...new Set([...(ask.secrets ?? []), ...this.o.store.secretNames()])];
+    // the machine's own servers' secrets and programs are always answered: it runs them as it defines them
+    const names = [...new Set([...(ask.secrets ?? []), ...this.o.servers.flatMap((x) => x.secrets), ...this.o.store.secretNames()])];
     const secrets: SecretReadiness[] = names.map((name) => {
       const inStore = this.o.store.secret(name) !== undefined;
       const present = this.value(name) !== undefined;
       return { name, present, ...(present ? { from: inStore ? ('setup' as const) : ('environment' as const) } : {}) };
     });
-    const programs: ProgramReadiness[] = await Promise.all([...new Set(ask.programs ?? [])].map(async (command) => ({ command, found: await this.o.programFound(command) })));
+    const programs: ProgramReadiness[] = await Promise.all([...new Set([...(ask.programs ?? []), ...this.o.servers.flatMap((x) => (x.program === undefined ? [] : [x.program]))])].map(async (command) => ({ command, found: await this.o.programFound(command) })));
     return { harnesses, secrets, programs, servers: [...this.o.servers], checkedAt: this.o.now() };
   }
 }

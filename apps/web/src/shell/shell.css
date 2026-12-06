@@ -90,3 +90,7 @@
 /* the project switcher: another project's runs that need you, said beside its name */
 .fb-sb .fb-psw .x-menu .x-pn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fb-sb .fb-psw .x-menu .x-need { margin-left: auto; padding-left: var(--sp-3); color: var(--needs-fg); font: var(--text-caption); white-space: nowrap; }
+/* a name another project shares (G17): marked, with what differs on a second line */
+.fb-sb .fb-psw .x-menu .x-pt { display: flex; flex-direction: column; min-width: 0; }
+.fb-sb .fb-psw .x-menu .x-tell { font: var(--text-caption); color: var(--fg-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fb-sb .fb-psw .x-menu .x-same { font: var(--text-caption); color: var(--fg-2); }

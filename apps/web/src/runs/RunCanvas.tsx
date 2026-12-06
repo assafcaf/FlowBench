@@ -29,6 +29,8 @@ export interface RunCanvasProps {
   selected?: Slug | undefined;
   onPick: (id: Slug) => void;
   label: string;
+  /** Changes when the band is resized: the graph fits its new height, unless you moved it yourself. */
+  refit?: number;
 }
 
 export function RunCanvas(p: RunCanvasProps) {
@@ -39,7 +41,7 @@ export function RunCanvas(p: RunCanvasProps) {
   );
 }
 
-function Inner({ doc, workflow, marks, selected, onPick, label }: RunCanvasProps) {
+function Inner({ doc, workflow, marks, selected, onPick, label, refit = 0 }: RunCanvasProps) {
   const rf = useReactFlow();
   const derived = useMemo(() => buildFlow(doc, workflow, []), [doc, workflow]);
   const [nodes, setNodes] = useState<BlockNodeT[]>(() => derived.nodes);
@@ -67,6 +69,13 @@ function Inner({ doc, workflow, marks, selected, onPick, label }: RunCanvasProps
     fitted.current = true;
     requestAnimationFrame(() => fit());
   }, [ready]);
+  // A resized band fits the graph to its new room, unless you panned or zoomed it yourself (then
+  // your view stays; Fit is one click away).
+  const moved = useRef(false);
+  useEffect(() => {
+    if (!refit || moved.current) return;
+    requestAnimationFrame(() => fit(200));
+  }, [refit]);
 
   return (
     <CanvasModeContext.Provider value={mode}>
@@ -79,6 +88,9 @@ function Inner({ doc, workflow, marks, selected, onPick, label }: RunCanvasProps
             nodeTypes={nodeTypes}
             edgeTypes={edgeTypes}
             onNodesChange={(changes: NodeChange<BlockNodeT>[]) => setNodes((ns) => applyMeasures(ns, changes))}
+            onMoveStart={(ev) => {
+              if (ev) moved.current = true;
+            }}
             onNodeClick={(_, n) => onPick(n.id)}
             onNodeDoubleClick={(_, n) => n.data.step.kind === 'workflow' && onPick(n.id)}
             nodesDraggable={false}
@@ -98,7 +110,15 @@ function Inner({ doc, workflow, marks, selected, onPick, label }: RunCanvasProps
             <Background variant={BackgroundVariant.Dots} gap={16} size={1.2} color="var(--canvas-dot)" />
           </ReactFlow>
         </RoutesContext.Provider>
-        <ZoomBar fit={() => fit(200)} />
+        <ZoomBar
+          fit={() => {
+            moved.current = false;
+            fit(200);
+          }}
+          touched={() => {
+            moved.current = true;
+          }}
+        />
       </div>
     </CanvasModeContext.Provider>
   );
@@ -113,19 +133,28 @@ function applyMeasures(ns: BlockNodeT[], changes: NodeChange<BlockNodeT>[]): Blo
 }
 
 /** − % + Fit: the editor's zoom bar, without its editing menu. */
-function ZoomBar({ fit }: { fit: () => void }) {
+function ZoomBar({ fit, touched }: { fit: () => void; touched: () => void }) {
   const rf = useReactFlow();
   const { zoom } = useViewport();
   return (
     <div className="fb-cbar is-bottom fb-rzoom">
       <div className="fb-ctools" role="toolbar" aria-label="Zoom">
-        <button type="button" className="x-tool" aria-label="Zoom out" title="Zoom out" onClick={() => void rf.zoomOut({ duration: 150 })}>
+        <button type="button" className="x-tool" aria-label="Zoom out" title="Zoom out" onClick={() => {
+            touched();
+            void rf.zoomOut({ duration: 150 });
+          }}>
           <Icon name="zoomOut" size={16} />
         </button>
-        <button type="button" className="x-zoom" title="Zoom to 100%" aria-label={`Zoom ${Math.round(zoom * 100)}%: set to 100%`} onClick={() => void rf.zoomTo(1, { duration: 150 })}>
+        <button type="button" className="x-zoom" title="Zoom to 100%" aria-label={`Zoom ${Math.round(zoom * 100)}%: set to 100%`} onClick={() => {
+            touched();
+            void rf.zoomTo(1, { duration: 150 });
+          }}>
           {Math.round(zoom * 100)}%
         </button>
-        <button type="button" className="x-tool" aria-label="Zoom in" title="Zoom in" onClick={() => void rf.zoomIn({ duration: 150 })}>
+        <button type="button" className="x-tool" aria-label="Zoom in" title="Zoom in" onClick={() => {
+            touched();
+            void rf.zoomIn({ duration: 150 });
+          }}>
           <Icon name="zoomIn" size={16} />
         </button>
         <button type="button" className="x-tool" aria-label="Fit the whole run" title="Fit the whole run" onClick={fit}>

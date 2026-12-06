@@ -3,7 +3,7 @@
  * it is pure: the same events always give the same state. Every reader (the scheduler, the run
  * page, the terminal, MCP) reads this, so none can disagree (docs/engine-spec.md §State).
  */
-import { EMPTY_PLAN, type Binding, type RunPlace, type EffectInput, type EffectResult, type EngineEvent, type EngineEventBody, type HaltAction, type HaltKind, type InstanceId, type PlanLoop, type PlanRoute, type PlanStep, type RunPlanContract, type ScopeId } from '@flowbench/contracts';
+import { EMPTY_PLAN, type Binding, type RunLayout, type RunPlace, type EffectInput, type EffectResult, type EngineEvent, type EngineEventBody, type HaltAction, type HaltKind, type InstanceId, type PlanLoop, type PlanRoute, type PlanStep, type RunPlanContract, type ScopeId } from '@flowbench/contracts';
 import { EngineFault, must } from './fault.js';
 import { childScope, instId, opened, openerOf, parseInst, scopeChain, within } from './ids.js';
 
@@ -138,6 +138,8 @@ export interface RunState {
   /** What the run is pinned to (finding F3): the harness's content hash, its place, its capability bindings. */
   harness: string;
   place?: RunPlace;
+  /** The run folder's layout (ADR-0049), absent for a run started before it. */
+  layout?: RunLayout;
   bindings: Binding[];
   workflow: string;
   inputs: Record<string, string>;
@@ -382,6 +384,7 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       if (b.version !== undefined) s.version = b.version;
       s.harness = b.harness;
       s.place = { ...b.place };
+      if (b.layout !== undefined) s.layout = b.layout;
       s.bindings = b.bindings.map((x) => ({ capability: x.capability, servers: [...x.servers] }));
       s.workflow = b.workflow;
       s.inputs = { ...b.inputs };

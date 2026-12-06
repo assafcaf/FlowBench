@@ -82,7 +82,7 @@ describe('a person\'s runs (GW4, GW5, GW6)', () => {
       const dana = await w.signIn('dana');
       const runId = ((await w.call('/v1/runs', { method: 'POST', session: assaf, key: newKey(), body: startOf(w.base) })).body as Started).runId;
       await settled(w, runId);
-      writeFileSync(join(w.engineData, 'runs', runId, 'files', 'note.md'), 'One. Two. Three.\n');
+      writeFileSync(join(w.engineData, 'runs', runId, 'checkout', '.work', 'runs', runId, 'note.md'), 'One. Two. Three.\n');
       expect(await w.call(`/v1/runs/${runId}/files?path=note.md`, { session: assaf })).toMatchObject({ status: 200, body: { kind: 'file', path: 'note.md', text: 'One. Two. Three.\n' } });
       expect(await w.call(`/v1/runs/${runId}/files`, { session: assaf })).toMatchObject({ status: 200, body: { kind: 'folder', entries: expect.arrayContaining([expect.objectContaining({ path: 'note.md' })]) as unknown } });
       expect(await w.call(`/v1/runs/${runId}/files?path=gone.md`, { session: assaf })).toMatchObject({ status: 404 });

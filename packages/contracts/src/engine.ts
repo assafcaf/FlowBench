@@ -12,10 +12,11 @@ import { z } from 'zod';
 import { check, fail, ok, type Result } from './envelope.js';
 import { PLAN_LIMITS, RunPlanSchema } from './runplan.js';
 
-// 1.1: a halt names its kind, `HaltResumed` (ADR-0051), tool calls reported from their start (`call`, `status`), the model a turn ran on (`models`). A log started at 1.0 stays readable.
-export const ENGINE_CONTRACT = 'engine/1.1';
+// 1.1: RunStarted carries the run folder's layout (ADR-0049).
+// 1.2: a halt names its kind, `HaltResumed` (ADR-0051), tool calls reported from their start (`call`, `status`), the models a turn ran on (`models`). A log started at 1.0 or 1.1 stays readable.
+export const ENGINE_CONTRACT = 'engine/1.2';
 /** Every event contract a run's log may name in its RunStarted: a minor only adds. */
-export const ENGINE_CONTRACTS = ['engine/1.0', ENGINE_CONTRACT] as const;
+export const ENGINE_CONTRACTS = ['engine/1.0', 'engine/1.1', ENGINE_CONTRACT] as const;
 
 export type ScopeId = string;
 export type InstanceId = string;
@@ -40,6 +41,15 @@ export const RunPlace = z.strictObject({
   branch: z.string().min(1),
 });
 export type RunPlace = z.infer<typeof RunPlace>;
+
+/**
+ * The layout of a run's own folder (ADR-0049): 2 = the run's files are a real folder at
+ * `<checkout>/.work/runs/<run>/`. A run whose RunStarted names none started before it and keeps its
+ * files in `<run folder>/files/`. A new run always records the current one.
+ */
+export const RUN_LAYOUT = 2;
+export const RunLayout = z.literal(RUN_LAYOUT);
+export type RunLayout = z.infer<typeof RunLayout>;
 
 /** A capability the plan's steps need, bound to the servers that provide it for this run (resolved before the start, frozen). */
 export const Binding = z.strictObject({ capability: z.string().min(1), servers: z.array(z.string().min(1)).min(1) });
@@ -304,6 +314,7 @@ export const EngineEventBody = z.discriminatedUnion('type', [
     version: z.number().int().positive().optional(),
     harness: sha256,
     place: RunPlace,
+    layout: RunLayout.optional(),
     bindings: z.array(Binding),
     workflow: nonEmpty,
     inputs: params,

@@ -11,6 +11,7 @@ import { z } from 'zod';
 import { Actor, type ErrorCode } from './envelope.js';
 import { EngineCommands } from './engine.js';
 
+// 1.7: RunStarted carries the run folder's layout (ADR-0049).
 // 2.0: `retry` is gone; every halt goes on through `resumeHalt` (ADR-0051). Not additive, so a new major (ADR-0055).
 export const ENGINE_API_CONTRACT = 'engine-api/2.0';
 export const ENGINE_API_SERVICE = 'engine-api';

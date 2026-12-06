@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { TurnCall, TurnEnd } from '@flowbench/engine-node';
 import { SqliteLogStore } from '@flowbench/engine-node';
@@ -32,11 +32,12 @@ describe('the runs an engine holds (ES2, ES8, ES11–ES16)', () => {
       await e.send(command('start', 'run1', startBody(e.clone.base, [agent('write', { brief: { text: 'Read .work/runs/run1/plan.md.', outputs: ['write.md'], checks: [], params: [] } })])));
       await settled(e, 'run1');
       const dir = join(e.cfg.dataDir, 'runs', 'run1');
-      expect(readdirSync(dir).sort()).toEqual(['checkout', 'files']);
+      expect(readdirSync(dir).sort()).toEqual(['checkout']);
       expect(calls[0]?.cwd).toBe(join(dir, 'checkout'));
       // the brief as the workflow wrote it: no path of this machine, and the run path names the run's files from the checkout (ADR-0038)
       expect(calls[0]?.text).toBe('Read .work/runs/run1/plan.md.');
-      expect(realpathSync(join(dir, 'checkout', '.work', 'runs', 'run1'))).toBe(realpathSync(join(dir, 'files')));
+      // the run's files are that folder of the checkout itself (W1)
+      expect(lstatSync(join(dir, 'checkout', '.work', 'runs', 'run1')).isDirectory()).toBe(true);
       expect(existsSync(join(dir, 'checkout', 'write.md'))).toBe(true);
       expect(sh(e.clone.dir, 'rev-parse', '--abbrev-ref', 'HEAD').trim()).toBe('main');
       expect(sh(e.clone.dir, 'status', '--porcelain').trim()).toBe('');

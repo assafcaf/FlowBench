@@ -1,9 +1,10 @@
 /** The workspace worker on real git repos: every answer, and every failure named (R6). */
+import { RUN_LAYOUT } from '@flowbench/contracts';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { Workspace, commitAll, git, hashOf, itemsIn, makeRunPlace, removeRunPlace, runPlaceIn, type Git } from '../src/index.js';
+import { Workspace, commitAll, git, hashOf, itemsIn, filesInCheckout, makeRunPlace, removeRunPlace, runPlaceIn, type Git } from '../src/index.js';
 import { repo, sh, tmp } from './support.js';
 
 describe('items of a list (W6)', () => {
@@ -81,8 +82,14 @@ describe('the workspace', () => {
     expect(() => ws.where('a.md', join(p.dir, 'gone'))).toThrow(/is not there/);
     expect(() => ws.where('.work/runs/r2/x.md')).toThrow(/names another run's files/);
     expect(ws.where('./.work/runs/r1/y.md')).toBe(join(p.files, 'y.md'));
-    const own = runPlaceIn(join(p.dir, 'data', 'r1'), 'r1', p.base);
-    expect(own).toEqual({ runId: 'r1', files: join(p.dir, 'data', 'r1', 'files'), checkout: join(p.dir, 'data', 'r1', 'checkout'), worktrees: join(p.dir, 'data', 'r1', 'wt'), base: p.base });
+    // ADR-0049: the run's files are in its checkout, where the plan names them: an agent is shown no second folder
+    const own = runPlaceIn(join(p.dir, 'data', 'r1'), 'r1', p.base, RUN_LAYOUT);
+    expect(own).toEqual({ runId: 'r1', files: join(p.dir, 'data', 'r1', 'checkout', '.work', 'runs', 'r1'), checkout: join(p.dir, 'data', 'r1', 'checkout'), worktrees: join(p.dir, 'data', 'r1', 'wt'), base: p.base });
+    expect(filesInCheckout(own)).toBe(true);
+    // a run whose RunStarted names no layout started before: its files/ folder beside the checkout
+    const before = runPlaceIn(join(p.dir, 'data', 'r0'), 'r0', p.base, undefined);
+    expect(before.files).toBe(join(p.dir, 'data', 'r0', 'files'));
+    expect(filesInCheckout(before)).toBe(false);
     expect(ws.runRel).toBe('.work/runs/r1/');
   });
 
@@ -286,8 +293,8 @@ describe("the run's own folder (ADR-0022)", () => {
 
   it('makes the checkout as a worktree of the clone on the run branch, from the base, and the files folder beside it', async () => {
     const c = clone();
-    const place = await makeRunPlace(c.clone, c.dir, 'r1', { base: c.base, branch: 'flowbench/r1' });
-    expect(place).toEqual(runPlaceIn(c.dir, 'r1', c.base));
+    const place = await makeRunPlace(c.clone, c.dir, 'r1', { base: c.base, branch: 'flowbench/r1', layout: RUN_LAYOUT });
+    expect(place).toEqual(runPlaceIn(c.dir, 'r1', c.base, RUN_LAYOUT));
     expect(sh(place.checkout, 'rev-parse', '--abbrev-ref', 'HEAD').trim()).toBe('flowbench/r1');
     expect(sh(place.checkout, 'rev-parse', 'HEAD').trim()).toBe(c.base);
     expect(existsSync(place.files)).toBe(true);
@@ -298,7 +305,7 @@ describe("the run's own folder (ADR-0022)", () => {
 
   it("links the run's files into the workflow's own worktrees, takes in what was written there before, and leaves the clone alone", async () => {
     const c = clone();
-    const place = await makeRunPlace(c.clone, c.dir, 'r1', { base: c.base, branch: 'flowbench/r1' });
+    const place = await makeRunPlace(c.clone, c.dir, 'r1', { base: c.base, branch: 'flowbench/r1', layout: RUN_LAYOUT });
     const ws = new Workspace(place);
     ws.linkRunFiles(place.checkout);
     writeFileSync(join(place.files, 'kept.md'), 'engine\n');
@@ -323,40 +330,40 @@ describe("the run's own folder (ADR-0022)", () => {
 
   it('answers the same folder when asked again, and refuses one on another branch', async () => {
     const c = clone();
-    const a = await makeRunPlace(c.clone, c.dir, 'r1', { base: c.base, branch: 'flowbench/r1' });
-    expect(await makeRunPlace(c.clone, c.dir, 'r1', { base: c.base, branch: 'flowbench/r1' })).toEqual(a);
-    await expect(makeRunPlace(c.clone, c.dir, 'r1', { base: c.base, branch: 'other' })).rejects.toThrow(/is on flowbench\/r1, not the run branch other/);
+    const a = await makeRunPlace(c.clone, c.dir, 'r1', { base: c.base, branch: 'flowbench/r1', layout: RUN_LAYOUT });
+    expect(await makeRunPlace(c.clone, c.dir, 'r1', { base: c.base, branch: 'flowbench/r1', layout: RUN_LAYOUT })).toEqual(a);
+    await expect(makeRunPlace(c.clone, c.dir, 'r1', { base: c.base, branch: 'other', layout: RUN_LAYOUT })).rejects.toThrow(/is on flowbench\/r1, not the run branch other/);
   });
 
   it('takes a branch left at the base by a cut-off start, and refuses one that moved', async () => {
     const c = clone();
     sh(c.clone, 'branch', 'flowbench/r1', c.base);
-    expect((await makeRunPlace(c.clone, c.dir, 'r1', { base: c.base, branch: 'flowbench/r1' })).checkout).toBe(join(c.dir, 'checkout'));
+    expect((await makeRunPlace(c.clone, c.dir, 'r1', { base: c.base, branch: 'flowbench/r1', layout: RUN_LAYOUT })).checkout).toBe(join(c.dir, 'checkout'));
     const d = clone();
     sh(d.clone, 'checkout', '-qb', 'theirs');
     writeFileSync(join(d.clone, 'x.md'), 'x');
     sh(d.clone, 'add', '-A');
     sh(d.clone, 'commit', '-qm', 'x');
     sh(d.clone, 'checkout', '-q', 'main');
-    await expect(makeRunPlace(d.clone, d.dir, 'r1', { base: d.base, branch: 'theirs' })).rejects.toThrow(/already exists .* and has moved/);
+    await expect(makeRunPlace(d.clone, d.dir, 'r1', { base: d.base, branch: 'theirs', layout: RUN_LAYOUT })).rejects.toThrow(/already exists .* and has moved/);
   });
 
   it('refuses a clone that is not there, a base it lacks, and a base that is not a full id', async () => {
     const c = clone();
-    await expect(makeRunPlace(join(c.clone, 'gone'), c.dir, 'r1', { base: c.base, branch: 'b' })).rejects.toThrow(/clone .* is not there/);
-    await expect(makeRunPlace(c.clone, c.dir, 'r1', { base: 'f'.repeat(40), branch: 'b' })).rejects.toThrow(/has no commit/);
-    await expect(makeRunPlace(c.clone, c.dir, 'r1', { base: 'HEAD', branch: 'b' })).rejects.toThrow(/only from a full commit id/);
+    await expect(makeRunPlace(join(c.clone, 'gone'), c.dir, 'r1', { base: c.base, branch: 'b', layout: RUN_LAYOUT })).rejects.toThrow(/clone .* is not there/);
+    await expect(makeRunPlace(c.clone, c.dir, 'r1', { base: 'f'.repeat(40), branch: 'b', layout: RUN_LAYOUT })).rejects.toThrow(/has no commit/);
+    await expect(makeRunPlace(c.clone, c.dir, 'r1', { base: 'HEAD', branch: 'b', layout: RUN_LAYOUT })).rejects.toThrow(/only from a full commit id/);
   });
 
   it('names a failure to tell whether the branch exists', async () => {
     const c = clone();
     const fake: Git = (cwd, args) => (args[0] === 'rev-parse' && args.includes(`refs/heads/b`) ? Promise.resolve({ code: 128, stdout: '', stderr: 'broken' }) : git(cwd, args));
-    await expect(makeRunPlace(c.clone, c.dir, 'r1', { base: c.base, branch: 'b' }, fake)).rejects.toThrow(/Could not tell whether .* has a branch b: broken/);
+    await expect(makeRunPlace(c.clone, c.dir, 'r1', { base: c.base, branch: 'b', layout: RUN_LAYOUT }, fake)).rejects.toThrow(/Could not tell whether .* has a branch b: broken/);
   });
 
   it('removes the folder and the worktrees git knows of, keeping branches unless they are named (ES26)', async () => {
     const c = clone();
-    const place = await makeRunPlace(c.clone, c.dir, 'r1', { base: c.base, branch: 'flowbench/r1' });
+    const place = await makeRunPlace(c.clone, c.dir, 'r1', { base: c.base, branch: 'flowbench/r1', layout: RUN_LAYOUT });
     const ws = new Workspace(place);
     await ws.worktree('main:write', 1);
     expect(await removeRunPlace(c.clone, c.dir, [])).toEqual({ files: true, branches: [] });
@@ -372,7 +379,7 @@ describe("the run's own folder (ADR-0022)", () => {
 
   it('refuses branches with no clone, names a branch git will not delete, and still removes a folder with no clone', async () => {
     const c = clone();
-    await makeRunPlace(c.clone, c.dir, 'r1', { base: c.base, branch: 'flowbench/r1' });
+    await makeRunPlace(c.clone, c.dir, 'r1', { base: c.base, branch: 'flowbench/r1', layout: RUN_LAYOUT });
     await expect(removeRunPlace(undefined, c.dir, ['flowbench/r1'])).rejects.toThrow(/no clone of the run's repository, so it cannot delete its branches \(flowbench\/r1\)/);
     expect(existsSync(c.dir)).toBe(true);
     // the branch the clone has checked out cannot be deleted: named, with what git said

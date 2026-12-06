@@ -9,7 +9,7 @@
  * Nothing is kept beside the log: after a crash, `open` folds it again and appends `Resumed`,
  * which gives up what was in flight; the scheduler asks for it again.
  */
-import { Abandon, Answer, ContractError, Resume, ResumeHalt, Stop, ENGINE_CONTRACT, Message, Progress, StartRun, check, checkResult, checkRunPlan, checkEvent, type StartRunInput, type RunPlace, type RunPlanContract, type EffectInput, type EffectResult, type PlanStep, type EngineEvent, type EngineEventBody, type InstanceId, type ServiceError } from '@flowbench/contracts';
+import { Abandon, Answer, ContractError, RUN_LAYOUT, Resume, ResumeHalt, Stop, ENGINE_CONTRACT, Message, Progress, StartRun, check, checkResult, checkRunPlan, checkEvent, type RunLayout, type StartRunInput, type RunPlace, type RunPlanContract, type EffectInput, type EffectResult, type PlanStep, type EngineEvent, type EngineEventBody, type InstanceId, type ServiceError } from '@flowbench/contracts';
 import { decide, wentBack } from './decide.js';
 import { EngineFault, must } from './fault.js';
 import { parseInst } from './ids.js';
@@ -28,7 +28,7 @@ export interface WorkerCtx {
   runId: string;
   id: string;
   /** What the run is pinned to: the worker proves it holds this harness and works in this place before it acts (finding F3). */
-  pinned: { harness: string; place: RunPlace };
+  pinned: { harness: string; place: RunPlace; layout?: RunLayout };
   /** Stop, or the engine letting go of the run: end the work. */
   signal: AbortSignal;
   /** Report what happens while it works (recorded in the log, in order). */
@@ -167,6 +167,7 @@ export class Run {
         ...(c.version !== undefined ? { version: c.version } : {}),
         harness: c.harness,
         place: c.place,
+        layout: RUN_LAYOUT,
         bindings: c.bindings,
         workflow: c.workflow,
         inputs: c.inputs,
@@ -448,7 +449,7 @@ export class Run {
     const ctx: WorkerCtx = {
       runId: this.runId,
       id,
-      pinned: { harness: this.state.harness, place: must(this.state.place, this.runId, 'the place of a started run') },
+      pinned: { harness: this.state.harness, place: must(this.state.place, this.runId, 'the place of a started run'), ...(this.state.layout !== undefined ? { layout: this.state.layout } : {}) },
       signal: ctl.signal,
       progress: (p) => {
         // a report that breaks the contract is the worker's bug: it is told at once, and nothing is recorded

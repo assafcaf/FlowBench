@@ -8,7 +8,7 @@
  */
 import type { Binding, EffectInput, EffectResult, Need } from '@flowbench/contracts';
 import type { WorkerCtx } from '@flowbench/engine';
-import type { Workspace } from './workspace.js';
+import { filesInCheckout, type RunPlace, type Workspace } from './workspace.js';
 
 export interface TurnCall {
   runId: string;
@@ -55,6 +55,17 @@ export interface TurnEnd {
 
 export type TurnRunner = (c: TurnCall) => Promise<TurnEnd>;
 
+/**
+ * The folders an agent may use besides none (W13, ADR-0049): in the run checkout, only its own,
+ * which holds the run's files; in a worktree, its own and the run's files folder its link resolves
+ * to, never the whole checkout (whose sources it must not edit by mistake). A run started on the
+ * old layout keeps what it had: its own folder, the checkout and the files folder beside it.
+ */
+export function readDirsOf(place: RunPlace, cwd: string): string[] {
+  if (!filesInCheckout(place)) return [...new Set([cwd, place.checkout, place.files])];
+  return cwd === place.checkout ? [cwd] : [cwd, place.files];
+}
+
 export async function runTurn(ws: Workspace, runner: TurnRunner, e: Extract<EffectInput, { kind: 'turn' }>, ctx: WorkerCtx): Promise<EffectResult> {
   const cwd = e.cwd ?? ws.place.checkout;
   // the brief and the person's words go to the agent exactly as the engine wrote them: a run path
@@ -83,7 +94,7 @@ export async function runTurn(ws: Workspace, runner: TurnRunner, e: Extract<Effe
     ...(e.needs !== undefined && e.needs.length > 0 ? { needs: e.needs } : {}),
     ...(e.bindings !== undefined && e.bindings.length > 0 ? { bindings: e.bindings } : {}),
     ...(e.secrets !== undefined && e.secrets.length > 0 ? { secrets: e.secrets } : {}),
-    readDirs: [...new Set([cwd, ws.place.checkout, ws.place.files])], // W13
+    readDirs: readDirsOf(ws.place, cwd),
     env: ws.kitEnv,
     ctx,
   });

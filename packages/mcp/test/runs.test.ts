@@ -167,6 +167,34 @@ describe('run tools on the Gateway', () => {
     expect(await callRunTool(client, c, 'continue_run', { run: 'run-a' })).toMatchObject({ ok: false, error: st.blocked });
   });
 
+  it("a launch that asks for repo settings (a need's pick among them) lists them on the dry run and takes them as settings, as the Run dialog does", async () => {
+    const f = fakeGateway({ 'run-a': asking('run-a') });
+    const c = ctx(f.gw);
+    const base = createClient(c);
+    const posts: Array<{ path: string; body: unknown }> = [];
+    const settings = [
+      { name: 'use_tracker', need: 'tracker', choices: [{ name: 'jira', description: 'Jira' }, { name: 'github-issues', description: 'GitHub' }], hint: 'github-issues' },
+      { name: 'test_command', description: 'How the tests run' },
+    ];
+    const client = {
+      ...base,
+      post: <T,>(path: string, body?: unknown): Promise<T> => {
+        posts.push({ path, body });
+        if (path === '/runs/launch/plan') return Promise.resolve({ plan: { token: 't1', ok: true, steps: [{ stage: 'start', state: 'todo', text: 'Continues run-a' }], settings, update: { from: { rid: 'run-a', runId: 'run-a' }, rows: [], carried: 0, dirty: 0 } } } as T);
+        return Promise.resolve({ ok: true, rid: 'run-c' } as T);
+      },
+    };
+    expect(await callRunTool(client, c, 'continue_run', { run: 'run-a', dryRun: true })).toMatchObject({ ok: true, settings: [{ name: 'use_tracker', need: 'tracker', choices: ['jira', 'github-issues'], hint: 'github-issues' }, { name: 'test_command', description: 'How the tests run' }] });
+    // nothing given, or a pick that is not a choice: one error naming every setting still to give, and nothing launched
+    const none = await callRunTool(client, c, 'continue_run', { run: 'run-a' });
+    expect(none).toMatchObject({ ok: false, error: 'The repo leaves settings empty that the run needs. Pass settings with use_tracker (the tracker this repo uses: jira or github-issues; it points at github-issues), test_command (How the tests run); they are saved to the repo\'s .flowbench/config.env and committed with the run.' });
+    expect(await callRunTool(client, c, 'continue_run', { run: 'run-a', settings: { use_tracker: 'linear', test_command: 'npm test' } })).toMatchObject({ ok: false, error: expect.stringContaining('Pass settings with use_tracker (') as unknown });
+    expect(await callRunTool(client, c, 'continue_run', { run: 'run-a', settings: { use_tracker: 'jira', test_command: 'npm\ntest' } })).toMatchObject({ ok: false, error: expect.stringContaining('Pass settings with test_command (') as unknown });
+    expect(posts.filter((p) => p.path === '/runs/launch')).toEqual([]);
+    expect(await callRunTool(client, c, 'continue_run', { run: 'run-a', settings: { use_tracker: 'jira', test_command: ' npm test ', other: 'x' } })).toMatchObject({ ok: true, rid: 'run-c' });
+    expect(posts.at(-1)).toEqual({ path: '/runs/launch', body: { token: 't1', inputs: {}, settings: { use_tracker: 'jira', test_command: 'npm test' } } });
+  });
+
   it("find_workflow ranks by the Library's Find and describes each match from the Registry's catalog", async () => {
     const f = fakeGateway({}, {}, [
       { project: 'p1', name: 'Feature', version: 4, doc: feature },

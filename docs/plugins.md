@@ -62,11 +62,22 @@ version and hash.
 | Run dialog | An empty required pick is asked as a choice of the plugins that provide it, with the one the repo already points at preselected (a server in its `.mcp.json`, or a git remote's host). Saved to `config.env` and committed before the run, like any repo setting |
 | Engine | The step's own ACP session gets the picked plugin's servers in `session/new` `mcpServers`: stdio for every agent, http/sse only where the agent says it takes them. `${NAME}` is filled from the app's environment and never written. Only steps that need it get it; nothing is added to the prompt |
 
+Before a run starts, the engine checks it can serve every binding: a bound server missing from
+`FLOWBENCH_ENGINE_SERVERS`, or a `${NAME}` it reads that the engine's environment leaves empty, refuses
+the start naming it, instead of failing the step that needs it after the steps before it did their
+work. `start_run` and `continue_run` (MCP) take the pick as `settings`, like the Run dialog.
+
+Dressing a repo whose own `.mcp.json` already has a server by a plugin server's name stops the dress
+when the two differ (theirs is never merged into: the agents meant to use the plugin would reach the
+repo's server). Rename or remove theirs, or make it the same.
+
 The pick is a repo setting, so switching a repo from Jira to Linear is one line and needs no
 re-dress. The repo's `.mcp.json` does not get the picked server (plugins an agent names directly
 still compile there as before). With a tool list, an agent is allowed every choice's tools.
 
-Checks: **F24** a need no Library plugin provides (or whose `use_<need>` clashes with a param);
+Checks: **F27** (error) an agent that denies a whole server it is given (`mcp__tracker`, `mcp__tracker__*`,
+in its disallowed tools or permissions' deny) for a step's need or one of its plugins: the platform never
+overrides a denial, so the step could not use it (one denied tool is the person's choice); **F24** a need no Library plugin provides (or whose `use_<need>` clashes with a param);
 **F25** (warning) a step that needs a tracker names one vendor of it in its task, agent or skills,
 which would be wrong in the other repos: say "the tracker".
 

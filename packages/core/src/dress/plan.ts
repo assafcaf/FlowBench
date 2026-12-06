@@ -40,8 +40,8 @@ import {
 } from '@flowbench/schema';
 import { canonicalJson } from '../text/canonical.js';
 import { sha256Hex } from '../text/hash.js';
-import { ownerOf } from './layout.js';
-import { deepEqual, hasAddition, mergeJson, parseObject, removeAddition, stringifyLike, type Addition, type Json } from './json.js';
+import { ownerOf, WHOLE_ENTRIES } from './layout.js';
+import { deepEqual, hasAddition, isObject, mergeJson, parseObject, removeAddition, stringifyLike, type Addition, type Json } from './json.js';
 import {
   addMissingKeys,
   appendLines,
@@ -472,6 +472,22 @@ function planJson(
     if (!hasAddition(user, a)) continue;
     if (hasAddition(ours, a)) kept.push(a);
     else if (removeAddition(user, a)) removed++;
+  }
+  // a named entry the repo already has that is not the harness's: neither is changed (WHOLE_ENTRIES)
+  const whole = WHOLE_ENTRIES[path];
+  const theirs = whole ? user[whole.key] : undefined;
+  const mine = whole ? ours[whole.key] : undefined;
+  if (whole && isObject(theirs) && isObject(mine)) {
+    const clash = Object.keys(mine).filter((k) => Object.hasOwn(theirs, k) && !deepEqual(theirs[k], mine[k]));
+    if (clash.length) {
+      const names = clash.map((k) => `"${k}"`).join(', ');
+      const one = clash.length === 1;
+      blockers.push(
+        `${path} already has ${one ? `a ${whole.what}` : `${whole.what}s`} named ${names} of yours, and ${one ? 'it is' : 'they are'} not what the harness defines under ${one ? 'that name' : 'those names'}: the agents meant to use the harness's would reach yours. Rename or remove yours, or make ${one ? 'it' : 'them'} the same, then dress again.`,
+      );
+      steps.push({ path, action: 'conflict', policy: 'json-merge', reason: `your ${whole.what}${one ? '' : 's'} ${names} differ${one ? 's' : ''} from the harness's` });
+      return keepPrev();
+    }
   }
   const added = mergeJson(user, ours);
   const created = (prev?.created ?? false) || (now === undefined && !!f);

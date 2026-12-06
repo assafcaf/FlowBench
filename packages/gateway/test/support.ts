@@ -157,6 +157,7 @@ export async function world(o: { hold?: boolean; registry?: TableRegistry; libra
       every: () => () => undefined,
       posix: process.platform !== 'win32',
       report: (what, error) => reported.push({ what, error }),
+      env: {},
     },
   );
   const registry = o.registry ?? new TableRegistry();

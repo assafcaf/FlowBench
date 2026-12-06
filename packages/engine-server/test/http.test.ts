@@ -55,6 +55,33 @@ describe('the engine over HTTP', () => {
     }
   });
 
+  it('refuses a start that binds a tool server it has no definition for, or whose ${NAME} it has no value for, before any step runs (ADR-0037)', async () => {
+    const c = clone();
+    const needs = [{ ...agent('write'), needs: [{ capability: 'tracker', optional: false }] }];
+    const bound = (servers: string[]) => startBody(c.base, needs, { bindings: [{ capability: 'tracker', servers }] });
+    const servers = { 'jira-mcp': { type: 'http' as const, url: 'https://jira.example/mcp', headers: { Authorization: 'Bearer ${JIRA_TOKEN}' } }, 'gh-mcp': { type: 'stdio' as const, command: 'gh-mcp', args: [], env: { GH_TOKEN: '${GH_TOKEN}', GH_HOST: '${GH_HOST}' } } };
+    const e = await engine({ clone: c, cfg: { servers }, env: { GH_TOKEN: 'set', GH_HOST: '' } });
+    try {
+      const none = await e.send(command('start', 'r1', bound(['linear-mcp'])));
+      expect(none.body).toMatchObject({ code: 'refused', message: 'The tracker this run binds is the tool server "linear-mcp", and this engine has none by that name. Add it to FLOWBENCH_ENGINE_SERVERS. Then start the run again.' });
+      const unset = await e.send(command('start', 'r2', bound(['jira-mcp'])));
+      expect(unset.body).toMatchObject({ code: 'refused', message: 'The tool server "jira-mcp" (the run\'s tracker) needs JIRA_TOKEN, and the engine\'s environment has none. Set it where the engine starts (in Docker: FLOWBENCH_TOOLS_ENV). Then start the run again.' });
+      // an empty value is no value: the server would start without its host
+      const empty = await e.send(command('start', 'r3', bound(['gh-mcp'])));
+      expect(empty.body).toMatchObject({ code: 'refused', message: expect.stringContaining('"gh-mcp" (the run\'s tracker) needs GH_HOST,') as unknown });
+      expect((await e.get('/v1/runs')).body).toEqual({ runs: [] });
+    } finally {
+      await e.close();
+    }
+    const ok = await engine({ clone: c, cfg: { servers }, env: { GH_TOKEN: 'set', GH_HOST: 'github.com' } });
+    try {
+      expect((await ok.send(command('start', 'r4', bound(['gh-mcp'])))).status).toBe(200);
+      await settled(ok, 'r4');
+    } finally {
+      await ok.close();
+    }
+  });
+
   it('says which harness its agent reads, and every harness it runs an agent for, from its configuration (ES28)', async () => {
     const claude = await engine({ cfg: { agents: { codex: { command: 'codex-acp', args: [], env: {} }, pi: { command: 'pi-acp', args: [], env: {} } } } });
     try {

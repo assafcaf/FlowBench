@@ -56,6 +56,32 @@ describe('rule edges beyond the fixtures', () => {
     expect(d.some((m) => m.includes('denies the SendMessage tool'))).toBe(true);
   });
 
+  it('F27: a tool server a step needs, or its agent\'s plugin uses, is never one its agent denies whole', () => {
+    const f = padLike();
+    const lib = f.library;
+    const agent = (n: string) => must(lib.agents.find((a) => a.name === n), n);
+    lib.plugins = [
+      { name: 'jira', description: 'Jira', servers: [{ name: 'atlassian', transport: 'http', url: 'https://mcp.atlassian.com/v1/mcp' }], provides: ['tracker'] },
+      { name: 'linear', description: 'Linear', servers: [{ name: 'linear', transport: 'http', url: 'https://mcp.linear.app/mcp' }, { name: 'linear-docs', transport: 'http', url: 'https://mcp.linear.app/docs' }], provides: ['tracker'] },
+    ];
+    const plan = must(must(f.workflows[0], 'ship').steps.find((x) => x.id === 'plan'), 'plan') as AgentStep;
+    plan.needs = ['tracker'];
+    const planner = agent(plan.agent);
+    const word = (d: ReturnType<typeof validate>) => d.filter((x) => x.rule === 'F27').map((x) => `${x.at.pointer} ${x.message}`);
+    // one tool denied is the person's choice; none of these blocks the whole server
+    planner.disallowedTools = ['mcp__tracker__delete_issue', 'mcp__other__*'];
+    agent('owner').plugins = ['jira'];
+    agent('owner').permissions = { deny: ['mcp__atlassian__deleteIssue'] };
+    expect(word(validate(f)).filter((m) => /tracker|plugin/.test(m))).toEqual([]);
+    // the whole server, in either rule form and either list; the second server of a pick too
+    planner.disallowedTools = ['mcp__tracker-2'];
+    agent('owner').permissions = { deny: ['mcp__atlassian__*'] };
+    const d = word(validate(f));
+    expect(d.some((m) => m.includes('/workflows/0/steps/3/needs "Plan" needs a tracker, but its agent') && m.includes('(mcp__tracker-2)'))).toBe(true);
+    expect(d.some((m) => m.includes('plugins/0 Agent "owner" uses plugin "jira", but it denies its server\'s tools (mcp__atlassian__*)'))).toBe(true);
+    expect(validate(f).filter((x) => x.rule === 'F27' && /tracker|plugin/.test(x.message)).every((x) => x.level === 'error')).toBe(true);
+  });
+
   it('F26: every text an agent reads that names the platform\'s plumbing, and nothing else', () => {
     const f = padLike();
     must(f.library.skills[0], 'skill').instructions += '\nRun fb.sh config test_command first.';

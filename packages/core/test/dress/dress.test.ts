@@ -182,6 +182,33 @@ describe('json-merge policy (settings.json)', () => {
     expect(p.blockers.join(' ')).toMatch(/settings\.json is not valid JSON/);
     expect(actions(p)[S]).toBe('conflict');
   });
+  it('a tool server of yours by the harness’s name is never merged into: a different one stops the dress, the same one is left as yours', () => {
+    const M = '.mcp.json';
+    const jira = { type: 'http', url: 'https://mcp.atlassian.com/v1/mcp' };
+    const h = tree({ extra: [['payload/mcp.json', M, 'json-merge', JSON.stringify({ mcpServers: { atlassian: jira } }) + '\n']] });
+    // theirs runs another program under the same name: our type must not be added into it
+    const clash = { mcpServers: { atlassian: { command: 'their-atlassian', args: ['--prod'] }, sentry: { type: 'http', url: 'https://mcp.sentry.dev/mcp' } } };
+    const p = planDress(h, repo({ [M]: JSON.stringify(clash, null, 2) + '\n' }));
+    expect(actions(p)[M]).toBe('conflict');
+    expect(p.blockers).toEqual([expect.stringMatching(/^\.mcp\.json already has a tool server named "atlassian" of yours, .*Rename or remove yours, or make it the same, then dress again\.$/)]);
+    expect(p.steps.find((s) => s.path === M)?.content).toBeUndefined();
+    // the same definition (keys in another order): nothing to add, nothing recorded, so undress keeps it
+    const same = { mcpServers: { atlassian: { url: jira.url, type: 'http' } } };
+    const q = planDress(h, repo({ [M]: JSON.stringify(same) + '\n' }));
+    expect(q.blockers).toEqual([]);
+    expect(actions(q)[M]).toBe('skip');
+    expect(mergeOf(q, M)).toBeUndefined();
+    // a server of theirs by another name stays beside ours
+    const r = planDress(h, repo({ [M]: JSON.stringify({ mcpServers: { sentry: clash.mcpServers.sentry } }) + '\n' }));
+    expect(r.blockers).toEqual([]);
+    expect(JSON.parse(must(r.steps.find((s) => s.path === M)?.content, 'content'))).toEqual({ mcpServers: { sentry: clash.mcpServers.sentry, atlassian: jira } });
+    // an upgrade that changes our own server is ours to change, not a clash
+    const d = dressed(h);
+    const h2 = tree({ version: '2.0.0', extra: [['payload/mcp.json', M, 'json-merge', JSON.stringify({ mcpServers: { atlassian: { ...jira, url: 'https://mcp.atlassian.com/v2/mcp' } } }) + '\n']] });
+    const up = planDress(h2, d);
+    expect(up.blockers).toEqual([]);
+    expect((JSON.parse(must(up.steps.find((s) => s.path === M)?.content, 'content')) as { mcpServers: { atlassian: { url: string } } }).mcpServers.atlassian.url).toBe('https://mcp.atlassian.com/v2/mcp');
+  });
   it('upgrade drops our entries the new harness no longer has, never the user’s', () => {
     const user = { permissions: { allow: ['Read'] } };
     const t = dressed(tree({ settings: ours }), { [S]: JSON.stringify(user, null, 2) + '\n' });

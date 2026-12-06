@@ -13,10 +13,13 @@
  *   tool that writes files: Write or Edit in a workspace that is not read-only (which denies
  *   both), or Bash.
  * - what the step's own design makes the compiler add to a tool list (Skill for its extra skills,
- *   SendMessage for its peers) must not be a tool its agent denies: the platform never overrides
- *   a denial.
+ *   SendMessage for its peers, a tool server's tools for its needs and its agent's plugins) must
+ *   not be a tool its agent denies: the platform never overrides a denial. A server's tools are
+ *   all denied by `mcp__<server>` or `mcp__<server>__*` (Claude Code's rule forms), in
+ *   disallowedTools or permissions.deny; denying one of its tools is the person's choice.
  */
 import type { AgentDef, AgentStep, DiagnosticTarget, RuleDef } from '@flowbench/schema';
+import { needServerName, needsOf, providersOf } from '../needs/index.js';
 import { stepAt, type Ctx } from './context.js';
 import { must } from '../fault.js';
 
@@ -67,6 +70,12 @@ function has(a: AgentDef, ...tools: string[]): boolean {
   return tools.some((t) => !(a.disallowedTools ?? []).includes(t) && (!a.tools || a.tools.some((x) => x === t || x.startsWith(`${t}(`))));
 }
 
+/** The rule of the agent's that denies every tool of the MCP server `server`, if one does. */
+export function deniedServer(a: AgentDef, server: string): string | undefined {
+  const all = new Set([`mcp__${server}`, `mcp__${server}__*`]);
+  return [...(a.disallowedTools ?? []), ...(a.permissions?.deny ?? [])].find((r) => all.has(r.trim()));
+}
+
 const BASH_FIX = (agent: string) => `Give agent "${agent}" the Bash tool, or say it without a command (the engine runs the workflow's scripts and checks itself).`;
 
 export function checkCapabilities(ctx: Ctx): void {
@@ -74,6 +83,14 @@ export function checkCapabilities(ctx: Ctx): void {
   const reaches = (r: RuleDef, agent: string) => r.appliesTo === '*' || r.appliesTo.includes(agent);
   // what an agent reads wherever it runs: reported once per agent and text
   lib.agents.forEach((a, ai) => {
+    // its plugins' servers: the compiler gives it their tools, which it must not deny
+    (a.plugins ?? []).forEach((name, pi) => {
+      for (const server of lib.plugins?.find((p) => p.name === name)?.servers ?? []) {
+        const rule = deniedServer(a, server.name);
+        if (rule !== undefined)
+          ctx.report('F27', { entity: { kind: 'agent', name: a.name }, pointer: `/library/agents/${ai}/plugins/${pi}` }, `Agent "${a.name}" uses plugin "${name}", but it denies its server's tools (${rule}), so it cannot use them. Remove ${rule} from its denied tools, or the plugin from the agent.`);
+      }
+    });
     if (has(a, 'Bash')) return;
     const at = (pointer: string): DiagnosticTarget => ({ entity: { kind: 'agent', name: a.name }, pointer });
     const report = (where: string, cmd: string, target: DiagnosticTarget): void => {
@@ -132,6 +149,13 @@ function checkStep(ctx: Ctx, a: AgentDef, s: AgentStep, at: (tail: string) => Di
   const denied = (t: string) => (a.disallowedTools ?? []).includes(t);
   if ((s.skills ?? []).length && denied('Skill'))
     ctx.report('F27', at('/skills'), `"${s.name}" gives its agent extra skills, but agent "${a.name}" denies the Skill tool, so it cannot use them. Remove Skill from its disallowed tools, or the skills from the step.`);
+  // a need's servers go by the need's name in the step's session (needServerName)
+  for (const n of needsOf(s)) {
+    const count = Math.max(1, ...providersOf(ctx.file, n.capability).map((p) => p.servers.length));
+    const rule = Array.from({ length: count }, (_, i) => deniedServer(a, needServerName(n.capability, i))).find((r) => r !== undefined);
+    if (rule !== undefined)
+      ctx.report('F27', at('/needs'), `"${s.name}" needs a ${n.capability}, but its agent "${a.name}" denies its tools (${rule}), so it cannot use the one the repo picks. Remove ${rule} from its denied tools, or the need from the step.`);
+  }
   if ((s.peers ?? []).length && denied('SendMessage'))
     ctx.report('F27', at('/peers'), `"${s.name}" has peers to talk to, but agent "${a.name}" denies the SendMessage tool, so it cannot. Remove SendMessage from its disallowed tools, or the peers.`);
   // a file is written with Write or Edit (a read-only workspace denies both), or from the shell

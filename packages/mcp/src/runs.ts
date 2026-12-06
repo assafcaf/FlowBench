@@ -315,6 +315,31 @@ export interface RunToolDef {
 }
 
 const s = (a: Record<string, unknown>, k: string): string | undefined => (typeof a[k] === 'string' && (a[k] as string).trim() ? (a[k] as string).trim() : undefined);
+
+/** The repo settings a launch plan asks for (config.env leaves them empty), as a client reads them: a need lists its choices and the one the repo already points at. */
+function askedSettings(plan: LaunchPlan): Array<Record<string, unknown>> {
+  return (plan.settings ?? []).map((x) => ({ name: x.name, ...(x.description ? { description: x.description } : {}), ...(x.need ? { need: x.need, choices: (x.choices ?? []).map((c) => c.name), ...(x.hint ? { hint: x.hint } : {}) } : {}) }));
+}
+
+/**
+ * The values for every setting the plan asks for, from `given` (the tool's `settings`): each
+ * one line, a need's value one of its choices. Anything missing or wrong is one error naming
+ * every setting still to give, with its choices, so the caller can pass them all at once.
+ */
+function settingsFor(plan: LaunchPlan, given: unknown): Record<string, string> {
+  const g = given !== null && typeof given === 'object' && !Array.isArray(given) ? (given as Record<string, unknown>) : {};
+  const out: Record<string, string> = {};
+  const wrong: string[] = [];
+  for (const x of plan.settings ?? []) {
+    const v = typeof g[x.name] === 'string' ? (g[x.name] as string).trim() : '';
+    const names = (x.choices ?? []).map((c) => c.name);
+    if (x.need ? names.includes(v) : v !== '' && !v.includes('\n')) out[x.name] = v;
+    else wrong.push(x.need ? `${x.name} (the ${x.need} this repo uses: ${names.join(' or ') || 'no Library plugin provides one'}${x.hint ? `; it points at ${x.hint}` : ''})` : `${x.name}${x.description ? ` (${x.description})` : ''}`);
+  }
+  if (wrong.length) throw new RunToolError(`The repo leaves settings empty that the run needs. Pass settings with ${wrong.join(', ')}; they are saved to the repo's .flowbench/config.env and committed with the run.`, { settings: askedSettings(plan) });
+  return out;
+}
+
 const RID = z.string().describe('The run: its rid (from list_runs or start_run), its run id, or #n.');
 
 export const RUN_TOOLS: RunToolDef[] = [
@@ -526,6 +551,7 @@ export const RUN_TOOLS: RunToolDef[] = [
       workflow: z.string().optional().describe('With file or project: the workflow id (find_workflow gives it).'),
       project: z.string().optional().describe("The app's project id: with workflow, run that project's newest saved version; with file, the run shows under that project only."),
       dryRun: z.boolean().optional().describe('Check and plan only: nothing is written or started.'),
+      settings: z.record(z.string(), z.string()).optional().describe("Repo settings the run asks for (dryRun lists them under settings), by name, e.g. {\"use_tracker\": \"jira\"} to pick the Library plugin a step's need uses in this repo. Saved to its .flowbench/config.env."),
     },
     readOnly: false,
     run: async (c, ctx, a) => {
@@ -577,10 +603,11 @@ export const RUN_TOOLS: RunToolDef[] = [
       const inputs = fill(plan.inputs);
       const missing = plan.inputs.filter((p) => !inputs[p.port]?.trim()).map((p) => `${p.port} (${p.label})`);
       const shape = { command: plan.command, workflow: plan.workflowName, harness: `${plan.harness.name} ${plan.harness.version} #${plan.harness.hash.slice(0, 8)}`, dress: plan.dress, files: plan.files.map((x) => `${x.action} ${x.path}`), ...(plan.commit ? { commit: `${plan.commit.message} on ${plan.commit.branch}` } : {}), stages };
-      if (a.dryRun === true) return { ok: plan.ok, ...shape, inputs: plan.inputs.map((p) => ({ port: p.port, label: p.label })), ...(missing.length ? { missing } : {}) };
+      if (a.dryRun === true) return { ok: plan.ok, ...shape, inputs: plan.inputs.map((p) => ({ port: p.port, label: p.label })), ...(missing.length ? { missing } : {}), ...(plan.settings?.length ? { settings: askedSettings(plan) } : {}) };
       if (!plan.ok) throw new RunToolError('The run cannot start.', shape);
       if (missing.length) throw new RunToolError(`Give the input first: ${missing.join(', ')}.`);
-      const r = await c.post<{ ok: boolean; rid?: string; error?: string; steps?: LaunchStep[] }>('/runs/launch', { token: plan.token, command: plan.command, inputs });
+      const settings = settingsFor(plan, a.settings);
+      const r = await c.post<{ ok: boolean; rid?: string; error?: string; steps?: LaunchStep[] }>('/runs/launch', { token: plan.token, command: plan.command, inputs, ...(Object.keys(settings).length ? { settings } : {}) });
       if (!r.rid) throw new RunToolError(r.error ?? 'The run did not start.', { stages: (r.steps ?? []).map((x) => `${x.stage}: ${x.state} · ${x.text}`) });
       return { rid: r.rid, started: `${plan.command} in ${repo.name}`, dress: plan.dress, files: plan.files.length, next: 'wait_for_run follows it until it needs someone or ends.' };
     },
@@ -777,6 +804,7 @@ export const RUN_TOOLS: RunToolDef[] = [
       run: RID,
       keep: z.array(z.string()).optional().describe('Step keys to keep although they changed (from the dry run).'),
       dryRun: z.boolean().optional().describe('Plan only: nothing is written or started.'),
+      settings: z.record(z.string(), z.string()).optional().describe("Repo settings the run asks for (dryRun lists them under settings), by name, e.g. {\"use_tracker\": \"jira\"} to pick the Library plugin a step's need uses in this repo. Saved to its .flowbench/config.env."),
     },
     readOnly: false,
     run: async (c, _ctx, a) => {
@@ -797,10 +825,10 @@ export const RUN_TOOLS: RunToolDef[] = [
         steps: (u?.rows ?? []).filter((r) => r.fate !== 'todo' || r.why).map((r) => `${r.fate} ${r.key} (${r.name})${r.why ? ` · ${r.why}` : ''}${r.own && r.fate === 'again' ? ' · keepable' : ''}`),
         stages: plan.steps.map((x) => `${x.stage}: ${x.state}${x.text ? ` · ${x.text}` : ''}${x.fix ? ` (fix: ${x.fix})` : ''}`),
       };
-      if (a.dryRun === true) return { ok: plan.ok, ...shape };
+      if (a.dryRun === true) return { ok: plan.ok, ...shape, ...(plan.settings?.length ? { settings: askedSettings(plan) } : {}) };
       if (!plan.ok) throw new RunToolError(u?.blocked ?? 'The run cannot continue.', shape);
-      if (plan.settings?.length) throw new RunToolError(`The repo leaves settings empty that the harness needs (${plan.settings.map((x) => x.name).join(', ')}): continue it from the app, which asks for them.`);
-      const r = await c.post<{ ok: boolean; rid?: string; error?: string; steps?: LaunchStep[] }>('/runs/launch', { token: plan.token, inputs: {} });
+      const settings = settingsFor(plan, a.settings);
+      const r = await c.post<{ ok: boolean; rid?: string; error?: string; steps?: LaunchStep[] }>('/runs/launch', { token: plan.token, inputs: {}, ...(Object.keys(settings).length ? { settings } : {}) });
       if (!r.rid) throw new RunToolError(r.error ?? 'The run did not continue.', { stages: (r.steps ?? []).map((x) => `${x.stage}: ${x.state} · ${x.text}`) });
       return { rid: r.rid, continues: rid, carried: shape.carried, ...(u?.startsAt ? { picksUpAt: u.startsAt } : {}), next: 'wait_for_run follows the new run.' };
     },

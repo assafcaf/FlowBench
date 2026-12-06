@@ -73,8 +73,8 @@ export interface Write {
   at: string;
   /** Keys answered before this time are forgotten in the same transaction, and never replayed (G7). */
   since: string;
-  /** The revision the change was worked out from, or 'new' when the project must not exist yet. */
-  expected: number | 'new';
+  /** The revision the change was worked out from, 'new' when the project must not exist yet, or 'first' when, besides, no live project may exist (the starter project, G18). */
+  expected: number | 'new' | 'first';
   /** The project as it is after the change. */
   project: ProjectRow;
   /** Refuse the change when another live project's name has the same `nameKey` as `project.name` (G17). Checked inside the change, so two writes cannot both take one name. */
@@ -95,7 +95,9 @@ export type WriteOutcome =
   /** The project is no longer at `expected`. */
   | { kind: 'stale'; revision: number }
   /** `uniqueName` was asked and another live project has that name: every live project's name, to suggest a free one. */
-  | { kind: 'nameTaken'; names: string[] };
+  | { kind: 'nameTaken'; names: string[] }
+  /** `expected` was 'first' and a live project exists: nothing was written. */
+  | { kind: 'notFirst' };
 
 /** What two project names are compared by (G17); one rule for the Registry and its clients. */
 export { projectNameKey as nameKey } from '@flowbench/contracts';

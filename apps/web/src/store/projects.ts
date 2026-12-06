@@ -108,9 +108,9 @@ export async function refreshProjects(): Promise<void> {
   });
 }
 
-/** Make a project named `name` as typed; the Registry makes its id (ADR-0052) unless `id` names one. */
-async function makeProject(name: string, doc: WorkflowFile, id?: string): Promise<string> {
-  return (await client.createProject(id, name.trim(), doc, 'Starting point')).project;
+/** Make a project named `name` as typed; the Registry makes its id (ADR-0052). */
+async function makeProject(name: string, doc: WorkflowFile): Promise<string> {
+  return (await client.createProject(undefined, name.trim(), doc, 'Starting point')).project;
 }
 
 /** The free name the Registry suggests when a name is in use (G17), if that is why it refused. */
@@ -163,14 +163,9 @@ export async function bootRegistry(o: { storage?: KeyStore | undefined; preferre
   const report = await importLegacy(client, o.storage, exampleDoc());
   await refreshProjects();
   if (!projects.getState().items.length) {
-    // The example, as project p1 (the id the old app gave the first project).
+    // The example as the starter project: the Registry makes it once, and every tab that asks gets that one (G18).
     const d = exampleDoc();
-    try {
-      await makeProject(d.harness.name, d, 'p1');
-    } catch (e) {
-      // Another tab made the first project meanwhile (p1 taken, or its name): use that one.
-      if (!(e instanceof RegistryError) || e.code !== 'refused') throw e;
-    }
+    await client.starterProject(d.harness.name, d, 'Starting point');
     await refreshProjects();
   }
   const items = projects.getState().items;
@@ -418,7 +413,10 @@ export async function createProject(name: string, doc: WorkflowFile = blankProje
     await refreshProjects();
   } catch (e) {
     const other = suggestedName(e);
-    if (other && o.freeName) return createProject(other, doc); // another tab took the name meanwhile
+    // Another tab took the name meanwhile: take the Registry's suggestion, still as a free name, so a
+    // third tab taking that one too is answered the same way. Ends: each refusal means another live
+    // project now holds the name tried, so every pass tries a name no earlier pass tried.
+    if (other && o.freeName) return createProject(other, doc, o);
     // A name in use: say so, and offer the free one the Registry suggests (G17).
     if (other) editor().getState().toast(`The project was not made. ${said(e)}`, { label: `Use "${other}"`, run: () => void createProject(other, doc) });
     else editor().getState().toast(`The project was not made. ${said(e)}`);

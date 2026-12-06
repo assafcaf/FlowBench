@@ -189,6 +189,7 @@ export class SqliteRegistryStore implements RegistryStore {
     const forget = this.db.prepare('DELETE FROM requests WHERE at < ?');
     const revision = this.db.prepare('SELECT revision FROM projects WHERE project = ?');
     const lastSeq = this.db.prepare('SELECT COALESCE(MAX(seq), 0) AS seq FROM events');
+    const anyLive = this.db.prepare('SELECT 1 AS one FROM projects WHERE deleted_at IS NULL LIMIT 1');
     const otherNames = this.db.prepare('SELECT name FROM projects WHERE deleted_at IS NULL AND project != ?');
     const insertProject = this.db.prepare(
       `INSERT INTO projects (${PROJECT_COLUMNS}, draft_doc) VALUES (@project, @name, @revision, @latest, @latestHash, @basedOn, @draftHash, @savedAt, @createdAt, @updatedAt, @deletedAt, @draftDoc)`,
@@ -210,6 +211,7 @@ export class SqliteRegistryStore implements RegistryStore {
         const r = proven(RecallSql, kept, `the answer kept for a request key`);
         return { kind: 'replay', recalled: { requestHash: r.request_hash, answer: json(z.unknown(), r.answer, 'a kept answer') } };
       }
+      if (change.expected === 'first' && anyLive.get() !== undefined) return { kind: 'notFirst' };
       const now = revision.get(change.project.project);
       const p = change.project;
       if (change.uniqueName) {
@@ -217,7 +219,7 @@ export class SqliteRegistryStore implements RegistryStore {
         const want = nameKey(p.name);
         if (names.some((n) => nameKey(n) === want)) return { kind: 'nameTaken', names };
       }
-      if (change.expected === 'new') {
+      if (change.expected === 'new' || change.expected === 'first') {
         if (now !== undefined) return { kind: 'taken' };
         if (change.draft === undefined) throw new RegistryStoreError(`A new project (${p.project}) must come with its draft.`);
         insertProject.run({ ...p, draftDoc: change.draft.text });

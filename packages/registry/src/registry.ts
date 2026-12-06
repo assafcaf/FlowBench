@@ -22,6 +22,7 @@ import {
   RequestEnvelope,
   ResetDraft,
   SaveDraft,
+  StarterProject,
   checkRunPlan,
   fail,
   isRegistryCommand,
@@ -151,6 +152,8 @@ export class Registry {
         return this.command(r, r.type, CreateProject, (act, b) => this.create(act, b));
       case 'project.import':
         return this.command(r, r.type, ImportProject, (act, b) => this.import(act, b));
+      case 'project.starter':
+        return this.command(r, r.type, StarterProject, (act, b) => this.starter(act, b));
       case 'draft.save':
         return this.command(r, r.type, SaveDraft, (act, b) => this.saveDraft(act, b));
       case 'version.publish':
@@ -201,6 +204,32 @@ export class Registry {
       versions: [{ row: version, text: doc.text }],
       event: { ...this.eventBase(act), type: 'ProjectCreated', body: { project: id, revision: 1, name: b.name, version: 1, hash: doc.hash } },
     });
+  }
+
+  /** G18: the first project, made once by the Registry itself; every caller gets the same one. */
+  private async starter(act: Act, b: Body<typeof StarterProject>): Promise<Result<unknown>> {
+    const first = async (): Promise<Result<unknown>> => {
+      const [p] = await this.o.store.projects(undefined, 1);
+      if (p === undefined) throw new RegistryFault('project.starter found a live project, then none: the store broke its own answer.');
+      return ok({ made: false, project: summaryOf(p) });
+    };
+    if ((await this.o.store.projects(undefined, 1)).length) return first();
+    const checked = docOf(act.type, b.doc, 'doc');
+    if (!checked.ok) return checked;
+    const doc = checked.value;
+    // p1: the id the old app gave the first project; a new one if p1 was used and retired (G8).
+    const id = (await this.o.store.project('p1')) === undefined ? 'p1' : this.o.newId().toLowerCase();
+    const version = await this.versionRow(id, 1, b.doc, doc, b.note, act.by, act.at);
+    const project: ProjectRow = { project: id, name: b.name, revision: 1, latest: 1, latestHash: doc.hash, basedOn: 1, draftHash: doc.hash, savedAt: act.at, createdAt: act.at, updatedAt: act.at, deletedAt: null };
+    const answer: RegistryAnswer<'project.starter'> = { made: true, project: summaryOf(project) };
+    const out = await this.write(act, answer, {
+      expected: 'first',
+      project,
+      draft: { doc: b.doc, text: doc.text },
+      versions: [{ row: version, text: doc.text }],
+      event: { ...this.eventBase(act), type: 'ProjectCreated', body: { project: id, revision: 1, name: b.name, version: 1, hash: doc.hash } },
+    });
+    return out === NOT_FIRST ? first() : out;
   }
 
   private async import(act: Act, b: Body<typeof ImportProject>): Promise<Result<unknown>> {
@@ -423,9 +452,11 @@ export class Registry {
       case 'taken':
         return taken(change.project.project);
       case 'stale':
-        return stale(change.project.project, change.expected === 'new' ? 0 : change.expected, out.revision);
+        return stale(change.project.project, typeof change.expected === 'number' ? change.expected : 0, out.revision);
       case 'nameTaken':
         return nameTaken(change.project.name, out.names);
+      case 'notFirst':
+        return NOT_FIRST;
     }
   }
 
@@ -437,6 +468,9 @@ export class Registry {
 }
 
 /* ─────────── refusals, said plainly ─────────── */
+
+/** The starter project lost its race to another one (G18): the caller answers with the first live project instead. */
+const NOT_FIRST: Failure = fail('conflict', 'Another request made the first project meanwhile.');
 
 /** A document a command carries, within the document bounds (G1); the request's own bounds are wider. */
 function docOf(type: RegistryCommandType, doc: unknown, where: string): Result<Canonical> {

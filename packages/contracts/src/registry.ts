@@ -105,6 +105,13 @@ export function projectNameKey(name: string): string {
   return name.normalize('NFC').trim().replace(/\s+/gu, ' ').toLowerCase();
 }
 
+/**
+ * The first project (ADR-0052 review): made by the Registry itself, once, when it has no live
+ * project, in one write; otherwise nothing is made and the answer is the first live project. Every
+ * client may ask it at start and all get the same project; nobody is refused (G18).
+ */
+export const StarterProject = z.strictObject({ name: Name, doc: WorkflowDocument, note: Note });
+
 /** Rename a project; a name another live project uses is refused as on create (G17). */
 export const RenameProject = z.strictObject({ project: ProjectId, expectedRevision: Revision, name: Name });
 /** Retire a project (G8): it leaves every list, its id is never reused, and its versions are kept. */
@@ -131,6 +138,7 @@ export const RegistryCommands = {
   'project.rename': RenameProject,
   'project.delete': DeleteProject,
   'project.import': ImportProject,
+  'project.starter': StarterProject,
 } as const;
 export type RegistryCommandType = keyof typeof RegistryCommands;
 
@@ -234,6 +242,8 @@ export const RegistryAnswers = {
   'project.rename': ProjectSummary,
   'project.delete': z.strictObject({ project: ProjectId, revision: Revision }),
   'project.import': ProjectSummary,
+  /** `made`: whether this request made it (false: a project was there already, and this is the first live one). */
+  'project.starter': z.strictObject({ made: z.boolean(), project: ProjectSummary }),
   'project.list': pageOf(ProjectSummary, ProjectId),
   'project.get': ProjectSummary,
   'draft.get': Draft,

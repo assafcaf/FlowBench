@@ -402,3 +402,50 @@ describe('project names (G17, ADR-0052)', () => {
     expect((await refused(make(r, 'Other', 'one'))).message).toContain('is taken');
   });
 });
+
+describe('the starter project (G18, ADR-0052)', () => {
+  const starter = (r: ReturnType<typeof rig>, name = 'pad-like') => r.must('project.starter', { name, doc: doc(), note: 'Starting point' });
+
+  it('is made once, as p1, and every later ask gets that same project (REG62)', async () => {
+    const r = rig();
+    const first = await starter(r);
+    expect(first).toMatchObject({ made: true, project: { project: 'p1', name: 'pad-like', revision: 1, latest: 1 } });
+    const again = await starter(r, 'Another name');
+    expect(again).toEqual({ made: false, project: first.project });
+    expect((await r.must('project.list', { limit: 10 })).items.map((p) => p.project)).toEqual(['p1']);
+  });
+
+  it('asked by many tabs at once, makes one project and gives each the same answer', async () => {
+    const r = rig();
+    const answers = await Promise.all([1, 2, 3, 4].map(() => starter(r)));
+    expect(answers.filter((a) => a.made)).toHaveLength(1);
+    expect(new Set(answers.map((a) => a.project.project))).toEqual(new Set(['p1']));
+    expect((await r.must('project.list', { limit: 10 })).items).toHaveLength(1);
+  });
+
+  it('a starter that read no project but lost the write to another gets the other one', async () => {
+    // The store says "no project" once after one exists: the read-then-write race, made certain.
+    class Blind extends SqliteRegistryStore {
+      blind = 1;
+      override projects(after: string | undefined, limit: number) {
+        return this.blind-- > 0 ? Promise.resolve([]) : super.projects(after, limit);
+      }
+    }
+    const r = rig({ store: new Blind(':memory:') });
+    const other = await r.must('project.create', { project: 'theirs', name: 'Theirs', doc: doc(), note: '' });
+    expect(await starter(r)).toEqual({ made: false, project: other });
+    expect((await r.must('project.list', { limit: 10 })).items.map((p) => p.project)).toEqual(['theirs']);
+  });
+
+  it('is not made when any live project exists, and takes a new id when p1 was used and deleted', async () => {
+    const r = rig();
+    const mine = await r.must('project.create', { name: 'Mine', doc: doc(), note: '' });
+    expect(await starter(r)).toEqual({ made: false, project: mine });
+    const r2 = rig();
+    await r2.must('project.create', { project: 'p1', name: 'Old', doc: doc(), note: '' });
+    await r2.must('project.delete', { project: 'p1', expectedRevision: 1 });
+    const made = await starter(r2);
+    expect(made.made).toBe(true);
+    expect(made.project.project).not.toBe('p1');
+  });
+});

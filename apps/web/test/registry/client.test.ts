@@ -48,6 +48,15 @@ describe('the client', () => {
     expect((await c.listVersions('p1')).map((v) => v.version)).toEqual([1]);
     expect(r.sent.filter((s) => s.key).map((s) => s.type)).toEqual(['project.create']);
   });
+
+  it('gets the one starter project however many tabs ask for it (G18)', async () => {
+    const r = inProcess();
+    const c = registryClient(r.transport);
+    const answers = await Promise.all([1, 2, 3].map((i) => c.starterProject('pad-like', named(exampleDoc(), `tab ${String(i)}`), 'Starting point')));
+    expect(answers.filter((a) => a.made)).toHaveLength(1);
+    expect(new Set(answers.map((a) => a.project.project))).toEqual(new Set(['p1']));
+    expect((await c.listProjects()).map((p) => p.project)).toEqual(['p1']);
+  });
 });
 
 /* ───────── the old storage ───────── */

@@ -66,7 +66,8 @@ describe('catalogue', () => {
 describe('new_workflow', () => {
   it('creates a trigger and an end joined by a hand-off of the request, and refuses to overwrite', () => {
     const r = ok('new_workflow', { name: 'demo' });
-    expect(r).toMatchObject({ created: true, valid: true });
+    // a Trigger and an End alone do nothing yet: not valid until a step goes between them (F31)
+    expect(r).toMatchObject({ created: true, valid: false });
     expect(doc().workflows[0].steps.map((s: { kind: string }) => s.kind)).toEqual(['trigger', 'end']);
     expect(doc().workflows[0].steps[0].command).toBe('demo');
     expect(doc().workflows[0].connections).toEqual([{ id: 'start-done', kind: 'handoff', from: { step: 'start', port: 'request' }, to: { step: 'done', port: 'request' } }]);

@@ -26,6 +26,7 @@ import { fromDoc, registryClient, RegistryError, type RegistryClient } from '../
 import { importLegacy, type ImportReport, type KeyStore } from '../registry/legacy';
 import { KEYS, readText, writeText } from '../storage';
 import { versionWord } from '../ui/stateWords';
+import { notRunnableReason } from '../validate/diagnostics';
 
 export interface ProjectMeta {
   id: string;
@@ -250,7 +251,9 @@ async function publish(doc: WorkflowFile, note: string): Promise<void> {
   p.revision += 1;
   versions.getState().set([{ id: `${p.id}@v${v.version}`, n: v.version, at: Date.parse(v.publishedAt), note: v.note, hash: v.hash, doc }, ...versions.getState().list]);
   // The number is the Registry's (another tab may have saved meanwhile): said only now that it is known.
-  editor().getState().toast(`Saved ${versionWord(v.version)}`);
+  // A version saves even when it would not compile (it is kept as not runnable): say so plainly.
+  const why = v.runnable ? undefined : notRunnableReason(doc);
+  editor().getState().toast(v.runnable ? `Saved ${versionWord(v.version)}` : `Saved ${versionWord(v.version)}. It won't run yet${why ? `: ${why}` : '. Its problems are on the Versions page.'}`);
   void refreshProjects().catch(() => {});
 }
 

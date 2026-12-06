@@ -204,6 +204,12 @@ export class Editor {
     throw new Error(`No wire from "${from}" to "${to}" on the canvas; its wires: ${heads.join('; ')}.`);
   }
 
+  /** Selects block `step` and writes its task in the inspector (an agent step needs one, F32). */
+  async writeTask(step: string, text: string): Promise<void> {
+    await this.page.locator(`${SELECTORS.canvasBlock}[data-step="${step}"]`).click();
+    await this.page.locator(`${SELECTORS.inspector} textarea[aria-label="Task"]`).fill(text);
+  }
+
   /** The canvas's problems pill ("No errors", "2 errors"…). */
   async problems(): Promise<string> {
     return (await this.page.locator(SELECTORS.canvasProblems).innerText()).trim();
@@ -323,12 +329,12 @@ export class RunPage {
     await this.answered(key, id);
   }
 
-  /** Answers an agent's question in `key` in words (the card's reply box and Send). */
+  /** Answers an agent's question in `key` in words (the card's reply box and its one action, Answer). */
   async answer(key: string, text: string): Promise<void> {
     const card = await this.card(key);
     const id = await card.getAttribute('id');
     await card.locator('textarea').fill(text);
-    await card.locator('button').filter({ hasText: /^Send$/ }).first().click();
+    await card.locator('button').filter({ hasText: /^Answer$/ }).first().click();
     await this.answered(key, id);
   }
 

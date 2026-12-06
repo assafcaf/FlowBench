@@ -43,20 +43,21 @@ describe('web checks', () => {
     expect(rule(doc, 'W2')).toEqual([]);
   });
 
-  it('W3: an agent with an empty role prompt, used by a block, warns once and is no longer a "to do"', () => {
+  it('an agent with an empty role prompt, used by a block, is the compiler\'s warning (F33), once, and not a "to do"', () => {
     const doc = fixture();
     doc.library.agents.find((a) => a.name === 'planner')!.system = '  ';
-    const w3 = rule(doc, 'W3');
-    expect(w3).toHaveLength(1);
-    expect(w3[0]!.at).toEqual({ workflow: 'ship', step: 'plan', entity: { kind: 'agent', name: 'planner' } });
-    expect(w3[0]!.message).toBe('Agent "planner" has no role prompt, so "Plan" runs with only the task. Write its role prompt in the Library.');
+    expect(rule(doc, 'W3')).toEqual([]);
+    const f33 = check(doc).filter((d) => d.rule === 'F33');
+    expect(f33).toHaveLength(1);
+    expect(f33[0]!.level).toBe('warning');
+    expect(f33[0]!.at.entity).toEqual({ kind: 'agent', name: 'planner' });
     expect(todosOf(doc).some((t) => t.agent === 'planner')).toBe(false);
   });
 
-  it('W3 leaves an unused agent with no prompt as a "to do"', () => {
+  it('an unused agent with no prompt is a "to do", not a warning', () => {
     const doc = fixture();
-    doc.library.agents.push({ name: 'new-agent', system: '' } as never);
-    expect(rule(doc, 'W3')).toEqual([]);
+    doc.library.agents.push({ name: 'new-agent', description: '', system: '' });
+    expect(check(doc).filter((d) => d.rule === 'F33')).toEqual([]);
     expect(todosOf(doc).some((t) => t.agent === 'new-agent')).toBe(true);
   });
 

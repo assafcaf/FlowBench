@@ -3,7 +3,10 @@
  * `Story` takes each update in order and says what to report. Text is gathered and reported in
  * whole pieces (when a tool call starts, when the agent switches between thinking and talking, and
  * when the turn ends), never one event per streamed chunk, so the run log holds sentences, not
- * tokens (R5). A tool call is reported once, when it ends.
+ * tokens (R5). A tool call is reported when it starts and again whenever what it shows changes (its
+ * words, its status, the paths it touched), each report carrying the call's id, so a call that is
+ * still running is on the page while it runs (ADR-0051). Once it has ended it is never reported
+ * again.
  */
 import type { Progress } from '@flowbench/contracts';
 
@@ -19,8 +22,16 @@ interface Call {
   detail?: string;
   tool?: string;
   paths: string[];
-  ended: boolean;
+  status: ToolStatus;
+  /** The last report made for this call, as JSON: an update that changes nothing shown is not reported. */
+  shown?: string;
 }
+
+type ToolStatus = 'pending' | 'running' | 'completed' | 'failed';
+/** ACP's tool call statuses, in the log's words (ACP says `in_progress` for running). */
+const STATUSES: Readonly<Record<string, ToolStatus>> = { pending: 'pending', in_progress: 'running', completed: 'completed', failed: 'failed' };
+const statusOf = (v: unknown): ToolStatus | undefined => (typeof v === 'string' && Object.hasOwn(STATUSES, v) ? STATUSES[v] : undefined);
+const ended = (s: ToolStatus): boolean => s === 'completed' || s === 'failed';
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -77,6 +88,15 @@ function errorOf(content: unknown): string | undefined {
 export class Story {
   private said = '';
   private thought = '';
+  /** The model the agent last reported at the path its configuration declares (`modelAt`). */
+  private named: string | undefined;
+
+  /** The session's config options as the agent last sent them in a `config_option_update`. */
+  private options: unknown;
+
+  /** `modelAt`: where in a session update this harness reports the model that answered (its configuration says; the engine names no harness). */
+  constructor(private readonly modelAt?: readonly string[]) {}
+
   /** What the agent said since its last tool call: at the end, its last message. */
   private sinceTool = '';
   private readonly calls = new Map<string, Call>();
@@ -84,6 +104,7 @@ export class Story {
   /** The reports one session update makes, in order. */
   take(update: unknown): Report[] {
     if (!isObj(update)) return [];
+    if (this.modelAt !== undefined) this.named = stringAt(update, this.modelAt) ?? this.named;
     switch (update['sessionUpdate']) {
       case 'agent_message_chunk': {
         const t = textOf(update['content']);
@@ -108,6 +129,9 @@ export class Story {
         const e = entries.flatMap((x) => (isObj(x) && typeof x['content'] === 'string' && typeof x['status'] === 'string' ? [{ content: x['content'], status: x['status'] }] : []));
         return [{ kind: 'plan', entries: e }];
       }
+      case 'config_option_update':
+        if (Array.isArray(update['configOptions'])) this.options = update['configOptions'];
+        return [];
       case 'usage_update': {
         const used = num(update['used']);
         const size = num(update['size']);
@@ -124,6 +148,16 @@ export class Story {
     return [...this.flushThought(), ...this.flushSaid()];
   }
 
+  /** The model the agent last reported where its configuration says it reports it. */
+  model(): string | undefined {
+    return this.named;
+  }
+
+  /** The session's config options as the agent last updated them during the turn, if it did. */
+  optionsNow(): unknown {
+    return this.options;
+  }
+
   /** The agent's last message: what it said after its last tool call. */
   last(): string {
     return this.sinceTool.trim();
@@ -132,8 +166,10 @@ export class Story {
   private call(u: Obj): Report[] {
     const id = str(u['toolCallId']);
     if (id === undefined) return [];
-    const c = this.calls.get(id) ?? { paths: [], ended: false };
+    const c = this.calls.get(id) ?? { paths: [], status: 'pending' };
     this.calls.set(id, c);
+    // one ending per call: a late repeat of its end (a hook's result) changes nothing
+    if (ended(c.status)) return [];
     const title = str(u['title']);
     if (title !== undefined) c.title = title;
     const kind = str(u['kind']);
@@ -146,24 +182,30 @@ export class Story {
     if (tool !== undefined) c.tool = tool;
     const locations = Array.isArray(u['locations']) ? u['locations'] : [];
     for (const l of locations) if (isObj(l) && typeof l['path'] === 'string' && !c.paths.includes(l['path'])) c.paths.push(l['path']);
-    const out = nested(u) ? [] : [...this.flushThought(), ...this.flushSaid()];
-    if (!nested(u)) this.sinceTool = '';
-    const status = u['status'];
-    if (c.ended || (status !== 'completed' && status !== 'failed')) return out;
-    // one line per call: a late repeat of its end (a hook's result) is not a second line
-    c.ended = true;
-    if (nested(u)) return out;
-    const ok = status === 'completed';
-    const error = ok ? undefined : (errorOf(u['content']) ?? 'failed');
-    out.push({
+    const status = statusOf(u['status']);
+    if (status !== undefined) c.status = status;
+    // a subagent's own calls belong to its parent call's line, not the step's story
+    if (nested(u)) return [];
+    const out = [...this.flushThought(), ...this.flushSaid()];
+    this.sinceTool = '';
+    const done = ended(c.status);
+    const error = c.status === 'failed' ? (errorOf(u['content']) ?? 'failed') : undefined;
+    const line: Report = {
       kind: 'tool',
       name: callName(c),
-      ok,
+      call: id,
+      status: c.status,
+      ...(done ? { ok: c.status === 'completed' } : {}),
       ...(c.tool !== undefined ? { tool: c.tool } : {}),
       ...(c.kind !== undefined ? { act: c.kind } : {}),
       ...(c.paths.length > 0 ? { paths: [...c.paths] } : {}),
       ...(error !== undefined ? { error } : {}),
-    });
+    };
+    const shown = JSON.stringify(line);
+    if (shown !== c.shown) {
+      c.shown = shown;
+      out.push(line);
+    }
     return out;
   }
 
@@ -194,6 +236,26 @@ export function tokensOf(u: unknown): { input: number; output: number; cacheRead
   const cacheRead = num(u['cachedReadTokens']);
   const cacheWrite = num(u['cachedWriteTokens']);
   return { input, output, ...(cacheRead !== undefined ? { cacheRead } : {}), ...(cacheWrite !== undefined ? { cacheWrite } : {}) };
+}
+
+/** The value at a JSON path in an object (`['_meta', '_claude/model']`), when it is a non-empty string. */
+export function stringAt(o: unknown, path: readonly string[]): string | undefined {
+  let v: unknown = o;
+  for (const k of path) v = isObj(v) && Object.hasOwn(v, k) ? v[k] : undefined;
+  return str(v);
+}
+
+/**
+ * The model a turn ran on, as the harness says it (ADR-0051, AC17). A harness whose configuration
+ * declares where it reports the model that answered (`modelAt`) is read only there: its session
+ * model state is then its picker, which can name an alias such as "default". A harness that
+ * declares none is read from ACP's own session model state: the current value of its "model"
+ * config option (session/new, set_config_option, or a later `config_option_update`; ACP keeps
+ * the session's model there). Undefined when it says nothing: the review then shows the model the
+ * step asked for, marked "(requested)", or no model.
+ */
+export function ranOn(reported: string | undefined, declared: boolean, options: unknown): string | undefined {
+  return declared ? reported : modelOf(options);
 }
 
 /** The current value of the session's model option (category "model"), as the agent names it. */

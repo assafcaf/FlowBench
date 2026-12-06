@@ -453,6 +453,7 @@ export function checkRun(input: OracleInput): OracleReport {
         }
         break;
       case 'RetryPressed':
+      case 'HaltResumed':
         if (inst) {
           if (statuses.get(inst) !== 'halted') bad('honest-status', seq, `Retry on ${inst}, which is ${statuses.get(inst) ?? 'pending'}, not halted`);
           statuses.set(inst, 'ready');
@@ -567,7 +568,7 @@ export function checkRun(input: OracleInput): OracleReport {
     }
 
     // a Retry on a halt of a loop out of tries buys exactly one more way back
-    if (e.type === 'RetryPressed') {
+    if (e.type === 'RetryPressed' || e.type === 'HaltResumed') {
       const haltLoop = lastHaltLoop.get(e.inst);
       if (haltLoop !== undefined) {
         const l = loops.get(haltLoop) ?? { count: 0, granted: 0 };
@@ -709,6 +710,7 @@ export function outcomeOf(events: readonly unknown[]): { ended?: string; done: s
       case 'Jumped':
       case 'Halted':
       case 'RetryPressed':
+      case 'HaltResumed':
       case 'Stopped':
       case 'Resumed':
       case 'RunFaulted':

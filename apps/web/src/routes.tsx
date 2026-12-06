@@ -13,7 +13,7 @@ import { AppShell } from './shell/AppShell';
 import type { MountProps } from './shell/mounts';
 import { currentWorkflow, editor, useEditor } from './store/editor';
 import { hasErrors } from '@flowbench/core';
-import { useDiagnostics } from './validate/diagnostics';
+import { useAllDiagnostics } from './validate/diagnostics';
 import { AgentSettings } from './settings/AgentSettings';
 import { ProjectPage, ProjectsPage } from './project/ProjectPage';
 import { href, parseLocation, setProjectScope } from './store/route';
@@ -109,7 +109,7 @@ function useMountProps(): MountProps {
   const doc = useEditor((s) => s.doc);
   const workflow = useEditor(currentWorkflow);
   const selection = useEditor((s) => s.ui.selection);
-  const diagnostics = useDiagnostics();
+  const diagnostics = useAllDiagnostics();
   return { doc, diagnostics, hasErrors: hasErrors(diagnostics), workflow, selection, goToStep: (w, s) => editor().getState().goToStep(w, s) };
 }
 

@@ -15,6 +15,7 @@ import { editThen } from '../ui/editGate';
 import { Icon, TypeIcon } from '../ui/Icon';
 import { applyConnect, KIND_LINE, KIND_WORD, kindOptions, otherBlocks, pairOptions, type Origin } from './connect';
 import { WireGlyph } from './WireGlyph';
+import { quickConnect } from '../canvas/actions';
 
 /** Starts a Connect flow: opens the draft if needed, then the Picker for the other block. */
 export function useConnectFlow(wf: Slug) {
@@ -25,12 +26,11 @@ export function useConnectFlow(wf: Slug) {
       const w = wfOf(st.doc, wf);
       const me = w?.steps.find((s) => s.id === origin.step);
       const all = otherBlocks(st.doc, wf, origin);
-      if (!all.length) return st.toast(origin.dir === 'out' ? 'There is no block to connect to yet. Add one first.' : 'There is no block to connect from yet. Add one first.');
       // From a port: only blocks that can fill it (a port of the right type, or one made on the way).
       const steps = origin.port ? all.filter((id) => pairOptions(st.doc, wf, origin, id).some((p) => p.ok)) : all;
-      if (!steps.length) return st.toast(origin.dir === 'in' ? `No block here can send what "${origin.port}" takes. Add one, or change the input's type.` : `No block here can take what "${origin.port}" gives out. Add one, or change the output's type.`);
+      // No block fits yet: the list still ends with New block…, which makes one wired here (authoring #21).
       const what = origin.port ? `"${me ? stepNameOf(st.doc, wf, me.id) : origin.step}" · ${origin.port}` : `"${me ? stepNameOf(st.doc, wf, me.id) : origin.step}"`;
-      st.pick({ kind: 'step', title: origin.dir === 'out' ? `Connect ${what} to…` : `Connect ${what} from…`, steps, onPick: (other) => setState({ origin, other }) });
+      st.pick({ kind: 'step', title: origin.dir === 'out' ? `Connect ${what} to…` : `Connect ${what} from…`, steps, newBlock: () => quickConnect(origin), onPick: (other) => setState({ origin, other }) });
     });
   return { state, start, close: () => setState(null) };
 }

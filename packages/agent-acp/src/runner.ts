@@ -14,16 +14,16 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { client, methods, ndJsonStream, PROTOCOL_VERSION, type ClientApp, type ClientContext, type InitializeResponse, type McpServer, type NewSessionRequest, type Stream } from '@agentclientprotocol/sdk';
-import type { HarnessSignIn, Probe, SignInState } from '@flowbench/contracts';
+import type { HarnessReadiness, Probe, SignInState } from '@flowbench/contracts';
 import type { TurnCall, TurnEnd, TurnRunner } from '@flowbench/engine-node';
-import { agentEnv, agentsByHarness, fillEnv, fillJson, fillParams, fillVars, harnessOf, usesRole, type AgentCommand, type AgentCommands, type ServerDefs, type TurnVars } from './config.js';
+import { agentEnv, fillEnv, fillJson, fillParams, fillVars, harnessOf, usesRole, type AgentCommand, type MachineSetup, type ServerDefs, type TurnVars } from './config.js';
 import { Story, detailOf, ranOn, selectChoices, tokensOf } from './updates.js';
 
 /** P16: after Stop, the agent has 2 s to end its turn before its process is ended. */
 export const STOP_GRACE_MS = 2_000;
 /** The last 4,000 characters of the agent's stderr are kept, to say why it stopped. */
 export const STDERR_TAIL = 4_000;
-/** How long a sign-in check waits for an agent to start, initialize and answer `auth/status`. */
+/** How long a readiness check waits for an agent to start, initialize and answer `auth/status`, or for its readiness command to end. */
 export const SIGN_IN_DEADLINE_MS = 20_000;
 /** ACP's `auth/status` request (unstable in the SDK we pin, hence named here): whether the agent can start sessions without a sign-in. */
 export const AUTH_STATUS_METHOD = 'auth/status';
@@ -56,15 +56,16 @@ export interface Launch {
 }
 
 export interface AcpRunnerOptions {
-  /** The default agent: it runs a turn that names no harness, and the harness it reads (`target`). */
-  agent: AgentCommand;
-  /** More agents, by the harness each runs (ADR-0043); a turn naming a harness gets that one. */
-  agents?: AgentCommands;
+  /**
+   * What the machine is set up with now (ADR-0046): its agents by harness (the default first: it
+   * runs a turn that names no harness, ADR-0043) and the secret values tool servers read.
+   */
+  setup: MachineSetup;
   /** The tool servers runs may bind, by name. */
   servers: ServerDefs;
   /** The secret values of a call, by param (the engine's `CallSecrets`); never logged. */
   secretsOf: (call: string) => ReadonlyMap<string, string>;
-  /** The engine's environment: the agent inherits it less the engine's own and the servers' secret variables (`agentEnv`); servers' `${NAME}` read it. */
+  /** The engine's environment: the agent inherits it less the engine's own and the servers' secret variables (`agentEnv`). */
   env: Readonly<Record<string, string | undefined>>;
   connect?: Connect;
   /** Whether an agent's program can be started here (the `runner` readiness check asks it for each one). */
@@ -74,9 +75,10 @@ export interface AcpRunnerOptions {
 export interface AcpRunner {
   run: TurnRunner;
   ready(): Promise<Probe>;
-  /** Whether each harness's agent is signed in, as it says itself (`signInOf`), in the order of `agentsByHarness`. */
-  signIn(cwd: string): Promise<HarnessSignIn[]>;
 }
+
+/** What one check of a harness's agent found (contracts `HarnessReadiness` less where it is set and when). */
+export type Probed = Omit<HarnessReadiness, 'from' | 'checkedAt'>;
 
 /** Start the agent process and wrap its stdio as an ACP stream; `exited` rejects when it ends, with its last stderr lines. */
 export const spawnAgent: Connect = (app, l) => {
@@ -124,59 +126,89 @@ export const spawnAgent: Connect = (app, l) => {
 
 export function acpRunner(o: AcpRunnerOptions): AcpRunner {
   const connect = o.connect ?? spawnAgent;
-  const agents = agentsByHarness(o.agent, o.agents ?? {});
   return {
     ready: async () => {
       const missing: string[] = [];
-      for (const [h, a] of agents) if (!(await o.installed(a))) missing.push(`"${a.command}" (${h})`);
+      for (const [h, a] of o.setup.agents()) if (!(await o.installed(a))) missing.push(`"${a.command}" (${h})`);
       if (missing.length === 0) return { name: 'runner', ok: true };
       return { name: 'runner', ok: false, reason: `The agent program${missing.length > 1 ? 's' : ''} ${missing.join(', ')} ${missing.length > 1 ? 'are' : 'is'} not installed on this machine. Install ${missing.length > 1 ? 'them' : 'it'}, or take ${missing.length > 1 ? 'them' : 'it'} out of FLOWBENCH_ENGINE_AGENT / FLOWBENCH_ENGINE_AGENTS.` };
     },
-    run: async (c) => turn(o, agentFor(agents, o.agent, c.harness), connect, c),
-    signIn: async (cwd) => Promise.all([...agents].map(async ([harness, a]) => ({ harness, state: await signInOf(o, a, connect, cwd) }))),
+    run: async (c) => turn(o, agentFor(o.setup.agents(), c.harness), connect, c),
   };
 }
 
 /**
- * Whether one agent is signed in, as the agent itself says (ACP `auth/status`, advertised as
- * `agentCapabilities.auth.status`): started in `cwd`, initialized, asked, closed. No session is
- * opened and no prompt sent, so no tokens are spent. Harness-agnostic: an agent that does not
- * advertise the method, does not answer in time, or cannot start is `unknown`, never `signed-out`:
- * only the agent's own word stops a run before it starts. Never throws.
+ * One harness's agent, checked now (ADR-0046): is its program here, does it start and answer
+ * ACP `initialize` (its version, the tool-server transports it takes, its sign-in methods), and is
+ * it signed in. Signed in is a fact or `unknown`, never a guess: the agent's own `auth/status`
+ * answer when it advertises the method, else the exit code of its configured readiness command,
+ * else `unknown`. No session is opened and no prompt sent, so no tokens are spent. Never throws.
  */
-export async function signInOf(o: Pick<AcpRunnerOptions, 'env' | 'servers'>, cmd: AgentCommand, connect: Connect, cwd: string, deadlineMs = SIGN_IN_DEADLINE_MS): Promise<SignInState> {
+export async function probeHarness(o: Pick<AcpRunnerOptions, 'env' | 'servers' | 'installed'>, harness: string, cmd: AgentCommand, connect: Connect, cwd: string, deadlineMs = SIGN_IN_DEADLINE_MS, exec: Exec = execExit): Promise<Probed> {
+  const base = { harness, command: cmd.command, authMethods: [] as string[] };
+  if (!(await o.installed(cmd))) return { ...base, found: false, started: false, signIn: 'unknown', signInBy: 'none', reason: `"${cmd.command}" is not on this machine.` };
   let conn: Connection | undefined;
   let timer: NodeJS.Timeout | undefined;
+  const env = (): Record<string, string> => ({ ...agentEnv(o.env, o.servers), ...Object.fromEntries(Object.entries(cmd.env).map(([k, v]) => [k, fillVars(v, vars)])) });
+  // no agent, role or run yet: the turn variables are empty, so a command that names them still starts
+  const vars: TurnVars = { agent: '', cwd, roleFile: '', role: '' };
+  let init: InitializeResponse;
   try {
-    // no agent, role or run yet: the turn variables are empty, so a command that names them still starts
-    const vars: TurnVars = { agent: '', cwd, roleFile: '', role: '' };
-    const app = client({ name: 'flowbench-engine' });
-    conn = connect(app, {
-      command: fillVars(cmd.command, vars),
-      args: cmd.args.map((a) => fillVars(a, vars)),
-      cwd,
-      env: { ...agentEnv(o.env, o.servers), ...Object.fromEntries(Object.entries(cmd.env).map(([k, v]) => [k, fillVars(v, vars)])) },
-    });
+    conn = connect(client({ name: 'flowbench-engine' }), { command: fillVars(cmd.command, vars), args: cmd.args.map((x) => fillVars(x, vars)), cwd, env: env() });
     const c = conn;
     const late = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
-        reject(new Error('late'));
+        reject(new Error(`it did not answer within ${String(Math.round(deadlineMs / 1000))} s`));
       }, deadlineMs);
     });
     const race = <T>(p: Promise<T>): Promise<T> => Promise.race([p, c.exited, late]);
-    const init = await race(c.agent.request(methods.agent.initialize, { protocolVersion: PROTOCOL_VERSION, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: 'flowbench-engine', version: '0.1.0' } }));
+    init = await race(c.agent.request(methods.agent.initialize, { protocolVersion: PROTOCOL_VERSION, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: 'flowbench-engine', version: '0.1.0' } }));
+    const seen = {
+      ...base,
+      found: true,
+      started: true,
+      ...(typeof init.agentInfo?.version === 'string' && init.agentInfo.version !== '' ? { version: init.agentInfo.version } : {}),
+      transports: { http: init.agentCapabilities?.mcpCapabilities?.http === true, sse: init.agentCapabilities?.mcpCapabilities?.sse === true },
+      authMethods: (init.authMethods ?? []).map((m) => m.id),
+    };
     const auth: unknown = init.agentCapabilities?.auth;
-    if (!isRecord(auth) || !isRecord(auth['status'])) return 'unknown';
-    const r: unknown = await race(c.agent.request(AUTH_STATUS_METHOD, {}));
-    const state = isRecord(r) ? r['state'] : undefined;
-    return state === 'unauthenticated' ? 'signed-out' : state === 'authenticated' || state === 'not_required' ? 'signed-in' : 'unknown';
-  } catch {
-    return 'unknown';
+    if (isRecord(auth) && isRecord(auth['status'])) {
+      const r: unknown = await race(c.agent.request(AUTH_STATUS_METHOD, {}));
+      const state = isRecord(r) ? r['state'] : undefined;
+      const signIn: SignInState = state === 'unauthenticated' ? 'signed-out' : state === 'authenticated' || state === 'not_required' ? 'signed-in' : 'unknown';
+      return { ...seen, signIn, signInBy: 'agent', ...(signIn === 'unknown' ? { reason: 'its answer to "are you signed in?" was not one FlowBench knows' } : {}) };
+    }
+    if (cmd.readiness === undefined) return { ...seen, signIn: 'unknown', signInBy: 'none', reason: 'its agent does not say, and it has no readiness command' };
+    const code = await exec({ command: cmd.readiness.command, args: cmd.readiness.args, cwd, env: env() }, deadlineMs);
+    return code === 0 ? { ...seen, signIn: 'signed-in', signInBy: 'command' } : { ...seen, signIn: code === undefined ? 'unknown' : 'signed-out', signInBy: 'command', ...(code === undefined ? { reason: `its readiness command "${cmd.readiness.command}" could not run or did not end in time` } : {}) };
+  } catch (e) {
+    return { ...base, found: true, started: false, signIn: 'unknown', signInBy: 'none', reason: `it did not start: ${message(e)}` };
   } finally {
     if (timer !== undefined) clearTimeout(timer);
     conn?.close();
   }
 }
+
+/** Runs a program to its end and answers its exit code; undefined when it could not start or ran past the deadline. */
+export type Exec = (l: Launch, deadlineMs: number) => Promise<number | undefined>;
+
+/** `Exec` with a real process: no shell, output thrown away. */
+export const execExit: Exec = (l, deadlineMs) =>
+  new Promise((resolve) => {
+    const proc = spawn(l.command, l.args, { cwd: l.cwd, env: l.env, stdio: 'ignore', windowsHide: true });
+    const timer = setTimeout(() => {
+      proc.kill();
+      resolve(undefined);
+    }, deadlineMs);
+    proc.on('error', () => {
+      clearTimeout(timer);
+      resolve(undefined);
+    });
+    proc.on('exit', (code) => {
+      clearTimeout(timer);
+      resolve(code ?? undefined);
+    });
+  });
 
 /** A turn's failure in people's words: an agent that says it needs a sign-in (ACP `authRequired`) names where to give it. */
 export function turnError(e: unknown, harness: string): Error {
@@ -188,10 +220,14 @@ export function turnError(e: unknown, harness: string): Error {
 }
 
 /** The agent that runs a turn: the one serving its harness, else (no harness named) the default. */
-export function agentFor(agents: ReadonlyMap<string, AgentCommand>, main: AgentCommand, harness: string | undefined): AgentCommand {
-  if (harness === undefined) return main;
+export function agentFor(agents: ReadonlyMap<string, AgentCommand>, harness: string | undefined): AgentCommand {
+  if (harness === undefined) {
+    const main = [...agents.values()][0];
+    if (main === undefined) throw new Error('This engine runs no agent. Set one up in Settings › Runs (or FLOWBENCH_ENGINE_AGENT).');
+    return main;
+  }
   const a = agents.get(harness);
-  if (a === undefined) throw new Error(`This step runs on the "${harness}" harness, and this engine runs no agent for it (it runs ${[...agents.keys()].map((k) => `"${k}"`).join(', ')}). Add one to FLOWBENCH_ENGINE_AGENTS.`);
+  if (a === undefined) throw new Error(`This step runs on the "${harness}" harness, and this engine runs no agent for it (it runs ${[...agents.keys()].map((k) => `"${k}"`).join(', ')}). Add one in Settings › Runs (or FLOWBENCH_ENGINE_AGENTS).`);
   return a;
 }
 
@@ -260,7 +296,7 @@ async function turn(o: AcpRunnerOptions, cmd: AgentCommand, connect: Connect, c:
     if (isStopped()) throw new Error('Stopped.');
     const init = await race(conn.agent.request(methods.agent.initialize, { protocolVersion: PROTOCOL_VERSION, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: 'flowbench-engine', version: '0.1.0' } }));
     const caps = init.agentCapabilities ?? {};
-    const mcpServers = serversFor(o.servers, c, init, secrets, o.env);
+    const mcpServers = serversFor(o.servers, c, init, secrets, (n) => o.setup.value(n));
     const meta = cmd.meta === undefined ? undefined : Object.fromEntries(Object.entries(cmd.meta).map(([k, v]) => [k, fillJson(v, vars)]));
     const extraDirs = c.readDirs.filter((d) => d !== c.cwd);
     const base: NewSessionRequest = { cwd: c.cwd, mcpServers, ...(extraDirs.length > 0 ? { additionalDirectories: extraDirs } : {}), ...(meta !== undefined ? { _meta: meta } : {}) };
@@ -326,7 +362,7 @@ async function turn(o: AcpRunnerOptions, cmd: AgentCommand, connect: Connect, c:
     // a stopped turn is given up, whatever the agent answered to the cancel
     if (isStopped()) throw new Error('Stopped.');
     const tokens = tokensOf((done as { usage?: unknown }).usage);
-    // ADR-0051, AC15: where the harness's configuration says it reports the model, else ACP's session model state
+    // ADR-0051, AC17: where the harness's configuration says it reports the model, else ACP's session model state
     const model = ranOn(story.model(), cmd.modelAt !== undefined, story.optionsNow() ?? options);
     return {
       stopReason: done.stopReason,
@@ -380,7 +416,7 @@ export function canSteer(init: InitializeResponse): boolean {
  * plugin the repository picked. A server that is not configured, or one the agent cannot reach
  * (HTTP to an agent without HTTP MCP), fails the turn naming it.
  */
-export function serversFor(defs: ServerDefs, c: Pick<TurnCall, 'bindings'>, init: InitializeResponse, secrets: ReadonlyMap<string, string>, env: Readonly<Record<string, string | undefined>>): McpServer[] {
+export function serversFor(defs: ServerDefs, c: Pick<TurnCall, 'bindings'>, init: InitializeResponse, secrets: ReadonlyMap<string, string>, value: (name: string) => string | undefined): McpServer[] {
   const named = new Map<string, string>();
   for (const b of c.bindings ?? []) b.servers.forEach((server, i) => named.set(i ? `${b.capability}-${String(i + 1)}` : b.capability, server));
   return [...named].map(([name, server]): McpServer => {
@@ -388,9 +424,9 @@ export function serversFor(defs: ServerDefs, c: Pick<TurnCall, 'bindings'>, init
     if (d === undefined) throw new Error(`The run binds the tool server "${server}", and this engine has none by that name. Add it to FLOWBENCH_ENGINE_SERVERS.`);
     if (d.type === 'http') {
       if (init.agentCapabilities?.mcpCapabilities?.http !== true) throw new Error(`The tool server "${server}" is reached over HTTP, and this agent takes only local servers.`);
-      return { type: 'http', name, url: d.url, headers: Object.entries(d.headers).map(([k, v]) => ({ name: k, value: fillParams(fillEnv(v, env, server), secrets, true) })) };
+      return { type: 'http', name, url: d.url, headers: Object.entries(d.headers).map(([k, v]) => ({ name: k, value: fillParams(fillEnv(v, value, server), secrets, true) })) };
     }
-    return { name, command: d.command, args: d.args, env: Object.entries(d.env).map(([k, v]) => ({ name: k, value: fillParams(fillEnv(v, env, server), secrets, true) })) };
+    return { name, command: d.command, args: d.args, env: Object.entries(d.env).map(([k, v]) => ({ name: k, value: fillParams(fillEnv(v, value, server), secrets, true) })) };
   });
 }
 

@@ -9,9 +9,8 @@
  */
 import { createServer, type Server } from 'node:http';
 import { join } from 'node:path';
-import { mkdir } from 'node:fs/promises';
-import { checkEvent, fail, ok, planHarnesses, type EngineAgent, type HarnessSignIn, type Probe, type RunLayout, type RunPlace as RunPin } from '@flowbench/contracts';
-import { agentsByHarness, bindingGaps, harnessOf } from '@flowbench/agent-acp';
+import { checkEvent, fail, machineGaps, ok, type MachineDemand, type Probe, type RunLayout, type RunPlace as RunPin, type RunPlanContract } from '@flowbench/contracts';
+import { bindingDemand, harnessOf, type ServerDefs } from '@flowbench/agent-acp';
 import { repoFolder, urlOf } from '@flowbench/service-node';
 import type { Workers } from '@flowbench/engine';
 import { SqliteLogStore, makeRunPlace, nodeWorkers, removeRunPlace, runPlaceIn, type MachineTools, type TurnRunner } from '@flowbench/engine-node';
@@ -19,6 +18,7 @@ import { CommandStore, Idempotent, KEY_DAYS } from './commands.js';
 import type { EngineConfig } from './config.js';
 import { CallSecrets, guarded } from './guard.js';
 import { RunHost, type Clock } from './host.js';
+import type { Machine } from './machine.js';
 import { engineApi } from './http.js';
 import { secretsIn } from './secrets.js';
 import { StreamHub } from './stream.js';
@@ -31,8 +31,8 @@ export interface EngineDeps {
   runner: (calls: CallSecrets) => TurnRunner;
   /** Whether the runner can start an agent now (the `runner` readiness check). */
   runnerReady: () => Promise<Probe>;
-  /** Whether each harness's agent is signed in, as it says itself (ES28, engine-api/1.6), started in the empty folder `cwd`. Left out: not asked. */
-  signIn?: (cwd: string) => Promise<HarnessSignIn[]>;
+  /** What this machine is set up with and whether it is ready (ADR-0046): the runner reads the same one. */
+  machine: Machine;
   /** The service token the Gateway presents, already read from its file. */
   token: string;
   tools: MachineTools;
@@ -42,8 +42,6 @@ export interface EngineDeps {
   /** Whether file permission bits protect secrets here (not on Windows). */
   posix: boolean;
   report: (what: string, error: unknown) => void;
-  /** The engine's environment, which the tool servers' `${NAME}`s are filled from (the runner's own). */
-  env: Readonly<Record<string, string | undefined>>;
 }
 
 /** A repeating timer: runs `f` every `ms`; the answer stops it. */
@@ -58,16 +56,13 @@ export interface RunningEngine {
 }
 
 const HOUR = 60 * 60 * 1000;
-/** ES28: an answer where every agent is signed in is kept this long; any other is asked again next time, so a sign-in shows at once. */
-export const SIGNED_IN_KEEP_MS = 5 * 60 * 1000;
 
 export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<RunningEngine> {
   // a run's own folder (ADR-0022): its files, its checkout and its worktrees
   const runDir = (runId: string): string => join(cfg.dataDir, 'runs', runId);
   // ADR-0044: a repository by name, from FLOWBENCH_ENGINE_REPOS or the repositories folder, read when asked (one added since this engine started is found)
   const repoOf = (name: string): string | undefined => repoFolder(cfg.repos, cfg.reposRoot, name);
-  // every harness this engine runs an agent for (ADR-0043), the default agent's first
-  const harnesses = [...agentsByHarness(cfg.agent, cfg.agents).keys()];
+  const machine = d.machine;
   const store = new SqliteLogStore(join(cfg.dataDir, 'engine.db'), { owner: cfg.instance });
   const commands = new CommandStore(join(cfg.dataDir, 'commands.db'));
   const calls = new CallSecrets();
@@ -119,22 +114,25 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
     onDeleted: (runId) => {
       hub.end(runId);
     },
-    admit: (start) => {
+    admit: async (start) => {
       if (repoOf(start.place.repo) === undefined) return fail('refused', `This engine has no clone of the repository "${start.place.repo}". ${ADD_IT} Then start the run again.`);
-      // ADR-0037: every server the run binds is one this engine can start now, or nothing starts
-      const gaps = bindingGaps(cfg.servers, start.bindings, d.env);
-      if (gaps.length > 0) return fail('refused', `${gaps.join(' ')} Then start the run again.`);
-      // ADR-0043: every harness the plan names has an agent here, or nothing starts
-      const missing = planHarnesses(start.plan).filter((h) => !harnesses.includes(h));
-      return missing.length === 0 ? ok(undefined) : fail('refused', `This run's workflow runs agents on ${missing.map((h) => `"${h}"`).join(', ')}, and this engine runs none for ${missing.length > 1 ? 'them' : 'it'} (it runs ${harnesses.map((h) => `"${h}"`).join(', ')}). Add ${missing.length > 1 ? 'them' : 'it'} to FLOWBENCH_ENGINE_AGENTS, then start the run again.`);
+      // ADR-0046: the machine checked now for what this run asks, by the one function every screen uses
+      const { demand, undefinedServers } = runDemand(start.plan, start.bindings, cfg.servers, harnessOf(cfg.agent));
+      const ready = await machine.readiness({ harnesses: [...demand.harnesses], secrets: demand.servers.flatMap((x) => [...x.secrets]), programs: demand.servers.flatMap((x) => (x.program === undefined ? [] : [x.program])) });
+      const errors = [...undefinedServers, ...machineGaps(demand, ready).filter((g) => g.level === 'error').map((g) => g.message)];
+      return errors.length === 0 ? ok(undefined) : fail('refused', `${errors.join(' ')} Then start the run again.`);
     },
   });
   const idempotent = new Idempotent(commands, () => d.clock.ms());
   commands.forget(d.clock.ms() - KEY_DAYS * 24 * HOUR);
   await host.sweep();
 
-  const agent = engineAgent({ target: harnessOf(cfg.agent), harnesses }, d.signIn === undefined ? undefined : signInFolder(join(cfg.dataDir, 'sign-in'), d.signIn), () => d.clock.ms());
-  const server: Server = createServer(engineApi({ host, hub, idempotent, filesOf: async (runId) => runPlaceIn(runDir(runId), runId, '', await layoutOf(runId)).files, agent, token: d.token, probes: async () => [await d.runnerReady()], report: d.report }));
+  // ADR-0046 §4: the machine is checked when the engine starts; screens and admit read it from here on
+  machine.readiness({ fresh: true }).catch((e: unknown) => {
+    d.report('the first readiness check', e);
+  });
+  const agent = () => Promise.resolve({ target: harnessOf(cfg.agent), harnesses: [...machine.agents().keys()] });
+  const server: Server = createServer(engineApi({ host, hub, idempotent, filesOf: async (runId) => runPlaceIn(runDir(runId), runId, '', await layoutOf(runId)).files, agent, machine, token: d.token, probes: async () => [await d.runnerReady()], report: d.report }));
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(cfg.port, cfg.host, () => {
@@ -179,30 +177,16 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
   };
 }
 
-/** The sign-in check, started in its own empty folder (made when first asked). */
-function signInFolder(cwd: string, check: (cwd: string) => Promise<HarnessSignIn[]>): () => Promise<HarnessSignIn[]> {
-  return async () => {
-    await mkdir(cwd, { recursive: true });
-    return check(cwd);
-  };
-}
-
 /**
- * `GET /v1/agent` (ES28): the engine's agents from its configuration, plus whether each is signed
- * in when the engine can ask. Asks running at once share one check; an all-signed-in answer is
- * kept `SIGNED_IN_KEEP_MS`, any other is asked afresh.
+ * What a run's plan and bindings ask of the machine (ADR-0046): the harness of every agent step
+ * (the default agent's for a step that names none), and each bound server with the harnesses of
+ * the steps that need it.
  */
-export function engineAgent(base: EngineAgent, signIn: (() => Promise<HarnessSignIn[]>) | undefined, now: () => number): () => Promise<EngineAgent> {
-  if (signIn === undefined) return () => Promise.resolve(base);
-  let kept: { at: number; value: HarnessSignIn[] } | undefined;
-  let asking: Promise<HarnessSignIn[]> | undefined;
-  return async () => {
-    if (kept !== undefined && now() - kept.at < SIGNED_IN_KEEP_MS) return { ...base, signIn: kept.value };
-    asking ??= signIn().finally(() => {
-      asking = undefined;
-    });
-    const value = await asking;
-    kept = value.every((s) => s.state === 'signed-in') ? { at: now(), value } : undefined;
-    return { ...base, signIn: value };
-  };
+export function runDemand(plan: RunPlanContract, bindings: ReadonlyArray<{ capability: string; servers: readonly string[] }>, defs: ServerDefs, defaultHarness: string): { demand: MachineDemand; undefinedServers: string[] } {
+  const agents = Object.values(plan.workflows).flatMap((w) => Object.values(w.steps)).flatMap((st) => (st.kind === 'agent' ? [st] : []));
+  const harnessOfStep = (st: (typeof agents)[number]): string => st.harness ?? defaultHarness;
+  const harnesses = [...new Set(agents.map(harnessOfStep))];
+  const of = (capability: string): string[] => [...new Set(agents.filter((st) => (st.needs ?? []).some((n) => n.capability === capability)).map(harnessOfStep))];
+  const { servers, undefinedServers } = bindingDemand(defs, bindings, of);
+  return { demand: { harnesses, servers }, undefinedServers };
 }

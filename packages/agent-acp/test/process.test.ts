@@ -3,13 +3,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { AgentCommand, acpRunner } from '../src/index.js';
+import { AgentCommand, acpRunner, envSetup } from '../src/index.js';
 import { ctx } from './fake.js';
 
 const FIXTURE = fileURLToPath(new URL('./fixtures/agent.mjs', import.meta.url));
 
 function runner(how: string) {
-  return acpRunner({ agent: AgentCommand.parse({ command: process.execPath, args: [FIXTURE, how], env: { WHO: '{agent}' } }), servers: {}, secretsOf: () => new Map(), env: process.env, installed: () => Promise.resolve(true) });
+  return acpRunner({ setup: envSetup(AgentCommand.parse({ command: process.execPath, args: [FIXTURE, how], env: { WHO: '{agent}' } }), {}, process.env), servers: {}, secretsOf: () => new Map(), env: process.env, installed: () => Promise.resolve(true) });
 }
 
 describe('an agent as a real process', () => {
@@ -26,7 +26,7 @@ describe('an agent as a real process', () => {
 
   it('a program that cannot start fails the turn naming it', async () => {
     const cwd = mkdtempSync(join(tmpdir(), 'fb-acp-'));
-    const r = acpRunner({ agent: AgentCommand.parse({ command: join(cwd, 'no-such-agent') }), servers: {}, secretsOf: () => new Map(), env: process.env, installed: () => Promise.resolve(false) });
+    const r = acpRunner({ setup: envSetup(AgentCommand.parse({ command: join(cwd, 'no-such-agent') }), {}, process.env), servers: {}, secretsOf: () => new Map(), env: process.env, installed: () => Promise.resolve(false) });
     await expect(r.run({ runId: 'r1', inst: 'main:a', agent: 'writer', step: 'a', cwd, text: 'Go.', brief: 'Go.', readDirs: [cwd], env: {}, ctx: ctx() })).rejects.toThrow(/could not be started|stopped/);
   });
 });

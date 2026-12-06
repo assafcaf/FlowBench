@@ -10,6 +10,7 @@
  * environment (ADR-0040), and that variable is then kept out of every agent's environment, as is
  * every `FLOWBENCH_*` variable (`agentEnv`).
  */
+import type { MachineDemand, ServerFacts } from '@flowbench/contracts';
 import { z } from 'zod';
 
 const nonEmpty = z.string().min(1);
@@ -41,11 +42,17 @@ export const AgentCommand = z.strictObject({
   target: z.string().regex(/^[a-z][a-z0-9-]{0,39}$/, 'a target id is a lowercase word such as "claude", "codex" or "pi"').optional(),
   /**
    * Where in a session update this agent reports the model that answered, as a JSON path, e.g.
-   * claude-agent-acp's `["_meta", "_claude/model"]` on its usage updates (ADR-0051, AC15). Declared
+   * claude-agent-acp's `["_meta", "_claude/model"]` on its usage updates (ADR-0051, AC17). Declared
    * here, never known to the engine by the harness's name (ADR-0026). Absent: ACP's own session
    * model state is the model.
    */
   modelAt: z.array(z.string().min(1)).min(1).max(8).optional(),
+  /**
+   * ADR-0046 §3: a program whose exit code says whether this agent is signed in (0 = signed in,
+   * anything else = signed out), for an agent that does not answer ACP `auth/status`, e.g. Codex's
+   * own `codex login status`. Without one (and without `auth/status`) sign-in is "unknown".
+   */
+  readiness: z.strictObject({ command: nonEmpty, args: z.array(z.string()).default([]) }).optional(),
 });
 export type AgentCommand = z.infer<typeof AgentCommand>;
 
@@ -84,6 +91,23 @@ export function harnessClash(main: AgentCommand, more: AgentCommands): string | 
   // a record's keys are distinct, so the only clash is the default agent's own target among them
   const k = harnessOf(main);
   return Object.hasOwn(more, k) ? `Two agents run the "${k}" harness: FLOWBENCH_ENGINE_AGENT's target and FLOWBENCH_ENGINE_AGENTS's "${k}". Keep one.` : undefined;
+}
+
+/**
+ * What the engine is set up with right now (ADR-0046): its agents by harness, the default one
+ * first, and the value of a secret a tool server reads as `${NAME}`. The engine's setup store
+ * answers it, seeded from the environment; a fixed one serves tests and a plain environment.
+ */
+export interface MachineSetup {
+  agents(): ReadonlyMap<string, AgentCommand>;
+  /** A secret's value, or undefined (an empty value is none). */
+  value(name: string): string | undefined;
+}
+
+/** The setup an environment alone gives: its agents, and its variables as secret values. */
+export function envSetup(main: AgentCommand, more: AgentCommands, env: Readonly<Record<string, string | undefined>>): MachineSetup {
+  const agents = agentsByHarness(main, more);
+  return { agents: () => agents, value: (n) => (env[n] === '' ? undefined : env[n]) };
 }
 
 /** One MCP server a run may bind, by the name the bindings use. */
@@ -141,35 +165,45 @@ export const ENGINE_ENV_PREFIX = 'FLOWBENCH_';
  * environment and out of its definition). A name with no value, or an empty one, is an error
  * naming the variable and the server, never a value.
  */
-export function fillEnv(s: string, env: Readonly<Record<string, string | undefined>>, server: string): string {
+export function fillEnv(s: string, value: (name: string) => string | undefined, server: string): string {
   return s.replace(ENV_REF, (_m, name: string) => {
-    const v = env[name];
-    if (v === undefined || v === '') throw new Error(`The tool server "${server}" needs the variable ${name}, and the engine's environment has none. Set it where the engine starts (in Docker: FLOWBENCH_TOOLS_ENV).`);
+    const v = value(name);
+    if (v === undefined || v === '') throw new Error(`The tool server "${server}" needs ${name}, and this machine has no value for it. Set ${name} in Settings › Runs.`);
     return v;
   });
 }
 
 /**
- * Why a run's bindings cannot be served by this engine, one sentence each: a bound server the
- * engine has no definition for, or a `${NAME}` its definition reads that the engine's environment
- * leaves unset or empty (what `serversFor` would fail a turn on). Checked when a run starts, so a
- * step that needs a tool never finds out mid-run, after the steps before it did their work.
+ * What a run's bindings ask of this machine (ADR-0046): each bound server as the engine defines
+ * it, with the harnesses of the steps that need it, the `${NAME}`s it reads and a stdio server's
+ * program, for `machineGaps` to hold against readiness. A bound server the engine has no
+ * definition for is named in `undefinedServers`.
  */
-export function bindingGaps(defs: ServerDefs, bindings: ReadonlyArray<{ capability: string; servers: readonly string[] }>, env: Readonly<Record<string, string | undefined>>): string[] {
-  const out: string[] = [];
+export function bindingDemand(defs: ServerDefs, bindings: ReadonlyArray<{ capability: string; servers: readonly string[] }>, harnessesOf: (capability: string) => readonly string[]): { servers: MachineDemand['servers'][number][]; undefinedServers: string[] } {
+  const servers: MachineDemand['servers'][number][] = [];
+  const undefinedServers: string[] = [];
   for (const b of bindings)
     for (const server of b.servers) {
       const d = defs[server];
       if (d === undefined) {
-        out.push(`The ${b.capability} this run binds is the tool server "${server}", and this engine has none by that name. Add it to FLOWBENCH_ENGINE_SERVERS.`);
+        undefinedServers.push(`The ${b.capability} this run binds is the tool server "${server}", and this engine has none by that name. Add it to FLOWBENCH_ENGINE_SERVERS.`);
         continue;
       }
-      const unset = new Set<string>();
-      for (const v of Object.values(d.type === 'http' ? d.headers : d.env)) for (const m of v.matchAll(ENV_REF)) if ((env[m[1] as string] ?? '') === '') unset.add(m[1] as string);
-      if (unset.size > 0) out.push(`The tool server "${server}" (the run's ${b.capability}) needs ${[...unset].join(', ')}, and the engine's environment has ${unset.size > 1 ? 'none of them' : 'none'}. Set ${unset.size > 1 ? 'them' : 'it'} where the engine starts (in Docker: FLOWBENCH_TOOLS_ENV).`);
+      const f = factsOf(server, d);
+      servers.push({ server, usedBy: `the run's ${b.capability}`, transport: f.transport, harnesses: harnessesOf(b.capability), secrets: f.secrets, ...(f.program !== undefined ? { program: f.program } : {}) });
     }
-  return out;
+  return { servers, undefinedServers };
 }
+
+/** A server as the machine defines it, for readiness: how it is reached and the `${NAME}`s it reads, no value. */
+export function factsOf(server: string, d: ServerDefs[string]): ServerFacts {
+  const secrets = new Set<string>();
+  for (const v of Object.values(d.type === 'http' ? d.headers : d.env)) for (const m of v.matchAll(ENV_REF)) secrets.add(m[1] as string);
+  return { name: server, transport: d.type, secrets: [...secrets], ...(d.type === 'stdio' ? { program: d.command } : {}) };
+}
+
+/** Every server the machine defines, as facts (`MachineReadiness.servers`). */
+export const serverFacts = (defs: ServerDefs): ServerFacts[] => Object.entries(defs).map(([n, d]) => factsOf(n, d));
 
 /** Every variable a server's headers or environment name as `${NAME}`. */
 export function envRefsOf(defs: ServerDefs): Set<string> {

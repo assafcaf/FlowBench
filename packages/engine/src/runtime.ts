@@ -211,7 +211,7 @@ export class Run {
   }
 
   /**
-   * Deprecated (engine-api/1.8, ADR-0051): `resumeHalt {action: 'retry'}` on the instance's open
+   * Deprecated (engine-api/1.9, ADR-0051): `resumeHalt {action: 'retry'}` on the instance's open
    * halt, on the same path; nothing of its own.
    */
   retry(cmd: Retry): Promise<void> {

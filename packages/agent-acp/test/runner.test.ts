@@ -4,14 +4,16 @@ import { join } from 'node:path';
 import { methods, RequestError } from '@agentclientprotocol/sdk';
 import type { TurnCall } from '@flowbench/engine-node';
 import { describe, expect, it } from 'vitest';
-import { AUTH_REQUIRED_CODE, AgentCommand, AgentCommands, ServerDefs, acpRunner, agentEnv, bindingGaps, agentsByHarness, harnessClash, canSteer, envRefsOf, fillVars, harnessOf, pickChoice, serversFor, signInOf, turnError, usesRole, type AcpRunnerOptions } from '../src/index.js';
+import { AUTH_REQUIRED_CODE, AgentCommand, AgentCommands, ServerDefs, acpRunner, agentEnv, bindingDemand, envSetup, agentsByHarness, harnessClash, canSteer, envRefsOf, fillVars, harnessOf, pickChoice, execExit, probeHarness, serverFacts, serversFor, turnError, type Exec, usesRole, type AcpRunnerOptions } from '../src/index.js';
 import { ctx, fake, type Script } from './fake.js';
 
 const agent = AgentCommand.parse({ command: 'my-agent', args: ['--as', '{agent}'], env: { WHO: '{agent}' }, meta: { harness: { options: { agent: '{agent}', role: '{roleFile}', at: '{cwd}' } } } });
 const servers = ServerDefs.parse({ tracker: { type: 'stdio', command: 'tracker-mcp', env: { TOKEN: '{param:token}' } }, web: { type: 'http', url: 'https://tools.example/mcp', headers: { authorization: 'Bearer {param:token}' } } });
 
-function options(f: ReturnType<typeof fake>, extra: Partial<AcpRunnerOptions> = {}): AcpRunnerOptions {
-  return { agent, servers, secretsOf: () => new Map([['token', 's3cr3t']]), env: { HOME: '/home/x', GONE: undefined }, connect: f.connect, installed: () => Promise.resolve(true), ...extra };
+function options(f: ReturnType<typeof fake>, extra: Partial<AcpRunnerOptions> & { agents?: AgentCommands; agent?: AgentCommand } = {}): AcpRunnerOptions {
+  const { agents, agent: first, ...rest } = extra;
+  const env = { HOME: '/home/x', GONE: undefined };
+  return { setup: envSetup(first ?? agent, agents ?? {}, env), servers, secretsOf: () => new Map([['token', 's3cr3t']]), env, connect: f.connect, installed: () => Promise.resolve(true), ...rest };
 }
 
 function call(c: ReturnType<typeof ctx>, extra: Partial<TurnCall> = {}): TurnCall {
@@ -44,7 +46,7 @@ describe('one agent turn over ACP', () => {
     });
     const c = ctx();
     const end = await acpRunner(options(f)).run(call(c, { bindings: [{ capability: 'tracker', servers: ['tracker'] }] }));
-    // a harness that declares no place where it reports its model: ACP's own session model state (ADR-0051, AC15)
+    // a harness that declares no place where it reports its model: ACP's own session model state (ADR-0051, AC17)
     expect(end).toEqual({
       stopReason: 'end_turn',
       last: 'Done.',
@@ -261,7 +263,7 @@ describe('an engine with an agent per harness (ADR-0043)', () => {
   });
 
   it('a harness it runs no agent for fails the turn, naming the ones it does', async () => {
-    await expect(acpRunner(options(fake({}), { agents: { codex } })).run(call(ctx(), { harness: 'pi' }))).rejects.toThrow('This step runs on the "pi" harness, and this engine runs no agent for it (it runs "claude", "codex"). Add one to FLOWBENCH_ENGINE_AGENTS.');
+    await expect(acpRunner(options(fake({}), { agents: { codex } })).run(call(ctx(), { harness: 'pi' }))).rejects.toThrow('This step runs on the "pi" harness, and this engine runs no agent for it (it runs "claude", "codex"). Add one in Settings › Runs (or FLOWBENCH_ENGINE_AGENTS).');
   });
 
   it('a role file that is not there fails the turn before the agent starts, naming it', async () => {
@@ -318,8 +320,8 @@ describe('the tool servers of a turn', () => {
   const secrets = new Map([['token', 's3cr3t']]);
 
   it('gives exactly the bound servers, each named for its capability, with their secrets filled', () => {
-    expect(serversFor(servers, {}, init(true), secrets, {})).toEqual([]);
-    const both = serversFor(servers, { bindings: [{ capability: 'a', servers: ['web', 'tracker'] }, { capability: 'b', servers: ['web'] }] }, init(true), secrets, {});
+    expect(serversFor(servers, {}, init(true), secrets, () => undefined)).toEqual([]);
+    const both = serversFor(servers, { bindings: [{ capability: 'a', servers: ['web', 'tracker'] }, { capability: 'b', servers: ['web'] }] }, init(true), secrets, () => undefined);
     expect(both).toEqual([
       { type: 'http', name: 'a', url: 'https://tools.example/mcp', headers: [{ name: 'authorization', value: 'Bearer s3cr3t' }] },
       { name: 'a-2', command: 'tracker-mcp', args: [], env: [{ name: 'TOKEN', value: 's3cr3t' }] },
@@ -327,40 +329,42 @@ describe('the tool servers of a turn', () => {
     ]);
   });
 
-  it('names, before a run starts, each bound server the engine lacks and each ${NAME} it cannot fill, and nothing when all are there', () => {
+  it('says what a run\'s bindings ask of the machine: each bound server\'s transport, secrets, program and harnesses, and each it has no definition for', () => {
     const defs = ServerDefs.parse({ gh: { type: 'stdio', command: 'gh-mcp', env: { GH_TOKEN: '${GH_TOKEN}', MODE: 'read' } }, jira: { type: 'http', url: 'https://j.example/mcp', headers: { a: 'Bearer ${A}', b: '${B} ${A}' } } });
-    expect(bindingGaps(defs, [], {})).toEqual([]);
-    expect(bindingGaps(defs, [{ capability: 'tracker', servers: ['gh'] }], { GH_TOKEN: 'x' })).toEqual([]);
-    expect(bindingGaps(defs, [{ capability: 'tracker', servers: ['gh', 'nope'] }, { capability: 'docs', servers: ['jira'] }], { GH_TOKEN: '', A: undefined })).toEqual([
-      'The tool server "gh" (the run\'s tracker) needs GH_TOKEN, and the engine\'s environment has none. Set it where the engine starts (in Docker: FLOWBENCH_TOOLS_ENV).',
-      'The tracker this run binds is the tool server "nope", and this engine has none by that name. Add it to FLOWBENCH_ENGINE_SERVERS.',
-      'The tool server "jira" (the run\'s docs) needs A, B, and the engine\'s environment has none of them. Set them where the engine starts (in Docker: FLOWBENCH_TOOLS_ENV).',
-    ]);
+    expect(bindingDemand(defs, [], () => [])).toEqual({ servers: [], undefinedServers: [] });
+    const of = (cap: string) => (cap === 'tracker' ? ['claude', 'codex'] : ['pi']);
+    expect(bindingDemand(defs, [{ capability: 'tracker', servers: ['gh', 'nope'] }, { capability: 'docs', servers: ['jira'] }], of)).toEqual({
+      servers: [
+        { server: 'gh', usedBy: "the run's tracker", transport: 'stdio', harnesses: ['claude', 'codex'], secrets: ['GH_TOKEN'], program: 'gh-mcp' },
+        { server: 'jira', usedBy: "the run's docs", transport: 'http', harnesses: ['pi'], secrets: ['A', 'B'] },
+      ],
+      undefinedServers: ['The tracker this run binds is the tool server "nope", and this engine has none by that name. Add it to FLOWBENCH_ENGINE_SERVERS.'],
+    });
   });
 
   it('names a server for the capability whichever plugin the repo picked, so the harness\'s mcp__<capability>__* tools are the ones it gets', () => {
-    expect(serversFor(servers, { bindings: [{ capability: 'issues', servers: ['tracker'] }] }, init(true), secrets, {})).toEqual([{ name: 'issues', command: 'tracker-mcp', args: [], env: [{ name: 'TOKEN', value: 's3cr3t' }] }]);
+    expect(serversFor(servers, { bindings: [{ capability: 'issues', servers: ['tracker'] }] }, init(true), secrets, () => undefined)).toEqual([{ name: 'issues', command: 'tracker-mcp', args: [], env: [{ name: 'TOKEN', value: 's3cr3t' }] }]);
   });
 
   it('refuses a server it does not have, one the agent cannot reach, and one whose secret the step does not name', () => {
-    expect(() => serversFor(servers, { bindings: [{ capability: 'a', servers: ['nope'] }] }, init(true), secrets, {})).toThrow('this engine has none by that name');
-    expect(() => serversFor(servers, { bindings: [{ capability: 'a', servers: ['web'] }] }, init(false), secrets, {})).toThrow('takes only local servers');
-    expect(() => serversFor(servers, { bindings: [{ capability: 'a', servers: ['tracker'] }] }, init(true), new Map(), {})).toThrow('needs the secret param "token"');
+    expect(() => serversFor(servers, { bindings: [{ capability: 'a', servers: ['nope'] }] }, init(true), secrets, () => undefined)).toThrow('this engine has none by that name');
+    expect(() => serversFor(servers, { bindings: [{ capability: 'a', servers: ['web'] }] }, init(false), secrets, () => undefined)).toThrow('takes only local servers');
+    expect(() => serversFor(servers, { bindings: [{ capability: 'a', servers: ['tracker'] }] }, init(true), new Map(), () => undefined)).toThrow('needs the secret param "token"');
   });
 
-  it('fills ${NAME} from the engine\'s environment, before secret params; a missing variable fails naming it, never a value', () => {
+  it('fills ${NAME} from the machine\'s setup (its store, else its environment), before secret params; a missing variable fails naming it, never a value', () => {
     const defs = ServerDefs.parse({
       gh: { type: 'http', url: 'https://gh.example/mcp', headers: { Authorization: 'Bearer ${GH_TOKEN}', 'X-Both': '${GH_USER}:{param:token}' } },
       local: { type: 'stdio', command: 'gh-mcp', env: { GITHUB_TOKEN: '${GH_TOKEN}' } },
     });
     const env = { GH_TOKEN: 'ghp_x', GH_USER: 'ana' };
-    expect(serversFor(defs, { bindings: [{ capability: 'code', servers: ['gh', 'local'] }] }, init(true), secrets, env)).toEqual([
+    expect(serversFor(defs, { bindings: [{ capability: 'code', servers: ['gh', 'local'] }] }, init(true), secrets, (n) => env[n as keyof typeof env])).toEqual([
       { type: 'http', name: 'code', url: 'https://gh.example/mcp', headers: [{ name: 'Authorization', value: 'Bearer ghp_x' }, { name: 'X-Both', value: 'ana:s3cr3t' }] },
       { name: 'code-2', command: 'gh-mcp', args: [], env: [{ name: 'GITHUB_TOKEN', value: 'ghp_x' }] },
     ]);
     // a secret param's value is never read as a reference to the engine's environment
-    expect(serversFor(defs, { bindings: [{ capability: 'c', servers: ['gh'] }] }, init(true), new Map([['token', '${GH_TOKEN}']]), env)[0]).toMatchObject({ headers: [{ value: 'Bearer ghp_x' }, { value: 'ana:${GH_TOKEN}' }] });
-    for (const bad of [{}, { GH_TOKEN: '' }]) expect(() => serversFor(defs, { bindings: [{ capability: 'c', servers: ['local'] }] }, init(true), secrets, bad)).toThrow('The tool server "local" needs the variable GH_TOKEN');
+    expect(serversFor(defs, { bindings: [{ capability: 'c', servers: ['gh'] }] }, init(true), new Map([['token', '${GH_TOKEN}']]), (n) => env[n as keyof typeof env])[0]).toMatchObject({ headers: [{ value: 'Bearer ghp_x' }, { value: 'ana:${GH_TOKEN}' }] });
+    for (const bad of [undefined, '']) expect(() => serversFor(defs, { bindings: [{ capability: 'c', servers: ['local'] }] }, init(true), secrets, () => bad)).toThrow('The tool server "local" needs GH_TOKEN, and this machine has no value for it. Set GH_TOKEN in Settings › Runs.');
     expect(envRefsOf(defs)).toEqual(new Set(['GH_TOKEN', 'GH_USER']));
   });
 
@@ -377,46 +381,57 @@ describe('the tool servers of a turn', () => {
   });
 });
 
-describe('whether an agent is signed in (engine-api/1.6)', () => {
-  it('is the agent\'s own answer to auth/status, asked in the folder given, with no session and no prompt', async () => {
-    const out = fake({ auth: 'unauthenticated' });
-    expect(await signInOf(options(out), agent, out.connect, '/data/sign-in')).toBe('signed-out');
+describe('one harness\'s agent checked now (ADR-0046)', () => {
+  const probe = (f: ReturnType<typeof fake>, cmd: AgentCommand = agent, extra: Partial<AcpRunnerOptions> = {}, exec?: Exec, deadline?: number) => probeHarness(options(f, extra), 'claude', cmd, f.connect, '/d', deadline, exec);
+
+  it('says what the agent said in initialize, and its own answer to auth/status, asked with no session and no prompt', async () => {
+    const out = fake({ auth: 'unauthenticated', caps: { http: true } });
+    expect(await probeHarness(options(out), 'claude', agent, out.connect, '/data/sign-in')).toEqual({ harness: 'claude', command: 'my-agent', found: true, started: true, transports: { http: true, sse: false }, authMethods: [], signIn: 'signed-out', signInBy: 'agent' });
     expect(out.log.launches).toEqual([{ command: 'my-agent', args: ['--as', ''], cwd: '/data/sign-in', env: { HOME: '/home/x', WHO: '' } }]);
     expect(out.log.news).toEqual([]);
     expect(out.log.prompts).toEqual([]);
     expect(out.log.closed).toBe(1);
-    const yes = fake({ auth: 'authenticated' });
-    expect(await signInOf(options(yes), agent, yes.connect, '/d')).toBe('signed-in');
-    const free = fake({ auth: 'not_required' });
-    expect(await signInOf(options(free), agent, free.connect, '/d')).toBe('signed-in');
+    expect(await probe(fake({ auth: 'authenticated' }))).toMatchObject({ signIn: 'signed-in', signInBy: 'agent', transports: { http: false, sse: false } });
+    expect(await probe(fake({ auth: 'not_required' }))).toMatchObject({ signIn: 'signed-in' });
+    expect(await probe(fake({ auth: 'maybe' }))).toMatchObject({ signIn: 'unknown', signInBy: 'agent', reason: expect.stringContaining('not one FlowBench knows') as string });
   });
 
-  it('is unknown, never signed out, when the agent does not say: no auth/status, an answer it does not know, a failure, or no answer in time', async () => {
-    const silent = fake({});
-    expect(await signInOf(options(silent), agent, silent.connect, '/d')).toBe('unknown');
-    const odd = fake({ auth: 'maybe' });
-    expect(await signInOf(options(odd), agent, odd.connect, '/d')).toBe('unknown');
-    const broken = fake({ auth: 'fail' });
-    expect(await signInOf(options(broken), agent, broken.connect, '/d')).toBe('unknown');
+  it('without auth/status, reads the exit code of the agent\'s readiness command; without one either, says it cannot tell', async () => {
+    const codex = AgentCommand.parse({ command: 'codex-acp', readiness: { command: 'codex', args: ['login', 'status'] } });
+    const ran: Array<{ command: string; args: string[]; cwd: string }> = [];
+    const exits = (code: number | undefined): Exec => (l) => (ran.push({ command: l.command, args: l.args, cwd: l.cwd }), Promise.resolve(code));
+    expect(await probe(fake({}), codex, {}, exits(0))).toMatchObject({ command: 'codex-acp', signIn: 'signed-in', signInBy: 'command' });
+    expect(ran).toEqual([{ command: 'codex', args: ['login', 'status'], cwd: '/d' }]);
+    expect(await probe(fake({}), codex, {}, exits(1))).toMatchObject({ signIn: 'signed-out', signInBy: 'command' });
+    expect(await probe(fake({}), codex, {}, exits(undefined))).toMatchObject({ signIn: 'unknown', signInBy: 'command', reason: 'its readiness command "codex" could not run or did not end in time' });
+    // an agent that answers auth/status is asked, never its command
+    ran.length = 0;
+    expect(await probe(fake({ auth: 'authenticated' }), codex, {}, exits(1))).toMatchObject({ signIn: 'signed-in', signInBy: 'agent' });
+    expect(ran).toEqual([]);
+    expect(await probe(fake({}))).toMatchObject({ started: true, signIn: 'unknown', signInBy: 'none', reason: 'its agent does not say, and it has no readiness command' });
+  });
+
+  it('is unknown, never signed out, when the agent cannot be asked: not installed, failing, gone, or late', async () => {
+    expect(await probe(fake({}), agent, { installed: () => Promise.resolve(false) })).toEqual({ harness: 'claude', command: 'my-agent', found: false, started: false, authMethods: [], signIn: 'unknown', signInBy: 'none', reason: '"my-agent" is not on this machine.' });
+    expect(await probe(fake({ auth: 'fail' }))).toMatchObject({ found: true, started: false, signIn: 'unknown', reason: expect.stringContaining('it did not start') as string });
     const gone = fake({ auth: 'authenticated' });
     gone.exit(new Error('The agent stopped (exit 1).'));
-    expect(await signInOf(options(gone), agent, gone.connect, '/d')).toBe('unknown');
+    expect(await probe(gone)).toMatchObject({ started: false, signIn: 'unknown', reason: 'it did not start: The agent stopped (exit 1).' });
     const late = fake({ auth: 'hang' });
-    expect(await signInOf(options(late), agent, late.connect, '/d', 10)).toBe('unknown');
+    expect(await probe(late, agent, {}, undefined, 10)).toMatchObject({ signIn: 'unknown', reason: expect.stringContaining('did not answer within') as string });
     expect(late.log.closed).toBe(1);
     const cannot: ReturnType<typeof fake>['connect'] = () => {
       throw new Error('spawn my-agent ENOENT');
     };
-    expect(await signInOf(options(silent), agent, cannot, '/d')).toBe('unknown');
+    expect(await probeHarness(options(fake({})), 'claude', agent, cannot, '/d')).toMatchObject({ started: false, signIn: 'unknown', reason: 'it did not start: spawn my-agent ENOENT' });
   });
 
-  it('asks every harness\'s agent, the default one first', async () => {
-    const f = fake({ auth: 'unauthenticated' });
-    const agents = AgentCommands.parse({ codex: { command: 'codex-acp' } });
-    expect(await acpRunner(options(f, { agents })).signIn('/d')).toEqual([
-      { harness: 'claude', state: 'signed-out' },
-      { harness: 'codex', state: 'signed-out' },
-    ]);
+  it('runs a real readiness command and reads its exit code', async () => {
+    const l = { args: [], cwd: tmpdir(), env: { PATH: process.env['PATH'] ?? '' } };
+    expect(await execExit({ command: process.execPath, ...l, args: ['-e', 'process.exit(0)'] }, 10_000)).toBe(0);
+    expect(await execExit({ command: process.execPath, ...l, args: ['-e', 'process.exit(3)'] }, 10_000)).toBe(3);
+    expect(await execExit({ command: join(tmpdir(), 'no-such-program'), ...l }, 10_000)).toBeUndefined();
+    expect(await execExit({ command: process.execPath, ...l, args: ['-e', 'setTimeout(() => {}, 60000)'] }, 50)).toBeUndefined();
   });
 
   it('a turn the agent refuses for want of a sign-in says so, and where to give it', async () => {
@@ -429,5 +444,15 @@ describe('whether an agent is signed in (engine-api/1.6)', () => {
     expect(AUTH_REQUIRED_CODE).toBe(RequestError.authRequired().code);
     expect(turnError(new Error('other'), 'codex').message).toBe('other');
     expect(turnError('plain', 'codex').message).toBe('plain');
+  });
+
+  it('names a machine\'s own servers as facts, without a value, and reads an environment as a setup', () => {
+    expect(serverFacts({ jira: { type: 'http', url: 'https://j/mcp', headers: { Authorization: 'Bearer ${JIRA_TOKEN}' } }, gh: { type: 'stdio', command: 'gh-mcp', args: [], env: { GH_TOKEN: '${GH_TOKEN}', GH_HOST: 'github.com' } } })).toEqual([
+      { name: 'jira', transport: 'http', secrets: ['JIRA_TOKEN'] },
+      { name: 'gh', transport: 'stdio', secrets: ['GH_TOKEN'], program: 'gh-mcp' },
+    ]);
+    const s = envSetup({ command: 'a', args: [], env: {} }, {}, { SET: 'x', EMPTY: '' });
+    expect([...s.agents().keys()]).toEqual(['claude']);
+    expect([s.value('SET'), s.value('EMPTY'), s.value('NONE')]).toEqual(['x', undefined, undefined]);
   });
 });

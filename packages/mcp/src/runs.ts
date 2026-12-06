@@ -599,7 +599,7 @@ export const RUN_TOOLS: RunToolDef[] = [
       if (!wfId) throw new RunToolError(`${source} has ${withCommand.length} workflows with a command: pass workflow.`, { workflows: withCommand.map((w) => w.id) });
       const body = { workflow: wfId, doc, folder: repo.path, ...(s(a, 'project') ? { project: s(a, 'project') } : {}), ...(version !== undefined ? { version } : {}) };
       const { plan } = await c.post<{ plan: LaunchPlan }>('/runs/launch/plan', body);
-      const stages = plan.steps.map((x) => `${x.stage}: ${x.state}${x.text ? ` · ${x.text}` : ''}${x.fix ? ` (fix: ${x.fix})` : ''}${x.output ? `\n${cut(x.output, 1500)}` : ''}`);
+      const stages = plan.steps.map((x) => `${x.stage}: ${x.state}${x.text ? ` · ${x.text}` : ''}${x.fix ? ` (fix: ${x.fix})` : ''}${x.output ? `\n${cut(x.output, 1500)}` : ''}${x.note ? `\nnote: ${cut(x.note, 1500)}` : ''}`);
       const inputs = fill(plan.inputs);
       const missing = plan.inputs.filter((p) => !inputs[p.port]?.trim()).map((p) => `${p.port} (${p.label})`);
       const shape = { command: plan.command, workflow: plan.workflowName, harness: `${plan.harness.name} ${plan.harness.version} #${plan.harness.hash.slice(0, 8)}`, dress: plan.dress, files: plan.files.map((x) => `${x.action} ${x.path}`), ...(plan.commit ? { commit: `${plan.commit.message} on ${plan.commit.branch}` } : {}), stages };

@@ -246,7 +246,7 @@ export function stringAt(o: unknown, path: readonly string[]): string | undefine
 }
 
 /**
- * The model a turn ran on, as the harness says it (ADR-0051, AC15). A harness whose configuration
+ * The model a turn ran on, as the harness says it (ADR-0051, AC17). A harness whose configuration
  * declares where it reports the model that answered (`modelAt`) is read only there: its session
  * model state is then its picker, which can name an alias such as "default". A harness that
  * declares none is read from ACP's own session model state: the current value of its "model"

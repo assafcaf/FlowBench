@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AnyMessage, ClientApp, Stream } from '@agentclientprotocol/sdk';
 import { describe, expect, it } from 'vitest';
-import { AgentCommand, ServerDefs, acpRunner, spawnAgent, type Connect } from '../src/index.js';
+import { AgentCommand, ServerDefs, acpRunner, envSetup, spawnAgent, type Connect } from '../src/index.js';
 import { ctx } from './fake.js';
 import { TRANSCRIPTS, type Transcript } from './transcripts.js';
 
@@ -48,7 +48,7 @@ describe.skipIf(harness === undefined || command === undefined)('record a real a
       );
     const c = ctx({ answer: (a) => a.options.find((o) => /allow/i.test(o.id))?.id ?? a.options[0]?.id });
     const agent = AgentCommand.parse(JSON.parse(command ?? '{}'));
-    const end = await acpRunner({ agent, servers: ServerDefs.parse({}), secretsOf: () => new Map(), env: process.env, connect: tap, installed: () => Promise.resolve(true) }).run({
+    const end = await acpRunner({ setup: envSetup(agent, {}, process.env), servers: ServerDefs.parse({}), secretsOf: () => new Map(), env: process.env, connect: tap, installed: () => Promise.resolve(true) }).run({
       runId: 'rec',
       inst: 'main:record',
       agent: 'recorder',

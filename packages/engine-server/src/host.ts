@@ -36,7 +36,7 @@ export interface HostOptions {
   /** Each batch a held run appends (the stream). */
   onEvents?: (runId: string, events: readonly EngineEvent[]) => void;
   /** Whether this engine can run a start as asked (its repository is one it knows): a refusal names why. */
-  admit: (start: z.infer<typeof StartBody>) => Result<undefined>;
+  admit: (start: z.infer<typeof StartBody>) => Promise<Result<undefined>>;
   /** Remove a run's own folder and, when named, its branches (ES26); throws a named error when it cannot. */
   clear: (runId: string, repo: string | undefined, branches: readonly string[]) => Promise<{ files: boolean; branches: string[] }>;
   /** A run was deleted: its streams end. */
@@ -198,7 +198,7 @@ export class RunHost {
     // an imported run is a record: nothing acts on it (ES27)
     if (await this.o.store.imported(req.runId)) return fail('conflict', `Run ${req.runId} was imported: it is a record of a run and takes no commands.`);
     if (proven.value.type === 'start') {
-      const a = this.o.admit(proven.value.body);
+      const a = await this.o.admit(proven.value.body);
       if (!a.ok) return a;
     }
     // a run that closed itself between two commands (a failed write) is opened again once, here
@@ -456,7 +456,7 @@ function prove(type: EngineCommandType, req: CommandRequest): Result<Proven> {
       return r.ok ? ok({ type, body: r.value }) : r;
     }
     case 'retry': {
-      // deprecated (engine-api/1.8): the run takes it as resumeHalt on the step's open halt
+      // deprecated (engine-api/1.9): the run takes it as resumeHalt on the step's open halt
       const r = check(EngineCommands.retry, req.body);
       return r.ok ? ok({ type, body: r.value }) : r;
     }

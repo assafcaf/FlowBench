@@ -126,7 +126,7 @@ export type HaltAction = z.infer<typeof HaltAction>;
 export const ResumeHalt = z.object({ halt: z.string().min(1), action: HaltAction, note: z.string().optional(), key });
 export type ResumeHalt = z.infer<typeof ResumeHalt>;
 /**
- * Deprecated since engine-api/1.8 (ADR-0051): `resumeHalt` with `action: 'retry'` on the
+ * Deprecated since engine-api/1.9 (ADR-0051): `resumeHalt` with `action: 'retry'` on the
  * instance's open halt, taken on the same path, so a client that has not updated keeps working
  * through a rollout. It goes in a later major that collects several breaks.
  */

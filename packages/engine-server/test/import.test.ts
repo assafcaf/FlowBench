@@ -14,7 +14,7 @@ function host(store: SqliteLogStore, clock = new TestClock()): RunHost {
     clock,
     leaseMs: 30_000,
     report: () => undefined,
-    admit: () => ({ ok: true, value: undefined }),
+    admit: () => Promise.resolve({ ok: true, value: undefined }),
     clear: () => Promise.resolve({ files: false, branches: [] }),
   });
 }

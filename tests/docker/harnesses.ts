@@ -197,6 +197,17 @@ async function dialog(method: 'GET' | 'POST', route: string, body?: unknown): Pr
   return { status: r.status, json: (await r.json()) as Record<string, unknown> };
 }
 
+/** Run inside the engine container: the effective uid of each `node` process running the engine's bundle. */
+const FIND_ENGINE = `
+const fs = require('node:fs');
+for (const pid of fs.readdirSync('/proc').filter((d) => /^[0-9]+$/.test(d))) {
+  let argv, status;
+  try { argv = fs.readFileSync('/proc/' + pid + '/cmdline', 'utf8').split('\\0'); status = fs.readFileSync('/proc/' + pid + '/status', 'utf8'); } catch { continue; }
+  if (!/(^|\\/)node$/.test(argv[0] ?? '') || !(argv[1] ?? '').endsWith('stack/dist/engine.mjs')) continue;
+  const uid = /^Uid:\\s+\\d+\\s+(\\d+)/m.exec(status);
+  if (uid) console.log(uid[1]);
+}`;
+
 /** One logged request to the fake model. */
 type Sent = { url: string; body: { model?: string; tools?: Array<{ name?: string; function?: { name?: string } }> } | null };
 
@@ -208,8 +219,11 @@ async function main(): Promise<void> {
 
     step('2a. the tool-server launchers run as the user the engine became (AC22)');
     // the engine starts as root and drops to its user in-process (ADR-0054): read that user from the
-    // running process, not from the image, and run each launcher as it
-    const uid = compose(['exec', '-T', 'engine', 'awk', '/^Uid:/ { print $3 }', '/proc/1/status']).trim();
+    // running engine process, a `node` whose script is the engine's bundle (compose's init, pid 1,
+    // names the same script but stays root), not from the image, and run each launcher as it
+    const uids = [...new Set(compose(['exec', '-T', 'engine', 'node', '-e', FIND_ENGINE]).split('\n').map((l) => l.trim()).filter((l) => l !== ''))];
+    check(uids.length === 1, `one user runs the engine process (${uids.join(', ') || 'none found'})`);
+    const uid = uids[0] ?? '';
     check(/^[1-9][0-9]*$/.test(uid), `the engine runs as a user that is not root (uid ${uid})`);
     for (const launcher of ['uvx', 'npx']) {
       const version = compose(['exec', '-T', '-u', uid, 'engine', launcher, '--version']).trim();

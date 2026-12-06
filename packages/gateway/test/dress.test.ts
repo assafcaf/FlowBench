@@ -61,7 +61,7 @@ interface Preflight {
   dress?: { harness: { name: string }; replaced?: { name: string }; files: Array<{ path: string; action: string }>; conflicts: Array<{ path: string; reason: string }>; blockers: string[] };
 }
 
-async function started(w: World, runId: string): Promise<{ place: { base: string; start: string }; dress?: { hash: string; effects: number } }> {
+function started(w: World, runId: string): { place: { base: string; start: string }; dress?: { hash: string; effects: number } } {
   const run = w.engine.host.get(runId);
   if (run === undefined) throw new Error(`run ${runId} is not open`);
   const ev = run.events.find((e) => e.type === 'RunStarted');
@@ -87,7 +87,7 @@ describe('the dress of a run (ADR-0056, GW17)', () => {
       const branch = `flowbench/${newKey()}`;
       const r = await w.call('/v1/runs', { method: 'POST', session: s, key: newKey(), body: { project: 'p1', version: 1, place: { repo: 'demo', base: repo.base, branch }, inputs: { request: 'tea' } } });
       expect(r.status, JSON.stringify(r.body)).toBe(200);
-      const ran = await started(w, (r.body as { runId: string }).runId);
+      const ran = started(w, (r.body as { runId: string }).runId);
       expect(ran.dress?.hash).toMatch(/^sha256:[0-9a-f]{64}$/);
       expect(git(repo.dir, 'rev-parse', `${ran.place.start}^`)).toBe(repo.base);
       expect(git(repo.dir, 'log', '-1', '--format=%s', branch)).toMatch(/^Dress with mini .* \(#[0-9a-f]{8}\)$/);
@@ -245,7 +245,7 @@ describe('overlay: the repository as an undress leaves it, in memory', () => {
       base: [{ dir: '.flowbench/base/' as const, path: 'a.md', text: 'a' }, { dir: '.flowbench/base/' as const, path: 'd/q.md', text: 'q' }],
       git: { isRepo: true, dirtyPaths: [] },
     };
-    const after = overlay(snap as never, [
+    const after = overlay(snap, [
       { op: 'write', path: '.flowbench/lock.json', content: 'new', mode: 'plain' },
       { op: 'write', path: 'b.md', content: 'b', mode: 'keep' },
       { op: 'remove', path: 'a.md' },

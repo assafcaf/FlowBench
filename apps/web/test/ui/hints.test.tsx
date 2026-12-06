@@ -1,6 +1,6 @@
 /** Fields say what empty means under them, never as grey text inside (authoring #22). */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Stepper, TagInput, TextInput } from '../../src/ui/controls';
@@ -27,8 +27,9 @@ describe('field hints', () => {
     const walk = (d: string) => {
       for (const f of readdirSync(d)) {
         const p = join(d, f);
+        // one separator on every OS, so the allow list below matches on Windows too
         if (statSync(p).isDirectory()) walk(p);
-        else if (p.endsWith('.tsx')) files.push(p);
+        else if (p.endsWith('.tsx')) files.push(p.split(sep).join('/'));
       }
     };
     walk(join(__dirname, '../../src'));

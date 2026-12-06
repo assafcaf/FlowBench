@@ -1,5 +1,5 @@
 /**
- * The Gateway's API, `gateway/1.5` (docs/engine-service-spec.md §6, ADR-0024): how a person's
+ * The Gateway's API, `gateway/1.6` (docs/engine-service-spec.md §6, ADR-0024): how a person's
  * client (the web app, the CLI, MCP) reaches FlowBench. A person signs in with an access token
  * issued to them and gets a session; every request after that carries the session. The Gateway
  * fills who acts, keeps each person to their own runs, starts a run from a published version,
@@ -7,12 +7,15 @@
  *
  * The engine's own commands (`EngineCommands`) are the commands a person may send, but `start`,
  * which is a request of its own: the person names a version, never a plan.
+ *
+ * gateway/1.6 (ADR-0046, GW18): the machine's readiness and setup (`/v1/engine/readiness`,
+ * `/v1/engine/setup…`), as the engine answers them.
  */
 import { z } from 'zod';
 import { Binding, EngineCommands, RunPlace, StartRun } from './engine.js';
 import { RunId, RunSummary, type EngineCommandType } from './engine-api.js';
 
-export const GATEWAY_CONTRACT = 'gateway/1.5';
+export const GATEWAY_CONTRACT = 'gateway/1.6';
 export const GATEWAY_SERVICE = 'gateway';
 
 /** The header a request names its idempotency key in (every POST but sign-in, GW6). */

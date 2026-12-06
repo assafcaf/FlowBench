@@ -1,5 +1,5 @@
 /**
- * The Gateway's HTTP API (`gateway/1.3`, docs/engine-service-spec.md §6): `node:http`, no
+ * The Gateway's HTTP API (`gateway/1.6`, docs/engine-service-spec.md §6): `node:http`, no
  * framework (ADR-0020). Every request is proven at the door: its contract, its session, its key,
  * its size, its body, its query. What a request may do is the `Gateway`'s to decide.
  */
@@ -21,7 +21,12 @@ import {
   LiveChange,
   LiveStreamId,
   MyRunPageQuery,
+  HarnessId,
+  ReadinessAsk,
   RegistryCall,
+  SecretName,
+  SecretWrite,
+  SetupHarness,
   RunCommand,
   RunDeleteQuery,
   ImportPart,
@@ -137,6 +142,35 @@ async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse):
   if (path === '/v1/engine/agent') {
     if (method !== 'GET') return wrongMethod(res, 'GET');
     return reply(res, await o.gateway.engineAgent());
+  }
+
+  // GW18 (ADR-0046, gateway/1.6): the machine's readiness and setup, as the engine answers them
+  if (path === '/v1/engine/readiness') {
+    if (method !== 'POST') return wrongMethod(res, 'POST');
+    const body = await readBody(req, res, GATEWAY_LIMITS.bodyBytes);
+    if (body === ANSWERED) return body;
+    const a = check(ReadinessAsk, body.json);
+    if (!a.ok) return error(res, a.error);
+    return reply(res, await o.gateway.engineReadiness(a.value));
+  }
+
+  if (path === '/v1/engine/setup') {
+    if (method !== 'GET') return wrongMethod(res, 'GET');
+    return reply(res, await o.gateway.engineSetup());
+  }
+
+  const setup = /^\/v1\/engine\/setup\/(?<kind>harnesses|secrets)\/(?<name>[^/]+)$/.exec(path)?.groups;
+  if (setup?.['kind'] !== undefined && setup['name'] !== undefined) {
+    if (method !== 'PUT' && method !== 'DELETE') return wrongMethod(res, 'PUT, DELETE');
+    const kind = setup['kind'] === 'harnesses' ? 'harnesses' : 'secrets';
+    const name = check(kind === 'harnesses' ? HarnessId : SecretName, decodeURIComponent(setup['name']));
+    if (!name.ok) return error(res, name.error);
+    if (method === 'DELETE') return reply(res, await o.gateway.engineSetupWrite(kind, name.value, undefined));
+    const body = await readBody(req, res, GATEWAY_LIMITS.bodyBytes);
+    if (body === ANSWERED) return body;
+    const w = kind === 'harnesses' ? check(SetupHarness, body.json) : check(SecretWrite, body.json);
+    if (!w.ok) return error(res, w.error);
+    return reply(res, await o.gateway.engineSetupWrite(kind, name.value, w.value));
   }
 
   if (path === '/v1/sign-out') {

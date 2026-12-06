@@ -117,6 +117,33 @@ describe('the engine as the Gateway reaches it', () => {
     }
   });
 
+  it('passes the machine\'s readiness and setup on to a signed-in person, never a secret\'s value (GW18, ADR-0046)', async () => {
+    const w = await world();
+    try {
+      expect((await w.call('/v1/engine/readiness', { method: 'POST', body: {} })).status).toBe(401);
+      expect((await w.call('/v1/engine/setup')).status).toBe(401);
+      const s = await w.signIn('assaf');
+      expect(await w.call('/v1/engine/readiness', { session: s, method: 'POST', body: { secrets: ['JIRA_TOKEN'] } })).toMatchObject({
+        status: 200,
+        body: { harnesses: [{ harness: 'claude', command: 'agent', signIn: 'signed-in' }], secrets: [{ name: 'JIRA_TOKEN', present: false }], programs: [], servers: [] },
+      });
+      expect((await w.call('/v1/engine/readiness', { session: s, method: 'POST', body: { fresh: 1 } })).status).toBe(400);
+      const put = await w.call('/v1/engine/setup/secrets/JIRA_TOKEN', { session: s, method: 'PUT', body: { value: 's3cret' } });
+      expect(put).toEqual({ status: 200, body: { harnesses: [{ harness: 'claude', command: 'agent', args: [], from: 'environment' }], secrets: [{ name: 'JIRA_TOKEN', from: 'setup' }] } });
+      expect(JSON.stringify(await w.call('/v1/engine/setup', { session: s }))).not.toContain('s3cret');
+      expect((await w.call('/v1/engine/readiness', { session: s, method: 'POST', body: { secrets: ['JIRA_TOKEN'] } })).body).toMatchObject({ secrets: [{ name: 'JIRA_TOKEN', present: true, from: 'setup' }] });
+      expect((await w.call('/v1/engine/setup/harnesses/codex', { session: s, method: 'PUT', body: { command: 'codex-acp', args: [], env: {}, readiness: { command: 'codex', args: ['login', 'status'] } } })).body).toMatchObject({ harnesses: [{ harness: 'claude' }, { harness: 'codex', from: 'setup', readiness: { command: 'codex' } }] });
+      expect(await w.call('/v1/engine/agent', { session: s })).toEqual({ status: 200, body: { target: 'claude', harnesses: ['claude', 'codex'] } });
+      expect((await w.call('/v1/engine/setup/harnesses/codex', { session: s, method: 'DELETE' })).body).toMatchObject({ harnesses: [{ harness: 'claude' }] });
+      expect((await w.call('/v1/engine/setup/secrets/JIRA_TOKEN', { session: s, method: 'DELETE' })).body).toMatchObject({ secrets: [] });
+      expect((await w.call('/v1/engine/setup/secrets/bad-name', { session: s, method: 'PUT', body: { value: 'x' } })).status).toBe(400);
+      expect((await w.call('/v1/engine/setup/secrets/X', { session: s, method: 'PUT', body: { value: '' } })).status).toBe(400);
+      expect((await w.call('/v1/engine/setup/secrets/X', { session: s })).status).toBe(405);
+    } finally {
+      await w.close();
+    }
+  });
+
   it('names an engine that answers outside engine-api, or refuses the service token, without blaming the person', async () => {
     let answer: (res: ServerResponse) => void = (res) => res.end();
     const e = await fakeEngine((_req, res) => {
@@ -127,7 +154,7 @@ describe('the engine as the Gateway reaches it', () => {
     try {
       answer = (res) => res.writeHead(200).end('not json');
       expect(await client.lookup(['r1'])).toMatchObject({ ok: false, error: { code: 'unavailable', message: expect.stringContaining('its answer is not JSON') as string } });
-      expect(await client.hello()).toMatchObject({ ok: false, error: { message: expect.stringContaining('hello with something engine-api/1.6 does not allow: its answer is not JSON') as string } });
+      expect(await client.hello()).toMatchObject({ ok: false, error: { message: expect.stringContaining('hello with something engine-api/1.8 does not allow: its answer is not JSON') as string } });
       answer = json(200, { runs: [{ nope: 1 }] });
       expect(await client.lookup(['r1'])).toMatchObject({ ok: false, error: { code: 'unavailable', message: expect.stringContaining('a lookup') as string } });
       expect(await client.lookup([])).toEqual({ ok: true, value: [] });

@@ -67,6 +67,12 @@ export const RULES: Readonly<Record<RuleId, RuleInfo>> = Object.fromEntries(
     r('F28', 'A workflow that passes every other rule makes a run plan the engine accepts, so a valid workflow can always run'),
     r('F29', 'The wires into an input with no type carry one artifact type, so the input takes it'),
     r('F30', 'No two blocks of a workflow show the same name (runs show blocks by name)', 'warning'),
+    r('M1', 'The machine it runs on runs an agent for every harness the workflow uses, and that agent\'s program is there'),
+    r('M2', 'Every harness the workflow uses is signed in where it runs, when its agent can say'),
+    r('M3', 'FlowBench can tell whether each harness the workflow uses is signed in (it can\'t when the agent does not say and no readiness command is set)', 'warning'),
+    r('M4', 'Every agent given a remote tool server runs on a harness that takes remote servers'),
+    r('M5', 'Every secret a bound tool server reads (${NAME}) has a value on the machine'),
+    r('M6', 'Every tool server a run binds is defined, and a local one\'s program is on the machine'),
   ].map((x) => [x.id, x]),
 );
 

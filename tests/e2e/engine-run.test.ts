@@ -7,7 +7,7 @@
  * `.flowbench/bin/fb.sh` (path, config, default-branch, put) and the run's `run.env`, as dressed
  * harnesses do. The run must pass Build and end in success.
  */
-import { readFileSync, readdirSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { envValue, runBindings } from '@flowbench/core';
@@ -105,6 +105,12 @@ describe('a dressed harness runs end to end on the engine', { timeout: 180_000 }
     });
 
     const data = tmp('engine-run-data');
+    // the picked plugin's server program, on this machine: the engine admits a run only when it is (ADR-0046); the mock agent never starts it
+    const bin = join(data, 'bin');
+    mkdirSync(bin, { recursive: true });
+    const server = join(bin, process.platform === 'win32' ? 'tickets-b-mcp.cmd' : 'tickets-b-mcp');
+    writeFileSync(server, process.platform === 'win32' ? '@exit /b 0\r\n' : '#!/bin/sh\nexit 0\n');
+    chmodSync(server, 0o755);
     const bash: Record<string, string> = process.platform === 'win32' ? { FLOWBENCH_ENGINE_BASH: process.env['FLOWBENCH_BASH'] ?? 'C:\\Program Files\\Git\\bin\\bash.exe' } : {};
     const running = await app({
       ...bash,
@@ -114,7 +120,7 @@ describe('a dressed harness runs end to end on the engine', { timeout: 180_000 }
       FLOWBENCH_LIBRARY_DATA_DIR: join(data, 'library'),
       FLOWBENCH_ENGINE_REPOS: JSON.stringify({ shop: repo }),
       // the tool servers this engine has, by name: the picked plugin's server among them
-      FLOWBENCH_ENGINE_SERVERS: JSON.stringify({ 'tickets-a-mcp': { type: 'stdio', command: 'tickets-a-mcp' }, 'tickets-b-mcp': { type: 'stdio', command: 'tickets-b-mcp', args: ['--site', 'shop'] } }),
+      FLOWBENCH_ENGINE_SERVERS: JSON.stringify({ 'tickets-a-mcp': { type: 'stdio', command: 'tickets-a-mcp' }, 'tickets-b-mcp': { type: 'stdio', command: server, args: ['--site', 'shop'] } }),
       FLOWBENCH_ENGINE_AGENT: JSON.stringify({ command: process.execPath, args: [MOCK_AGENT], env: { FB_MOCK_SCRIPT: m.path } }),
       FLOWBENCH_WEB_PORT: '0',
       FLOWBENCH_CLAUDE: 'off',
@@ -165,7 +171,7 @@ describe('a dressed harness runs end to end on the engine', { timeout: 180_000 }
     const sessions = readFileSync(m.record, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as { kind: string; prompt?: string; mcpServers?: unknown[] }).filter((r) => r.kind === 'prompt');
     const coder = sessions.filter((r) => r.prompt?.includes('Write the code') === true);
     expect(coder.length).toBeGreaterThan(0);
-    for (const r of coder) expect(r.mcpServers).toEqual([{ name: 'tracker', command: 'tickets-b-mcp', args: ['--site', 'shop'], env: [] }]);
+    for (const r of coder) expect(r.mcpServers).toEqual([{ name: 'tracker', command: server, args: ['--site', 'shop'], env: [] }]);
     for (const r of sessions.filter((x) => x.prompt?.includes('Write the code') !== true)) expect(r.mcpServers).toEqual([]);
 
     // every prompt names run files as the workflow wrote them: no path the platform made up (ADR-0038)

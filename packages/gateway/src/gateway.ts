@@ -13,6 +13,11 @@ import {
   ok,
   type CommandAnswer,
   type EngineAgent,
+  type MachineReadiness,
+  type ReadinessAsk,
+  type SecretWrite,
+  type SetupHarness,
+  type SetupView,
   type EventPage,
   type Me,
   type MyRun,
@@ -120,6 +125,21 @@ export class Gateway {
   /** GW15: what the engine's agent needs of a workflow (ES28), for any signed-in person. */
   engineAgent(): Promise<Result<EngineAgent>> {
     return this.d.engine.agent();
+  }
+
+  /** GW18 (ADR-0046): the machine's readiness, for any signed-in person. */
+  engineReadiness(ask: ReadinessAsk): Promise<Result<MachineReadiness>> {
+    return this.d.engine.readiness(ask);
+  }
+
+  /** GW18: what the machine is set up with; secret values never travel back. */
+  engineSetup(): Promise<Result<SetupView>> {
+    return this.d.engine.setup();
+  }
+
+  /** GW18: one harness's agent or one secret written or removed, as the person. */
+  engineSetupWrite(kind: 'harnesses' | 'secrets', name: string, body: SetupHarness | SecretWrite | undefined): Promise<Result<SetupView>> {
+    return this.d.engine.setupWrite(kind, name, body);
   }
 
   /* ─────────── runs (GW4, GW5, GW6) ─────────── */

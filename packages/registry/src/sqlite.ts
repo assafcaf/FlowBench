@@ -345,6 +345,20 @@ export class SqliteRegistryStore implements RegistryStore {
     });
   }
 
+  fixDone(fix: string): Promise<string | undefined> {
+    return settle(() => {
+      const row = this.db.prepare('SELECT v FROM meta WHERE k = ?').get(`fix:${fix}`);
+      return row === undefined ? undefined : proven(SchemaRow, row, `the record of fix ${fix}`).v;
+    });
+  }
+
+  markFixDone(fix: string, record: string): Promise<void> {
+    return settle(() => {
+      // OR IGNORE: a second process that did the same fix meanwhile keeps the first record.
+      this.db.prepare('INSERT OR IGNORE INTO meta (k, v) VALUES (?, ?)').run(`fix:${fix}`, record);
+    });
+  }
+
   write(change: Write): Promise<WriteOutcome> {
     return settle(() => this.writeAll(change));
   }

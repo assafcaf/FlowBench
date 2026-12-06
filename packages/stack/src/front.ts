@@ -10,7 +10,7 @@ import type { RequestEnvelope } from '@flowbench/contracts';
 import { judgeEntity, rankCatalog } from '@flowbench/core';
 import { KIT } from '@flowbench/kit';
 import { openLibrary, type Catalog, type OpenedLibrary } from '@flowbench/library';
-import { openRegistry, type Definitions, type OpenedRegistry } from '@flowbench/registry';
+import { nameRestoreLine, openRegistry, type Definitions, type OpenedRegistry } from '@flowbench/registry';
 
 export type Env = Readonly<Record<string, string | undefined>>;
 
@@ -74,4 +74,17 @@ export function openFront(env: Env, o: { definitions?: Definitions; report: (wha
       registry.store.close();
     },
   };
+}
+
+/**
+ * The Registry's one-time fix at start: names the old publish overwrote are given back (tech lead,
+ * 2026-12-06). Each change is said on `note`; a failure is reported and the service still starts
+ * (the fix is not recorded as done, so the next start tries again).
+ */
+export async function restoreNames(front: Front, note: (line: string) => void, report: (what: string, error?: unknown) => void): Promise<void> {
+  try {
+    for (const r of await front.registry.registry.restoreNames()) note(nameRestoreLine(r));
+  } catch (e) {
+    report('registry: giving back names an old publish overwrote', e);
+  }
 }

@@ -45,6 +45,20 @@ interface ProjectsState {
 export const projects = createStore<ProjectsState>()(() => ({ current: '', items: [], docs: {} }));
 export const useProjects = <T,>(sel: (r: ProjectsState) => T): T => useStore(projects, sel);
 
+/** Names two or more live projects share (compared as the Registry compares them, G17), each with
+ *  its projects in list order. Projects made before names were unique keep theirs: nothing renames
+ *  them, the list asks the person to. */
+export function sharedNames(items: ReadonlyArray<Pick<ProjectMeta, 'id' | 'name'>>): Array<{ name: string; ids: string[] }> {
+  const by = new Map<string, { name: string; ids: string[] }>();
+  for (const p of items) {
+    const k = projectNameKey(p.name);
+    const seen = by.get(k);
+    if (seen) seen.ids.push(p.id);
+    else by.set(k, { name: p.name.trim(), ids: [p.id] });
+  }
+  return [...by.values()].filter((g) => g.ids.length > 1);
+}
+
 /* ───────── the Registry ───────── */
 
 let client: RegistryClient = registryClient();

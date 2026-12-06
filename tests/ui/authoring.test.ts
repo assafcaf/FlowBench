@@ -75,18 +75,20 @@ describe.skipIf(skip !== undefined)('a new person builds a fan-out workflow on s
     // typing the planner's output carries on to the Gate it alone feeds
     await page.locator('.fb-block[data-step="planner"]').click();
     await typeOutput(page, 'request', 'tasks');
+    // the Gate is named after what it decides on, now that it takes tasks (ADR-0052)
+    await page.locator('.fb-block[data-step="approve"] .x-name', { hasText: 'Approve tasks' }).waitFor();
     await page.locator('.fb-block[data-step="approve"]').click();
     await expect.poll(() => page.locator(SELECTORS.inspector).innerText()).toMatch(/request\s*tasks/);
 
     // a new sub-workflow on the wire into Done takes what it carries: it arrives wired
-    await ed.insertOnWire('Approve', 'Done', 'Sub-workflow');
+    await ed.insertOnWire('Approve tasks', 'Done', 'Sub-workflow');
     await page.keyboard.type('Build each item');
     await page.keyboard.press('Enter');
     await page.locator('.fb-block[data-step="build-each-item"]').waitFor();
     expect(await ed.problems()).toBe('No errors');
 
     // its incoming wire: a dispatch, once per item of what the Gate approves, 2 at once
-    await page.locator(`${SELECTORS.inspector} button[aria-label="From Approve approve: open the connection"]`).click();
+    await page.locator(`${SELECTORS.inspector} button[aria-label="From Approve tasks approve: open the connection"]`).click();
     await page.locator(`${SELECTORS.inspector} button`).filter({ hasText: /^\s*Hand-off\s*$/ }).click();
     await page.locator('[role=menuitem]').filter({ hasText: /^\s*Dispatch/ }).click();
     await page.locator(`${SELECTORS.inspector} [role=radiogroup][aria-label="Items"] [role=radio]`).filter({ hasText: 'approve' }).click();

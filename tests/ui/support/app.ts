@@ -33,6 +33,8 @@ export const SELECTORS = {
   quickAddHead: 'text=/^Between /',
   canvasFit: 'button[aria-label="Fit the workflow in view"]',
   canvasProblems: '.fb-probs',
+  workflowTitle: '.fb-ph h1 .x-tbtn',
+  inspector: '.fb-inspector',
 } as const;
 
 /** How long a run may take to reach a state the test waits for (mock agents answer at once). */

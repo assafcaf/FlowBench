@@ -76,7 +76,7 @@ export function checkReferences(ctx: Ctx): void {
         if (!side.some((p) => p.name === ref.port)) {
           const what = end === 'from' ? 'output' : 'input';
           const names = side.map((p) => p.name);
-          ctx.report('F1', { ...connAt(wf, wi, ci, `/${end}/port`), port: ref.port }, `Connection ${c.id} ${verb} port "${ref.port}" of "${step.name}", which has no such ${what}.${names.length ? ` Pick one of: ${list(names)}.` : ''}`, { action: 'connect-port' });
+          ctx.report('F1', { ...connAt(wf, wi, ci, `/${end}/port`), port: ref.port }, `Connection ${c.id} ${verb} port "${ref.port}" of "${step.name}", which has no such ${what}.${names.length ? ` Pick one of: ${list(names)}.` : ''}`, { action: 'remove' });
         }
       }
       if (c.kind === 'loop' && c.onExhausted !== undefined && !g.byId.has(c.onExhausted)) {

@@ -298,6 +298,17 @@ describe('ops: blocks and Library', () => {
     expect(trailTo(doc, 'build')).toEqual(['ship', 'build']);
     expect(trailTo(doc, 'ship')).toEqual(['ship']);
   });
+
+  it('a second workflow people start is a top of its own, never a child of the root', () => {
+    const other = addWorkflow(doc, 'Bug triage', true);
+    expect(trailTo(doc, other)).toEqual([other]);
+    // a workflow only it runs is under it, not under the root
+    const inner = addWorkflow(doc, 'Reproduce');
+    addStep(doc, other, 'workflow', { workflow: inner });
+    expect(trailTo(doc, inner)).toEqual([other, inner]);
+    // a called workflow nothing runs yet is its own trail
+    expect(trailTo(doc, addWorkflow(doc, 'Loose'))).toEqual(['loose']);
+  });
 });
 
 describe('picker', () => {

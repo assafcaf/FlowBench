@@ -233,6 +233,8 @@ select.fb-input { padding-right: var(--sp-1); }
 .fb-canvas .react-flow { background: transparent; }
 .fb-canvas .react-flow__pane { cursor: default; }
 .fb-cbar { position: absolute; left: 0; right: 0; display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3); pointer-events: none; z-index: 5; }
+/* A bar's open menu floats over the Problems drawer (z-index 6) instead of opening behind it. */
+.fb-cbar:has([role="menu"]) { z-index: 7; }
 .fb-cbar > * { pointer-events: auto; }
 .fb-cbar.is-top { top: 0; flex-wrap: wrap; row-gap: var(--sp-2); }
 .fb-cbar.is-bottom { bottom: 0; justify-content: space-between; }

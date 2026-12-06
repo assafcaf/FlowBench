@@ -5,7 +5,10 @@
  *   hand-off of what the Trigger takes (default the port "request", typed "request" when the
  *   Library has that artifact type), so a block put on that wire is wired at once;
  * - one that only runs as a block (a "called" Trigger): Trigger → End joined by an After
- *   (order only), so the block has no ports until the workflow says what it takes and gives.
+ *   (order only), so the block has no ports until the workflow says what it takes and gives;
+ * - one that runs as a block and is made on a wire (`through`): its Trigger takes what the wire
+ *   carries and hands it to its End (a hand-off), so the block takes and gives it and goes on
+ *   the wire wired at once.
  *
  * Pure; `addWorkflow` mutates the draft it is given.
  */
@@ -23,6 +26,8 @@ export interface NewWorkflowOpts {
   argumentHint?: string;
   /** What the Trigger hands on. A started workflow defaults to "request". */
   input?: Port;
+  /** A called workflow whose End gives back `input` (Trigger → End by a hand-off of it). */
+  through?: boolean;
 }
 
 /** Slash commands of the Triggers people start, so a new one can be made unique. */
@@ -48,7 +53,7 @@ export function newWorkflow(doc: WorkflowFile, o: NewWorkflowOpts): Workflow {
         outputs: input ? [{ ...input }] : [],
       }
     : { id: 'start', kind: 'trigger', name: 'Start', on: 'called', outputs: input ? [{ ...input }] : [] };
-  const joined = o.started ? input : undefined;
+  const joined = o.started || o.through ? input : undefined;
   return {
     id: o.id,
     name: o.name,

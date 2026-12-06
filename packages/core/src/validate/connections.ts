@@ -66,11 +66,13 @@ export function checkConnections(ctx: Ctx): void {
       }
       // C22
       if (s.kind === 'gate') {
-        decisionsOf(s).forEach((d, di) => {
+        const ds = decisionsOf(s);
+        ds.forEach((d, di) => {
           const n = outgoing(s.id, d).length;
-          // The first decision (approve) goes on; the others usually send the work back.
-          const usually = di === 0 ? 'usually a handoff to the next step or an End' : 'usually a loop back';
-          if (n === 0) ctx.report('C22', { ...stepAt(wf, wi, s), port: d }, `Decision "${d}" of "${s.name}" is not connected. Connect it (${usually}).`, { action: 'connect-port' });
+          // A yes/no gate: the first decision goes on, the second usually sends the work back.
+          // With more decisions nothing says which goes where, so no guess is offered.
+          const how = ds.length !== 2 ? 'Connect it to the step it leads to, or an End.' : `Connect it (${di === 0 ? 'usually a handoff to the next step or an End' : 'usually a loop back'}).`;
+          if (n === 0) ctx.report('C22', { ...stepAt(wf, wi, s), port: d }, `Decision "${d}" of "${s.name}" is not connected. ${how}`, { action: 'connect-port' });
           else if (n > 1) ctx.report('C22', { ...stepAt(wf, wi, s), port: d }, `Decision "${d}" of "${s.name}" has ${n} connections. Keep one.`, { action: 'remove' });
         });
       }

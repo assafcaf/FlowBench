@@ -25,6 +25,7 @@ for `tests/e2e`. Without it the suite skips and says why.
 | `copies.test.ts` | copies | A dispatch of 3 copies of a nested workflow, 2 at a time (counted by agent turns, S12), each with a check loop; copies named by item (S24); per-agent tokens. |
 | `first-wins.test.ts` | ui/first-wins | `join: first`: the first copy wins, the others get an ACP cancel and never show as done. |
 | `nested.test.ts` | ui/nested-polish | A nested workflow inside a nested workflow, in parallel copies, with its own check loop (S34). |
+| `authoring.test.ts` | built on screen | A new project from nothing: Library agents and an artifact type, a typed output carried on to its Gate, a new sub-workflow put on the wire into Done (arrives wired), that wire a dispatch once per item 2 at once, the sub-workflow renamed from its title → Save version → Run → approve → 3 copies built by item → done. |
 | `editor.test.ts` | built on screen | New workflow → an agent and a gate put on wires with the + → Save version → Run → Reject → Approve. |
 | `stop-resume.test.ts` | mini | Live context while an agent works (S20); Stop cancels over ACP and nothing reads as running (S05, S35); Resume redoes the step. |
 | `review.test.ts` | mini | A run whose gate sent the writer back twice: Review says it ran as written, notes the loop with its last feedback, lists the steps; Show opens the step; Talk it through gets the Assistant's own agent's answer (it alone got the review). |

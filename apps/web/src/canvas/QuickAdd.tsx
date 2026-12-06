@@ -5,7 +5,7 @@
  * and the block kinds, with the same SVG icons as the canvas. A kind that runs something (Script,
  * pass/fail, Sub-workflow, Agent step) asks which one as a second step of the same list.
  */
-import type { Slug, StepKind, WorkflowFile } from '@flowbench/schema';
+import type { Port, Slug, StepKind, WorkflowFile } from '@flowbench/schema';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { currentWorkflow, editor, useEditor } from '../store/editor';
 import { addWorkflow, canGive, canTake, connectionArtifact, newEntity, wfOf, type NewStepOpts } from '../store/ops';
@@ -53,6 +53,16 @@ function artOf(doc: WorkflowFile, wfId: Slug, req: Pick<QuickReq, 'from' | 'to' 
   const wf = wfOf(doc, wfId);
   const c = req.splice ? wf?.connections.find((x) => x.id === req.splice) : undefined;
   return c && wf ? connectionArtifact(doc, wf, c) : undefined;
+}
+
+/** The port a block made for this request carries: the dragged wire's, or the wire it goes on. */
+export function carriedPort(doc: WorkflowFile, wfId: Slug, req: Pick<QuickReq, 'from' | 'to' | 'splice'>): Port | undefined {
+  const conn = req.splice ? wfOf(doc, wfId)?.connections.find((x) => x.id === req.splice) : undefined;
+  // on a wire, the receiver's name for it (a Gate's way out is named for its decision, not for what it carries)
+  const name = req.from?.port ?? req.to?.port ?? conn?.to.port ?? conn?.from.port;
+  if (!name) return undefined;
+  const art = artOf(doc, wfId, req);
+  return { name, ...(art ? { artifact: art } : {}) };
 }
 
 /** The quick-add rows for a request, filtered by `q`. */
@@ -129,19 +139,20 @@ function QuickPopover({ req }: { req: QuickReq }) {
         blurb: o.blurb,
         run: () => place(then, { [key]: o.value }),
       }));
+      const typed = q.trim();
       list.push({
         key: '+new',
         group: '',
         icon: 'add',
-        label: next.fresh,
+        label: typed ? `${next.fresh} "${typed}"` : next.fresh,
         blurb: '',
+        // The new entity and the block that uses it are one edit (one Undo takes both back). A
+        // sub-workflow made on a wire takes what the wire carries and gives it back, so the
+        // block goes on the wire wired.
         run: () => {
-          const st = editor().getState();
-          let made = '';
-          st.edit((d) => {
-            made = next.kind === 'workflow' ? addWorkflow(d, 'New workflow') : newEntity(d, next.kind);
-          });
-          if (made) place(then, { [key]: made });
+          close();
+          const carry = carriedPort(doc, wfId, req);
+          placeBlock(then, {}, req, (d) => ({ [key]: next.kind === 'workflow' ? addWorkflow(d, typed || 'New workflow', false, carry) : newEntity(d, next.kind, typed) }));
         },
       });
       return list;

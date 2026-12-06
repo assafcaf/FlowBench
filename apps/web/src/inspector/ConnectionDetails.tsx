@@ -30,7 +30,9 @@ export function ConnectionDetails({ doc, wf, conn }: { doc: WorkflowFile; wf: Sl
   const a = w.steps.find((s) => s.id === conn.from.step);
   const b = w.steps.find((s) => s.id === conn.to.step);
   const art = connectionArtifact(doc, w, conn);
-  const srcOutputs = a?.outputs?.map((p) => p.name) ?? [];
+  // A Gate's decision and a check's pass are not authored ports: they carry their input on, so the
+  // wire's own way out is the list to run over.
+  const srcOutputs = a?.kind === 'gate' || a?.kind === 'check' ? (conn.from.port ? [conn.from.port] : []) : (a?.outputs?.map((p) => p.name) ?? []);
   const kinds = useMemo(() => switchOptions(doc, wf, conn), [doc, wf, conn]);
   const loopNote = loopTypeNote(doc, wf, conn);
   const retype = !locked && canRetype(doc, wf, conn);

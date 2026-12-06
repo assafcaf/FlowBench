@@ -7,7 +7,7 @@ import { buildGraph, downstreamOf, needsOf, workflowPorts } from '@flowbench/cor
 import type { AgentStep, Slug, Step, WorkflowFile } from '@flowbench/schema';
 import type { ReactNode } from 'react';
 import { editor } from '../store/editor';
-import { nestedPorts, slugify, syncWorkflowPorts, wfOf, workflowPortsStale, workflowUsers } from '../store/ops';
+import { nestedPorts, setDecisions, slugify, syncWorkflowPorts, wfOf, workflowPortsStale, workflowUsers } from '../store/ops';
 import { moveToOwnWorkflow } from '../store/split';
 import { Chip, StepChip, Token } from '../ui/Chip';
 import { Button, Field, Fold, ReadOnly, Segmented, Stepper, TagInput, TextArea, TextInput } from '../ui/controls';
@@ -93,7 +93,7 @@ function kindParts(doc: WorkflowFile, wf: Slug, step: Step, locked: boolean): Pa
             {!approvers.length && !locked ? who : null}
             {!locked ? (
               <Field label="Decision names">
-                <TagInput mono values={decisions} clean={(v) => slugify(v)} onChange={(v) => editStep<'gate'>(wf, step.id, (s) => (s.decisions = v))} />
+                <TagInput mono values={decisions} clean={(v) => slugify(v)} onChange={(v) => editStep<'gate'>(wf, step.id, (s, d) => setDecisions(d, wf, s, v))} />
               </Field>
             ) : null}
           </>

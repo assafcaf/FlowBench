@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { methods, RequestError } from '@agentclientprotocol/sdk';
 import type { TurnCall } from '@flowbench/engine-node';
 import { describe, expect, it } from 'vitest';
-import { AUTH_REQUIRED_CODE, AgentCommand, AgentCommands, ServerDefs, acpRunner, agentEnv, bindingDemand, envSetup, agentsByHarness, harnessClash, canSteer, envRefsOf, fillVars, harnessOf, pickChoice, execExit, probeHarness, serversFor, turnError, type Exec, usesRole, type AcpRunnerOptions } from '../src/index.js';
+import { AUTH_REQUIRED_CODE, AgentCommand, AgentCommands, ServerDefs, acpRunner, agentEnv, bindingDemand, envSetup, agentsByHarness, harnessClash, canSteer, envRefsOf, fillVars, harnessOf, pickChoice, execExit, probeHarness, serverFacts, serversFor, turnError, type Exec, usesRole, type AcpRunnerOptions } from '../src/index.js';
 import { ctx, fake, type Script } from './fake.js';
 
 const agent = AgentCommand.parse({ command: 'my-agent', args: ['--as', '{agent}'], env: { WHO: '{agent}' }, meta: { harness: { options: { agent: '{agent}', role: '{roleFile}', at: '{cwd}' } } } });
@@ -411,5 +411,15 @@ describe('one harness\'s agent checked now (ADR-0046)', () => {
     expect(AUTH_REQUIRED_CODE).toBe(RequestError.authRequired().code);
     expect(turnError(new Error('other'), 'codex').message).toBe('other');
     expect(turnError('plain', 'codex').message).toBe('plain');
+  });
+
+  it('names a machine\'s own servers as facts, without a value, and reads an environment as a setup', () => {
+    expect(serverFacts({ jira: { type: 'http', url: 'https://j/mcp', headers: { Authorization: 'Bearer ${JIRA_TOKEN}' } }, gh: { type: 'stdio', command: 'gh-mcp', args: [], env: { GH_TOKEN: '${GH_TOKEN}', GH_HOST: 'github.com' } } })).toEqual([
+      { name: 'jira', transport: 'http', secrets: ['JIRA_TOKEN'] },
+      { name: 'gh', transport: 'stdio', secrets: ['GH_TOKEN'], program: 'gh-mcp' },
+    ]);
+    const s = envSetup({ command: 'a', args: [], env: {} }, {}, { SET: 'x', EMPTY: '' });
+    expect([...s.agents().keys()]).toEqual(['claude']);
+    expect([s.value('SET'), s.value('EMPTY'), s.value('NONE')]).toEqual(['x', undefined, undefined]);
   });
 });

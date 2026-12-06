@@ -1,0 +1,115 @@
+import { mkdtempSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import Database from 'better-sqlite3';
+import { describe, expect, it } from 'vitest';
+import { Machine, SetupStore, machineOf } from '../src/index.js';
+import { readyProbe } from './support.js';
+
+const tmp = () => mkdtempSync(join(tmpdir(), 'fb-machine-'));
+const AGENT = { command: 'claude-acp', args: [], env: {} };
+
+function machine(o: { store?: SetupStore; probe?: ConstructorParameters<typeof Machine>[0]['probe'] } = {}) {
+  const dir = tmp();
+  return new Machine({ agent: AGENT, agents: {}, env: { FROM_ENV: 'e' }, store: o.store ?? new SetupStore(':memory:', false), servers: [], probe: o.probe ?? readyProbe, programFound: () => Promise.resolve(true), cwd: join(dir, 'readiness'), now: () => '2026-12-06T10:00:00.000Z' });
+}
+
+describe('the machine\'s setup store (ADR-0046, ES30)', () => {
+  it('keeps agents and secrets across a restart, readable by the engine\'s user only', () => {
+    const file = join(tmp(), 'setup.db');
+    const a = new SetupStore(file, true);
+    a.putHarness('codex', { command: 'codex-acp', args: [], env: {} });
+    a.putSecret('JIRA_TOKEN', 'v1');
+    a.putSecret('JIRA_TOKEN', 'v2');
+    a.close();
+    const b = new SetupStore(file, true);
+    expect([...b.harnesses().keys()]).toEqual(['codex']);
+    expect(b.secret('JIRA_TOKEN')).toBe('v2');
+    expect(b.removeHarness('codex')).toBe(true);
+    expect(b.removeHarness('codex')).toBe(false);
+    expect(b.removeSecret('JIRA_TOKEN')).toBe(true);
+    b.close();
+    if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600);
+  });
+
+  it('refuses a store of another schema, naming both', () => {
+    const file = join(tmp(), 'setup.db');
+    const db = new Database(file);
+    db.exec("CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT NOT NULL); INSERT INTO meta VALUES ('schema', '9');");
+    db.close();
+    expect(() => new SetupStore(file, false)).toThrow(`The setup store ${file} has schema 9; this engine reads schema 1.`);
+  });
+});
+
+describe('the machine (ADR-0046, ES29)', () => {
+  it('runs an agent the setup adds for a harness the environment has none for, and checks a changed one again', async () => {
+    let probes = 0;
+    const m = machine({
+      probe: (harness, cmd, cwd) => {
+        probes += 1;
+        return readyProbe(harness, cmd, cwd);
+      },
+    });
+    await m.readiness();
+    expect(probes).toBe(1);
+    m.putHarness('pi', { command: 'pi-acp', args: ['-a'], env: {}, readiness: { command: 'pi', args: ['--version'] } });
+    expect(m.agents().get('pi')).toMatchObject({ command: 'pi-acp', args: ['-a'], readiness: { command: 'pi', args: ['--version'] }, target: 'pi' });
+    const r = await m.readiness();
+    expect(r.harnesses.map((h) => [h.harness, h.from])).toEqual([['claude', 'environment'], ['pi', 'setup']]);
+    expect(probes).toBe(2);
+    // kept: asked again without fresh, nothing new is started
+    await m.readiness();
+    expect(probes).toBe(2);
+    await m.readiness({ fresh: true });
+    expect(probes).toBe(4);
+    await m.readiness({ harnesses: ['pi'] });
+    expect(probes).toBe(5);
+    m.putHarness('claude', { command: 'other-acp', args: [], env: {} });
+    await m.readiness();
+    expect(probes).toBe(6);
+    expect(m.removeHarness('claude')).toBe(true);
+    expect(m.agents().get('claude')?.command).toBe('claude-acp');
+    expect(m.view().harnesses.map((h) => h.from)).toEqual(['environment', 'setup']);
+  });
+
+  it('shares one check among asks at once', async () => {
+    let probes = 0;
+    let done: () => void = () => undefined;
+    const m = machine({
+      probe: (harness, cmd, cwd) => {
+        probes += 1;
+        return new Promise((r) => (done = () => void readyProbe(harness, cmd, cwd).then(r)));
+      },
+    });
+    const both = Promise.all([m.readiness({ fresh: true }), m.readiness({ fresh: true })]);
+    done();
+    await both;
+    expect(probes).toBe(1);
+  });
+
+  it('answers a secret from the setup over the environment, and an empty one as none', async () => {
+    const m = machine();
+    m.putSecret('FROM_ENV', 'mine');
+    m.putSecret('EMPTY', '');
+    expect([m.value('FROM_ENV'), m.value('EMPTY')]).toEqual(['mine', undefined]);
+    expect(m.removeSecret('FROM_ENV')).toBe(true);
+    expect((await m.readiness({ secrets: ['FROM_ENV'] })).secrets).toEqual([
+      { name: 'FROM_ENV', present: true, from: 'environment' },
+      { name: 'EMPTY', present: false },
+    ]);
+  });
+
+  it('is built for a real engine from its data folder, its servers named as facts', async () => {
+    const dataDir = tmp();
+    const m = machineOf({ dataDir, agent: { command: 'no-such-agent-program', args: [], env: {} }, agents: {}, servers: { gh: { type: 'stdio', command: 'no-such-server-program', args: [], env: { T: '${GH_TOKEN}' } } } }, { PATH: '' }, process.platform);
+    try {
+      const r = await m.readiness();
+      expect(r.harnesses).toMatchObject([{ harness: 'claude', found: false, started: false, signIn: 'unknown' }]);
+      expect(r.servers).toEqual([{ name: 'gh', transport: 'stdio', secrets: ['GH_TOKEN'], program: 'no-such-server-program' }]);
+      expect(r.secrets).toEqual([{ name: 'GH_TOKEN', present: false }]);
+      expect(r.programs).toEqual([{ command: 'no-such-server-program', found: false }]);
+    } finally {
+      m.close();
+    }
+  });
+});

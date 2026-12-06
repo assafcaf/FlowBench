@@ -115,6 +115,10 @@ describe('the engine over HTTP', () => {
       expect((await e.put('/v1/setup/secrets/bad-name', { value: 'x' })).status).toBe(400);
       expect((await e.put('/v1/setup/harnesses/Codex', { command: 'x', args: [], env: {} })).status).toBe(400);
       expect((await e.get('/v1/setup/secrets/GH_TOKEN')).status).toBe(405);
+      expect((await e.put('/v1/setup/harnesses/codex', { command: '' })).status).toBe(400);
+      expect((await e.put('/v1/setup/secrets/X', { value: '' })).status).toBe(400);
+      expect((await e.get('/v1/readiness')).status).toBe(405);
+      expect((await e.post('/v1/setup', {})).status).toBe(405);
     } finally {
       await e.close();
     }

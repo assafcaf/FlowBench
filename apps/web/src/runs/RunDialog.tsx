@@ -166,7 +166,7 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
                 const said = fixNote?.path === f.path ? fixNote : undefined;
                 return (
                   <div key={f.path} className="x-fwrap" data-folder={f.path}>
-                    <button type="button" role="radio" aria-checked={on} disabled={!st.ok || phase === 'launching'} className={`x-folder${on ? ' is-on' : ''}${st.ok ? '' : ' is-no'}`} onClick={() => on || setPath(f.path)} title={f.path}>
+                    <button type="button" role="radio" aria-checked={on} disabled={!st.ok || phase === 'launching'} className={`x-folder${on ? ' is-on' : ''}${st.ok ? '' : ' is-no'}`} onClick={() => on || setPath(f.path)} title={f.shown ?? f.path}>
                       <span className="x-n">
                         {f.name}
                         {f.recent ? <span className="x-rec">Recent</span> : null}

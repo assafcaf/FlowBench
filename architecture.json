@@ -265,6 +265,7 @@
           "node:fs/promises",
           "node:http",
           "node:net",
+          "node:os",
           "node:path"
         ]
       },

@@ -11,7 +11,7 @@
  */
 import { execFile } from 'node:child_process';
 import { accessSync, constants, existsSync, mkdirSync, renameSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { isAbsolute, join, relative } from 'node:path';
 import { REPO_NAME_RULE, repoNameProblem } from '@flowbench/contracts';
 import { repoFolderName } from '@flowbench/service-node';
 import type { RepoClone } from '@flowbench/schema';
@@ -80,18 +80,31 @@ function cloneError(output: string): string {
  * it can. The usual cause is a bind-mounted folder owned by another user than the one FlowBench
  * runs as (Linux), which `docker compose` makes as root when the folder did not exist.
  */
-export function unwritable(root: string, uid: number | undefined): string | undefined {
+export function unwritable(root: string, uid: number | undefined, shown: string = root): string | undefined {
   try {
     accessSync(root, constants.W_OK);
     return undefined;
   } catch {
     const who = uid === undefined ? 'the user FlowBench runs as' : `the user FlowBench runs as (uid ${String(uid)})`;
     const own = uid === undefined ? '' : ` or sudo chown -R ${String(uid)} <that folder>`;
-    return `FlowBench may not write in the repositories folder (${root}). On this machine, give ${who} write access to the folder FLOWBENCH_REPOS_DIR names: chmod -R a+rwX <that folder>${own}. Then try again.`;
+    return `FlowBench may not write in the repositories folder (${shown}). On this machine, give ${who} write access to the folder FLOWBENCH_REPOS_DIR names: chmod -R a+rwX <that folder>${own}. Then try again.`;
   }
 }
 
-export function createRootRepos(root: string, o: { clone?: Cloner } = {}) {
+/**
+ * `label`: the folder as the person knows it (FLOWBENCH_REPOS_LABEL: the host folder a container
+ * sees as /repos, ADR-0054); the app shows it, never the container's path. Default: `root`.
+ */
+export function createRootRepos(root: string, o: { clone?: Cloner; label?: string } = {}) {
+  const shown = o.label?.trim() || root;
+  /** A path in the folder, as the person knows it. */
+  const shownPath = (p: string): string => {
+    const rel = relative(root, p);
+    if (rel === '') return shown;
+    if (rel.startsWith('..') || isAbsolute(rel)) return p;
+    const sep = shown.includes('\\') && !shown.includes('/') ? '\\' : '/';
+    return `${shown.replace(/[\\/]+$/, '')}${sep}${rel.split(/[\\/]/).join(sep)}`;
+  };
   const runClone = o.clone ?? gitClone;
   /** Clones under way or failed, by folder name. */
   const clones = new Map<string, RepoClone>();
@@ -99,7 +112,7 @@ export function createRootRepos(root: string, o: { clone?: Cloner } = {}) {
   /** Refuses a name that is not a plain folder name, or one already taken in the folder, and a folder FlowBench may not write in. */
   function free(name: string): string {
     const n = name.trim();
-    const cannot = unwritable(root, process.getuid?.());
+    const cannot = unwritable(root, process.getuid?.(), shown);
     if (cannot !== undefined) throw new RunError(409, cannot);
     const bad = repoNameProblem(n);
     if (bad !== undefined) throw new RunError(400, bad);
@@ -111,6 +124,9 @@ export function createRootRepos(root: string, o: { clone?: Cloner } = {}) {
   return {
     /** The repositories folder. */
     root,
+    /** The folder as the person knows it, and a path in it so. */
+    shown,
+    shownPath,
 
     /** Clones under way, then failed ones, by name. */
     clones(): RepoClone[] {

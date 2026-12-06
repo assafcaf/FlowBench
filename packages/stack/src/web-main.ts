@@ -10,12 +10,16 @@
 import { spawn } from 'node:child_process';
 import { delimiter, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { dropFirst } from '@flowbench/service-node';
 import { readRepos } from './start.js';
 
 /** How a person adds a repository to FlowBench on containers: the repositories folder and its names (docs/docker.md). */
 export const ADD_REPO_HOW = 'Add a repository by putting it in FlowBench\'s repositories folder (FLOWBENCH_REPOS_DIR) with FLOWBENCH_REPOS_ROOT set, or by naming it in FLOWBENCH_ENGINE_REPOS and running docker compose up -d again.';
 
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', '..', '..');
+
+// started as root in a container: become the user first; the server it starts runs as that user (ADR-0054)
+if (!dropFirst('web app')) process.exit(78);
 
 let repos: Record<string, string>;
 try {

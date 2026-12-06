@@ -177,6 +177,17 @@ describe('through the Gateway (ADR-0033, ADR-0044)', { timeout: 60_000 }, () => 
     expect(await ask(m, 'POST', '/runs/folders/clone/dismiss', { name: 'x' })).toMatchObject({ status: 400 });
   });
 
+  it('shows the folder as the person knows it (the host path a container mounts), never the container\'s', async () => {
+    const root = fresh();
+    const grants: LaunchGrants = { key: () => Promise.resolve(KEY), person: () => Promise.resolve('assaf'), now: () => T };
+    const m = claudeMiddleware({ readDirs: [], config: configStore(join(TMP, `cfgl${String(++n)}`)), root, rootLabel: 'D:\\work\\repos', grants });
+    expect(await ask(m, 'POST', '/runs/folders/create', { name: 'todo' })).toMatchObject({ status: 200 });
+    const list = (await ask(m, 'GET', '/runs/folders')).body;
+    expect(list['into']).toBe('D:\\work\\repos');
+    expect(list['folders']).toEqual([expect.objectContaining({ name: 'todo', path: join(root, 'todo'), shown: 'D:\\work\\repos\\todo' })]);
+    expect(createRootRepos(root, { label: './repos' }).shownPath(join(root, 'a', 'b'))).toBe('./repos/a/b');
+  });
+
   it('without a repositories folder, says how a repository is added instead and offers neither', async () => {
     const grants: LaunchGrants = { key: () => Promise.resolve(KEY), person: () => Promise.resolve('assaf'), now: () => T };
     const m = claudeMiddleware({ readDirs: [], config: configStore(join(TMP, `cfgx${String(++n)}`)), root: '', grants, addHow: 'Put it there.' });
@@ -191,6 +202,8 @@ describe('a repositories folder FlowBench may not write in', () => {
     expect(unwritable(root, 1000)).toBe(`FlowBench may not write in the repositories folder (${root}). On this machine, give the user FlowBench runs as (uid 1000) write access to the folder FLOWBENCH_REPOS_DIR names: chmod -R a+rwX <that folder> or sudo chown -R 1000 <that folder>. Then try again.`);
     expect(unwritable(root, undefined)).toContain('give the user FlowBench runs as write access');
     expect(unwritable(tmpdir(), 1000)).toBeUndefined();
+    // a container says the host's folder, never its own /repos (ADR-0054)
+    expect(unwritable(root, 1000, 'D:\\work\\repos')).toContain('(D:\\work\\repos)');
     const r = createRootRepos(root, { clone: () => Promise.resolve({ code: 0, output: '' }) });
     expect(() => r.create({ name: 'demo' })).toThrow(/^FlowBench may not write in the repositories folder/u);
     expect(() => r.clone({ url: 'https://example.com/a/demo.git' })).toThrow(/^FlowBench may not write in the repositories folder/u);

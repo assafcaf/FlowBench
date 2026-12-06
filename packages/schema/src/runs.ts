@@ -320,6 +320,7 @@ export interface RepoClone {
 /** `GET /runs/folders` rows. */
 export interface FolderInfo {
   path: string;
+  shown?: string;              // the path as the person knows it, when the server sees it elsewhere (a container's /repos/x is the host's folder, ADR-0054)
   name: string;
   dressed: boolean;
   recent?: true;               // in runs.recent[project]

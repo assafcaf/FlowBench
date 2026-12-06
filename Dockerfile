@@ -4,8 +4,10 @@
 # gateway image running the service-token job. Build one: docker build --target engine .
 #
 # Every image runs the TypeScript sources with tsx, as the dev previews do (the workspace packages
-# export their sources), as the unprivileged `node` user (uid 1000), with nothing written outside
-# /data/<service> and /tmp.
+# export their sources), with nothing written outside /data/<service> and /tmp. Every image starts
+# with docker/entrypoint.sh as root (ADR-0054): it works out the user (the owner of the repositories
+# folder, or `node`), renumbers `node` to it, gives the image's volumes (FLOWBENCH_OWN) to it, trusts
+# a mounted proxy certificate, and starts the service, which becomes that user itself, first thing.
 
 # node 24.23.0 (the .nvmrc version), Debian bookworm slim, pinned by its multi-platform index digest
 ARG NODE_IMAGE=node:24.23.0-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
@@ -18,8 +20,11 @@ FROM ${NODE_IMAGE} AS base
 LABEL io.flowbench.project="flowbench"
 ENV NPM_CONFIG_UPDATE_NOTIFIER=false \
     NPM_CONFIG_FUND=false \
-    NPM_CONFIG_AUDIT=false
+    NPM_CONFIG_AUDIT=false \
+    HOME=/home/node
 WORKDIR /app
+COPY --chmod=755 docker/entrypoint.sh /usr/local/bin/flowbench-entrypoint
+ENTRYPOINT ["/usr/local/bin/flowbench-entrypoint"]
 
 # ── the sources and their dependencies, installed exactly from the lockfile, no install scripts
 #    (.npmrc, ADR-0011). An optional build secret `ca` trusts a TLS-inspecting proxy's CA.
@@ -40,7 +45,10 @@ LABEL io.flowbench.project="flowbench"
 WORKDIR /app
 ENV NPM_CONFIG_UPDATE_NOTIFIER=false \
     NPM_CONFIG_FUND=false \
-    NPM_CONFIG_AUDIT=false
+    NPM_CONFIG_AUDIT=false \
+    HOME=/home/node
+COPY --chmod=755 docker/entrypoint.sh /usr/local/bin/flowbench-entrypoint
+ENTRYPOINT ["/usr/local/bin/flowbench-entrypoint"]
 # repositories are bind-mounted from the host and owned by another uid; the container is the boundary
 # a commit the Run dialog makes (the dress) needs an author; a repository's own user.name and
 # user.email win over this system default (docs/docker.md)
@@ -66,8 +74,9 @@ FROM base AS gateway
 COPY --from=app --chown=node:node /app /app
 RUN mkdir -p /data/gateway /data/registry /data/library /data/web-token /data/keys \
  && chown -R node:node /data && chmod 700 /data/keys /data/web-token
-USER node
-ENV FLOWBENCH_GATEWAY_HOST=0.0.0.0 \
+USER root
+ENV FLOWBENCH_OWN="/data/gateway /data/registry /data/library /data/web-token" \
+    FLOWBENCH_GATEWAY_HOST=0.0.0.0 \
     FLOWBENCH_GATEWAY_PORT=7430 \
     FLOWBENCH_GATEWAY_DATA_DIR=/data/gateway \
     FLOWBENCH_REGISTRY_DATA_DIR=/data/registry \
@@ -83,13 +92,12 @@ COPY --from=app --chown=node:node /app /app
 COPY --from=agents /opt/flowbench-agents /opt/flowbench-agents
 # the agents' own homes exist owned by node, so a named volume mounted there (their sign-ins) is node's
 RUN mkdir -p /data/engine /data/keys /home/node/.codex /home/node/.pi && chown -R node:node /data /home/node/.codex /home/node/.pi && chmod 700 /data/keys
-# starts as root and becomes node before it opens anything (ADR-0040): the change of user makes
-# the process undumpable, so its environment (tool server tokens) is not readable by the agents
-# and scripts it starts, which run as node
+# starts as root and becomes the user before it opens anything (ADR-0040, ADR-0054): the change of
+# user makes the process undumpable, so its environment (tool server tokens) is not readable by the
+# agents and scripts it starts, which run as that user
 USER root
 ENV PATH=/app/node_modules/.bin:/opt/flowbench-agents/node_modules/.bin:$PATH \
-    HOME=/home/node \
-    FLOWBENCH_ENGINE_USER=node \
+    FLOWBENCH_OWN="/data/engine /home/node/.codex /home/node/.pi" \
     FLOWBENCH_ENGINE_HOST=0.0.0.0 \
     FLOWBENCH_ENGINE_PORT=7431 \
     FLOWBENCH_ENGINE_DATA_DIR=/data/engine
@@ -102,9 +110,9 @@ CMD ["node", "--import", "tsx", "packages/engine-server/src/main.ts"]
 FROM tools AS assistant
 COPY --from=app --chown=node:node /app /app
 RUN mkdir -p /data/assistant /data/keys && chown -R node:node /data && chmod 700 /data/keys
-USER node
+USER root
 ENV PATH=/app/node_modules/.bin:$PATH \
-    HOME=/home/node \
+    FLOWBENCH_OWN=/data/assistant \
     FLOWBENCH_ASSISTANT_HOST=0.0.0.0 \
     FLOWBENCH_ASSISTANT_PORT=7432 \
     FLOWBENCH_ASSISTANT_DATA_DIR=/data/assistant
@@ -117,9 +125,9 @@ CMD ["node", "--import", "tsx", "packages/assistant/src/main.ts"]
 FROM tools AS web
 COPY --from=app --chown=node:node /app /app
 RUN mkdir -p /data/web /data/web-token /data/keys && chown -R node:node /data && chmod 700 /data/keys
-USER node
+USER root
 ENV PATH=/app/node_modules/.bin:$PATH \
-    HOME=/home/node \
+    FLOWBENCH_OWN=/data/web \
     FLOWBENCH_WEB_HOST=0.0.0.0 \
     FLOWBENCH_WEB_PORT=5173 \
     FLOWBENCH_VITE_CACHE_DIR=/data/web/vite-cache

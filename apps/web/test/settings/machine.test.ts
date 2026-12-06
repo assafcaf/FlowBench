@@ -9,6 +9,9 @@ const h = (o: Partial<HarnessReadiness> = {}): HarnessReadiness => ({ harness: '
 describe('harnessRow', () => {
   it('says signed in only when the agent or its readiness command says so', () => {
     expect(harnessRow(h())).toEqual({ harness: 'codex', name: 'Codex', detail: 'codex-acp · version 0.16.0', state: 'Signed in', tone: 'done' });
+    expect(harnessRow(h({ signedInWith: ['OPENAI_API_KEY'] }))).toMatchObject({ state: 'Signed in', note: 'Signed in with OPENAI_API_KEY (checked when a step first runs).' });
+    expect(harnessRow(h({ signedInWith: [] })).note).toBeUndefined();
+    expect(harnessRow(h({ signIn: 'signed-out', reason: 'it asks for a sign-in: set OPENAI_API_KEY for the engine' }))).toMatchObject({ todo: 'Codex asks for a sign-in: set OPENAI_API_KEY for the engine. Then check again.' });
     expect(harnessRow(h({ signIn: 'signed-out' }))).toMatchObject({ state: 'Not signed in', tone: 'failed', todo: 'Sign Codex in where FlowBench runs it (docs/docker.md, "Sign in"), then check again.' });
   });
 

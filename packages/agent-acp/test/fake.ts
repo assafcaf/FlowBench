@@ -3,7 +3,7 @@
  * real agent; it speaks the protocol through the SDK's own agent side, so the runner is proven
  * against the protocol, not against itself.
  */
-import { agent as agentApp, methods, type AgentHandlerContext, type ClientApp } from '@agentclientprotocol/sdk';
+import { RequestError, agent as agentApp, methods, type AgentHandlerContext, type ClientApp } from '@agentclientprotocol/sdk';
 import type { Progress, RunPlace } from '@flowbench/contracts';
 import type { TurnCall } from '@flowbench/engine-node';
 import type { Connect, Launch } from '../src/index.js';
@@ -24,6 +24,13 @@ export interface Script {
   usage?: unknown;
   /** Advertises ACP `auth/status` and answers it with this state ('fail': the request fails; 'hang': it never answers). */
   auth?: string;
+  /** Announces these sign-in methods; with `signIn`, refuses `session/new` (authRequired) until `authenticate` names one of its `env_var` methods. */
+  authMethods?: unknown[];
+  signIn?: 'required';
+  /** Says it can close a session (`sessionCapabilities.close`); `session/close` is recorded. */
+  close?: boolean;
+  /** `session/new` fails with this error, every time. */
+  newFails?: Error;
   /** The session's config options (default: one model option, "small"); `session/set_config_option` changes their current values. */
   options?: Array<{ id: string; name: string; category?: string; type: 'select'; currentValue: string; options: Array<{ value: string; name: string }> }>;
 }
@@ -39,6 +46,10 @@ export interface Log {
   /** Every `session/set_config_option`, in order. */
   sets: Array<{ configId: string; value: string }>;
   closed: number;
+  /** Every `authenticate`, by method id. */
+  authenticated: string[];
+  /** Every `session/close`, by session. */
+  closedSessions: string[];
   /** Resolves once `test` holds of the log (checked whenever the fake records something). */
   when: (test: (l: Log) => boolean) => Promise<void>;
 }
@@ -62,6 +73,8 @@ export function fake(script: Script): { connect: Connect; log: Log; exit: (e: Er
     cancelled: [],
     sets: [],
     closed: 0,
+    authenticated: [],
+    closedSessions: [],
     when: (test) =>
       new Promise<void>((go) => {
         waiting.push({ test, go });
@@ -76,11 +89,21 @@ export function fake(script: Script): { connect: Connect; log: Log; exit: (e: Er
   const app = agentApp({ name: 'fake' })
     .onRequest(methods.agent.initialize, () => ({
       protocolVersion: 1,
-      agentCapabilities: { loadSession: caps.load === true, mcpCapabilities: { http: caps.http === true }, sessionCapabilities: caps.resume === true ? { resume: {} } : {}, ...(script.auth !== undefined ? { auth: { status: {} } as never } : {}) },
-      authMethods: [],
+      agentCapabilities: { loadSession: caps.load === true, mcpCapabilities: { http: caps.http === true }, sessionCapabilities: { ...(caps.resume === true ? { resume: {} } : {}), ...(script.close === true ? { close: {} } : {}) }, ...(script.auth !== undefined ? { auth: { status: {} } as never } : {}) },
+      authMethods: (script.authMethods ?? []) as never,
       ...(caps.steering === true ? { _meta: { steering: { supported: true } } } : {}),
     }))
+    .onRequest(methods.agent.authenticate, ({ params }) => {
+      log.authenticated.push(params.methodId);
+      return {};
+    })
+    .onRequest(methods.agent.session.close, ({ params }) => {
+      log.closedSessions.push(params.sessionId);
+      return {};
+    })
     .onRequest(methods.agent.session.new, ({ params }) => {
+      if (script.newFails !== undefined) throw script.newFails;
+      if (script.signIn === 'required' && log.authenticated.length === 0) throw RequestError.authRequired(undefined, 'Authentication required');
       log.news.push(params);
       return { sessionId: `s${String(log.news.length)}`, configOptions: options };
     })

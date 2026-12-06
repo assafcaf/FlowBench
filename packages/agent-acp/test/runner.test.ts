@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { methods, RequestError } from '@agentclientprotocol/sdk';
 import type { TurnCall } from '@flowbench/engine-node';
 import { describe, expect, it } from 'vitest';
-import { AUTH_REQUIRED_CODE, AgentCommand, AgentCommands, ServerDefs, acpRunner, agentEnv, envSetup, toolServersOf, agentsByHarness, harnessClash, canSteer, envRefsOf, fillVars, harnessOf, pickChoice, execExit, probeHarness, serverFacts, serversFor, turnError, type Exec, usesRole, type AcpRunnerOptions } from '../src/index.js';
+import { signInMethods, signInHelp, usableSignIn, AUTH_REQUIRED_CODE, AgentCommand, AgentCommands, ServerDefs, acpRunner, agentEnv, envSetup, toolServersOf, agentsByHarness, harnessClash, canSteer, envRefsOf, fillVars, harnessOf, pickChoice, execExit, probeHarness, serverFacts, serversFor, turnError, type Exec, usesRole, type AcpRunnerOptions } from '../src/index.js';
 import { ctx, fake, type Script } from './fake.js';
 
 const agent = AgentCommand.parse({ command: 'my-agent', args: ['--as', '{agent}'], env: { WHO: '{agent}' }, meta: { harness: { options: { agent: '{agent}', role: '{roleFile}', at: '{cwd}' } } } });
@@ -429,7 +429,59 @@ describe('one harness\'s agent checked now (ADR-0046)', () => {
     ran.length = 0;
     expect(await probe(fake({ auth: 'authenticated' }), codex, {}, exits(1))).toMatchObject({ signIn: 'signed-in', signInBy: 'agent' });
     expect(ran).toEqual([]);
-    expect(await probe(fake({}))).toMatchObject({ started: true, signIn: 'unknown', signInBy: 'none', reason: 'its agent does not say, and it has no readiness command' });
+    expect(await probe(fake({}))).toMatchObject({ started: true, signIn: 'unknown', signInBy: 'none', reason: 'its agent does not say, cannot open a session just to check, and it has no readiness command' });
+  });
+
+  // codex-acp 0.16.0, as it answered over ACP: a key that is set signs nothing in until the client asks
+  const codexMethods = [
+    { id: 'chatgpt', name: 'Login with ChatGPT', description: 'Use your ChatGPT login' },
+    { type: 'env_var', id: 'codex-api-key', name: 'Use CODEX_API_KEY', vars: [{ name: 'CODEX_API_KEY' }] },
+    { type: 'env_var', id: 'openai-api-key', name: 'Use OPENAI_API_KEY', vars: [{ name: 'OPENAI_API_KEY' }] },
+  ];
+
+  it('without auth/status or a command, opens a session just to check and closes it, signing in first with a key it reads (AC21)', async () => {
+    const keyed = fake({ authMethods: codexMethods, signIn: 'required', close: true });
+    expect(await probe(keyed, agent, { env: { HOME: '/home/x', OPENAI_API_KEY: 'sk-1' } })).toMatchObject({ signIn: 'signed-in', signInBy: 'agent', signedInWith: ['OPENAI_API_KEY'], authMethods: ['chatgpt', 'codex-api-key', 'openai-api-key'] });
+    expect(keyed.log.authenticated).toEqual(['openai-api-key']);
+    expect(keyed.log.news).toEqual([{ cwd: '/d', mcpServers: [] }]);
+    expect(keyed.log.closedSessions).toEqual(['s1']);
+    expect(keyed.log.prompts).toEqual([]);
+    // signed in already (its own login): no key is asked for, none is named
+    const own = fake({ authMethods: codexMethods, close: true });
+    const ownProbe = await probe(own, agent, { env: { HOME: '/home/x', OPENAI_API_KEY: 'sk-1' } });
+    expect(ownProbe).toMatchObject({ signIn: 'signed-in', signInBy: 'agent' });
+    expect(ownProbe.signedInWith).toBeUndefined();
+    expect(own.log.authenticated).toEqual([]);
+    // a key that is set but empty is no key; nothing else to sign in with: signed out, saying how
+    const none = fake({ authMethods: codexMethods, signIn: 'required', close: true });
+    expect(await probe(none, agent, { env: { HOME: '/home/x', CODEX_API_KEY: '' } })).toMatchObject({ signIn: 'signed-out', signInBy: 'agent', reason: 'it asks for a sign-in: set CODEX_API_KEY or OPENAI_API_KEY for the engine (.env, or a secret in Settings › Runs), or sign in with "Login with ChatGPT" (docs/docker.md, "Sign in")' });
+    expect(none.log.authenticated).toEqual([]);
+    // another failure is not a sign-in answer
+    expect(await probe(fake({ close: true, newFails: new Error('disk full') }))).toMatchObject({ signIn: 'unknown', signInBy: 'agent', reason: expect.stringMatching(/^opening a session to check failed: /u) as string });
+    // a command, where one is set, still answers first
+    const cmd = AgentCommand.parse({ command: 'codex-acp', readiness: { command: 'check', args: [] } });
+    const withCmd = fake({ authMethods: codexMethods, signIn: 'required', close: true });
+    expect(await probe(withCmd, cmd, {}, () => Promise.resolve(0))).toMatchObject({ signIn: 'signed-in', signInBy: 'command' });
+    expect(withCmd.log.news).toEqual([]);
+  });
+
+  it('reads the sign-in methods an agent announced, and says how to sign it in from them', () => {
+    const m = signInMethods({ protocolVersion: 1, authMethods: [...codexMethods, { type: 'env_var', id: 'two', name: 'Two keys', vars: [{ name: 'A' }, { name: 'B' }] }, { type: 'env_var', id: 'no-vars', vars: [] }, { id: '' }, 'odd', { type: 'env_var', id: 'bad', vars: ['x', { name: '' }, { name: 'C' }] }] as never });
+    expect(m).toEqual({
+      env: [
+        { id: 'codex-api-key', name: 'Use CODEX_API_KEY', vars: ['CODEX_API_KEY'] },
+        { id: 'openai-api-key', name: 'Use OPENAI_API_KEY', vars: ['OPENAI_API_KEY'] },
+        { id: 'two', name: 'Two keys', vars: ['A', 'B'] },
+        { id: 'bad', name: 'bad', vars: ['C'] },
+      ],
+      others: ['Login with ChatGPT', 'no-vars'],
+    });
+    expect(usableSignIn(m, { A: 'x' })).toBeUndefined();
+    expect(usableSignIn(m, { A: 'x', B: 'y' })?.id).toBe('two');
+    expect(usableSignIn(m, { OPENAI_API_KEY: 'k', CODEX_API_KEY: 'k' })?.id).toBe('codex-api-key');
+    expect(signInHelp({ env: [], others: [] })).toBe('sign it in (docs/docker.md, "Sign in")');
+    expect(signInHelp({ env: [{ id: 'k', name: 'K', vars: ['KEY'] }], others: [] })).toBe('set KEY for the engine (.env, or a secret in Settings › Runs)');
+    expect(signInMethods({ protocolVersion: 1 })).toEqual({ env: [], others: [] });
   });
 
   it('is unknown, never signed out, when the agent cannot be asked: not installed, failing, gone, or late', async () => {
@@ -455,6 +507,22 @@ describe('one harness\'s agent checked now (ADR-0046)', () => {
     expect(await execExit({ command: process.execPath, ...l, args: ['-e', 'setTimeout(() => {}, 60000)'] }, 50)).toBeUndefined();
   });
 
+  it('a turn whose agent asks for a sign-in is signed in with a key it reads, once, and the run\'s log says so (AC21)', async () => {
+    const methodsOf = [{ type: 'env_var', id: 'openai-api-key', name: 'Use OPENAI_API_KEY', vars: [{ name: 'OPENAI_API_KEY' }] }, { id: 'chatgpt', name: 'Login with ChatGPT' }];
+    const f = fake({ authMethods: methodsOf, signIn: 'required' });
+    const c = ctx();
+    expect(await acpRunner(options(f, { env: { HOME: '/home/x', OPENAI_API_KEY: 'sk-1' } })).run(call(c))).toMatchObject({ stopReason: 'end_turn', session: 's1' });
+    expect(f.log.authenticated).toEqual(['openai-api-key']);
+    expect(c.reports).toContainEqual({ kind: 'notice', text: 'The claude agent asked for a sign-in, so FlowBench signed it in with OPENAI_API_KEY (its "Use OPENAI_API_KEY" sign-in).' });
+    // already signed in: the key is never used over the person's own sign-in
+    const own = fake({ authMethods: methodsOf });
+    await acpRunner(options(own, { env: { HOME: '/home/x', OPENAI_API_KEY: 'sk-1' } })).run(call(ctx()));
+    expect(own.log.authenticated).toEqual([]);
+    // no key: the refusal says which keys it reads and how else to sign in
+    const none = fake({ authMethods: methodsOf, signIn: 'required' });
+    await expect(acpRunner(options(none)).run(call(ctx()))).rejects.toThrow('Set OPENAI_API_KEY for the engine (.env, or a secret in Settings › Runs), or sign in with "Login with ChatGPT" (docs/docker.md, "Sign in"), then Retry.');
+  });
+
   it('a turn the agent refuses for want of a sign-in says so, and where to give it', async () => {
     const f = fake({
       prompt: () => {
@@ -462,6 +530,7 @@ describe('one harness\'s agent checked now (ADR-0046)', () => {
       },
     });
     await expect(acpRunner(options(f)).run(call(ctx()))).rejects.toThrow(/^The claude agent is not signed in where FlowBench runs it \(.*Authentication required\)\. Sign it in \(docs\/docker\.md, "Sign in"\), then Retry\.$/u);
+    expect(turnError(RequestError.authRequired(undefined, 'no'), 'codex').message).toMatch(/Sign it in \(docs\/docker\.md, "Sign in"\), then Retry\.$/u);
     expect(AUTH_REQUIRED_CODE).toBe(RequestError.authRequired().code);
     expect(turnError(new Error('other'), 'codex').message).toBe('other');
     expect(turnError('plain', 'codex').message).toBe('plain');

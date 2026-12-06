@@ -10,7 +10,8 @@
 import { existsSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { dirname, join } from 'node:path';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import { DRESS_BASE_DIRS, DRESS_STATE_PATHS, RUN_LAYOUT, checkEvent, factsOfServer, fail, machineGaps, ok, type Binding, type EngineEventBody, type MachineDemand, type Probe, type RepoRead, type RepoReadAnswer, type Result, type RunLayout, type RunPlace as RunPin, type RunPlanContract, type StartDress, type StartRun } from '@flowbench/contracts';
 import { factsOf, harnessOf, type ServerDefs } from '@flowbench/agent-acp';
 import { fingerprint, repoFolder, urlOf } from '@flowbench/service-node';
@@ -62,6 +63,20 @@ export interface RunningEngine {
 }
 
 const HOUR = 60 * 60 * 1000;
+
+/**
+ * Keeps a harness file whole: the runs of one version share it (kept by its hash), and a run
+ * starting rewrote it while another run's effect read it (an empty read halted that run with
+ * "Unexpected end of JSON input"). It is written once, under another name, then renamed into place.
+ */
+export async function keepWhole(file: string, text: string): Promise<void> {
+  // kept by its hash: the file is most often there already, with this text
+  if (existsSync(file) && (await readFile(file, 'utf8').catch(() => undefined)) === text) return;
+  await mkdir(dirname(file), { recursive: true });
+  const tmp = `${file}.${String(process.pid)}.${randomUUID()}.tmp`;
+  await writeFile(tmp, text);
+  await rename(tmp, file);
+}
 
 export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<RunningEngine> {
   // a run's own folder (ADR-0022): its files, its checkout and its worktrees
@@ -160,8 +175,7 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
     // a new run: its folder in the layout it records (ADR-0049 amendment 1)
     const dir = runDir(runId, RUN_LAYOUT);
     try {
-      await mkdir(dirname(overlayFile(hash)), { recursive: true });
-      await writeFile(overlayFile(hash), JSON.stringify(dress.effects));
+      await keepWhole(overlayFile(hash), JSON.stringify(dress.effects));
       // a start cut short before its log was written left a folder and a branch: they go, and it is made again
       await removeRunPlace(clone, dir, [branch]);
       await makeRunPlace(clone, dir, runId, { base: start.place.base, branch, layout: RUN_LAYOUT, overlay: dress.effects });

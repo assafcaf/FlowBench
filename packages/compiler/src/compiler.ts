@@ -121,8 +121,7 @@ export class Compiler {
    * version (its Definitions port, `definitionsOf`). Proven by the contract before it is answered.
    */
   plan(doc: WorkflowDocument, targets?: readonly string[]): CompilerAnswer<'plan.compile'> {
-    // the harness an engine run dresses: every tool server through ACP, none in .mcp.json (ADR-0047)
-    const built = this.build(doc, targets, 'engine');
+    const built = this.build(doc, targets);
     if (!built.ok) return built.not;
     const planned = this.core.runPlan(doc, targets === undefined ? {} : { targets: [...targets] });
     if (!planned.ok) throw new CompilerFault(`${doc.root}: the harness compiled but the run plan did not (${String(planned.diagnostics.length)} findings).`);
@@ -171,9 +170,16 @@ export class Compiler {
     return ok(proven.data);
   }
 
-  /** Compile `doc` to its harness, or say why it does not compile. */
-  private build(doc: WorkflowDocument, targets: readonly string[] | undefined, servers: 'harness' | 'engine' = 'harness'): Built {
-    const r = this.core.compile(doc, { kit: this.o.kit, compilerVersion: COMPILER_VERSION, servers, ...(targets === undefined ? {} : { targets: [...targets] }) });
+  /**
+   * Compile `doc` to its harness, or say why it does not compile. Every query compiles here, the same
+   * way: the harness is a pure function of the document, the compiler and its kit, so the hash a
+   * version is published with (`plan.compile`), the one shown (`harness.compile`) and the one a run's
+   * dress is checked against (`dress.reads`, `dress.plan`) are one hash. Nothing a run picks (its
+   * bindings, settings, repository) is an input. It is the harness an engine run dresses: every tool
+   * server through ACP, none in `.mcp.json` (ADR-0047).
+   */
+  private build(doc: WorkflowDocument, targets: readonly string[] | undefined): Built {
+    const r = this.core.compile(doc, { kit: this.o.kit, compilerVersion: COMPILER_VERSION, servers: 'engine', ...(targets === undefined ? {} : { targets: [...targets] }) });
     const problems = problemsOf(r.diagnostics);
     if (!r.ok || r.tree === undefined) {
       const [first, ...rest] = problems;

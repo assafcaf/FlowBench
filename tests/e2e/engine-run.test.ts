@@ -201,7 +201,7 @@ describe('a dressed harness runs end to end on the engine', { timeout: 180_000 }
     const committed = await fetch(`${web}/__flowbench/gateway/v1/runs/${runId}/commands`, { method: 'POST', headers: { ...headers, 'idempotency-key': 'k-commit' }, body: JSON.stringify({ type: 'commitWork', body: { message: REQUEST } }) });
     expect(committed.status, await committed.clone().text()).toBe(200);
     // the author is the person, as their repository names them; the committer is FlowBench, with no address made up
-    expect(git(repo, 'log', '-1', '--format=%an <%ae>|%cn <%ce>|%s', 'flowbench/run-e2e').trim()).toBe(`e2e <e2e@example.invalid>|FlowBench <>|${REQUEST}`);
+    expect(git(repo, 'log', '-1', '--format=%an <%ae>|%cn <%ce>|%s', 'flowbench/run-e2e').trim()).toBe(`e2e <e2e@example.invalid>|FlowBench <noreply@flowbench.invalid>|${REQUEST}`);
     expect(git(repo, 'show', '--name-only', '--format=', 'flowbench/run-e2e').trim()).toBe('left-note.md');
     // one status, from the engine's API and from the page's fold of the same log
     const after = (await (await fetch(`${web}/__flowbench/gateway/v1/runs/${runId}`, { headers })).json()) as { engine: { status: string } | null };

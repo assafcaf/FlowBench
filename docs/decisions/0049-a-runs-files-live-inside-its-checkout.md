@@ -11,9 +11,9 @@ A run's files live in `<data>/runs/<run>/files`, reached from the checkout by a 
 
 ## Decision
 
-- A run's files are a real folder at `<run checkout>/.work/runs/<run>/`. `.work/` is excluded in the checkout's own git exclude file, so no commit takes it.
+- A run's files are a real folder at `<run checkout>/.work/runs/<run>/`. `.work/` is excluded by a self-ignoring `.work/.gitignore` holding `*`, written in the checkout and in every worktree when absent, so no commit takes it. (A linked worktree has no exclude file of its own; git reads only the clone's.)
 - Each per-instance worktree gets a link `.work/runs/<run>` to the checkout's folder (a junction on Windows). A worktree agent sees the same relative path, which names the same files.
-- No extra allowed folder is given to agents for run files.
+- An agent in the checkout gets no extra allowed folder. A worktree agent gets exactly one, `<run checkout>/.work/runs/<run>`, where its link resolves (its harness checks the resolved path), never the whole checkout.
 - `RunStarted` records the layout version. Runs started on the old layout keep reading it; new runs use this one.
 
 ## Consequences

@@ -68,7 +68,7 @@ export function parseTopic(t: string): TopicOf | undefined {
 }
 
 /** A stream's id, as the Gateway names it. */
-export const LiveStreamId = z.string().regex(/^[A-Za-z0-9_-]{16,64}$/, 'a stream id is 16 to 64 letters, digits, "-" or "_"');
+export const LiveStreamId = z.string().regex(/^[A-Za-z0-9_-]{16,64}$/, 'a stream id is 16 to 64 letters, digits, "-" or "_"').meta({ direction: 'command' });
 
 /** The stream's first event: its id, to change its topics with. */
 export const LiveHello = z.strictObject({ stream: LiveStreamId });
@@ -80,7 +80,7 @@ export const LiveChange = z
     subscribe: z.array(z.strictObject({ topic: Topic, after: z.number().int().nonnegative() })).max(LIVE_LIMITS.changeTopics).default([]),
     unsubscribe: z.array(Topic).max(LIVE_LIMITS.changeTopics).default([]),
   })
-  .refine((c) => c.subscribe.length + c.unsubscribe.length > 0, 'name at least one topic to subscribe to or unsubscribe from');
+  .refine((c) => c.subscribe.length + c.unsubscribe.length > 0, 'name at least one topic to subscribe to or unsubscribe from').meta({ direction: 'command' });
 export type LiveChange = z.output<typeof LiveChange>;
 
 /** The answer to a `LiveChange`: the topics the stream carries now. */

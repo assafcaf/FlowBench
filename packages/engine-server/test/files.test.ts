@@ -61,6 +61,15 @@ describe("a run's own files (ES25)", () => {
     expect(root.ok && root.value.kind === 'folder' && root.value.entries.map((e) => e.path)).toEqual(['copies', 'plan.md', 'same.md']);
   });
 
+  it('never leads out through a folder link, on every system (a junction on Windows)', async () => {
+    const d = files();
+    writeFileSync(join(d, '..', 'secret.txt'), 'not yours');
+    // 'junction' needs no privilege on Windows and is ignored elsewhere
+    symlinkSync(join(d, '..'), join(d, 'up'), 'junction');
+    expect(await runFiles(d, 'up', undefined)).toMatchObject({ ok: false, error: { code: 'invalid', message: "up leads out of the run's files." } });
+    expect(await runFiles(d, 'up/secret.txt', undefined)).toMatchObject({ ok: false, error: { code: 'invalid' } });
+  });
+
   it('pages a large folder, going on after the last path it gave', async () => {
     const d = join(tmp(), 'files');
     mkdirSync(d);

@@ -189,8 +189,9 @@ function RepoStep(props: {
           {params.map((p) => (
             <label key={p.name} className="x-param">
               <span className="x-pl">{paramWords(p.name)}</span>
-              <input className="fb-input is-mono" value={values[p.name] ?? p.value ?? ''} placeholder={p.value ? `default: ${p.value}` : 'no default'} onChange={(e) => setValues({ ...values, [p.name]: e.target.value })} />
+              <input className="fb-input is-mono" value={values[p.name] ?? p.value ?? ''} onChange={(e) => setValues({ ...values, [p.name]: e.target.value })} />
               {p.description ? <span className="x-cnote">{p.description}</span> : null}
+              <span className="fb-hint">{p.value ? `Empty: ${p.value}.` : 'No default.'}</span>
             </label>
           ))}
         </div>

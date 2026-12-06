@@ -34,11 +34,13 @@ function HarnessForm({ harness, initial, onSaved, onCancel }: { harness: string;
     <div className="x-form">
       <label>
         Program and arguments
-        <input className="fb-input is-mono" value={program} onChange={(e) => setProgram(e.target.value)} placeholder="codex-acp" />
+        <input className="fb-input is-mono" value={program} onChange={(e) => setProgram(e.target.value)} />
+        <span className="fb-hint">e.g. codex-acp</span>
       </label>
       <label>
         Readiness command (exits 0 when signed in)
-        <input className="fb-input is-mono" value={check} onChange={(e) => setCheck(e.target.value)} placeholder="codex login status" />
+        <input className="fb-input is-mono" value={check} onChange={(e) => setCheck(e.target.value)} />
+        <span className="fb-hint">e.g. codex login status</span>
       </label>
       <div className="x-acts">
         <Button small kind="primary" onClick={save}>
@@ -164,12 +166,13 @@ export function RunsSettings() {
         ))}
       </ul>
       <div className="x-acts x-secret">
-        <input className="fb-input is-mono" value={secret.name} onChange={(e) => setSecret({ ...secret, name: e.target.value })} placeholder="JIRA_TOKEN" aria-label="Secret name" />
-        <input className="fb-input" type="password" autoComplete="off" value={secret.value} onChange={(e) => setSecret({ ...secret, value: e.target.value })} placeholder="Value" aria-label="Secret value" />
+        <input className="fb-input is-mono" value={secret.name} onChange={(e) => setSecret({ ...secret, name: e.target.value })} aria-label="Secret name" />
+        <input className="fb-input" type="password" autoComplete="off" value={secret.value} onChange={(e) => setSecret({ ...secret, value: e.target.value })} aria-label="Secret value" />
         <Button small disabled={!secret.name.trim() || !secret.value} onClick={setSecretNow}>
           Set
         </Button>
       </div>
+      <span className="fb-hint">The secret's name as a tool server reads it, e.g. JIRA_TOKEN.</span>
       {note ? (
         <p className="x-h" role="status">
           {note}

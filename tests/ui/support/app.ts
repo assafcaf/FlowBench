@@ -416,3 +416,24 @@ export class RunPage {
     }
   }
 }
+
+/** Projects › New project: answers the new project's id. */
+export async function newProject(ui: App, name: string): Promise<string> {
+  const page = ui.page;
+  await page.goto(`${ui.base}#/projects`);
+  await page.locator('input[placeholder="New project name"]').fill(name);
+  await page.locator('button').filter({ hasText: /New project/ }).first().click();
+  await page.waitForFunction(() => /#\/p\/[^/]+$/.test(location.hash), undefined, { timeout: 15_000 });
+  const id = /#\/p\/([^/]+)/.exec(page.url())?.[1];
+  if (id === undefined) throw new Error(`New project opened ${page.url()}, not a project.`);
+  return id;
+}
+
+/** Library › <tab> › New … › its name › Create; answers once the entity's page is open. */
+export async function newEntity(page: Page, base: string, project: string, tab: string, name: string): Promise<void> {
+  await page.goto(`${base}#/p/${project}/library/${tab}`);
+  await page.locator('main button').filter({ hasText: /^\s*(\+\s*)?New / }).first().click();
+  await page.locator('input[placeholder$="name"]').first().fill(name);
+  await page.locator('button').filter({ hasText: /^Create$/ }).click();
+  await page.locator('input[aria-label="Name"]').waitFor();
+}

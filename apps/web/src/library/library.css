@@ -91,6 +91,9 @@
 .fb-ent.is-editing .fb-defs .fb-input.is-mono { font: var(--text-code); }
 .fb-ent.is-editing .fb-defs .fb-tags { padding: 0 var(--sp-1); min-height: 0; flex: 1 1 auto; }
 .fb-ent.is-editing .fb-defs .fb-stepper { height: auto; }
+/* A field with no placeholder still shows where to type (authoring #22): a faint line under it. */
+.fb-ent.is-editing .fb-defs .fb-input:not(:focus) { box-shadow: inset 0 -1px 0 var(--line-strong); }
+.fb-ent.is-editing .fb-defs .fb-hinted { align-items: flex-start; width: 100%; }
 .fb-ent.is-editing :is(.fb-ent-head h2 .fb-input, .fb-ent-head .x-meta textarea, .fb-defs .fb-input, .fb-defs .fb-tags, .fb-defs .fb-stepper):hover { background: var(--bg-hover); }
 .fb-ent.is-editing .fb-defs .fb-tags:not(:focus-within) .x-add::placeholder { color: transparent; }
 /* a document's text, edited where it is read */

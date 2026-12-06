@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import type { PluginDef } from '@flowbench/schema';
 import { RegistryError, fetchTransport } from '../../src/registry/client';
-import { LIBRARY_DOOR, libraryClient, saveToLibrary, standingOf, type LibraryTransport } from '../../src/library/service';
+import { LIBRARY_DOOR, libraryClient, saveToLibrary, standingFor, standingOf, type LibraryTransport } from '../../src/library/service';
 import { copyIntoDoc, replaceInDoc } from '../../src/library/Shared';
 import { exampleDoc } from '../../src/store/persist';
 
@@ -51,7 +51,24 @@ describe("a copy's standing", () => {
     expect(standingOf({})).toEqual({ state: 'new', word: 'Not in the Library' });
     expect(standingOf({ latest: 3, version: 3 })).toEqual({ state: 'current', word: 'Up to date' });
     expect(standingOf({ latest: 3, version: 1 })).toEqual({ state: 'behind', word: 'v3 available', latest: 3 });
-    expect(standingOf({ latest: 3 })).toEqual({ state: 'changed', word: 'Changed here' });
+    expect(standingOf({ latest: 3 })).toEqual({ state: 'changed', word: 'Changed here', latest: 3 });
+    expect(standingOf({ latest: 3 }, 1)).toEqual({ state: 'changed', word: 'Copy of Library v1 · changed here', latest: 3, base: 1 });
+  });
+
+  it('a changed copy names its base only when this Library holds the recorded content', async () => {
+    const OTHER = `sha256:${'9'.repeat(64)}`;
+    const versions = [3, 2, 1].map((v) => ({ kind: 'agent' as const, name: 'a', version: v, hash: v === 1 ? HASH : `sha256:${String(v).repeat(64)}`, note: '', publishedAt: AT, by: 'me', judge: 'j' }));
+    const c = { match: () => Promise.resolve({ kind: 'agent' as const, name: 'a', hash: OTHER, latest: 3 }), versions: () => Promise.resolve(versions) };
+    expect(await standingFor(c, 'agent', { name: 'a' }, { version: 1, hash: HASH })).toMatchObject({ state: 'changed', base: 1, word: 'Copy of Library v1 · changed here' });
+    // recorded elsewhere as v1, but this Library never held that content: no base named
+    expect(await standingFor(c, 'agent', { name: 'a' }, { version: 1, hash: OTHER })).toEqual({ state: 'changed', word: 'Changed here', latest: 3 });
+    expect(await standingFor(c, 'agent', { name: 'a' }, undefined)).toEqual({ state: 'changed', word: 'Changed here', latest: 3 });
+    // a stale entry for a name this Library does not have: not in the Library, nothing asked of versions
+    const gone = { match: () => Promise.resolve({ kind: 'agent' as const, name: 'a', hash: OTHER }), versions: () => Promise.reject(new Error('not asked')) };
+    expect(await standingFor(gone, 'agent', { name: 'a' }, { version: 7, hash: HASH })).toEqual({ state: 'new', word: 'Not in the Library' });
+    // an unchanged copy does not ask for the versions
+    const up = { match: () => Promise.resolve({ kind: 'agent' as const, name: 'a', hash: HASH, latest: 3, version: 3 }), versions: () => Promise.reject(new Error('not asked')) };
+    expect(await standingFor(up, 'agent', { name: 'a' }, { version: 1, hash: HASH })).toEqual({ state: 'current', word: 'Up to date' });
   });
 });
 
@@ -70,13 +87,13 @@ describe('saving a copy to the Library', () => {
   };
   it('creates a new entity, publishes the next version naming the revision read, and sends nothing when up to date', async () => {
     const n = fake({});
-    expect(await saveToLibrary(n.c, 'skill', { name: 'a' }, '')).toBe(1);
+    expect(await saveToLibrary(n.c, 'skill', { name: 'a' }, '')).toEqual({ version: 1, hash: HASH });
     expect(n.did).toEqual(['create']);
     const ch = fake({ latest: 4 });
-    expect(await saveToLibrary(ch.c, 'skill', { name: 'a' }, '')).toBe(5);
+    expect(await saveToLibrary(ch.c, 'skill', { name: 'a' }, '')).toEqual({ version: 5, hash: HASH });
     expect(ch.did).toEqual(['get', 'publish@7']);
     const same = fake({ latest: 4, version: 4 });
-    expect(await saveToLibrary(same.c, 'skill', { name: 'a' }, '')).toBe(4);
+    expect(await saveToLibrary(same.c, 'skill', { name: 'a' }, '')).toEqual({ version: 4, hash: HASH });
     expect(same.did).toEqual([]);
   });
 });

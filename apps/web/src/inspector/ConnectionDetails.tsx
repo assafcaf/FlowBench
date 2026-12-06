@@ -16,6 +16,7 @@ import { Menu } from '../ui/Menu';
 import { useDiagnostics } from '../validate/diagnostics';
 import { editDoc, pickThen, Row, useLocked } from './common';
 import { applyKind, applyRetype, canRetype, KIND_LINE, KIND_WORD, loopTypeNote, switchOptions } from './connect';
+import { roomForWire } from '../canvas/actions';
 import { WireGlyph } from './WireGlyph';
 
 function editConn(wf: Slug, id: Slug, fn: (c: Connection) => void, key?: string) {
@@ -56,7 +57,7 @@ export function ConnectionDetails({ doc, wf, conn }: { doc: WorkflowFile; wf: Sl
     <Row label="Only when">{conn.when}</Row>
   ) : (
     <Field label="Only when (in words)">
-      <TextInput value={conn.when ?? ''} placeholder="e.g. when the plan has UI work" onChange={(v) => editConn(wf, conn.id, (c) => (v ? (c.when = v) : delete c.when), 'when')} />
+      <TextInput value={conn.when ?? ''} hint="In words, e.g. when the plan has UI work. Empty: always." onChange={(v) => editConn(wf, conn.id, (c) => (v ? (c.when = v) : delete c.when), 'when')} />
     </Field>
   );
   return (
@@ -86,7 +87,7 @@ export function ConnectionDetails({ doc, wf, conn }: { doc: WorkflowFile; wf: Sl
             label="Change the kind"
             kind="quiet"
             align="start"
-            items={kinds.filter((k) => k.kind !== conn.kind).map((k) => ({ label: KIND_WORD[k.kind], disabled: !k.ok, title: k.ok ? KIND_LINE[k.kind] : k.reason, run: () => editDoc((d) => applyKind(d, wf, conn.id, k.kind)) }))}
+            items={kinds.filter((k) => k.kind !== conn.kind).map((k) => ({ label: KIND_WORD[k.kind], disabled: !k.ok, title: k.ok ? KIND_LINE[k.kind] : k.reason, run: () => editDoc((d) => { applyKind(d, wf, conn.id, k.kind); roomForWire(d, wf, conn.id); }) }))}
           >
             <WireGlyph kind={conn.kind} />
             <Icon name="menu" size={14} />
@@ -103,7 +104,7 @@ export function ConnectionDetails({ doc, wf, conn }: { doc: WorkflowFile; wf: Sl
         ) : (
           <>
             <Row label="Tries">
-              <Stepper ariaLabel="Most tries" min={1} max={MAX_ATTEMPTS} value={conn.maxAttempts} placeholder="3" onChange={(v) => editConn(wf, conn.id, (c) => (v === undefined ? delete c.maxAttempts : (c.maxAttempts = v)))} />
+              <Stepper ariaLabel="Most tries" min={1} max={MAX_ATTEMPTS} value={conn.maxAttempts} hint="Empty: 3 tries." onChange={(v) => editConn(wf, conn.id, (c) => (v === undefined ? delete c.maxAttempts : (c.maxAttempts = v)))} />
             </Row>
             <Row label="Then">
               {target ? (

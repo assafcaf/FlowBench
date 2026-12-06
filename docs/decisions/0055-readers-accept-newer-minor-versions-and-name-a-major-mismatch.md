@@ -19,11 +19,17 @@ The engine added a field (`signIn`) in a minor version. The web container's serv
 2. **Additive changes bump the minor; anything else bumps the major.** That means a new optional field, a new event type that readers may skip, or a new endpoint. Additive depends on direction (tech-lead ruling, 2026-12-06): an answer may add fields and send less; a command, which a service reads strictly, may accept more (a field it no longer requires, a new optional field, a new value or option), never less. A version constant opened to a `sameMajor` pattern that still matches it is additive. A check in `check:standard` compares each contract with main and fails when a change that is not additive keeps the same major.
 3. **Every service names its contracts and versions** in `/readyz`. A client compares majors when it first connects and on every reconnect. A mismatch is reported in plain words naming both sides and the fix ("The web app speaks engine-api 1, the engine speaks 2: restart the web container"), on the screen that needed the answer and in the readiness report (ADR-0046).
 4. **Dev watch covers every process.** The web container's server-side code restarts on a package change, like the other services. An update (`git pull` plus watch, or `docker:up`) restarts every FlowBench process that imports changed code.
+5. **The deployment shape is a versioned contract too** (tech-lead ruling, 2026-12-06, after QA on assaf's PC: a running `compose up --watch` rebuilt images on a package change but kept its original compose setup, so the Gateway lost `/repos` and the Run dialog quietly lost "New repository…"; and `docker:dev` did not build, so a merge never reached the containers).
+   - `DEPLOYMENT_VERSION` (`packages/service-node/src/deployment.ts`) is bumped by any change to compose*.yaml or .env*.example; `check:standard deployment` (rule A9) fails otherwise. compose.yaml passes the same number to every service as `FLOWBENCH_DEPLOYMENT`.
+   - Each service checks it first thing, before its configuration is read. On a mismatch it serves only the refusal: `/livez` answers, `/readyz` is not ready with the reason, every other request gets 503 with the same plain words ("FlowBench was updated but started with its old setup: run npm run docker:dev (or docker:up) again."), and the web app shows that sentence as its page. The Gateway's readiness passes a service's own reason on, so the Settings readiness row shows it.
+   - Each image carries the commit it was built from (`io.flowbench.commit` label, `FLOWBENCH_COMMIT`), and each service names it in `/readyz` as `build`. The Gateway's readiness names a service whose image was built from another commit than its own.
+   - `docker:dev` and `docker:up` always build (the cache keeps an unchanged image cheap), and say first when the running FlowBench has an older setup or older images: "The running images were built from …; this checkout is …: rebuilding them." Dev watch also rebuilds on a change to the Dockerfile or docker/.
 
 ## Consequences
 
 - An engine that adds a field never stops an older web app again.
 - A test runs each client against an answer that has an extra field, and each service against a command that has an unknown field.
+- An update that changes how FlowBench is set up never runs half-applied: a service under an older setup says to start again, and an image older than the checkout is rebuilt or named.
 
 ## Alternatives considered
 

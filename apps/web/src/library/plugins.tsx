@@ -188,7 +188,7 @@ export function PluginGallery({ onClose }: { onClose?: () => void }) {
             </span>
             <span className="x-blurb">Any server with a URL or a command. Name it, then fill in how to reach it.</span>
             <span className="x-foot x-row">
-              <input className="fb-input is-mono" value={custom} placeholder="name" aria-label="Name of the plugin" onChange={(e) => setCustom(e.target.value)} />
+              <input className="fb-input is-mono" value={custom} aria-label="Name of the plugin" onChange={(e) => setCustom(e.target.value)} />
               <Button type="submit" small>
                 Add
               </Button>
@@ -256,8 +256,8 @@ function Pairs({ value, onChange, edit, keyWord, label }: { value: Record<string
     <span className="fb-pairs is-edit">
       {rows.map(([k, v], i) => (
         <span key={i} className="x-pair">
-          <TextInput mono value={k} ariaLabel={`${label} ${i + 1} name`} placeholder={keyWord} onChange={(x) => set(rows.map((r, j) => (j === i ? [x, r[1]] : r)))} />
-          <TextInput mono value={v} ariaLabel={`${label} ${k || i + 1} value`} placeholder="${NAME}" onChange={(x) => set(rows.map((r, j) => (j === i ? [r[0], x] : r)))} />
+          <TextInput mono value={k} ariaLabel={`${label} ${i + 1} name`} onChange={(x) => set(rows.map((r, j) => (j === i ? [x, r[1]] : r)))} />
+          <TextInput mono value={v} ariaLabel={`${label} ${k || i + 1} value`} {...(i === 0 ? { hint: "An environment variable as ${NAME}, never the secret itself." } : {})} onChange={(x) => set(rows.map((r, j) => (j === i ? [r[0], x] : r)))} />
           <Button kind="quiet" small aria-label={`Remove ${k || 'row'}`} onClick={() => set(rows.filter((_, j) => j !== i))}>
             <Icon name="close" size={14} />
           </Button>
@@ -309,7 +309,7 @@ function ServerDefs({ s, edit, on, many }: { s: McpServerDef; edit: boolean; on:
         <>
           <div>
             <dt>Address</dt>
-            <dd>{edit ? <TextInput mono value={s.url ?? ''} ariaLabel="Server address" placeholder="https://mcp.example.com/mcp" onChange={(v) => on((x) => (x.url = v), 'url')} /> : <code>{s.url || 'none'}</code>}</dd>
+            <dd>{edit ? <TextInput mono value={s.url ?? ''} ariaLabel="Server address" hint="e.g. https://mcp.example.com/mcp" onChange={(v) => on((x) => (x.url = v), 'url')} /> : <code>{s.url || 'none'}</code>}</dd>
           </div>
           {edit || s.headers ? (
             <div>
@@ -327,8 +327,8 @@ function ServerDefs({ s, edit, on, many }: { s: McpServerDef; edit: boolean; on:
             <dd>
               {edit ? (
                 <span className="x-line">
-                  <TextInput mono value={s.command ?? ''} ariaLabel="Command" placeholder="npx" onChange={(v) => on((x) => (x.command = v), 'command')} />
-                  <TagInput mono values={s.args ?? []} placeholder="arguments" onChange={(v) => opt('args', v)} />
+                  <TextInput mono value={s.command ?? ''} ariaLabel="Command" hint="The program to start, e.g. npx." onChange={(v) => on((x) => (x.command = v), 'command')} />
+                  <TagInput mono values={s.args ?? []} onChange={(v) => opt('args', v)} />
                 </span>
               ) : (
                 <code>{[s.command, ...(s.args ?? [])].join(' ')}</code>
@@ -405,7 +405,7 @@ export function PluginBody({ p, edit, ed }: { p: PluginDef; edit: boolean; ed: (
                 <TagInput
                   mono
                   values={p.provides ?? []}
-                  placeholder="tracker"
+                  hint="e.g. tracker"
                   suggestions={['tracker', 'errors', 'docs', 'chat']}
                   clean={(w) => w.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '')}
                   onChange={(v) => ed((e) => (v.length ? (e.provides = v) : delete e.provides), 'provides')}
@@ -435,7 +435,7 @@ export function PluginBody({ p, edit, ed }: { p: PluginDef; edit: boolean; ed: (
             <dt>Setup guide</dt>
             <dd>
               {edit ? (
-                <TextInput mono value={p.docs ?? ''} ariaLabel="Setup guide address" placeholder="https://…" onChange={(v) => ed((e) => (v ? (e.docs = v) : delete e.docs), 'docs')} />
+                <TextInput mono value={p.docs ?? ''} ariaLabel="Setup guide address" hint="A web address, https://…" onChange={(v) => ed((e) => (v ? (e.docs = v) : delete e.docs), 'docs')} />
               ) : (
                 <a href={p.docs} target="_blank" rel="noreferrer" className="x-ext">
                   {p.docs!.replace(/^https?:\/\//, '').split('/')[0]}

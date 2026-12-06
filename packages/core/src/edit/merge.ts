@@ -12,7 +12,7 @@
  */
 import type { Param, Slug, Step, WorkflowFile } from '@flowbench/schema';
 import { canonicalJson } from '../text/canonical.js';
-import { COLLECTION, ENTITY_KINDS, entitiesOf, findEntity, renameEntity, type EntityKind, type LibraryEntity } from './library.js';
+import { baseOf, COLLECTION, ENTITY_KINDS, entitiesOf, findEntity, renameEntity, setBase, type EntityKind, type LibraryEntity } from './library.js';
 import { uniqueName } from './names.js';
 
 /** One name both files use for different content. */
@@ -110,10 +110,16 @@ export function importWorkflows(here: WorkflowFile, incoming: WorkflowFile, choi
   for (const kind of ENTITY_KINDS) {
     for (const e of entitiesOf(them, kind)) {
       const mine = findEntity(file, kind, e.name);
+      // Where the copy came from travels with it; the same content keeps ours, or theirs if ours has none.
+      const base = baseOf(them, kind, e.name);
       if (mine === undefined) {
         add(file, kind, structuredClone(e));
+        if (base) setBase(file, kind, e.name, base);
         added.push({ kind, name: e.name });
-      } else if (!clashed.has(clashKey({ kind, name: e.name }))) same.push({ kind, name: e.name });
+      } else if (!clashed.has(clashKey({ kind, name: e.name }))) {
+        if (base && !baseOf(file, kind, e.name)) setBase(file, kind, e.name, base);
+        same.push({ kind, name: e.name });
+      }
     }
   }
   for (const p of them.params ?? []) {

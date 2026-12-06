@@ -13,16 +13,22 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { delimiter, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readRepos } from '@flowbench/stack';
-import { dropFirst } from '@flowbench/service-node';
+import { dropFirst, refuseOldSetup } from '@flowbench/service-node';
 import { hostAllowed, serveFile, staticFile } from './static.js';
 import { claudeHandler, servicesOn, wireServices } from './wire.js';
 
 /** How a person adds a repository to FlowBench on containers: the repositories folder and its names (docs/docker.md). */
 export const ADD_REPO_HOW = 'Add a repository by putting it in FlowBench\'s repositories folder (FLOWBENCH_REPOS_DIR) with FLOWBENCH_REPOS_ROOT set, or by naming it in FLOWBENCH_ENGINE_REPOS and running docker compose up -d again.';
 
-function main(): void {
+/** The web app's server version, as `/readyz` of a refusing server names it. */
+const WEB_VERSION = '0.1.0';
+
+async function main(): Promise<void> {
   if (!dropFirst('web app')) return;
   const env = process.env;
+  // ADR-0055: a setup older or newer than this code is refused, with a page that says what to do
+  const log = (what: string): void => void process.stderr.write(`${JSON.stringify({ at: new Date().toISOString(), level: 'error', what })}\n`);
+  if (await refuseOldSetup({ service: 'web', version: WEB_VERSION, env, prefix: 'FLOWBENCH_WEB_', host: '0.0.0.0', port: 5173, log })) return;
   try {
     const repos = readRepos(env['FLOWBENCH_ENGINE_REPOS']);
     // the folders runs start in, and the Run dialog's words for adding a repository here
@@ -73,4 +79,4 @@ function main(): void {
     });
 }
 
-main();
+void main();

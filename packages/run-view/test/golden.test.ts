@@ -85,6 +85,14 @@ describe('RV16 copies: one set per block, a pass per run of it, each copy with i
     expect(v.lanes.find((l) => l.copy === '1')?.key).toBe('one.1.write');
   });
 
+  it('names every block of every workflow of the plan, the copied workflow too (ADR-0052: no block shows its id)', async () => {
+    const { plan } = golden('examples/dogfood/copies.runplan.json');
+    const { v } = await rejected();
+    const want = Object.fromEntries(Object.entries(plan.workflows).flatMap(([wf, w]) => Object.entries(w.steps).map(([id, p]) => [`${wf}.${id}`, p.name])));
+    expect(v.names).toEqual(want);
+    expect(Object.keys(want)).toContain('one.write');
+  });
+
   it('RV16: a loop that runs the block again starts a new pass; the earlier pass keeps its copies as they were', async () => {
     const { v } = await rejected();
     const set = present(v.copies?.[0], 'a copy set');

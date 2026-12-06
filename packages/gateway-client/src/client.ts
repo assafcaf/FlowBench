@@ -7,6 +7,8 @@
  * It decides nothing: who acts, which runs are yours and what a run does are the Gateway's and the
  * engine's. The client only carries the request and proves the answer.
  */
+import type {
+  ReadinessAsk} from '@flowbench/contracts';
 import {
   CLIENT_HEADER,
   CONTRACT_HEADER,
@@ -20,7 +22,6 @@ import {
   RunFilesAnswer,
   EngineAgent,
   MachineReadiness,
-  ReadinessAsk,
   SetupView,
   Me,
   MyRun,

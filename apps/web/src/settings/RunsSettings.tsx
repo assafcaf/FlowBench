@@ -1,0 +1,180 @@
+/**
+ * Settings › Runs (ADR-0046): the agents that run workflow steps on this machine and whether each
+ * is signed in ("can't tell" when its agent does not say), and the secrets tool servers read. The
+ * engine keeps both; this page reads and changes them through the Gateway. A secret's value is
+ * sent once and never shown again.
+ */
+import { useEffect, useState } from 'react';
+import { harnessName, type MachineReadiness, type SetupView } from '@flowbench/contracts';
+import { Badge } from '../ui/Chip';
+import { Button } from '../ui/controls';
+import { Icon } from '../ui/Icon';
+import { errorText } from '../server/http';
+import { harnessRow, readReadiness, readSetup, removeSecret, resetHarness, saveHarness, saveSecret } from './machine';
+
+const UNREACHABLE = 'The engine does not answer. Check that FlowBench is running, then reload this page.';
+const KNOWN = ['claude', 'codex', 'pi'] as const;
+const words = (s: string): string[] => s.trim().split(/\s+/).filter(Boolean);
+
+type Loaded = { state: 'loading' } | { state: 'ready'; ready: MachineReadiness; setup: SetupView } | { state: 'unreachable'; error: string };
+
+function HarnessForm({ harness, initial, onSaved, onCancel }: { harness: string; initial?: { command: string; args: readonly string[]; readiness?: { command: string; args: readonly string[] } }; onSaved: (v: SetupView) => void; onCancel: () => void }) {
+  const [program, setProgram] = useState(initial ? [initial.command, ...initial.args].join(' ') : '');
+  const [check, setCheck] = useState(initial?.readiness ? [initial.readiness.command, ...initial.readiness.args].join(' ') : '');
+  const [error, setError] = useState<string | null>(null);
+  const save = () => {
+    const [command, ...args] = words(program);
+    const [rc, ...rargs] = words(check);
+    if (command === undefined) return setError('Name the program FlowBench starts for this agent.');
+    void saveHarness(harness, { command, args, env: {}, ...(rc !== undefined ? { readiness: { command: rc, args: rargs } } : {}) })
+      .then(onSaved)
+      .catch((e: unknown) => setError(errorText(e, UNREACHABLE)));
+  };
+  return (
+    <div className="x-form">
+      <label>
+        Program and arguments
+        <input className="fb-input is-mono" value={program} onChange={(e) => setProgram(e.target.value)} placeholder="codex-acp" />
+      </label>
+      <label>
+        Readiness command (exits 0 when signed in)
+        <input className="fb-input is-mono" value={check} onChange={(e) => setCheck(e.target.value)} placeholder="codex login status" />
+      </label>
+      <div className="x-acts">
+        <Button small kind="primary" onClick={save}>
+          Save
+        </Button>
+        <Button small onClick={onCancel}>
+          Cancel
+        </Button>
+        {error ? (
+          <span className="x-err" role="alert">
+            <Icon name="error" size={14} /> {error}
+          </span>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+export function RunsSettings() {
+  const [loaded, setLoaded] = useState<Loaded>({ state: 'loading' });
+  const [checking, setChecking] = useState(false);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [secret, setSecret] = useState({ name: '', value: '' });
+  const [note, setNote] = useState<string | null>(null);
+
+  const load = (fresh: boolean) => {
+    setChecking(true);
+    Promise.all([readReadiness(fresh), readSetup()])
+      .then(([ready, setup]) => setLoaded({ state: 'ready', ready, setup }))
+      .catch((e: unknown) => setLoaded({ state: 'unreachable', error: errorText(e, UNREACHABLE) }))
+      .finally(() => setChecking(false));
+  };
+  useEffect(() => load(false), []);
+  const changed = () => {
+    setEditing(null);
+    load(true);
+  };
+
+  if (loaded.state !== 'ready')
+    return (
+      <section className="x-runs" aria-labelledby="fb-runs-h">
+        <h3 id="fb-runs-h">Runs</h3>
+        {loaded.state === 'loading' ? <p className="x-h">Checking the agents that run workflows…</p> : <p role="alert">{loaded.error}</p>}
+      </section>
+    );
+
+  const { ready, setup } = loaded;
+  const defs = new Map(setup.harnesses.map((h) => [h.harness, h]));
+  const absent = KNOWN.filter((h) => !defs.has(h));
+  const setSecretNow = () => {
+    void saveSecret(secret.name.trim(), secret.value)
+      .then(() => {
+        setSecret({ name: '', value: '' });
+        setNote('Saved. FlowBench keeps it on the engine and never shows it again.');
+        load(false);
+      })
+      .catch((e: unknown) => setNote(`Not saved: ${errorText(e, UNREACHABLE)}`));
+  };
+
+  return (
+    <section className="x-runs" aria-labelledby="fb-runs-h">
+      <h3 id="fb-runs-h">Runs</h3>
+      <p className="x-h">The agents that run your workflows' steps, on the machine FlowBench runs them on. A run starts only when the agents it uses are here and signed in.</p>
+      {ready.harnesses.map((h) => {
+        const row = harnessRow(h);
+        const def = defs.get(h.harness);
+        return (
+          <div key={h.harness} className="fb-agent" aria-label={row.name}>
+            <div className="x-pick">
+              <span className="x-name">{row.name}</span>
+              <span className="x-vendor">{row.detail}</span>
+              <Badge tone={row.tone} className="x-state">
+                {row.state}
+              </Badge>
+            </div>
+            {row.todo ? <p className="x-h">{row.todo}</p> : null}
+            {editing === h.harness ? (
+              <HarnessForm harness={h.harness} {...(def ? { initial: def } : {})} onSaved={changed} onCancel={() => setEditing(null)} />
+            ) : (
+              <div className="x-acts">
+                <Button small onClick={() => setEditing(h.harness)}>
+                  Change
+                </Button>
+                {def?.from === 'setup' ? (
+                  <Button small onClick={() => void resetHarness(h.harness).then(changed).catch((e: unknown) => setNote(`Not changed: ${errorText(e, UNREACHABLE)}`))} title="Back to what the engine's environment says">
+                    Use the default
+                  </Button>
+                ) : null}
+              </div>
+            )}
+          </div>
+        );
+      })}
+      {editing !== null && !defs.has(editing) ? <HarnessForm harness={editing} onSaved={changed} onCancel={() => setEditing(null)} /> : null}
+      <div className="x-acts">
+        <Button small disabled={checking} onClick={() => load(true)} title="Start each agent and ask it. Uses no tokens.">
+          {checking ? 'Checking…' : 'Check again'}
+        </Button>
+        {absent.length > 0 && editing === null ? (
+          <select className="fb-input x-add" value="" onChange={(e) => setEditing(e.target.value)} aria-label="Add an agent">
+            <option value="">Add an agent…</option>
+            {absent.map((h) => (
+              <option key={h} value={h}>
+                {harnessName(h)}
+              </option>
+            ))}
+          </select>
+        ) : null}
+      </div>
+      <h4>Secrets</h4>
+      <p className="x-h">Tool servers read these as {'${NAME}'}. They stay on the engine; FlowBench shows only that they are set.</p>
+      <ul className="x-dirs" aria-label="Secrets">
+        {ready.secrets.map((s) => (
+          <li key={s.name}>
+            <code>{s.name}</code>
+            <Badge tone={s.present ? 'done' : 'failed'}>{s.present ? (s.from === 'environment' ? "Set in the engine's environment" : 'Set') : 'Missing'}</Badge>
+            {s.from === 'setup' ? (
+              <button type="button" className="fb-btn is-quiet is-small" onClick={() => void removeSecret(s.name).then(() => load(false)).catch((e: unknown) => setNote(`Not removed: ${errorText(e, UNREACHABLE)}`))} aria-label={`Remove ${s.name}`}>
+                Remove
+              </button>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+      <div className="x-acts x-secret">
+        <input className="fb-input is-mono" value={secret.name} onChange={(e) => setSecret({ ...secret, name: e.target.value })} placeholder="JIRA_TOKEN" aria-label="Secret name" />
+        <input className="fb-input" type="password" autoComplete="off" value={secret.value} onChange={(e) => setSecret({ ...secret, value: e.target.value })} placeholder="Value" aria-label="Secret value" />
+        <Button small disabled={!secret.name.trim() || !secret.value} onClick={setSecretNow}>
+          Set
+        </Button>
+      </div>
+      {note ? (
+        <p className="x-h" role="status">
+          {note}
+        </p>
+      ) : null}
+    </section>
+  );
+}

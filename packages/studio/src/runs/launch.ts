@@ -16,7 +16,6 @@ import { COMPILER_VERSION, CONFIG_PATH, LOCK_PATH, applySet, needHint, providers
 import { KIT } from '@flowbench/kit';
 import { applyPlan, hasLegacyBase, readTarget } from '@flowbench/kit/node';
 import type { DressAction, DressLock, DressPlan, FileTree, Manifest, TargetSnapshot, WorkflowFile } from '@flowbench/schema';
-import { AGENTS } from '../agents.js';
 import { commitPaths, defaultBranch, git, gitInfo, isRunBranch, type GitInfo } from './git.js';
 import { NO_ENGINE, paramsFor, preflightArgs, RunError } from './common.js';
 import type { RunManager } from './manager.js';

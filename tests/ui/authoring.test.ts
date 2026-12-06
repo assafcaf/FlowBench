@@ -86,8 +86,8 @@ describe.skipIf(skip !== undefined)('a new person builds a fan-out workflow on s
     await page.keyboard.type('Build each item');
     await page.keyboard.press('Enter');
     await page.locator('.fb-block[data-step="build-each-item"]').waitFor();
-    // the new sub-workflow has no step yet (F31): the one error until its builder goes in
-    await expect.poll(() => ed.problems()).toBe('1 error');
+    // the new sub-workflow has no step yet (F31): a to-do, not an error, while it is a draft
+    await expect.poll(() => ed.problems()).toBe('No errors');
 
     // its incoming wire: a dispatch, once per item of what the Gate approves, 2 at once
     await page.locator(`${SELECTORS.inspector} button[aria-label="From Approve tasks approve: open the connection"]`).click();
@@ -95,7 +95,7 @@ describe.skipIf(skip !== undefined)('a new person builds a fan-out workflow on s
     await page.locator('[role=menuitem]').filter({ hasText: /^\s*Dispatch/ }).click();
     await page.locator(`${SELECTORS.inspector} [role=radiogroup][aria-label="Items"] [role=radio]`).filter({ hasText: 'approve' }).click();
     await page.locator(`${SELECTORS.inspector} [aria-label="Runs at once"] button[aria-label="More"]`).click();
-    await expect.poll(() => ed.problems()).toBe('1 error');
+    await expect.poll(() => ed.problems()).toBe('No errors');
     await ui.shot('main-built');
 
     // inside: renamed from its title (the block that runs it follows), a builder on its wire

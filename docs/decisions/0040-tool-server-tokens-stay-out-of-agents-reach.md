@@ -34,6 +34,9 @@ The engine gives a turn the MCP servers its run binds, from `FLOWBENCH_ENGINE_SE
   node, cannot read it. Started as that user already (outside the image), nothing changes and the
   start log says the environment stays readable; started as root without it, the log says agents
   run as root. Windows: refused when set, since a process cannot change user there.
+  *Amended by ADR-0054:* every service image now starts as root and drops itself the same way
+  (one `dropTo` in `@flowbench/service-node`); the user is `FLOWBENCH_RUN_AS` (`uid:gid` the
+  entrypoint works out, or a name), which replaces `FLOWBENCH_ENGINE_USER`.
 
 ## Consequences
 

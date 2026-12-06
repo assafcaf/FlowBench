@@ -36,9 +36,10 @@ npm run docker:up           # checks the setup, builds, starts; ends with "FlowB
 ```
 
 Needs Docker Desktop 4.24+ (or Docker Engine with compose 2.22+) and Node 24.11+ for `npm run
-docker:up` (without Node: `mkdir repos`, then `docker compose up -d --build --wait`). Open
-<http://127.0.0.1:5180>, make a project (**All projects · New project**), open a workflow and press
-**Run**: the dialog clones or creates a repository for you. Sign-in, ports, a company proxy, Linux
+docker:up` (without Node, `docker compose up -d --build --wait` starts the same way). Open
+<http://127.0.0.1:5180>, make a project (**New project** in the project menu), open a workflow and
+press **Run**: the dialog clones or creates a repository for you. CI runs this block as written
+(`npm run docker:quickstart`), so it stays true. Sign-in, ports, a company proxy, Linux
 folder permissions and upgrades: [docs/docker.md](docs/docker.md).
 
 The rest of this section sets up the editor and CLI from source.

@@ -56,8 +56,6 @@ export type SetupPlan =
       readonly ok: true;
       /** The repositories folder, absolute. */
       readonly repos: string;
-      /** Make it first, as the person running this (so they own it, not Docker's root). */
-      readonly makeRepos: boolean;
       /** Things to say before starting: they do not stop it. */
       readonly notes: readonly string[];
       /** Where the web app answers once it is up. */
@@ -89,11 +87,11 @@ export function planSetup(f: SetupFacts): SetupPlan {
   const get = (k: string): string => setting(file, f.shell, k);
   const repos = reposOf(f.dir, f.env, f.shell);
   const notes: string[] = [];
-  const makeRepos = !f.exists(repos);
-  if (makeRepos) notes.push(`The repositories folder ${repos} does not exist yet: it is made now, empty. Add repositories from the Run dialog, or put clones there.`);
+  // Docker makes a missing folder (as root); the containers' entrypoint gives it to their user (ADR-0054)
+  if (!f.exists(repos)) notes.push(`The repositories folder ${repos} does not exist yet: it is made empty when FlowBench starts. Add repositories from the Run dialog, or put clones there.`);
   if (SIGN_IN_VARS.every((k) => get(k) === '')) {
     notes.push(`No agent sign-in in .env (${SIGN_IN_VARS.join(' or ')}): FlowBench starts, but a run cannot start its agents until you set one and run this again (docs/docker.md, "Sign in").`);
   }
   const port = get('FLOWBENCH_WEB_PUBLISH') === '' ? DEFAULT_WEB_PORT : get('FLOWBENCH_WEB_PUBLISH');
-  return { ok: true, repos, makeRepos, notes, url: `http://127.0.0.1:${port}` };
+  return { ok: true, repos, notes, url: `http://127.0.0.1:${port}` };
 }

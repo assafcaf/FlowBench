@@ -16,7 +16,7 @@ import { writeFile } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 import { checkRuntime } from '@flowbench/contracts';
 import { gatewayConfig, issueToken, startGateway } from '@flowbench/gateway';
-import { readSecretFile } from '@flowbench/service-node';
+import { dropFirst, readSecretFile } from '@flowbench/service-node';
 import { openFront } from './front.js';
 import { secret } from './keys.js';
 
@@ -38,6 +38,8 @@ const every = (ms: number, f: () => void): (() => void) => {
 };
 
 async function main(): Promise<void> {
+  // started as root in a container: become the user first, before anything is opened (ADR-0054)
+  if (!dropFirst('Gateway')) return;
   const runtime = checkRuntime(process.versions.node);
   if (!runtime.ok) {
     log('error', runtime.error.message);

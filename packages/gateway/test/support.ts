@@ -145,7 +145,6 @@ export async function world(o: { hold?: boolean; registry?: TableRegistry; libra
     agent: { command: 'agent', args: [], env: {} },
     agents: {},
     servers: {},
-    user: undefined,
   };
   const engine = await startEngine(
     engineCfg,

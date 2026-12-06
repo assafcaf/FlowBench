@@ -11,7 +11,7 @@
  * Run: npx tsx tests/docker/dev-smoke.ts. Each wait is bounded and names what it waited for.
  */
 import { execFileSync, spawn } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -37,8 +37,8 @@ function check(ok: boolean, what: string): void {
 const reposDir = mkdtempSync(join(tmpdir(), 'fb-dev-'));
 mkdirSync(join(reposDir, '.mock'));
 writeFileSync(join(reposDir, '.mock', 'script.json'), JSON.stringify({ default: [{ say: 'ok' }] }));
-execFileSync('chmod', ['-R', 'a+rwX', reposDir]);
-chmodSync(reposDir, 0o777);
+// no chmod: the containers become the folder's owner (ADR-0054); only a test run as root needs one
+if (process.getuid?.() === 0) execFileSync('chmod', ['-R', 'a+rwX', reposDir]);
 const agent = JSON.stringify({ command: 'node', args: ['/app/packages/testkit/src/acp/mock-agent.mjs'], env: { FB_MOCK_SCRIPT: '/repos/.mock/script.json' } });
 const env: NodeJS.ProcessEnv = {
   ...process.env,

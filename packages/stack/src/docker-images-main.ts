@@ -10,7 +10,7 @@
  * docker cannot be started, 78 (`EX_CONFIG`) when the setup is not done.
  */
 import { spawn } from 'node:child_process';
-import { mkdir, readFile, stat } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { planSetup, reposOf } from './docker-setup.ts';
 import { createPruner, danglingArgs, eventsArgs, idsOf, inspectArgs, parseCommand, pruneArgs, unlabelledFlowBench, USAGE } from './docker-images.ts';
@@ -132,7 +132,6 @@ async function setup(): Promise<string | undefined> {
     process.stderr.write(`[flowbench] ${plan.error}\n`);
     return undefined;
   }
-  if (plan.makeRepos) await mkdir(plan.repos, { recursive: true });
   for (const note of plan.notes) process.stdout.write(`[flowbench] ${note}\n`);
   return plan.url;
 }

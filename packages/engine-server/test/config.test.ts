@@ -26,7 +26,6 @@ describe('the engine configuration (ES1)', () => {
       agent: { command: 'my-agent', args: [], env: {} },
       agents: {},
       servers: {},
-      user: undefined,
     });
     expect(r.value.instance).toMatch(/:42:abcd$/);
   });
@@ -48,13 +47,12 @@ describe('the engine configuration (ES1)', () => {
         FLOWBENCH_ENGINE_BASH: 'C:\\Git\\bin\\bash.exe',
         FLOWBENCH_ENGINE_PYTHON: 'python3',
         FLOWBENCH_ENGINE_SERVERS: JSON.stringify({ tracker: { type: 'http', url: 'https://t.example/mcp' } }),
-        FLOWBENCH_ENGINE_USER: 'node',
       },
       1,
       'x',
       'win32',
     );
-    expect(r).toMatchObject({ ok: true, value: { host: '0.0.0.0', port: 9000, secretsDir: join(root, 's'), repos: { 'org/app': join(root, 'app') }, reposRoot: join(root, 'repos'), leaseMs: 5000, turnDeadlineMs: 2000, effectDeadlineMs: 3000, shutdownMs: 1000, instance: 'engine-1', bash: 'C:\\Git\\bin\\bash.exe', python: 'python3', servers: { tracker: { type: 'http', url: 'https://t.example/mcp', headers: {} } }, user: 'node' } });
+    expect(r).toMatchObject({ ok: true, value: { host: '0.0.0.0', port: 9000, secretsDir: join(root, 's'), repos: { 'org/app': join(root, 'app') }, reposRoot: join(root, 'repos'), leaseMs: 5000, turnDeadlineMs: 2000, effectDeadlineMs: 3000, shutdownMs: 1000, instance: 'engine-1', bash: 'C:\\Git\\bin\\bash.exe', python: 'python3', servers: { tracker: { type: 'http', url: 'https://t.example/mcp', headers: {} } } } });
   });
 
   it('refuses what is missing, misspelt, out of range or not absolute, by name and never by value', () => {

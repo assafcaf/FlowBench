@@ -98,6 +98,15 @@ describe('the machine (ADR-0046, ES29)', () => {
     ]);
   });
 
+  it('a stored agent keeps the environment\'s tool servers word unless it declares its own (ADR-0047)', () => {
+    const dir = tmp();
+    const m = new Machine({ agent: AGENT, agents: { pi: { command: 'pi-acp', args: [], env: {}, toolServers: 'none' } }, env: {}, store: new SetupStore(':memory:', false), servers: [], probe: readyProbe, programFound: () => Promise.resolve(true), cwd: join(dir, 'readiness'), now: () => '2026-12-06T10:00:00.000Z' });
+    m.putHarness('pi', { command: 'pi-acp-2', args: [], env: {} });
+    expect(m.agents().get('pi')?.toolServers).toBe('none');
+    m.putHarness('pi', { command: 'pi-acp-3', args: [], env: {}, toolServers: 'stdio' });
+    expect(m.view().harnesses.find((h) => h.harness === 'pi')).toMatchObject({ command: 'pi-acp-3', toolServers: 'stdio' });
+  });
+
   it('answers the programs and secrets it is asked about, and only its own when asked nothing', async () => {
     const m = machine();
     expect(await m.readiness({ secrets: [], programs: ['tracker-mcp'] })).toMatchObject({ programs: [{ command: 'tracker-mcp', found: true }], secrets: [] });

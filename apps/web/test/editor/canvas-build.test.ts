@@ -1,6 +1,7 @@
 /** W2 (expert review 2026-11-29): the canvas builds. New blocks get ports, a block arrives wired
  *  and typed from a wire, a block put on a wire splits it (a Gate also loops back), copy/paste
  *  and duplicate, the wire kind changes after drawing, and a long flow wraps into rows. */
+import { asShown, nameNow } from '../../src/store/names';
 import { validate } from '@flowbench/core';
 import type { WorkflowFile } from '@flowbench/schema';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -53,7 +54,7 @@ describe('new blocks can be wired at once', () => {
     const r = pasteSteps(doc, 'ship', clip, { x: 0, y: 600 });
     expect(r.skipped).toEqual(['Ship']);
     expect(r.ids).toHaveLength(2);
-    const names = r.ids.map((id) => ship.steps.find((s) => s.id === id)!.name);
+    const names = r.ids.map((id) => nameNow(doc, 'ship', id));
     expect(names).toEqual(['Write spec 2', 'Approve spec 2']);
     expect(ship.connections.filter((c) => r.ids.includes(c.from.step) && r.ids.includes(c.to.step)).map((c) => c.kind).sort()).toEqual(['handoff', 'loop']);
   });
@@ -78,7 +79,7 @@ describe('quick-add lists what fits the wire first', () => {
 
 describe('Tidy up never wraps', () => {
   it('ignores the frame: one row, no overlaps, loops stay over their row', () => {
-    const ship = wfOf(doc, 'ship')!;
+    const ship = wfOf(asShown(doc), 'ship')!;
     const pos = tidy(ship, estimatedSizes(ship), { width: 820, height: 700 });
     expect(layoutOverlaps(ship, pos)).toBe(false);
     expect(Math.max(...Object.values(pos).map((p) => p.x))).toBeGreaterThan(820);

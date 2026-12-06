@@ -6,6 +6,7 @@
  * Every candidate is checked by the canvas's own probe (core's validator), so the Outline, the
  * inspector, the canvas and the CLI can never disagree.
  */
+import { nameOf as stepNameOf } from '../store/names';
 import { workflowPorts, type EffectivePort } from '@flowbench/core';
 import { CONNECTION_KINDS, PICKED_KINDS, type Connection, type ConnectionKind, type Slug, type Step, type WorkflowFile } from '@flowbench/schema';
 import { CTL_IN, CTL_OUT, IN, OUT, probeConnection } from '../canvas/connect';
@@ -61,7 +62,7 @@ const GROWS_OUT = new Set<Step['kind']>(['agent', 'script', 'trigger']);
 
 export function portsOf(doc: WorkflowFile, wfId: Slug, step: Slug): { inputs: EffectivePort[]; outputs: EffectivePort[] } {
   const w = wfOf(doc, wfId);
-  const p = w ? workflowPorts(w, doc.library).get(step) : undefined;
+  const p = w ? workflowPorts(w, doc).get(step) : undefined;
   return { inputs: p?.inputs ?? [], outputs: p?.outputs ?? [] };
 }
 
@@ -202,7 +203,7 @@ export function loopTypeNote(doc: WorkflowFile, wfId: Slug, conn: Connection): s
   const out = portsOf(doc, wfId, from.id).outputs.find((p) => p.name === conn.from.port);
   const inp = portsOf(doc, wfId, to.id).inputs.find((p) => p.name === conn.to.port);
   if (!out?.artifact || !inp?.artifact || out.artifact === inp.artifact) return undefined;
-  return `"${from.name}" sends ${a(out.artifact)} into "${inp.name}" of "${to.name}", which takes ${a(inp.artifact)}.`;
+  return `"${stepNameOf(doc, wfId, from.id)}" sends ${a(out.artifact)} into "${inp.name}" of "${stepNameOf(doc, wfId, to.id)}", which takes ${a(inp.artifact)}.`;
 }
 
 /** Sets the artifact type a connection carries: both ends' authored ports take it. Returns false

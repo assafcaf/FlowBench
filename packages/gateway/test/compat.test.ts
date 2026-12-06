@@ -38,7 +38,7 @@ describe('the Gateway reads answers tolerantly (ADR-0055)', () => {
     });
     try {
       const engine = new EngineClient(e.url, 'token');
-      expect(await engine.agent()).toEqual({ ok: true, value: { target: 'claude-code', harnesses: ['claude-code'], signIn: [{ harness: 'claude-code', state: 'unknown' }] } });
+      expect(await engine.agent()).toEqual({ ok: true, value: { target: 'claude-code', harnesses: ['claude-code'] } });
       expect(await engine.files('run-1', { path: '' })).toEqual({ ok: false, error: { code: 'not_found', message: 'No such thing.', retryable: false } });
     } finally {
       await e.close();

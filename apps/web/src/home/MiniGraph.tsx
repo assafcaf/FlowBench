@@ -14,6 +14,7 @@ import { Icon, TypeIcon } from '../ui/Icon';
 import type { IconName } from '../ui/icons';
 import { STEP } from '../ui/types';
 import type { Mark } from '../versions/diff';
+import { shownName } from '@flowbench/core';
 
 const CARD_W = 176;
 const CARD_H = 96;
@@ -164,7 +165,7 @@ export function MiniGraph({ workflow, width = 360, height = 120, marks, labels, 
         const run = states?.get(id);
         const glyph = run ? RUN_GLYPH[run.state] : undefined;
         const cls = `x-n${m && m !== 'same' ? ` is-${m}` : ''}${marks && m === 'same' ? ' is-quiet' : ''}${run ? ` is-run-${run.state}` : ''}${id === selected ? ' is-sel' : ''}${id === pulsing ? ' is-pulse' : ''}`;
-        const said = `${meta.word} · ${s.name}${m && m !== 'same' ? ` · ${m}` : ''}${run ? ` · ${run.word}${run.badge ? ` · ${run.badge}` : ''}` : ''}`;
+        const said = `${meta.word} · ${shownName(s)}${m && m !== 'same' ? ` · ${m}` : ''}${run ? ` · ${run.word}${run.badge ? ` · ${run.badge}` : ''}` : ''}`;
         const rx = s.kind === 'trigger' || s.kind === 'end' ? NODE / 2 : 5;
         const pick = onPick
           ? {
@@ -204,7 +205,7 @@ export function MiniGraph({ workflow, width = 360, height = 120, marks, labels, 
             ) : null}
             {g.names ? (
               <text className="x-l" x={half} y={NODE + (states ? 16 : 12)} textAnchor="middle">
-                {s.name.length > g.chars ? `${s.name.slice(0, g.chars - 1)}…` : s.name}
+                {shownName(s).length > g.chars ? `${shownName(s).slice(0, g.chars - 1)}…` : shownName(s)}
               </text>
             ) : null}
             {g.names && run?.badge ? (

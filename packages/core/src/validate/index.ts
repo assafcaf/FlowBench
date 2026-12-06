@@ -5,7 +5,7 @@
  * diagnostics come before workflow ones; ties keep rule order.
  */
 import { parseWorkflow, type Diagnostic, type WorkflowFile } from '@flowbench/schema';
-import { checkConnections } from './connections.js';
+import { checkConnections, checkPortTypes } from './connections.js';
 import { checkContent } from './content.js';
 import { Ctx } from './context.js';
 import { checkNesting } from './nesting.js';
@@ -14,6 +14,7 @@ import { checkStructure } from './structure.js';
 import { checkTargets } from './targets.js';
 import { checkNeeds, checkPlugins } from './plugins.js';
 import { checkCapabilities } from './capabilities.js';
+import { checkMachine, type MachineCheck } from './machine.js';
 import { checkRunPlan } from '@flowbench/contracts';
 import { Model } from '../compile/model.js';
 import { runPlanOf } from '../compile/plan.js';
@@ -22,6 +23,7 @@ export { RULES, KNOWN_TOOLS, type RuleInfo } from './rules.js';
 export { MAX_ATTEMPTS, MAX_DEPTH, MAX_FANOUT } from './connections.js';
 export { emittedNames } from './references.js';
 export { pluginEnv, pluginAuth } from './plugins.js';
+export { machineDemand, type MachineCheck } from './machine.js';
 
 /** Parse (S0) then validate. */
 export function validate(input: unknown, opts: ValidateOptions = {}): Diagnostic[] {
@@ -33,6 +35,8 @@ export function validate(input: unknown, opts: ValidateOptions = {}): Diagnostic
 export interface ValidateOptions {
   /** Target ids that replace the file's `harness.targets` (the CLI's --target). */
   targets?: readonly string[];
+  /** ADR-0046: the machine to check against (its readiness, and the needs the repo binds); M1–M6. */
+  machine?: MachineCheck;
 }
 
 /** Semantic rules only, for a value already known to match the schema. */
@@ -43,6 +47,7 @@ export function validateWorkflow(file: WorkflowFile, opts: ValidateOptions = {})
   checkEmitted(ctx);
   checkStructure(ctx);
   checkConnections(ctx);
+  checkPortTypes(ctx);
   checkNesting(ctx);
   checkContent(ctx);
   checkTargets(ctx);
@@ -50,6 +55,8 @@ export function validateWorkflow(file: WorkflowFile, opts: ValidateOptions = {})
   checkNeeds(ctx);
   checkCapabilities(ctx);
   checkPlan(ctx, opts);
+  // a version that does not compile is not judged against a machine: its own errors come first
+  if (!hasErrors(ctx.diags)) checkMachine(ctx, opts.machine, opts.targets);
   return sortDiagnostics(ctx, ctx.diags);
 }
 

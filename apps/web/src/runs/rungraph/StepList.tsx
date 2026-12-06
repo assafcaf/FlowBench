@@ -1,3 +1,4 @@
+import { shownName } from '@flowbench/core';
 /** The run's steps as rows (docs/runs-progress.md): a step's line, what opens under it, and a sub-workflow's own steps. */
 import type { Slug, Workflow } from '@flowbench/schema';
 import { useMemo, useState } from 'react';
@@ -133,7 +134,7 @@ function StepLine({ wf, ps, states, run, depth, open, onToggle, pulse }: { wf: W
           <Icon name={sw.icon} size={16} />
           <span className="sr">{sw.word}: </span>
         </span>
-        <span className="x-n">{step.name}</span>
+        <span className="x-n">{shownName(step)}</span>
         <span className={`x-who is-${step.kind}`}>
           <TypeIcon kind={{ step: step.kind }} size={14} />
           {who}
@@ -147,10 +148,10 @@ function StepLine({ wf, ps, states, run, depth, open, onToggle, pulse }: { wf: W
           {marks.map(({ c, b: cb }) => {
             const cw = BLOCK_STATE[cb?.state ?? 'idle'];
             return (
-              <span key={c.id} className={`x-mark is-${cw.tone}`} title={`${c.name}: ${cw.word}`}>
+              <span key={c.id} className={`x-mark is-${cw.tone}`} title={`${shownName(c)}: ${cw.word}`}>
                 <Icon name={cw.icon} size={14} />
                 <span className="sr">{cw.word}: </span>
-                {c.name}
+                {shownName(c)}
               </span>
             );
           })}

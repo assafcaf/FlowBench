@@ -4,6 +4,7 @@
  * `flowbench validate` can never disagree: C13 (types), F6 (cycle without a loop), C1/F7 (where
  * a loop may start), C22 (one connection per decision), C19 (peers), C21/F9/F10.
  */
+import { nameOf as stepNameOf } from '../store/names';
 import { buildGraph, CHECK_FAIL, decisionsOf, reachable, STARTING_KINDS, validateWorkflow } from '@flowbench/core';
 import { parseWorkflow, type Connection, type ConnectionKind, type Diagnostic, type Slug, type WorkflowFile } from '@flowbench/schema';
 import { wfOf } from '../store/ops';
@@ -61,7 +62,7 @@ export function probeConnection(doc: WorkflowFile, wfId: Slug, w: WireRequest, d
   if (kind === 'after') {
     conn = { kind, from: { step: src.id }, to: { step: dst.id } };
     if (wf.connections.some((c) => c.kind === 'after' && c.from.step === src.id && c.to.step === dst.id))
-      return { ok: false, reason: `"${src.name}" already runs before "${dst.name}".` };
+      return { ok: false, reason: `"${stepNameOf(doc, wfId, src.id)}" already runs before "${stepNameOf(doc, wfId, dst.id)}".` };
   } else {
     if (!fromPort || !toPort) return { ok: false, reason: `Drag from an output port to an input port. Pick "After" to order two blocks without an artifact.` };
     if (wf.connections.some((c) => c.from.step === src.id && c.from.port === fromPort && c.to.step === dst.id && c.to.port === toPort))

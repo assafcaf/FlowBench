@@ -20,6 +20,11 @@ import {
   EngineImport, checkImportedLine, RunDeleteQuery, RunFilesQuery,
   RunLookup,
   RunPageQuery,
+  ReadinessAsk,
+  HarnessId,
+  SecretName,
+  SecretWrite,
+  SetupHarness,
   StreamFrom,
   check,
   checkEvent,
@@ -32,6 +37,7 @@ import { ANSWERED, bearer, digest, error, header, query, readBody, sameSecret, s
 import type { CommandResult, Idempotent } from './commands.js';
 import { runFiles } from './files.js';
 import type { RunHost } from './host.js';
+import type { Machine } from './machine.js';
 import type { StreamHub } from './stream.js';
 
 export const ENGINE_VERSION = '0.1.0';
@@ -46,8 +52,10 @@ export interface ApiOptions {
   filesOf: (runId: string) => Promise<string>;
   /** The service token the Gateway presents (ADR-0024). */
   token: string;
-  /** ES28: what the engine's agent needs of a workflow (`GET /v1/agent`), from its configuration, and (1.6) whether each is signed in. */
+  /** ES28: what the engine's agent needs of a workflow (`GET /v1/agent`), from its setup. */
   agent: () => Promise<EngineAgent>;
+  /** ADR-0046: the machine's setup and readiness (`/v1/readiness`, `/v1/setup`). */
+  machine: Machine;
   /** Readiness checks besides the host's own (the agent runner). */
   probes: () => Promise<Probe[]>;
   report: (what: string, error: unknown) => void;
@@ -113,6 +121,47 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
   if (path === '/v1/agent') {
     if (method !== 'GET') return wrongMethod(res, 'GET');
     return send(res, 200, await o.agent());
+  }
+
+  if (path === '/v1/readiness') {
+    // ADR-0046: one readiness answer; the body names secrets and programs to answer for besides the engine's own
+    if (method !== 'POST') return wrongMethod(res, 'POST');
+    const body = await readBody(req, res, ENGINE_API_LIMITS.bodyBytes);
+    if (body === ANSWERED) return body;
+    const a = check(ReadinessAsk, body.json);
+    if (!a.ok) return error(res, a.error);
+    return send(res, 200, await o.machine.readiness(a.value));
+  }
+
+  if (path === '/v1/setup') {
+    if (method !== 'GET') return wrongMethod(res, 'GET');
+    return send(res, 200, o.machine.view());
+  }
+
+  const setup = /^\/v1\/setup\/(?<kind>harnesses|secrets)\/(?<name>[^/]+)$/.exec(path)?.groups;
+  if (setup?.['kind'] !== undefined && setup['name'] !== undefined) {
+    if (method !== 'PUT' && method !== 'DELETE') return wrongMethod(res, 'PUT, DELETE');
+    const harness = setup['kind'] === 'harnesses';
+    const n = check(harness ? HarnessId : SecretName, decodeURIComponent(setup['name']));
+    if (!n.ok) return error(res, n.error);
+    if (method === 'DELETE') {
+      if (harness) o.machine.removeHarness(n.value);
+      else o.machine.removeSecret(n.value);
+      return send(res, 200, o.machine.view());
+    }
+    const body = await readBody(req, res, ENGINE_API_LIMITS.bodyBytes);
+    if (body === ANSWERED) return body;
+    if (harness) {
+      const def = check(SetupHarness, body.json);
+      if (!def.ok) return error(res, def.error);
+      o.machine.putHarness(n.value, def.value);
+      return send(res, 200, o.machine.view());
+    }
+    const v = check(SecretWrite, body.json);
+    if (!v.ok) return error(res, v.error);
+    // written, never read back (ADR-0023): the answer is the setup, which names secrets only
+    o.machine.putSecret(n.value, v.value.value);
+    return send(res, 200, o.machine.view());
   }
 
   if (path === '/v1/runs') {

@@ -17,6 +17,8 @@ import * as gatewayApi from './gateway-api.js';
 import * as importApi from './import-api.js';
 import * as imported from './imported.js';
 import * as library from './library.js';
+import * as live from './live.js';
+import * as machine from './machine.js';
 import * as registry from './registry.js';
 import * as runplan from './runplan.js';
 import * as service from './service.js';
@@ -41,6 +43,10 @@ export const CONTRACT_FILES: readonly ContractFile[] = [
   { file: 'import-api.ts', version: engineApi.ENGINE_API_CONTRACT, exports: importApi },
   { file: 'imported.ts', version: imported.IMPORT_CONTRACT, exports: imported },
   { file: 'library.ts', version: library.LIBRARY_CONTRACT, exports: library },
+  // the Gateway's live stream (ADR-0050) is part of gateway-api
+  { file: 'live.ts', version: gatewayApi.GATEWAY_CONTRACT, exports: live },
+  // engine-api/1.8 (ADR-0046): the engine's readiness and setup routes
+  { file: 'machine.ts', version: engineApi.ENGINE_API_CONTRACT, exports: machine },
   { file: 'registry.ts', version: registry.REGISTRY_CONTRACT, exports: registry },
   { file: 'runplan.ts', version: null, exports: runplan },
   { file: 'service.ts', version: null, exports: service },
@@ -48,7 +54,7 @@ export const CONTRACT_FILES: readonly ContractFile[] = [
 ];
 
 /** The files of this package that define no shapes: the index, the tools that read shapes, plain rules. */
-export const NOT_CONTRACT_FILES: readonly string[] = ['index.ts', 'readers.ts', 'repo-name.ts', 'shapes.ts'];
+export const NOT_CONTRACT_FILES: readonly string[] = ['index.ts', 'readers.ts', 'repo-name.ts', 'shapes.ts', 'sse.ts'];
 
 /** A JSON value: what a shape is written as. */
 export type Json = null | boolean | number | string | Json[] | { [k: string]: Json };

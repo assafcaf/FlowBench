@@ -5,6 +5,7 @@
  * Focus never drops to the page after a pick, an add or a delete (accessibility F3); F6 reaches
  * this panel from anywhere in the editor.
  */
+import { nameOf as stepNameOf } from '../store/names';
 import type { Slug } from '@flowbench/schema';
 import { useEffect, useRef } from 'react';
 import { deleteSelection } from '../canvas/actions';
@@ -93,8 +94,8 @@ export function Inspector() {
   const probs = step ? forStep(diags, wfId, step.id, conns) : conn ? forConnection(diags, wfId, conn.id) : diags.filter((d) => d.at.workflow === wfId || d.at.workflow === undefined);
   const nErr = probs.filter((d) => d.level === 'error').length;
   const k = step ? STEP[step.kind] : undefined;
-  const nameOf = (id: Slug) => wf?.steps.find((s) => s.id === id)?.name ?? 'missing block';
-  const title = step?.name ?? (conn ? (
+  const nameOf = (id: Slug) => (wf?.steps.some((s) => s.id === id) ? stepNameOf(doc, wfId, id) : 'missing block');
+  const title = step ? stepNameOf(doc, wfId, step.id) : (conn ? (
     <>
       {nameOf(conn.from.step)} <Icon name="arrow" size={14} className="x-arr" />
       <span className="sr">to</span> {nameOf(conn.to.step)}
@@ -124,7 +125,9 @@ export function Inspector() {
         </div>
         <h2 tabIndex={-1}>{title}</h2>
         <div className="x-acts">
-          {editing && (step || conn) ? <Menu label={step ? `${step.name}: actions` : 'Connection: actions'} items={[{ label: 'Delete', danger: true, keys: 'Delete', run: del }]} /> : null}
+          {editing && (step || conn) ? (
+            <Menu label={step ? `${stepNameOf(doc, wfId, step.id)}: actions` : 'Connection: actions'} items={[{ label: 'Delete', danger: true, keys: 'Delete', run: del }]} />
+          ) : null}
           <Button
             kind="quiet"
             size="md"

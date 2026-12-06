@@ -435,7 +435,6 @@
             }
           ],
           "kind": "gate",
-          "name": "Approve spec",
           "question": "Build this spec?"
         },
         {
@@ -469,28 +468,7 @@
         },
         {
           "id": "build",
-          "inputs": [
-            {
-              "artifact": "plan",
-              "name": "plan"
-            },
-            {
-              "artifact": "task-list",
-              "name": "tasks"
-            }
-          ],
           "kind": "workflow",
-          "name": "Build",
-          "outputs": [
-            {
-              "artifact": "diff",
-              "name": "change"
-            },
-            {
-              "artifact": "test-suite",
-              "name": "tests"
-            }
-          ],
           "workflow": "build"
         },
         {
@@ -547,7 +525,6 @@
             }
           ],
           "kind": "end",
-          "name": "Done",
           "result": "success"
         }
       ]

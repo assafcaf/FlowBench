@@ -3,7 +3,7 @@
  * Nodes carry what the card draws (kind, name, agent chip, ≤ 3 references + "+n", ports with
  * their types, problem count); edges carry kind, the artifact chip and loop/dispatch marks.
  */
-import { workflowPorts, type EffectivePort } from '@flowbench/core';
+import { workflowPorts, type EffectivePort, shownName } from '@flowbench/core';
 import type { Connection, ConnectionKind, Diagnostic, Slug, Step, Workflow, WorkflowFile } from '@flowbench/schema';
 import type { Edge, Node } from '@xyflow/react';
 import { connectionArtifact, entityOf } from '../store/ops';
@@ -11,6 +11,7 @@ import type { RefKind } from '../ui/types';
 import { CTL_IN, CTL_IN_B, CTL_IN_T, CTL_OUT, CTL_OUT_B, CTL_OUT_T, IN, OUT } from './connect';
 import { CARD, estimateSize, hasRefLine, outcomeCount, placeNear, tidy, type Frame, type Size } from './layout';
 import { STEP, WIRE } from '../ui/types';
+import { asShown } from '../store/names';
 
 export interface Ref {
   kind: RefKind;
@@ -171,10 +172,12 @@ export function settle(want: Array<{ name: string; y: number }>, h: number): Rec
   return Object.fromEntries(order.map((w, i) => [w.name, Math.round(best[i]!)]));
 }
 
-export function buildFlow(doc: WorkflowFile, wfId: Slug, diags: Diagnostic[], frame?: Frame): { nodes: BlockNode[]; edges: WireEdge[] } {
+export function buildFlow(raw: WorkflowFile, wfId: Slug, diags: Diagnostic[], frame?: Frame): { nodes: BlockNode[]; edges: WireEdge[] } {
+  // Drawn as shown: blocks carry the names and ports they get from what they run (ADR-0052).
+  const doc = asShown(raw);
   const wf = doc.workflows.find((w) => w.id === wfId);
   if (!wf) return { nodes: [], edges: [] };
-  const ports = workflowPorts(wf, doc.library);
+  const ports = workflowPorts(wf, doc);
   const pos = positionsOf(wf, new Map(), frame);
   const outPort = (c: Connection) => c.from.port ?? '';
   const here = diags.filter((d) => d.at.workflow === wfId);
@@ -201,7 +204,7 @@ export function buildFlow(doc: WorkflowFile, wfId: Slug, diags: Diagnostic[], fr
     nodes.push({
       id: s.id,
       type: 'block',
-      ariaLabel: `${STEP[s.kind].word} ${s.name}${main ? `, ${main.kind === 'workflow' ? 'runs' : 'uses'} ${main.name}` : ''}${errors ? `, ${errors} error${errors > 1 ? 's' : ''}` : ''}`,
+      ariaLabel: `${STEP[s.kind].word} ${shownName(s)}${main ? `, ${main.kind === 'workflow' ? 'runs' : 'uses'} ${main.name}` : ''}${errors ? `, ${errors} error${errors > 1 ? 's' : ''}` : ''}`,
       position: pos[s.id] ?? { x: 0, y: 0 },
       data: {
         step: s,
@@ -315,7 +318,10 @@ export function buildFlow(doc: WorkflowFile, wfId: Slug, diags: Diagnostic[], fr
       const first = c.kind !== 'loop' && c.kind !== 'after' && !named.has(`${c.from.step}.${c.from.port}`);
       named.add(`${c.from.step}.${c.from.port}`);
       const art = connectionArtifact(doc, wf, c);
-      const name = (id: Slug) => wf.steps.find((s) => s.id === id)?.name ?? id;
+      const name = (id: Slug) => {
+        const s = wf.steps.find((x) => x.id === id);
+        return s ? shownName(s) : id;
+      };
       return {
         id: c.id,
         type: 'wire',

@@ -22,7 +22,7 @@ function host(store: SqliteLogStore, clock: TestClock, reports: string[]): RunHo
     clock,
     leaseMs: 30_000,
     report: (what) => reports.push(what),
-    admit: () => ({ ok: true, value: undefined }),
+    admit: () => Promise.resolve({ ok: true, value: undefined }),
   });
 }
 

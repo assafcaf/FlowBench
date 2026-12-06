@@ -202,10 +202,10 @@ describe('GatewayClient (GC1–GC6)', () => {
     expect(!same.ok && same.error).toMatchObject({ code: 'unavailable', message: expect.stringMatching(/broke gateway\/1\.\d+: its answer to GET \/v1\/engine\/agent breaks/) as string });
   });
 
-  it('ADR-0055: an answer with a field a newer Gateway added is read (the Run dialog\'s engine agent with signIn)', async () => {
+  it('ADR-0055: an answer with a field a newer Gateway added is read (the Run dialog\'s engine agent)', async () => {
     const { f } = fake(() => json(200, { target: 'claude-code', harnesses: ['claude-code'], signIn: [{ harness: 'claude-code', state: 'signed-in' }], newer: { anything: true } }));
     const r = await new GatewayClient({ url: 'http://g', client: 'web', fetch: f }).engineAgent();
-    expect(r).toEqual({ ok: true, value: { target: 'claude-code', harnesses: ['claude-code'], signIn: [{ harness: 'claude-code', state: 'signed-in' }] } });
+    expect(r).toEqual({ ok: true, value: { target: 'claude-code', harnesses: ['claude-code'] } });
     const { f: refusing } = fake(() => json(409, { code: 'conflict', message: 'Answered already.', retryable: false, hint: 'new in a later minor' }));
     expect(await new GatewayClient({ url: 'http://g', client: 'web', fetch: refusing }).me()).toEqual({ ok: false, error: { code: 'conflict', message: 'Answered already.', retryable: false } });
   });
@@ -294,5 +294,31 @@ describe('GatewayClient.stream (GC5, GC6)', () => {
       return new Response(body([]), { status: 200 });
     });
     expect(await new GatewayClient({ url: 'http://g', client: 'web', fetch: f3 }).stream('run-1', 0, ctl3.signal).next()).toEqual({ done: true, value: { ok: true, value: null } });
+  });
+
+  it('GC7: reads the machine\'s readiness and setup, and writes its agents and secrets (GW18)', async () => {
+    const view = { harnesses: [{ harness: 'claude', command: 'agent', args: [], from: 'environment' }], secrets: [{ name: 'JIRA_TOKEN', from: 'setup' }] };
+    const ready = { harnesses: [], secrets: [], programs: [], servers: [], checkedAt: AT };
+    const { f, seen } = fake((s) => json(200, s.url.endsWith('/readiness') ? ready : view));
+    const c = new GatewayClient({ url: 'http://g', client: 'web', session: () => 's1', fetch: f });
+    expect(await c.engineReadiness()).toEqual({ ok: true, value: ready });
+    expect(await c.engineSetup()).toEqual({ ok: true, value: view });
+    await c.putHarness('codex', { command: 'codex-acp', args: [], env: {} });
+    await c.removeHarness('codex');
+    await c.putSecret('JIRA_TOKEN', 's3cret');
+    await c.removeSecret('JIRA_TOKEN');
+    expect(seen.map((x) => `${String(x.init.method)} ${x.url}`)).toEqual([
+      'POST http://g/v1/engine/readiness',
+      'GET http://g/v1/engine/setup',
+      'PUT http://g/v1/engine/setup/harnesses/codex',
+      'DELETE http://g/v1/engine/setup/harnesses/codex',
+      'PUT http://g/v1/engine/setup/secrets/JIRA_TOKEN',
+      'DELETE http://g/v1/engine/setup/secrets/JIRA_TOKEN',
+    ]);
+    expect(bodyOf(seen[0])).toBe('{}');
+    expect(bodyOf(seen[4])).toBe('{"value":"s3cret"}');
+    // an answer outside the contract is the Gateway's fault, named
+    const bad = new GatewayClient({ url: 'http://g', client: 'web', session: () => 's1', fetch: fake(() => json(200, { harnesses: 'x' })).f });
+    expect((await bad.engineSetup()).ok).toBe(false);
   });
 });

@@ -8,7 +8,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CONTRACT_HEADER, GATEWAY_CONTRACT, IDEMPOTENCY_HEADER, fail, ok, type PlanAgent, type PlanStep, type Readiness, type RequestEnvelope, type Result, type RunPlanContract } from '@flowbench/contracts';
-import { startEngine, type EngineDeps, type RunningEngine } from '@flowbench/engine-server';
+import { Machine, SetupStore, startEngine, type EngineConfig, type EngineDeps, type RunningEngine } from '@flowbench/engine-server';
 import { afterEach, expect } from 'vitest';
 import { startGateway, type GatewayConfig, type LibraryPort, type RegistryPort, type RunnableVersion, type RunningGateway } from '../src/index.js';
 
@@ -127,26 +127,27 @@ export const newKey = (): string => `key-${String((keys += 1))}`;
 export async function world(o: { hold?: boolean; registry?: TableRegistry; library?: LibraryPort; gateway?: Partial<GatewayConfig>; timers?: Array<() => void>; assistantToken?: string; launcherKey?: string } = {}): Promise<World> {
   const c = clone();
   const data = tmp();
+  const engineCfg: EngineConfig = {
+    dataDir: join(data, 'engine'),
+    host: '127.0.0.1',
+    port: 0,
+    tokenFile: join(data, 'token'),
+    secretsDir: join(data, 'secrets'),
+    repos: { demo: c.dir },
+    reposRoot: undefined,
+    leaseMs: 30_000,
+    turnDeadlineMs: 60_000,
+    effectDeadlineMs: 60_000,
+    shutdownMs: 10_000,
+    bash: process.env['FLOWBENCH_BASH'] ?? 'bash',
+    python: undefined,
+    instance: 'engine-A',
+    agent: { command: 'agent', args: [], env: {} },
+    agents: {},
+    servers: {},
+  };
   const engine = await startEngine(
-    {
-      dataDir: join(data, 'engine'),
-      host: '127.0.0.1',
-      port: 0,
-      tokenFile: join(data, 'token'),
-      secretsDir: join(data, 'secrets'),
-      repos: { demo: c.dir },
-      reposRoot: undefined,
-      leaseMs: 30_000,
-      turnDeadlineMs: 60_000,
-      effectDeadlineMs: 60_000,
-      shutdownMs: 10_000,
-      bash: process.env['FLOWBENCH_BASH'] ?? 'bash',
-      python: undefined,
-      instance: 'engine-A',
-      agent: { command: 'agent', args: [], env: {} },
-      agents: {},
-      servers: {},
-    },
+    engineCfg,
     {
       runner: () => runner({ hold: o.hold === true }),
       runnerReady: () => Promise.resolve({ name: 'runner', ok: true }),
@@ -156,7 +157,17 @@ export async function world(o: { hold?: boolean; registry?: TableRegistry; libra
       every: () => () => undefined,
       posix: process.platform !== 'win32',
       report: (what, error) => reported.push({ what, error }),
-      env: {},
+      machine: new Machine({
+        agent: engineCfg.agent,
+        agents: engineCfg.agents,
+        env: {},
+        store: new SetupStore(':memory:', false),
+        servers: [],
+        probe: (harness, cmd) => Promise.resolve({ harness, command: cmd.command, found: true, started: true, transports: { http: true, sse: true }, authMethods: [], signIn: 'signed-in', signInBy: 'agent' }),
+        programFound: () => Promise.resolve(true),
+        cwd: join(data, 'engine', 'readiness'),
+        now: () => new Date(Date.UTC(2026, 11, 2, 10)).toISOString(),
+      }),
     },
   );
   const registry = o.registry ?? new TableRegistry();

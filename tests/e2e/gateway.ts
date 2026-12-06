@@ -150,8 +150,8 @@ export const gatewayState = (person = 'e2e'): GatewayState => ({ person, runs: [
 
 /**
  * The Gateway's routes for a browser context (`/__flowbench/gateway/v1/me` and `/v1/runs…`). A
- * command goes to the run as the engine takes it; a run's stream is held open with nothing new on
- * it (the page reads what a command changed again, as it does after every action).
+ * command goes to the run as the engine takes it; the page reads what it changed again, as it does
+ * after every action (the live stream, ADR-0050, brings nothing new here).
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function gatewayRuns(ctx: any, st: GatewayState): Promise<void> {
@@ -202,8 +202,6 @@ export async function gatewayRuns(ctx: any, st: GatewayState): Promise<void> {
       const limit = Number(url.searchParams.get('limit') ?? '1000');
       return json({ runId: r.runId, events: r.log.filter((e) => e.seq > after).slice(0, limit), last: r.log.length });
     }
-    // held open: nothing new arrives on it
-    if (rest === '/stream') return new Promise(() => undefined);
     if (rest === '/commands' && req.method() === 'POST') {
       const { type, body } = JSON.parse(req.postData() ?? '{}') as { type: string; body: Record<string, unknown> };
       st.commands.push({ runId: r.runId, type, body });

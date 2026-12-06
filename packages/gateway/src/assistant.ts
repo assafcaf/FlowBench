@@ -4,9 +4,8 @@
  * the service token, the contract, and the person the Gateway proved (GW-AS1). The person never
  * names themselves: the Gateway does. A new turn carries a grant minted for the person (GW13), which
  * its tool servers use to reach the project's draft as them. Every answer is proven against the contract before it is
- * passed on (R4); a stream is passed through as it comes.
+ * passed on (R4). A conversation's stream is read by the live hub (`open`), never passed through.
  */
-import { once } from 'node:events';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   ASSISTANT_CONTRACT,
@@ -28,9 +27,10 @@ import {
   readAnswer,
   unreadable,
   readAssistantEventPage,
-  type Result,
   fail,
+  ok,
   type Probe,
+  type Result,
   type ServiceError,
 } from '@flowbench/contracts';
 import { ANSWERED, error, header, readBody, send, wrongMethod, type Answered } from '@flowbench/service-node';
@@ -50,13 +50,13 @@ function answerOf(method: string, rest: string): z.ZodType | ((json: unknown) =>
   if (rest === '/agent') return method === 'GET' ? AgentCheck : undefined;
   if (rest === '/settings') return method === 'GET' || method === 'PUT' ? AssistantSettings : undefined;
   if (rest === '/conversations') return method === 'GET' ? ConversationPage : method === 'POST' ? Conversation : undefined;
-  const m = /^\/conversations\/[^/]+(?:\/(?<what>turns|stop|answers|events|stream))?$/.exec(rest);
+  // a conversation's stream is not forwarded: the Gateway serves it as a view of the live hub (ADR-0050)
+  const m = /^\/conversations\/[^/]+(?:\/(?<what>turns|stop|answers|events))?$/.exec(rest);
   if (m === null) return undefined;
   const what = m.groups?.['what'];
   if (what === undefined) return method === 'GET' ? Conversation : method === 'DELETE' ? Removed : undefined;
   // ADR-0055: an event of a type a newer Assistant added is left out, never a reason to refuse the page
   if (what === 'events') return method === 'GET' ? readAssistantEventPage : undefined;
-  if (what === 'stream') return method === 'GET' ? z.never() : undefined;
   return method === 'POST' ? TurnAnswer : undefined;
 }
 
@@ -64,7 +64,6 @@ export class AssistantLink {
   constructor(
     private readonly url: string,
     private readonly token: string,
-    private readonly report: (what: string, error: unknown) => void,
     /** GW13: a fresh grant for the person, for one turn's tools. */
     private readonly mint: (person: string) => string,
   ) {}
@@ -76,7 +75,7 @@ export class AssistantLink {
   }
 
   /** Pass a person's request on (`rest` is the path after the prefix, with its query). */
-  async forward(req: IncomingMessage, res: ServerResponse, person: string, url: URL, streams: Set<AbortController>): Promise<Answered> {
+  async forward(req: IncomingMessage, res: ServerResponse, person: string, url: URL): Promise<Answered> {
     const rest = url.pathname.slice(ASSISTANT_PREFIX.length);
     const method = req.method ?? 'GET';
     const schema = answerOf(method, rest);
@@ -103,14 +102,12 @@ export class AssistantLink {
       body = JSON.stringify(b.json);
       headers['content-type'] = 'application/json';
     }
-    const ctl = new AbortController();
     let up: Response;
     try {
-      up = await fetch(`${this.url}/v1${rest}${url.search}`, { method, headers, signal: ctl.signal, ...(body !== undefined ? { body } : {}) });
+      up = await fetch(`${this.url}/v1${rest}${url.search}`, { method, headers, ...(body !== undefined ? { body } : {}) });
     } catch (e) {
       return error(res, fail('unavailable', `The Assistant at ${this.url} does not answer: ${message(e)}. Try again.`).error);
     }
-    if (up.ok && rest.endsWith('/stream')) return this.stream(res, up, ctl, streams);
     let json: unknown;
     try {
       json = await up.json();
@@ -130,27 +127,30 @@ export class AssistantLink {
     return send(res, 200, a.value);
   }
 
-  private async stream(res: ServerResponse, up: Response, ctl: AbortController, streams: Set<AbortController>): Promise<Answered> {
-    const body = up.body;
-    if (body === null) return error(res, fail('unavailable', 'The Assistant opened the stream with no body. Try again.').error);
-    streams.add(ctl);
-    res.on('close', () => {
-      ctl.abort();
-    });
-    res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', connection: 'keep-alive', 'x-accel-buffering': 'no' });
+  /**
+   * A conversation's stream for the live stream (GW17): opened as the person from `after`, as the
+   * Assistant answers it. A refusal comes back as the Assistant's error; the stream itself is read
+   * and proven by the live hub.
+   */
+  async open(person: string, conversation: string, after: number, signal: AbortSignal): Promise<Result<Response>> {
+    const headers: Record<string, string> = { authorization: `Bearer ${this.token}`, [CONTRACT_HEADER]: ASSISTANT_CONTRACT, [PERSON_HEADER]: person, 'last-event-id': String(after), accept: 'text/event-stream' };
+    let up: Response;
     try {
-      for await (const chunk of body) {
-        // the client's pace sets the Assistant's: nothing piles up here
-        if (!res.write(chunk)) await once(res, 'drain', { signal: ctl.signal });
-      }
-      res.end();
+      up = await fetch(`${this.url}/v1/conversations/${encodeURIComponent(conversation)}/stream`, { method: 'GET', headers, signal });
     } catch (e) {
-      if (!ctl.signal.aborted) this.report('A stream from the Assistant broke', e);
-      res.destroy();
-    } finally {
-      streams.delete(ctl);
+      return fail('unavailable', `The Assistant at ${this.url} does not answer: ${message(e)}.`);
     }
-    return ANSWERED;
+    if (up.ok) return ok(up);
+    let json: unknown;
+    try {
+      json = await up.json();
+    } catch {
+      return { ok: false, error: this.broken(`HTTP ${String(up.status)}`, 'its answer is not JSON') };
+    }
+    const e = readAnswer(ServiceErrorSchema, json);
+    if (!e.ok) return { ok: false, error: this.broken(`HTTP ${String(up.status)}`, e.error.message) };
+    if (up.status === 401) return fail('unavailable', 'The Assistant refused the Gateway\'s service token. The two must read the same token file; restart both after changing it.');
+    return { ok: false, error: { code: e.value.code, message: e.value.message, retryable: e.value.retryable, ...(e.value.details !== undefined ? { details: e.value.details } : {}) } };
   }
 
   private broken(what: string, why: string): ServiceError {

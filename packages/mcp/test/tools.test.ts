@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, writeFileSync, existsSync, readdirSync } fro
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { RULES } from '@flowbench/core';
+import { RULES, workflowPorts } from '@flowbench/core';
 import { STEP_FIELDS, TOOLS, callTool, serialize, type ToolResult } from '../src/index.js';
 import { FIELD_DOCS } from '../src/fields.js';
 import { RULE_HELP } from '../src/rulehelp.js';
@@ -151,14 +151,16 @@ describe('set_harness and add_workflow', () => {
     expect(doc().params).toEqual([{ name: 'test_command', description: 'Runs tests', scope: 'target', value: 'npm test' }]);
     expect(call('set_harness', { version: 'v1' }).ok).toBe(false);
   });
-  it('adds a nested workflow a workflow block can run, with synced ports', () => {
+  it('adds a nested workflow a workflow block can run; its ports come from that workflow (ADR-0052)', () => {
     ok('add_library_entry', { kind: 'artifact', entry: { name: 'plan', description: '', format: 'markdown' } });
     expect(ok('add_workflow', { name: 'Build' }).workflow).toBe('build');
     ok('update_step', { workflow: 'build', step: 'start', set: { outputs: [{ name: 'plan', artifact: 'plan' }] } });
     ok('add_step', { kind: 'workflow', name: 'Build it', fields: { workflow: 'build' } });
-    expect(doc().workflows[0].steps.find((s: { id: string }) => s.id === 'build-it').inputs).toEqual([{ name: 'plan', artifact: 'plan' }]);
+    const shown = () => workflowPorts(doc().workflows[0], doc()).get('build-it');
+    expect(shown()?.inputs.map((p) => [p.name, p.artifact])).toEqual([['plan', 'plan']]);
     ok('connect', { workflow: 'build', from: 'start.plan', to: 'done.plan' });
-    expect(doc().workflows[0].steps.find((s: { id: string }) => s.id === 'build-it').outputs).toEqual([{ name: 'plan', artifact: 'plan' }]);
+    expect(shown()?.outputs.map((p) => [p.name, p.artifact])).toEqual([['plan', 'plan']]);
+    expect(doc().workflows[0].steps.find((s: { id: string }) => s.id === 'build-it').inputs).toBeUndefined();
     expect(call('add_step', { kind: 'workflow', name: 'X', fields: { workflow: 'ghost' } })).toMatchObject({ ok: false, validNames: ['build'] });
   });
 });

@@ -4,6 +4,7 @@
  * reads it with no problems, the canvas draws every block (laid out, since the MCP leaves
  * positions to Tidy up), and saving it again gives the same bytes.
  */
+import { asShown } from '../../src/store/names';
 import { validate } from '@flowbench/core';
 import { describe, expect, it } from 'vitest';
 import { buildFlow, layoutOverlaps, positionsOf } from '../../src/canvas/derive';
@@ -19,7 +20,7 @@ describe('Open… a workflow built by the MCP server', () => {
     if (!r.ok) throw new Error(r.message);
     expect(r.problems).toBe(0);
     expect(validate(r.doc)).toEqual([]);
-    const wf = r.doc.workflows.find((w) => w.id === r.doc.root)!;
+    const wf = asShown(r.doc).workflows.find((w) => w.id === r.doc.root)!;
     const { nodes, edges } = buildFlow(r.doc, wf.id, []);
     expect(nodes.map((n) => n.id).sort()).toEqual(wf.steps.map((s) => s.id).sort());
     expect(edges).toHaveLength(wf.connections.length);

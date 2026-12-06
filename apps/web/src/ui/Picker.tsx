@@ -13,6 +13,7 @@ import { Chip, StepChip } from './Chip';
 import { Button } from './controls';
 import { Icon, type TypeIconKind } from './Icon';
 import { ENTITY, STEP, isEntityKind } from './types';
+import { nameOf } from '../store/names';
 
 export interface PickOption {
   value: string;
@@ -38,8 +39,11 @@ function agentFit(doc: WorkflowFile, wfId: string, at: Slug | undefined, opts: P
   const uses = doc.workflows.flatMap((w) => w.steps.map((s) => ({ w, s })));
   const wf = wfOf(doc, wfId);
   const me = at ? wf?.steps.find((s) => s.id === at) : undefined;
-  const ports = me && wf ? workflowPorts(wf, doc.library).get(me.id) : undefined;
-  const need = { in: uniq((ports?.inputs ?? []).flatMap((p) => (p.artifact ? [p.artifact] : []))), out: uniq((ports?.outputs ?? []).flatMap((p) => (p.artifact ? [p.artifact] : []))) };
+  const ports = me && wf ? workflowPorts(wf, doc).get(me.id) : undefined;
+  const need = {
+    in: uniq((ports?.inputs ?? []).flatMap((p) => (p.artifact ? [p.artifact] : []))),
+    out: uniq((ports?.outputs ?? []).flatMap((p) => (p.artifact ? [p.artifact] : []))),
+  };
   return opts.map((o) => {
     const mine = uses.filter((u) => u.s.kind === 'agent' && u.s.agent === o.value);
     const takes = uniq(mine.flatMap((u) => (u.s.inputs ?? []).map((p) => p.artifact ?? p.name)));
@@ -68,7 +72,14 @@ export function pickOptions(doc: WorkflowFile, wfId: string, req: Pick<PickerReq
     opts = (req.steps ?? [])
       .map((id) => wf?.steps.find((s) => s.id === id))
       .filter((s) => !!s)
-      .map((s) => ({ value: s.id, label: s.name, blurb: STEP[s.kind].word, group: 'This workflow', icon: { step: s.kind }, chosen: ex.has(s.id) }));
+      .map((s) => ({
+        value: s.id,
+        label: nameOf(doc, wfId, s.id),
+        blurb: STEP[s.kind].word,
+        group: 'This workflow',
+        icon: { step: s.kind },
+        chosen: ex.has(s.id),
+      }));
   }
   const t = q.trim().toLowerCase();
   if (!t) return opts;

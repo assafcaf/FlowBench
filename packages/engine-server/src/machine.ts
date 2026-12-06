@@ -1,0 +1,228 @@
+/**
+ * The machine's setup and its readiness (ADR-0046). The engine is the only process that starts
+ * agents and holds their secrets, so it keeps what this machine runs in its own store
+ * (`setup.db`): the agent per harness and the secret values tool servers read as `${NAME}`. The
+ * environment seeds it (`FLOWBENCH_ENGINE_AGENT(S)`, the engine's variables) and stays valid: a
+ * harness or a secret the store does not hold is read from there. Secret values are written and
+ * never read back over the API (ADR-0023).
+ *
+ * `readiness` answers one question for every screen and for admit: per harness, whether its
+ * program is here, what it said in ACP `initialize`, and whether it is signed in (a fact or
+ * `unknown`); per secret asked, present or not; per program asked, found or not.
+ */
+import { chmodSync, mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import Database from 'better-sqlite3';
+import { SetupHarness, type HarnessReadiness, type MachineReadiness, type ProgramReadiness, type ReadinessAsk, type SecretReadiness, type ServerFacts, type SetupView } from '@flowbench/contracts';
+import { join } from 'node:path';
+import { AgentCommand, agentsByHarness, findProgram, harnessOf, probeHarness, serverFacts, spawnAgent, type AgentCommands, type MachineSetup, type Probed } from '@flowbench/agent-acp';
+import type { EngineConfig } from './config.js';
+
+const SCHEMA_VERSION = '1';
+
+/** The store of what this machine is set up with: one row per harness, one per secret. */
+export class SetupStore {
+  private readonly db: Database.Database;
+
+  constructor(path: string, posix: boolean) {
+    if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
+    this.db = new Database(path);
+    try {
+      this.db.pragma('journal_mode = WAL');
+      this.db.pragma('synchronous = FULL');
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+        INSERT OR IGNORE INTO meta (k, v) VALUES ('schema', '${SCHEMA_VERSION}');
+        CREATE TABLE IF NOT EXISTS harnesses (harness TEXT PRIMARY KEY, def TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS secrets (name TEXT PRIMARY KEY, value TEXT NOT NULL);
+      `);
+      const v = (this.db.prepare("SELECT v FROM meta WHERE k = 'schema'").get() as { v: string } | undefined)?.v;
+      if (v !== SCHEMA_VERSION) throw new Error(`The setup store ${path} has schema ${String(v)}; this engine reads schema ${SCHEMA_VERSION}.`);
+      // the secrets' values live here: only the engine's own user reads the file (ADR-0023)
+      if (posix && path !== ':memory:') for (const f of [path, `${path}-wal`, `${path}-shm`]) chmodQuiet(f);
+    } catch (e) {
+      this.db.close();
+      throw e;
+    }
+  }
+
+  harnesses(): Map<string, SetupHarness> {
+    const rows = this.db.prepare('SELECT harness, def FROM harnesses ORDER BY harness').all() as Array<{ harness: string; def: string }>;
+    return new Map(rows.map((r) => [r.harness, SetupHarness.parse(JSON.parse(r.def))]));
+  }
+
+  putHarness(harness: string, def: SetupHarness): void {
+    this.db.prepare('INSERT INTO harnesses (harness, def) VALUES (?, ?) ON CONFLICT(harness) DO UPDATE SET def = excluded.def').run(harness, JSON.stringify(def));
+  }
+
+  removeHarness(harness: string): boolean {
+    return this.db.prepare('DELETE FROM harnesses WHERE harness = ?').run(harness).changes > 0;
+  }
+
+  secret(name: string): string | undefined {
+    return (this.db.prepare('SELECT value FROM secrets WHERE name = ?').get(name) as { value: string } | undefined)?.value;
+  }
+
+  secretNames(): string[] {
+    return (this.db.prepare('SELECT name FROM secrets ORDER BY name').all() as Array<{ name: string }>).map((r) => r.name);
+  }
+
+  putSecret(name: string, value: string): void {
+    this.db.prepare('INSERT INTO secrets (name, value) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value').run(name, value);
+  }
+
+  removeSecret(name: string): boolean {
+    return this.db.prepare('DELETE FROM secrets WHERE name = ?').run(name).changes > 0;
+  }
+
+  close(): void {
+    this.db.close();
+  }
+}
+
+function chmodQuiet(f: string): void {
+  try {
+    chmodSync(f, 0o600);
+  } catch (e) {
+    // the -wal and -shm files exist only while the database is open in WAL mode
+    if (!(e instanceof Error && 'code' in e && e.code === 'ENOENT')) throw e;
+  }
+}
+
+export interface MachineOptions {
+  /** The environment's default agent and the others (ADR-0043): the seed. */
+  agent: AgentCommand;
+  agents: AgentCommands;
+  /** The engine's environment: the seed for secret values. */
+  env: Readonly<Record<string, string | undefined>>;
+  store: SetupStore;
+  /** The tool servers this machine defines (FLOWBENCH_ENGINE_SERVERS), as facts. */
+  servers: readonly ServerFacts[];
+  /** Checks one harness's agent now (agent-acp `probeHarness`), started in `cwd`. */
+  probe: (harness: string, cmd: AgentCommand, cwd: string) => Promise<Probed>;
+  /** Whether a program is on this machine. */
+  programFound: (command: string) => Promise<boolean>;
+  /** An empty folder of its own the checks start agents in. */
+  cwd: string;
+  now: () => string;
+}
+
+/** The machine as the engine knows it: its setup (the runner reads it each turn) and its readiness. */
+export class Machine implements MachineSetup {
+  private readonly checked = new Map<string, HarnessReadiness>();
+  private readonly checking = new Map<string, Promise<HarnessReadiness>>();
+
+  constructor(private readonly o: MachineOptions) {}
+
+  /** The agents by harness, the default first: the environment's, each replaced or joined by the store's. */
+  agents(): ReadonlyMap<string, AgentCommand> {
+    const seed = agentsByHarness(this.o.agent, this.o.agents);
+    const out = new Map<string, AgentCommand>();
+    const stored = this.o.store.harnesses();
+    for (const [h, a] of seed) out.set(h, a);
+    for (const [h, def] of stored) out.set(h, this.command(h, def, seed.get(h)));
+    return out;
+  }
+
+  private command(harness: string, def: SetupHarness, seed: AgentCommand | undefined): AgentCommand {
+    // what the store does not say (session meta, options) is the seed's for the same harness
+    return AgentCommand.parse({ ...(seed ?? {}), command: def.command, args: def.args, env: def.env, target: harness, ...(def.readiness !== undefined ? { readiness: def.readiness } : seed?.readiness !== undefined ? { readiness: seed.readiness } : {}) });
+  }
+
+  /** A secret value: the store's, else the environment's; an empty value is none. */
+  value(name: string): string | undefined {
+    const v = this.o.store.secret(name) ?? this.o.env[name];
+    return v === undefined || v === '' ? undefined : v;
+  }
+
+  /** What the machine is set up with, without a secret's value. */
+  view(): SetupView {
+    const stored = this.o.store.harnesses();
+    const harnesses = [...this.agents()].map(([harness, a]) => ({ harness, command: a.command, args: a.args, ...(a.readiness !== undefined ? { readiness: a.readiness } : {}), from: stored.has(harness) ? ('setup' as const) : ('environment' as const) }));
+    return { harnesses, secrets: this.o.store.secretNames().map((name) => ({ name, from: 'setup' as const })) };
+  }
+
+  putHarness(harness: string, def: SetupHarness): void {
+    this.o.store.putHarness(harness, def);
+    this.checked.delete(harness);
+  }
+
+  /** Back to what the environment says (or no agent, when it says none). */
+  removeHarness(harness: string): boolean {
+    this.checked.delete(harness);
+    return this.o.store.removeHarness(harness);
+  }
+
+  putSecret(name: string, value: string): void {
+    this.o.store.putSecret(name, value);
+  }
+
+  removeSecret(name: string): boolean {
+    return this.o.store.removeSecret(name);
+  }
+
+  close(): void {
+    this.o.store.close();
+  }
+
+  /** One harness checked now; checks asked at once share one. */
+  private async probe(harness: string, cmd: AgentCommand): Promise<HarnessReadiness> {
+    const running = this.checking.get(harness);
+    if (running !== undefined) return running;
+    const from = this.o.store.harnesses().has(harness) ? ('setup' as const) : ('environment' as const);
+    const p = this.o
+      .probe(harness, cmd, this.o.cwd)
+      .then((r): HarnessReadiness => ({ ...r, from, checkedAt: this.o.now() }))
+      .finally(() => this.checking.delete(harness));
+    this.checking.set(harness, p);
+    const r = await p;
+    this.checked.set(harness, r);
+    return r;
+  }
+
+  /**
+   * The machine's readiness. Every harness is answered from its last check, unless `fresh` or
+   * named in `harnesses` (checked now) or never checked; the secrets and programs asked, those of
+   * the machine's own servers, and the secrets the store holds, are answered now.
+   */
+  async readiness(ask: Partial<ReadinessAsk> = {}): Promise<MachineReadiness> {
+    mkdirSync(this.o.cwd, { recursive: true });
+    const harnesses = await Promise.all(
+      [...this.agents()].map(([h, a]) => {
+        const kept = this.checked.get(h);
+        const again = ask.fresh === true || (ask.harnesses?.includes(h) ?? false) || kept === undefined || kept.command !== a.command;
+        return again ? this.probe(h, a) : Promise.resolve(kept);
+      }),
+    );
+    // the machine's own servers' secrets and programs are always answered: it runs them as it defines them
+    const names = [...new Set([...(ask.secrets ?? []), ...this.o.servers.flatMap((x) => x.secrets), ...this.o.store.secretNames()])];
+    const secrets: SecretReadiness[] = names.map((name) => {
+      const inStore = this.o.store.secret(name) !== undefined;
+      const present = this.value(name) !== undefined;
+      return { name, present, ...(present ? { from: inStore ? ('setup' as const) : ('environment' as const) } : {}) };
+    });
+    const programs: ProgramReadiness[] = await Promise.all([...new Set([...(ask.programs ?? []), ...this.o.servers.flatMap((x) => (x.program === undefined ? [] : [x.program]))])].map(async (command) => ({ command, found: await this.o.programFound(command) })));
+    return { harnesses, secrets, programs, servers: [...this.o.servers], checkedAt: this.o.now() };
+  }
+}
+
+/**
+ * The machine of a real engine: its store in the data folder, its agents checked with real
+ * processes (agent-acp `probeHarness`), its programs looked up on `PATH`.
+ */
+export function machineOf(cfg: Pick<EngineConfig, 'dataDir' | 'agent' | 'agents' | 'servers'>, env: Readonly<Record<string, string | undefined>>, platform: NodeJS.Platform): Machine {
+  const found = async (command: string): Promise<boolean> => (await findProgram(command, env, platform)) !== undefined;
+  return new Machine({
+    agent: cfg.agent,
+    agents: cfg.agents,
+    env,
+    store: new SetupStore(join(cfg.dataDir, 'setup.db'), platform !== 'win32'),
+    servers: serverFacts(cfg.servers),
+    probe: (harness, cmd, cwd) => probeHarness({ env, servers: cfg.servers, installed: (a) => found(a.command) }, harness, cmd, spawnAgent, cwd),
+    programFound: found,
+    cwd: join(cfg.dataDir, 'readiness'),
+    now: () => new Date().toISOString(),
+  });
+}
+
+export { harnessOf };

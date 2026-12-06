@@ -356,7 +356,7 @@ export class LiveShare {
   }
 }
 
-/** LV3: frames a reader may hold unread before it starts again from its last event. */
+/** GA16: frames a reader may hold unread before it starts again from its last event. */
 export const QUEUE_LIMIT = 10_000;
 
 /**

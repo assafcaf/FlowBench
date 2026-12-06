@@ -22,6 +22,29 @@ const SIZE_RULES = [
   },
 ];
 
+// ADR-0050: the browser holds one live stream, opened only by apps/web/src/live. Anywhere else in
+// the web app, a stream of its own (EventSource, a fetch that asks for text/event-stream) or a
+// second way to share one (SharedWorker, BroadcastChannel) is refused.
+const STREAM_NAMES = new Set(['EventSource', 'SharedWorker', 'BroadcastChannel']);
+const ONE_STREAM_MESSAGE = 'ADR-0050: the browser holds one live stream. Read a topic through live() in apps/web/src/live (or a client given `live`), never a stream of your own.';
+const oneStream = {
+  meta: { type: 'problem', docs: { description: 'One live stream per browser (ADR-0050)' }, schema: [] },
+  create(context) {
+    return {
+      Identifier(node) {
+        if (STREAM_NAMES.has(node.name)) context.report({ node, message: ONE_STREAM_MESSAGE });
+      },
+      Literal(node) {
+        if (typeof node.value === 'string' && node.value.toLowerCase().includes('text/event-stream')) context.report({ node, message: ONE_STREAM_MESSAGE });
+      },
+      TemplateElement(node) {
+        if (node.value.raw.toLowerCase().includes('text/event-stream')) context.report({ node, message: ONE_STREAM_MESSAGE });
+      },
+    };
+  },
+};
+export const FLOWBENCH_PLUGIN = { rules: { 'one-stream': oneStream } };
+
 // Engineering standard R2, R3, R6, R7, R8 (docs/engineering-standard.md): type-aware, strictest
 // rules, zero findings, for every package under the standard. A package joins by adding its globs.
 const STANDARD_FILES = ['packages/schema/**/*.ts', 'packages/core/**/*.ts', 'packages/contracts/**/*.ts', 'packages/engine/**/*.ts', 'packages/engine-node/**/*.ts', 'packages/service-node/**/*.ts', 'packages/engine-server/**/*.ts', 'packages/gateway/**/*.ts', 'packages/agent-acp/**/*.ts', 'packages/registry/**/*.ts', 'packages/library/**/*.ts', 'packages/compiler/**/*.ts', 'packages/workflow-tools/**/*.ts', 'packages/assistant/**/*.ts', 'packages/checks/**/*.ts', 'packages/testkit/**/*.ts', 'tests/services/**/*.ts', 'packages/gateway-client/**/*.ts', 'packages/stack/**/*.ts', 'packages/runs-client/**/*.ts', 'packages/run-view/**/*.ts', 'packages/run-import/**/*.ts', 'tests/ui/**/*.ts'];
@@ -163,5 +186,12 @@ export default tseslint.config(
     // ui/ is the design system itself: no glyph text and only the three icon sizes.
     files: ['apps/web/src/ui/**/*.tsx'],
     rules: { 'no-restricted-syntax': ['error', ...GLYPH_RULES, ...ICON_TEXT_RULES, ...SIZE_RULES] },
+  },
+  {
+    // ADR-0050: only apps/web/src/live reaches a stream
+    files: ['apps/web/src/**/*.ts', 'apps/web/src/**/*.tsx'],
+    ignores: ['apps/web/src/live/**'],
+    plugins: { flowbench: FLOWBENCH_PLUGIN },
+    rules: { 'flowbench/one-stream': 'error' },
   },
 );

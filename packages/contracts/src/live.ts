@@ -28,13 +28,13 @@ export const LIVE_PATH = '/v1/live';
 
 /** Bounds of the live stream (rule R5). Each is an assumption in docs/assumptions.md (GA rows). */
 export const LIVE_LIMITS = {
-  /** GA7: topics one stream carries at once. */
+  /** GA12: topics one stream carries at once. */
   topicsPerStream: 200,
-  /** GA8: live streams one person holds at once (one per browser, plus the odd tool). */
+  /** GA13: live streams one person holds at once (one per browser, plus the odd tool). */
   streamsPerPerson: 16,
-  /** GA9: bytes a stream may have unsent before it is cut (the client reconnects and resumes). */
+  /** GA14: bytes a stream may have unsent before it is cut (the client reconnects and resumes). */
   backlogBytes: 8 * 1024 * 1024,
-  /** GA10: topics one `LiveChange` names. */
+  /** GA15: topics one `LiveChange` names. */
   changeTopics: 200,
 } as const;
 

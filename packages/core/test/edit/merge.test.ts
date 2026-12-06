@@ -2,7 +2,7 @@
  *  a real clash decided by the person, never by the importer. Fixture: fixtures/pad-like. */
 import { describe, expect, it } from 'vitest';
 import type { WorkflowFile } from '@flowbench/schema';
-import { clashKey, importClashes, importRefusal, importWorkflows, validate, type ClashChoice } from '../../src/index.js';
+import { baseOf, clashKey, importClashes, importRefusal, importWorkflows, setBase, validate, type ClashChoice } from '../../src/index.js';
 import { padLike } from '../validate/helpers.js';
 import { must } from '../../src/fault.js';
 
@@ -98,5 +98,23 @@ describe('importWorkflows', () => {
     const r = importWorkflows(here, padLike(), none);
     const cmds = r.file.workflows.flatMap((w) => w.steps.flatMap((s) => (s.kind === 'trigger' && s.on !== 'called' ? [s.command ?? s.id] : [])));
     expect(new Set(cmds).size).toBe(cmds.length);
+  });
+});
+
+describe('importWorkflows: where copies came from', () => {
+  const H = `sha256:${'a'.repeat(64)}`;
+  it('travels with an added entity, under its new name when it was renamed; the same content keeps ours', () => {
+    const here = padLike();
+    const them = padLike();
+    const a = first(them);
+    a.system = 'theirs';
+    setBase(them, 'agent', a.name, { version: 4, hash: H });
+    setBase(them, 'skill', 'write-plan', { version: 2, hash: H });
+    const { file, renamed } = importWorkflows(here, them, new Map([[clashKey({ kind: 'agent', name: a.name }), 'rename']]));
+    const to = must(renamed[0], 'the renamed agent').to;
+    expect(baseOf(file, 'agent', to)).toEqual({ version: 4, hash: H });
+    expect(baseOf(file, 'agent', a.name)).toBeUndefined();
+    // same content here, no base here: theirs is taken
+    expect(baseOf(file, 'skill', 'write-plan')).toEqual({ version: 2, hash: H });
   });
 });

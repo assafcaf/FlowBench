@@ -3,14 +3,16 @@
  * in its document; these are the two ways between them and the Library:
  * - "From the Library" lists the Library's entities of the tab's type; adding one copies its newest
  *   definition into the draft (a taken name gets the next free one).
- * - On an entity page, how the copy stands (up to date, vN available, changed here, not in the
- *   Library) as glyph + word, with the one action that state calls for: save it, or take vN.
+ * - On an entity page, how the copy stands (up to date, vN available, "Copy of Library v1 · changed
+ *   here", not in the Library) as glyph + word, with the actions that state calls for. The file
+ *   records which Library version each copy came from (`library.from`, by content hash).
  * Quiet by design: nothing shows when the Library has nothing to say.
  */
 import type { Definition } from '@flowbench/contracts';
-import type { PluginDef, WorkflowFile } from '@flowbench/schema';
+import type { LibraryBase, PluginDef, WorkflowFile } from '@flowbench/schema';
 import { useEffect, useState } from 'react';
-import { editor } from '../store/editor';
+import { editor, useEditor } from '../store/editor';
+import { setBase } from '@flowbench/core';
 import { entitiesOf, uniqueName, type AnyEntity } from '../store/ops';
 import { entityHref } from '../store/route';
 import { Badge } from '../ui/Chip';
@@ -18,7 +20,7 @@ import { Button } from '../ui/controls';
 import { editThen } from '../ui/editGate';
 import { Icon, TypeIcon } from '../ui/Icon';
 import { COLLECTION, ENTITY, type EntityKind } from '../ui/types';
-import { library, saveToLibrary, standingOf, type Shared, type Standing } from './service';
+import { library, saveToLibrary, standingFor, type Shared, type Standing } from './service';
 
 const said = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
@@ -56,6 +58,8 @@ async function addShared(kind: EntityKind, name: string): Promise<void> {
       let as = '';
       editor().getState().edit((d) => {
         as = copyIntoDoc(d, kind, got.definition);
+        // Where the copy came from (ADR-0015 provenance); a copy under another name is its own entity.
+        if (as === got.definition.name) setBase(d, kind, as, { version: got.latest, hash: got.hash });
       });
       location.hash = entityHref(kind, as);
     });
@@ -116,17 +120,26 @@ export function FromLibrary({ kind, onClose }: { kind: EntityKind; onClose: () =
 const TONE: Record<Standing['state'], 'done' | 'needs' | 'neutral'> = { current: 'done', behind: 'needs', changed: 'neutral', new: 'neutral' };
 const ICON = { current: 'check', behind: 'download', changed: 'edit', new: 'library' } as const;
 
-/** How this copy stands against the Library, and the one action that state calls for. */
+/** Records where the open file's copy came from, in the draft (the copy itself is unchanged). */
+function recordBase(kind: EntityKind, name: string, base: LibraryBase): void {
+  editThen(() => editor().getState().edit((d) => setBase(d, kind, name, base)));
+}
+
+/**
+ * How this copy stands against the Library, and the actions that state calls for: save it (a new
+ * entity, or the next version), take the newest version, or both when the copy was changed here.
+ */
 export function LibraryStanding({ kind, e }: { kind: EntityKind; e: AnyEntity }) {
   const [standing, setStanding] = useState<Standing | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const definition = e as unknown as Definition;
-  const key = JSON.stringify(e);
+  // the recorded object itself (a stable reference between renders), not a copy
+  const base = useEditor((s) => s.doc.library.from?.[COLLECTION[kind]]?.[e.name]);
+  const key = JSON.stringify([e, base]);
   useEffect(() => {
     let live = true;
-    library()
-      .match(kind, definition)
-      .then((m) => live && setStanding(standingOf(m)))
+    standingFor(library(), kind, definition, base)
+      .then((x) => live && setStanding(x))
       // a Library that does not answer says nothing here: the page is the project's copy
       .catch(() => live && setStanding(undefined));
     return () => {
@@ -137,9 +150,10 @@ export function LibraryStanding({ kind, e }: { kind: EntityKind; e: AnyEntity })
   const save = async () => {
     setBusy(true);
     try {
-      const v = await saveToLibrary(library(), kind, definition, '');
+      const saved = await saveToLibrary(library(), kind, definition, '');
+      recordBase(kind, e.name, saved);
       setStanding({ state: 'current', word: 'Up to date' });
-      editor().getState().toast(`Saved to the Library as v${String(v)}.`);
+      editor().getState().toast(`Saved to the Library as v${String(saved.version)}.`);
     } catch (x) {
       editor().getState().toast(`Not saved. ${said(x)}`);
     } finally {
@@ -149,7 +163,16 @@ export function LibraryStanding({ kind, e }: { kind: EntityKind; e: AnyEntity })
   const take = async () => {
     try {
       const got = await library().get(kind, e.name);
-      editThen(() => editor().getState().edit((d) => replaceInDoc(d, kind, e.name, got.definition)));
+      editThen(() =>
+        editor()
+          .getState()
+          .edit((d) => {
+            replaceInDoc(d, kind, e.name, got.definition);
+            setBase(d, kind, e.name, { version: got.latest, hash: got.hash });
+          }),
+      );
+      // Taking the newest over a changed copy drops what was changed here: Undo brings it back.
+      if (standing.state === 'changed') editor().getState().toast(`Took Library v${String(got.latest)} of ${e.name}; the changes made here are gone.`, true);
     } catch (x) {
       editor().getState().toast(`Not updated. ${said(x)}`);
     }
@@ -159,10 +182,19 @@ export function LibraryStanding({ kind, e }: { kind: EntityKind; e: AnyEntity })
       <Badge tone={TONE[standing.state]} icon={ICON[standing.state]}>
         {standing.word}
       </Badge>
-      {standing.state === 'new' || standing.state === 'changed' ? (
+      {standing.state === 'new' ? (
         <Button kind="quiet" small disabled={busy} onClick={() => void save()}>
           Save to the Library
         </Button>
+      ) : standing.state === 'changed' ? (
+        <>
+          <Button kind="quiet" small disabled={busy} onClick={() => void save()}>
+            Publish to the Library as v{standing.latest + 1}
+          </Button>
+          <Button kind="quiet" small disabled={busy} onClick={() => void take()}>
+            Take Library&apos;s newest (v{standing.latest})
+          </Button>
+        </>
       ) : standing.state === 'behind' ? (
         <Button kind="quiet" small onClick={() => void take()}>
           Use v{standing.latest}

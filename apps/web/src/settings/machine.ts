@@ -71,6 +71,9 @@ export interface ServerRow {
   tone: BadgeTone;
 }
 
+/** P14-2: what a server that reads no token and refuses FlowBench needs, until the engine signs in to servers itself. */
+export const NO_SIGN_IN = "It needs a sign-in this machine can't do yet (such as OAuth in a browser). Use a token-based server for it, one that reads its token as ${NAME}.";
+
 const TRANSPORT: Readonly<Record<ServerFacts['transport'], string>> = { stdio: 'Local program', http: 'Remote (HTTP)', sse: 'Remote (SSE)' };
 
 export function serverRow(lib: ServerFacts & { plugin: string }, r: MachineReadiness): ServerRow {
@@ -87,7 +90,8 @@ export function serverRow(lib: ServerFacts & { plugin: string }, r: MachineReadi
   // P7-3: "Ready" only once a client listed its tools; defined and set up is not yet working
   const c = r.toolChecks?.find((t) => t.server === x.name);
   if (c?.state === 'reachable') return { ...base, state: 'Ready', tone: 'done', note: `Lists ${String(c.tools ?? 0)} tool${c.tools === 1 ? '' : 's'}.` };
-  if (c?.state === 'needs-sign-in') return { ...base, state: 'Needs sign-in', tone: 'failed', note: `${capital(c.reason ?? 'it refused FlowBench')}. Set its token, then check again.` };
+  // P14-2: a server that reads no token signs in some other way (OAuth), which the engine can't do yet
+  if (c?.state === 'needs-sign-in') return { ...base, state: 'Needs sign-in', tone: 'failed', note: `${capital(c.reason ?? 'it refused FlowBench')}. ${x.secrets.length > 0 ? 'Set its token, then check again.' : NO_SIGN_IN}` };
   if (c?.state === 'unreachable') return { ...base, state: "Can't reach", tone: 'failed', note: `${capital(c.reason ?? 'it did not answer')}. Check that it runs and its address, then check again.` };
   return { ...base, state: 'Not checked', tone: 'neutral', note: c?.reason !== undefined && c.reason !== 'not checked yet: press Check' ? capital(c.reason) : 'Press Check again to connect to it and list its tools.' };
 }

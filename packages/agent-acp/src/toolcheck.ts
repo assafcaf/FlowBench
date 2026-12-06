@@ -56,7 +56,7 @@ export const checkServer: CheckServer = async (spec, o) => {
     return { state: 'reachable', tools: listed.tools.length };
   } catch (e) {
     const code = e instanceof StreamableHTTPError ? e.code : undefined;
-    if (code === 401 || code === 403) return { state: 'needs-sign-in', reason: `it answers HTTP ${String(code)}: its token is missing, wrong or expired` };
+    if (code === 401 || code === 403) return { state: 'needs-sign-in', reason: `it answers HTTP ${String(code)} without a sign-in it takes` };
     return { state: 'unreachable', reason: e instanceof Error ? e.message : String(e) };
   } finally {
     if (timer !== undefined) clearTimeout(timer);
@@ -110,5 +110,5 @@ export class ToolChecks {
 
 /** A step's failure before its turn, naming the server and why (P7-3). */
 export function unusable(server: string, c: ToolCheck & { state: 'needs-sign-in' | 'unreachable' }): Error {
-  return new Error(`The tool server "${server}" isn't usable: ${c.state === 'needs-sign-in' ? 'it needs a sign-in' : 'it cannot be reached'} (${c.reason ?? 'no reason given'}). ${c.state === 'needs-sign-in' ? 'Set its token in Settings › Runs' : 'Check that it runs and its address'}, then Retry.`);
+  return new Error(`The tool server "${server}" isn't usable: ${c.state === 'needs-sign-in' ? 'it needs a sign-in' : 'it cannot be reached'} (${c.reason ?? 'no reason given'}). ${c.state === 'needs-sign-in' ? "Set its token in Settings › Runs (a server that signs in another way, such as OAuth, can't be used by runs yet)" : 'Check that it runs and its address'}, then Retry.`);
 }

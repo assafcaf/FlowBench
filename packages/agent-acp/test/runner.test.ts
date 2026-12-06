@@ -544,7 +544,7 @@ describe('one harness\'s agent checked now (ADR-0046)', () => {
     const asked: unknown[] = [];
     const f = fake({ caps: { http: true } });
     const run = (state: 'reachable' | 'needs-sign-in') => acpRunner(options(f, { toolCheck: (spec) => (asked.push(spec), Promise.resolve({ state, ...(state === 'reachable' ? { tools: 1 } : { reason: 'it answers HTTP 401' }), at: 0 })) })).run(call(ctx(), { bindings: [{ capability: 'tracker', servers: ['web'] }] }));
-    await expect(run('needs-sign-in')).rejects.toThrow('The tool server "tracker" isn\'t usable: it needs a sign-in (it answers HTTP 401). Set its token in Settings › Runs, then Retry.');
+    await expect(run('needs-sign-in')).rejects.toThrow('The tool server "tracker" isn\'t usable: it needs a sign-in (it answers HTTP 401). Set its token in Settings › Runs (a server that signs in another way, such as OAuth, can\'t be used by runs yet), then Retry.');
     expect(f.log.news).toEqual([]);
     // the server checked is the one the agent would be given, values filled
     expect(asked).toEqual([{ type: 'http', name: 'tracker', url: 'https://tools.example/mcp', headers: [{ name: 'authorization', value: 'Bearer s3cr3t' }] }]);

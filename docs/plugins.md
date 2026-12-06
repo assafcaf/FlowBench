@@ -36,7 +36,12 @@ A workflow is versioned, shared and copied into every repo it dresses, so a toke
 **F23** refuses one: a header or variable whose name says token, key, secret, password or auth may
 only be `${NAME}` (e.g. `Bearer ${GITHUB_TOKEN}`), and no value may have the shape of a known token
 (`ghp_…`, `ATATT…`, `xoxb-…`, `user:pass@`…). Claude Code expands `${NAME}` from the environment it
-starts in. Remote servers with OAuth (Atlassian, Linear, Sentry) need nothing at all.
+starts in. In Claude Code on your own machine, a remote server with OAuth (Atlassian, Linear,
+Sentry) signs in once with `/mcp`. In engine runs (Docker) nobody is there to sign in: the engine
+connects to each server as an MCP client before a step (P7-3), and a server that answers HTTP
+401/403 and reads no token shows as "Needs sign-in" with no way to sign in from this machine yet.
+Use a token-based server for engine runs (for Jira, the `mcp-atlassian` plugin with
+`JIRA_API_TOKEN`). OAuth sign-in for remote servers is proposed in ADR-0057.
 
 ## Why this shape (research, 2026-11-30)
 

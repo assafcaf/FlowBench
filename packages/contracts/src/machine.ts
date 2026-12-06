@@ -254,7 +254,7 @@ export function machineGaps(d: MachineDemand, r: MachineReadiness): MachineGap[]
     if (s.program !== undefined && programs.get(s.program) === false)
       once(`p:${s.server}`, { level: 'error', kind: 'server-program', server: s.server, message: `The tool server "${s.server}" (${s.usedBy}) runs "${s.program}", which is not on this machine. Install it, or set a local path for "${s.server}" in FLOWBENCH_ENGINE_SERVERS.` });
     const c = checks.get(s.server);
-    if (c?.state === 'needs-sign-in') once(`c:${s.server}`, { level: 'error', kind: 'server-check', server: s.server, message: `The tool server "${s.server}" (${s.usedBy}) needs a sign-in${c.reason ? `: ${c.reason}` : ''}. Set its token in Settings › Runs, then check again.` });
+    if (c?.state === 'needs-sign-in') once(`c:${s.server}`, { level: 'error', kind: 'server-check', server: s.server, message: `The tool server "${s.server}" (${s.usedBy}) needs a sign-in${c.reason ? `: ${c.reason}` : ''}. ${s.secrets.length > 0 ? 'Set its token in Settings › Runs, then check again.' : "It reads no token, so it signs in some other way (such as OAuth in a browser), which this machine can't do yet. Use a token-based server for it."}` });
     else if (c?.state === 'unreachable') once(`c:${s.server}`, { level: 'error', kind: 'server-check', server: s.server, message: `The tool server "${s.server}" (${s.usedBy}) cannot be reached${c.reason ? `: ${c.reason}` : ''}. Check that it runs and its address, then check again.` });
   }
   return out;

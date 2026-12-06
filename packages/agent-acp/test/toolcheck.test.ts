@@ -37,7 +37,7 @@ describe('a tool server checked as an MCP client (P7-3)', () => {
   });
 
   it('says a server that answers 401 needs a sign-in, and one that cannot be reached or exits is unreachable', async () => {
-    expect(await checkServer({ type: 'http', name: 'tracker', url: locked.url, headers: [{ name: 'Authorization', value: 'Bearer wrong' }] }, o)).toEqual({ state: 'needs-sign-in', reason: 'it answers HTTP 401: its token is missing, wrong or expired' });
+    expect(await checkServer({ type: 'http', name: 'tracker', url: locked.url, headers: [{ name: 'Authorization', value: 'Bearer wrong' }] }, o)).toEqual({ state: 'needs-sign-in', reason: 'it answers HTTP 401 without a sign-in it takes' });
     expect(await checkServer({ type: 'http', name: 'tracker', url: 'http://127.0.0.1:9/mcp', headers: [] }, o)).toMatchObject({ state: 'unreachable' });
     expect(await checkServer({ name: 'tracker', command: process.execPath, args: [MOCK, '--exit'], env: [] }, o)).toMatchObject({ state: 'unreachable' });
     expect(await checkServer({ name: 'tracker', command: process.execPath, args: ['-e', 'setInterval(() => {}, 1000)'], env: [] }, { ...o, deadlineMs: 200 })).toEqual({ state: 'unreachable', reason: 'it did not answer within 200 ms' });
@@ -71,7 +71,7 @@ describe('a tool server checked as an MCP client (P7-3)', () => {
   });
 
   it('names the server and what to do when it cannot serve', () => {
-    expect(unusable('tracker', { state: 'needs-sign-in', reason: 'it answers HTTP 401', at: 0 }).message).toBe('The tool server "tracker" isn\'t usable: it needs a sign-in (it answers HTTP 401). Set its token in Settings › Runs, then Retry.');
+    expect(unusable('tracker', { state: 'needs-sign-in', reason: 'it answers HTTP 401', at: 0 }).message).toBe('The tool server "tracker" isn\'t usable: it needs a sign-in (it answers HTTP 401). Set its token in Settings › Runs (a server that signs in another way, such as OAuth, can\'t be used by runs yet), then Retry.');
     expect(unusable('tracker', { state: 'unreachable', at: 0 }).message).toBe('The tool server "tracker" isn\'t usable: it cannot be reached (no reason given). Check that it runs and its address, then Retry.');
   });
 });

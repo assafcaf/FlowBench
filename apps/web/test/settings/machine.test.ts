@@ -1,7 +1,7 @@
 /** Settings › Runs (ADR-0046): each harness in words, never "works" when FlowBench cannot tell; the calls through the Gateway. */
 import type { HarnessReadiness, MachineReadiness, Result, SetupView } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
-import { harnessRow, serverRow, readReadiness, removeSecret, resetHarness, saveHarness, saveSecret, type MachinePort } from '../../src/settings/machine';
+import { NO_SIGN_IN, harnessRow, serverRow, readReadiness, removeSecret, resetHarness, saveHarness, saveSecret, type MachinePort } from '../../src/settings/machine';
 
 const at = '2026-12-06T10:00:00.000Z';
 const h = (o: Partial<HarnessReadiness> = {}): HarnessReadiness => ({ harness: 'codex', command: 'codex-acp', found: true, started: true, version: '0.16.0', transports: { http: true, sse: false }, authMethods: [], signIn: 'signed-in', signInBy: 'command', from: 'environment', checkedAt: at, ...o });
@@ -80,8 +80,11 @@ describe('serverRow (ADR-0047)', () => {
     expect(checked({ server: 'gh', state: 'reachable', tools: 3 })).toMatchObject({ state: 'Ready', tone: 'done', note: 'Lists 3 tools.' });
     expect(checked({ server: 'gh', state: 'reachable', tools: 1 }).note).toBe('Lists 1 tool.');
     expect(checked({ server: 'gh', state: 'reachable' }).note).toBe('Lists 0 tools.');
-    expect(checked({ server: 'gh', state: 'needs-sign-in', reason: 'it answers HTTP 401' })).toMatchObject({ state: 'Needs sign-in', tone: 'failed', note: 'It answers HTTP 401. Set its token, then check again.' });
-    expect(checked({ server: 'gh', state: 'needs-sign-in' }).note).toBe('It refused FlowBench. Set its token, then check again.');
+    const withToken = (c: NonNullable<MachineReadiness['toolChecks']>[number]) => serverRow({ ...gh, secrets: ['GH_TOKEN'] }, r({ secrets: [{ name: 'GH_TOKEN', present: true }], toolChecks: [c] }));
+    expect(withToken({ server: 'gh', state: 'needs-sign-in', reason: 'it answers HTTP 401' })).toMatchObject({ state: 'Needs sign-in', tone: 'failed', note: 'It answers HTTP 401. Set its token, then check again.' });
+    expect(withToken({ server: 'gh', state: 'needs-sign-in' }).note).toBe('It refused FlowBench. Set its token, then check again.');
+    // P14-2: a server that reads no token (OAuth, like Atlassian's own) is never "Ready", and says what to use instead
+    expect(checked({ server: 'gh', state: 'needs-sign-in', reason: 'it answers HTTP 401' })).toMatchObject({ state: 'Needs sign-in', tone: 'failed', note: `It answers HTTP 401. ${NO_SIGN_IN}` });
     expect(checked({ server: 'gh', state: 'unreachable', reason: 'connect ECONNREFUSED' })).toMatchObject({ state: "Can't reach", tone: 'failed', note: 'Connect ECONNREFUSED. Check that it runs and its address, then check again.' });
     expect(checked({ server: 'gh', state: 'unreachable' }).note).toBe('It did not answer. Check that it runs and its address, then check again.');
     expect(checked({ server: 'gh', state: 'unchecked', reason: 'not checked yet: press Check' })).toMatchObject({ state: 'Not checked', tone: 'neutral', note: 'Press Check again to connect to it and list its tools.' });

@@ -172,11 +172,11 @@ describe('the engine over HTTP', () => {
     const servers = { 'jira-mcp': { type: 'http' as const, url: 'https://jira.example/mcp', headers: { Authorization: 'Bearer ${JIRA_TOKEN}' } } };
     const asked: unknown[] = [];
     let state: 'needs-sign-in' | 'reachable' = 'needs-sign-in';
-    const tools = testTools((spec) => (asked.push(spec), Promise.resolve(state === 'reachable' ? { state, tools: 2 } : { state, reason: 'it answers HTTP 401: its token is missing, wrong or expired' })));
+    const tools = testTools((spec) => (asked.push(spec), Promise.resolve(state === 'reachable' ? { state, tools: 2 } : { state, reason: 'it answers HTTP 401 without a sign-in it takes' })));
     const e = await engine({ clone: c, cfg: { servers }, env: { JIRA_TOKEN: 'old' }, tools });
     try {
       const refused = await e.send(command('start', 'r1', bound));
-      expect(refused.body).toMatchObject({ code: 'refused', message: 'The tool server "jira-mcp" (the run\'s tracker) needs a sign-in: it answers HTTP 401: its token is missing, wrong or expired. Set its token in Settings › Runs, then check again. Then start the run again.' });
+      expect(refused.body).toMatchObject({ code: 'refused', message: 'The tool server "jira-mcp" (the run\'s tracker) needs a sign-in: it answers HTTP 401 without a sign-in it takes. Set its token in Settings › Runs, then check again. Then start the run again.' });
       // checked exactly as a step would be given it: the machine's definition, its value filled
       expect(asked).toEqual([{ type: 'http', name: 'jira-mcp', url: 'https://jira.example/mcp', headers: [{ name: 'Authorization', value: 'Bearer old' }] }]);
       expect((await e.get('/v1/runs')).body).toEqual({ runs: [] });

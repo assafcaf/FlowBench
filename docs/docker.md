@@ -157,6 +157,10 @@ and it listed its tools (no tool is called, no model): **Check again** connects 
 start does too unless a check from the last 10 minutes is kept. A server that answers 401 or 403
 **needs a sign-in** (its token is missing, wrong or expired) and one that does not answer **can't be
 reached**: either stops a run before it starts, and stops a step before its turn, naming the server.
+A remote server that signs in with OAuth in a browser (Atlassian's own `mcp.atlassian.com`, Linear,
+Sentry) reads no token, so the engine can't sign in to it yet: it shows "Needs sign-in" with that
+said. Use a token-based server for it in engine runs (for Jira, `mcp-atlassian` with
+`JIRA_API_TOKEN`).
 
 - `FLOWBENCH_ENGINE_SERVERS` (optional): the overrides as JSON, each keyed by the plugin's server
   name: `{"atlassian":{"type":"http","url":"https://tracker.example/mcp","headers":{}}}`, or a local

@@ -76,7 +76,8 @@ Assistant) lists every agent that runs workflow steps and says, for each, **Sign
 signed in** or **Can't tell** (ADR-0046). The Run dialog and the engine judge a run by the same
 answer, before anything is written. "Can't tell" is a warning: that agent does not say whether it
 is signed in, so give it a readiness command there (one that exits 0 when signed in), or check its
-sign-in yourself. Codex and Pi sign in as "Codex and Pi" says.
+sign-in yourself. An agent that does not say but can open and close a session (Codex) is checked
+by opening one, with no prompt, so no model is called. Codex and Pi sign in as "Codex and Pi" says.
 
 The secrets tool servers read as `${NAME}` (a tracker's token) can be set on the same page: the
 engine keeps them in its data volume and never shows them again. A value in the engine's
@@ -113,7 +114,11 @@ ADR-0043). The engine image carries the ACP agents for both (`codex-acp`, `pi-ac
 in `docker/agents/`), and compose starts them with a default `FLOWBENCH_ENGINE_AGENTS`. They only
 need a sign-in, kept in the `codex-home` and `pi-home` volumes:
 
-- **Codex:** set `OPENAI_API_KEY` (or `CODEX_API_KEY`) in `.env`. To use your ChatGPT sign-in
+- **Codex:** set `OPENAI_API_KEY` (or `CODEX_API_KEY`) in `.env`, or as a secret in Settings › Runs.
+  Codex reads it only when asked to sign in with it (its ACP sign-in methods); FlowBench asks
+  when Codex refuses a session for want of a sign-in, which writes Codex's own `auth.json` in
+  `codex-home`. Settings › Runs then says **Signed in with OPENAI_API_KEY**: the key itself is
+  proven by the first step that calls the model. To use your ChatGPT sign-in
   instead, sign in with Codex on your own machine (`codex login`) and copy its `auth.json` in once:
   `docker compose cp ~/.codex/auth.json engine:/home/node/.codex/auth.json`, then
   `docker compose exec -u root engine chown node:node /home/node/.codex/auth.json`. (The image

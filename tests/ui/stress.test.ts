@@ -25,9 +25,12 @@ const s = useSuite('stress', {
   },
 });
 
-/** The records of one run: its sessions work in the run's own checkout, named by the run's id. */
+/**
+ * The records of one run: its prompts name the run's own files as the workflow wrote them
+ * (`.work/runs/<run>/…`, ADR-0038). Its folders cannot tell: no absolute path an agent sees names the run (ADR-0049).
+ */
 function ofRun(records: readonly MockRecord[], run: RunPage): MockRecord[] {
-  const ours = (r: MockRecord): boolean => (r.cwd ?? '').split(/[\\/]/).includes(run.id);
+  const ours = (r: MockRecord): boolean => (r.prompt ?? '').includes(`.work/runs/${run.id}/`);
   const mine = new Set(records.filter((r) => r.kind === 'prompt' && ours(r)).map((r) => r.sessionId));
   return records.filter((r) => mine.has(r.sessionId));
 }

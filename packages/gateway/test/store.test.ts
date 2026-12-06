@@ -36,7 +36,7 @@ describe('the Gateway\'s database', () => {
     const raw = new Database(path);
     raw.prepare("UPDATE meta SET v = '9' WHERE k = 'schema'").run();
     raw.close();
-    expect(() => new GatewayStore(path)).toThrow('has schema 9; this Gateway reads schema 2');
+    expect(() => new GatewayStore(path)).toThrow('has schema 9; this Gateway reads schema 3');
     const mem = new GatewayStore(':memory:');
     mem.close();
     const bad = join(dir, 'bad.db');
@@ -49,7 +49,7 @@ describe('the Gateway\'s database', () => {
     s.close();
   });
 
-  it('reads a schema 1 database as schema 2, keeping its runs, and keeps a deleted run out of the list (ES26)', () => {
+  it('reads a schema 1 database as schema 3, keeping its runs, and keeps a deleted run out of the list (ES26)', () => {
     const path = join(tmp(), 'gateway.db');
     const raw = new Database(path);
     raw.exec(`
@@ -67,9 +67,30 @@ describe('the Gateway\'s database', () => {
     expect(s.run('old')).toMatchObject({ run: 'old', deletedAt: 7 });
     expect(s.runsOf('assaf', undefined, 10).map((r) => r.run)).toEqual(['new']);
     s.close();
-    // opened again: already schema 2, nothing more to do
+    // opened again: already schema 3, nothing more to do
     const again = new GatewayStore(path);
     expect(again.run('old')?.deletedAt).toBe(7);
     again.close();
+  });
+
+  it('reads a schema 2 database as schema 3; a refused start keeps its key but names no run (QA P6-4)', () => {
+    const path = join(tmp(), 'gateway.db');
+    const raw = new Database(path);
+    raw.exec(`
+      CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+      INSERT INTO meta (k, v) VALUES ('schema', '2');
+      CREATE TABLE runs (n INTEGER PRIMARY KEY AUTOINCREMENT, run TEXT NOT NULL UNIQUE, person TEXT NOT NULL, key TEXT NOT NULL UNIQUE, fingerprint TEXT NOT NULL, project TEXT, version INTEGER, created_at INTEGER NOT NULL, deleted_at INTEGER);
+      INSERT INTO runs (run, person, key, fingerprint, project, version, created_at) VALUES ('old', 'assaf', 'assaf:k0', 'f', 'p1', 1, 1);
+    `);
+    raw.close();
+    const s = new GatewayStore(path);
+    expect(s.run('old')).toMatchObject({ run: 'old' });
+    s.claim('assaf:k1', { run: 'refused', person: 'assaf', fingerprint: 'f', project: 'p1', version: 1, createdAt: 2 });
+    s.refuse('assaf:k1', 'refused', 3);
+    // the key answers the same record, but no list or lookup shows a run
+    expect(s.claim('assaf:k1', { run: 'other', person: 'assaf', fingerprint: 'f', createdAt: 4 }).run).toBe('refused');
+    expect(s.run('refused')).toBeUndefined();
+    expect(s.runsOf('assaf', undefined, 10).map((r) => r.run)).toEqual(['old']);
+    s.close();
   });
 });

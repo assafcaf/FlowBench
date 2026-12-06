@@ -16,6 +16,20 @@ What is written here is what the code does today (`packages/engine`, PR #81, and
 | Late | Not applicable: a run has no plan until `start`, and every other command before it is refused (`conflict`, "The run has not started."). | `commands.test.ts` |
 | Changed by the caller after `start` | Has no effect: the run keeps its own parsed copy (E12). | `boundary.test.ts` |
 
+### The dress (in `start`, engine-api/1.11, ADR-0056)
+
+| Case | What happens | Proven by |
+|---|---|---|
+| Missing | A start without a dress runs on the base as it is (an already-dressed base plans an empty dress). | `engine-server/test/laydown.test.ts` |
+| Malformed | `StartDress` proves its shape and bounds (P21): `invalid`. A hash that is not its effects' SHA-256, a path into `.git`, `..`, an absolute path or one through a link: refused, nothing left behind. | `laydown.test.ts` › "refuses a dress whose hash…"; `engine-node/test/clone.test.ts` |
+| A branch outside `flowbench/`, a base the repository lacks, a continue whose base is not the old run's work | Refused before anything is made; the engine's clone and the person's repository are as they were. | `laydown.test.ts` › "refuses a dress whose hash…" |
+| Duplicated (the answer was lost) | The idempotency key answers the first run; a restart of the same start finds the branch at the base, makes the checkout again and lays the same overlay. A branch that moved elsewhere is refused. | `laydown.test.ts` › "a start asked again…"; `clone.test.ts` |
+| The person's repository changed meanwhile | The clone is fetched at the start; the plan was made for a commit, and the start names that commit, so a moved branch does not change what runs. | `stack/test/dress.test.ts` |
+| A continued run's old harness differs from the new one | Nothing to merge: neither is in history; the new one is laid over the old run's work. | `laydown.test.ts` › "a continue starts from the old run's work…"; `clone.test.ts` |
+| A workflow commits everything it sees (`git add -A`) | The harness is excluded or `skip-worktree`: only the work is committed. | `laydown.test.ts` › "a step that commits everything it sees…", "a step in its own worktree…" |
+| The kept overlay is missing or not its hash (a restart) | The run's next effect fails naming it; the run halts, and nothing is laid from it. | `laydown.test.ts` › "a kept harness that was changed…" |
+| The mirror push fails | The effect that committed fails with git's words; the run halts there and Retry pushes again. | **No test yet** |
+
 ### Commands: `answer`, `resumeHalt`, `message`, `stop`, `resume`
 
 | Case | What happens | Proven by |

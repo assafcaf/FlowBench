@@ -1,0 +1,187 @@
+/**
+ * The engine's own clone of each repository (ADR-0054 item 2, ADR-0056): a bare repository in the
+ * engine's data folder, fetched from the person's repository when a run is checked or started. Run
+ * checkouts and attempt worktrees are worktrees of it, so mode bits, line endings and a slow mount
+ * of the person's folder never reach a run, and nothing a run does is written into the person's
+ * repository except the mirror of its own branch (ADR-0048 item 6).
+ *
+ * - The person's branches are fetched as the clone's own branches (`main` is their `main`, so a
+ *   script that names the run's base branch finds it), except `flowbench/*`: those are the runs'
+ *   branches, which live here, and a fetch must never move one back. The person's copies of them
+ *   (mirrors, and branches of runs made before ADR-0048) are fetched into `refs/source/flowbench/*`,
+ *   so a run that continues an old one has its commits.
+ * - The clone carries the person's remotes (their URLs) and their repository's own identity, so a
+ *   workflow's script that pushes to `origin`, or commits, does what it did in their checkout.
+ * - The source is reached as the remote `flowbench-source`, which no workflow names.
+ *
+ * Every git move is one command with an argument list (SE3), bounded (W9), and a failure names
+ * what failed (R6).
+ */
+import { existsSync, mkdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { gitOk, gitSaid, git as machineGit, type Git } from './git.js';
+
+/** The remote the clone fetches the person's repository from. */
+export const SOURCE_REMOTE = 'flowbench-source';
+/** Where the person's copies of run branches are, in the clone. */
+export const SOURCE_RUNS = 'refs/source/flowbench/';
+/** Settings of the person's repository the clone copies, so commits and pushes in a run do what they do there. */
+const COPIED = ['user.name', 'user.email'] as const;
+
+/** A repository's name (`app`, `org/app`) as its clone's folder in `dir`: one segment per part, `.git` at the end. */
+export function cloneIn(dir: string, repo: string): string {
+  const parts = repo.split('/');
+  if (parts.some((p) => p === '' || p === '.' || p === '..')) throw new Error(`"${repo}" is not a repository name.`);
+  return `${join(dir, 'clones', ...parts)}.git`;
+}
+
+/** Whether `p` is a full commit id. */
+const COMMIT = /^([0-9a-f]{40}|[0-9a-f]{64})$/;
+
+/** One move per clone at a time in this process: two starts of one repository never fetch over each other. */
+const queues = new Map<string, Promise<unknown>>();
+function serial<T>(clone: string, f: () => Promise<T>): Promise<T> {
+  const before = queues.get(clone) ?? Promise.resolve();
+  const next = before.then(f, f);
+  const tail = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  queues.set(clone, tail);
+  void tail.then(() => {
+    if (queues.get(clone) === tail) queues.delete(clone);
+  });
+  return next;
+}
+
+/** `git config --local --get-regexp`, as name → values; none when the key is not set (exit 1). */
+async function localConfig(run: Git, repo: string, pattern: string): Promise<Array<[string, string]>> {
+  const r = await run(repo, ['config', '--local', '--get-regexp', pattern]);
+  if (r.code === 1) return [];
+  if (r.code !== 0) throw new Error(`Could not read the git settings of ${repo}: ${gitSaid(r)}`);
+  return r.stdout
+    .split(/\r?\n/)
+    .filter((l) => l.trim() !== '')
+    .map((l): [string, string] => {
+      const at = l.indexOf(' ');
+      return at < 0 ? [l, ''] : [l.slice(0, at), l.slice(at + 1)];
+    });
+}
+
+/**
+ * Make the clone of `source` at `clone` when it is not there, bring its remotes and identity in
+ * line with the source's, and fetch the source's branches and tags. Answers the clone's folder.
+ * A source that is not a git repository with a commit is an error naming it.
+ */
+export function syncClone(source: string, clone: string, run: Git = machineGit): Promise<string> {
+  return serial(clone, async () => {
+    if (!existsSync(source)) throw new Error(`The repository folder ${source} is not there.`);
+    const top = await run(source, ['rev-parse', '--git-dir']);
+    if (top.code !== 0) throw new Error(`${source} is not a git repository: ${gitSaid(top)}`);
+    if (!existsSync(join(clone, 'HEAD'))) {
+      mkdirSync(dirname(clone), { recursive: true });
+      await gitOk(run, dirname(clone), ['init', '--bare', '-q', clone], `Could not make the engine's clone ${clone}`);
+    }
+    // the person's remotes, by URL: a workflow's `git push origin` reaches what it reached in their checkout
+    const theirs = (await localConfig(run, source, '^remote\\.')).filter(([k]) => /^remote\.[^.]+(\..+)?\.(url|pushurl)$/.test(k) && !k.startsWith(`remote.${SOURCE_REMOTE}.`));
+    const ours = (await localConfig(run, clone, '^remote\\.')).filter(([k]) => !k.startsWith(`remote.${SOURCE_REMOTE}.`));
+    for (const name of new Set(ours.map(([k]) => k.split('.')[1] ?? ''))) {
+      if (name !== '' && !theirs.some(([k]) => k.startsWith(`remote.${name}.`))) await gitOk(run, clone, ['remote', 'remove', name], `Could not drop the remote ${name} from ${clone}`);
+    }
+    for (const [k, v] of theirs) {
+      await gitOk(run, clone, ['config', '--replace-all', k, v], `Could not set ${k} in ${clone}`);
+      const name = /^remote\.(.+)\.url$/.exec(k)?.[1];
+      if (name !== undefined) await gitOk(run, clone, ['config', '--replace-all', `remote.${name}.fetch`, `+refs/heads/*:refs/remotes/${name}/*`], `Could not set how ${clone} fetches ${name}`);
+    }
+    for (const key of COPIED) {
+      const [found] = (await localConfig(run, source, `^${key.replace('.', '\\.')}$`)).map(([, v]) => v);
+      if (found !== undefined) await gitOk(run, clone, ['config', key, found], `Could not set ${key} in ${clone}`);
+      else {
+        const r = await run(clone, ['config', '--unset-all', key]);
+        // 5: the key was not set, which is what was wanted
+        if (r.code !== 0 && r.code !== 5) throw new Error(`Could not clear ${key} in ${clone}: ${gitSaid(r)}`);
+      }
+    }
+    await gitOk(run, clone, ['config', `remote.${SOURCE_REMOTE}.url`, source], `Could not point ${clone} at ${source}`);
+    // no --prune: it would take the runs' own branches, which the source does not have, for stale ones
+    await gitOk(run, clone, ['fetch', '-q', '--update-head-ok', '--no-write-fetch-head', SOURCE_REMOTE, '+refs/heads/*:refs/heads/*', '^refs/heads/flowbench/*', '+refs/tags/*:refs/tags/*'], `Could not fetch ${source} into the engine's clone`);
+    // a negative refspec holds for the whole fetch, so the person's copies of run branches come in a second one
+    await gitOk(run, clone, ['fetch', '-q', '--no-write-fetch-head', SOURCE_REMOTE, `+refs/heads/flowbench/*:${SOURCE_RUNS}*`], `Could not fetch the run branches of ${source} into the engine's clone`);
+    return clone;
+  });
+}
+
+/**
+ * The full commit id `at` names in the clone: a commit id, or a branch of the person's (as the
+ * last fetch brought it). Undefined when the clone has no such commit or branch.
+ */
+export async function commitIn(clone: string, at: string, run: Git = machineGit): Promise<string | undefined> {
+  const ref = COMMIT.test(at) ? at : `refs/heads/${at}`;
+  const r = await run(clone, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
+  if (r.code === 1) return undefined;
+  if (r.code !== 0) throw new Error(`Could not read ${at} in ${clone}: ${gitSaid(r)}`);
+  return r.stdout.trim();
+}
+
+/** What a commit holds at the paths asked: the files that exist there, as text. */
+export interface ReadAt {
+  commit: string;
+  /** Path → text, for each file asked that the commit has. */
+  files: Record<string, string>;
+  /** Every file under each folder asked (`dirs`, each ending in "/"), by its full path. */
+  under: Record<string, string>;
+}
+
+/** The most paths one read may name (R5): far above what a dress reads. */
+export const READ_PATHS_LIMIT = 5000;
+
+/**
+ * The files at `paths`, and every file under `dirs`, as `commit` holds them (no working tree is
+ * read: a commit is never dirty). A path that is not a file there is left out.
+ */
+export async function readAt(clone: string, commit: string, paths: readonly string[], dirs: readonly string[], run: Git = machineGit): Promise<ReadAt> {
+  if (!COMMIT.test(commit)) throw new Error(`${commit} is not a full commit id.`);
+  if (paths.length + dirs.length > READ_PATHS_LIMIT) throw new Error(`A read names ${String(paths.length + dirs.length)} paths; at most ${String(READ_PATHS_LIMIT)}.`);
+  const out: ReadAt = { commit, files: {}, under: {} };
+  const asked = [...new Set([...paths, ...dirs.map((d) => d.replace(/\/+$/, ''))])];
+  if (asked.length === 0) return out;
+  const listed = await gitOk(run, clone, ['ls-tree', '-r', '-z', '--full-tree', commit, '--', ...asked], `Could not list ${commit} in ${clone}`);
+  const want = new Set(paths);
+  for (const entry of listed.split('\0')) {
+    if (entry === '') continue;
+    const tab = entry.indexOf('\t');
+    const [mode, type, oid] = entry.slice(0, tab).split(' ');
+    const path = entry.slice(tab + 1);
+    // a submodule (commit) or a link (120000) is not a file the harness reads
+    if (type !== 'blob' || mode === '120000' || oid === undefined) continue;
+    const inDir = dirs.some((d) => path.startsWith(d.endsWith('/') ? d : `${d}/`));
+    if (!want.has(path) && !inDir) continue;
+    const text = await gitOk(run, clone, ['cat-file', 'blob', oid], `Could not read ${path} at ${commit}`);
+    if (want.has(path)) out.files[path] = text;
+    if (inDir) out.under[path] = text;
+  }
+  return out;
+}
+
+/**
+ * Push the run branch `branch` from the clone to the person's repository, under the same name
+ * (`refs/heads/flowbench/…`, ADR-0048 item 6). It is the platform's ref there: it is moved to the
+ * run branch's head whatever it held. A source that is the clone's own folder has it already.
+ */
+export async function mirrorBranch(clone: string, source: string, branch: string, run: Git = machineGit): Promise<void> {
+  if (!branch.startsWith('flowbench/')) throw new Error(`Only a run's own branch is mirrored; ${branch} is not under flowbench/.`);
+  await gitOk(run, clone, ['push', '-q', '--force', '--no-verify', SOURCE_REMOTE, `refs/heads/${branch}:refs/heads/${branch}`], `Could not show the run branch ${branch} in ${source}`);
+}
+
+/**
+ * Delete the mirror of a run branch from the person's repository: asked again, nothing more
+ * happens. A branch that is checked out there is git's refusal, named.
+ */
+export async function dropMirror(source: string, branch: string, run: Git = machineGit): Promise<boolean> {
+  if (!branch.startsWith('flowbench/')) throw new Error(`Only a run's own branch is removed; ${branch} is not under flowbench/.`);
+  const had = await run(source, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]);
+  if (had.code === 1) return false;
+  if (had.code !== 0) throw new Error(`Could not tell whether ${source} has a branch ${branch}: ${gitSaid(had)}`);
+  await gitOk(run, source, ['branch', '-D', '--', branch], `Could not delete the branch ${branch} in ${source}`);
+  return true;
+}

@@ -14,6 +14,7 @@ import { chatStore } from '../claude/chat';
 import { assistantStatus, forgetReadDir } from '../claude/client';
 import { checkAgent, modelRows, readSettings, saveSettings } from '../claude/settings';
 import { errorText } from '../server/http';
+import { LiveSettings } from './LiveSettings';
 import { RunsSettings } from './RunsSettings';
 
 type Check = { state: 'checking' } | { state: 'done'; check: AgentCheck } | { state: 'unreachable'; error: string };
@@ -178,6 +179,7 @@ export function AgentSettings() {
         ) : null}
       </section>
       <RunsSettings />
+      <LiveSettings />
     </div>
   );
 }

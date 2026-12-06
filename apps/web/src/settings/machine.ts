@@ -35,6 +35,8 @@ export interface HarnessRow {
   detail: string;
   /** What to do, when something is: never shown as "works" when FlowBench cannot tell. */
   todo?: string;
+  /** What "signed in" rests on, where it is not yet proven (a key the engine signed in with, AC21). */
+  note?: string;
 }
 
 export function harnessRow(h: HarnessReadiness): HarnessRow {
@@ -43,8 +45,8 @@ export function harnessRow(h: HarnessReadiness): HarnessRow {
   const base = { harness: h.harness, name, detail };
   if (!h.found) return { ...base, state: 'Not installed', tone: 'failed', todo: `"${h.command}" is not on this machine. Install it, or set the program FlowBench starts for ${name}.` };
   if (!h.started) return { ...base, state: "Didn't start", tone: 'failed', todo: h.reason ?? `${name}'s agent did not answer. Check its program and arguments.` };
-  if (h.signIn === 'signed-in') return { ...base, state: 'Signed in', tone: 'done' };
-  if (h.signIn === 'signed-out') return { ...base, state: 'Not signed in', tone: 'failed', todo: `Sign ${name} in where FlowBench runs it (docs/docker.md, "Sign in"), then check again.` };
+  if (h.signIn === 'signed-in') return { ...base, state: 'Signed in', tone: 'done', ...(h.signedInWith !== undefined && h.signedInWith.length > 0 ? { note: `Signed in with ${h.signedInWith.join(' and ')} (checked when a step first runs).` } : {}) };
+  if (h.signIn === 'signed-out') return { ...base, state: 'Not signed in', tone: 'failed', todo: h.reason !== undefined ? `${name} ${h.reason.replace(/^it /u, '')}. Then check again.` : `Sign ${name} in where FlowBench runs it (docs/docker.md, "Sign in"), then check again.` };
   return { ...base, state: "Can't tell", tone: 'neutral', todo: h.signInBy === 'none' ? `${name}'s agent does not say whether it is signed in. Give it a readiness command (one that exits 0 when signed in) to check.` : (h.reason ?? `${name}'s check did not say.`) };
 }
 

@@ -22,7 +22,7 @@ The run keeps its own copy of the plan (E12). The engine reads no clock of its o
 
 - A run is an append-only list of events. Each event carries a `seq` (1, 2, 3, … with no gaps) and a time.
 - The run's state is `fold(log)` (`state.ts`). `apply` is the only code that changes state. It is pure: the same events always give the same state. An event the fold cannot place (an unknown instance, scope, effect or item; an answer given twice; a halt or an end while an effect is in flight; a seq out of order) is an `EngineFault`, never skipped. The one event it skips is an answer to an effect given up (by `Resumed`, or because its step was reset or skipped).
-- `RunStarted` freezes everything the run is pinned to: the contract that wrote the log, the run plan, the project, the version hash and number, the harness's content hash, the place (repository, base commit, run branch), the capability bindings, inputs, plain params, and secrets by name only. Nothing is read from anywhere else later. Workers get the harness and the place with every effect (`WorkerCtx.pinned`) and prove they hold them before they act.
+- `RunStarted` freezes everything the run is pinned to: the contract that wrote the log, the run plan, the project, the version hash and number, the harness's content hash, the place (repository, base commit, run branch), the harness laid over its checkout (`dress {hash, effects}`, ADR-0056), the capability bindings, inputs, plain params, and secrets by name only. Nothing is read from anywhere else later. Workers get the harness and the place with every effect (`WorkerCtx.pinned`) and prove they hold them before they act.
 - **Writing:** a batch is proven and folded, then appended. A batch the store refuses closes the run (`Run.live` is false) and the error is reported; the run is opened again from its log, where that batch never is.
 - Every reader (run page, terminal, MCP, Insights) reads the log or a fold of it. No reader keeps a copy of its own.
 
@@ -112,12 +112,13 @@ The kinds of effect are `commit`, `worktree`, `snapshot`, `turn`, `check`, `scri
 |---|---|---|
 | `start` | the run has not started; a restart (`restartOf`) or a continuation (`continues`), not both, never of itself, carrying only steps the plan has | `RunStarted`; later `InstanceCarried` for each carried step the scheduler reaches |
 | `answer` | the item is open; a gate's answer is one of its answers; a comment is given where required | `Answered` |
-| `resumeHalt` | `halt` names an open halt and `action` is one it allows (`haltActions`: `retry` always; `continue` for an agent step's own halt with a session); a note only where an agent works next, and one required for `continue` | `HaltResumed`, naming who sent it (`by`, engine/1.4), as `Answered` does (+ `LoopWentBack` count 1 for a loop out of tries) |
+| `resumeHalt` | `halt` names an open halt and `action` is one it allows (`haltActions`: `retry` always; `continue` for an agent step's own halt with a session); a note only where an agent works next, and one required for `continue` | `HaltResumed`, naming who sent it (`by`, engine/1.6), as `Answered` does (+ `LoopWentBack` count 1 for a loop out of tries) |
 | `retry` | deprecated alias (engine-api/1.9): `resumeHalt {action: retry}` on the instance's open halt, the same checks; a key it was sent with already answers ok | `HaltResumed` |
 | `message` | the instance is working and has a worker that takes words | `Messaged`, written **before** the worker gets the words; `MessageNotTaken` when it could not take them (then refused) |
 | `stop` | the run is running | `Stopped` (open permissions expire) |
 | `resume` | the run is stopped | `Resumed` |
 | `abandon` | the run has started and not ended | `RunEnded` result `abandoned`, with `why` and `by`; work in flight is told to stop |
+| `commitWork` | the run has ended and its last `work` result has uncommitted files (ADR-0048: the person's "Commit to the run's branch"; the engine never commits for the workflow otherwise) | `EffectRequested` kind `work` with `commit {message, by}` and the command's key; the workspace commits, mirrors the branch and reads it again (its result names the files still uncommitted, `files`, engine/1.7) |
 
 Each command that acts on the run's work (`answer`, `resumeHalt`, `message`) also needs a run that has started, and that hasn't ended or faulted.
 

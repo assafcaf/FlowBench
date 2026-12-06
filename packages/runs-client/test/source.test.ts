@@ -73,6 +73,18 @@ describe('runs from the Gateway (source.ts)', () => {
     expect(f.pages).toEqual([0, 2]);
   });
 
+  it("names where the engine keeps a run on its disk, in the list and on its page, only when the engine does (ADR-0049)", async () => {
+    const folder = '/data/engine/places/0123456789ab';
+    const one = logOf([{ ...started(plan), runId: 'run-1' } as EngineEventBody]);
+    const two = logOf([{ ...started(plan), runId: 'run-2' } as EngineEventBody]);
+    const engine = { runId: 'run-1', status: 'running' as const, seq: one.length, workflow: 'main', project: 'p1', startedAt: AT, folder };
+    const s = new RunsSource(fakeGateway({ 'run-1': { mine: { engine }, events: one }, 'run-2': { mine: {}, events: two } }).gw);
+    const all = await s.list();
+    expect(all.map((r) => [r.runId, r.engineFolder])).toEqual(expect.arrayContaining([['run-1', folder], ['run-2', undefined]]));
+    expect((await s.get('run-1')).run.engineFolder).toBe(folder);
+    expect((await s.get('run-2')).run).not.toHaveProperty('engineFolder');
+  });
+
   it('a run another continues on a newer version says which, in the list and on its page', async () => {
     const one = logOf([{ ...started(plan), runId: 'run-1' } as EngineEventBody]);
     const two = logOf([{ ...started(plan), runId: 'run-2', continues: { run: 'run-1', commit: 'c'.repeat(40), carry: ['main:design'] } } as EngineEventBody]);

@@ -26,6 +26,7 @@ import { UpdateDialog } from './RunUpdate';
 import { updateOffer } from './updateModel';
 import { useVersions, versionOf } from '../store/versions';
 import { Workspace } from './Workspace';
+import { CommitWork } from './CommitWork';
 import { runName } from './history';
 import { TalkPanel } from './TalkPanel';
 import { RunReview } from './RunReview';
@@ -347,6 +348,7 @@ export function RunPage({ rid, item, review }: { rid: string; item?: string; rev
         }
       />
       {run.note && !open.length && !review ? <p className="fb-rnote">{run.note}</p> : null}
+      {run.uncommitted && !run.imported && !review ? <CommitWork key={`${rid}:${String(run.uncommitted.n)}`} run={run} /> : null}
       {review ? (
         <RunReview
           run={run}

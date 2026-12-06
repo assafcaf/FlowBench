@@ -1,14 +1,15 @@
 /**
- * "Run this workflow" (design-2 §1.3, §5): plan and launch against real temp git repos, with the
- * real compiler, kit and dresser. fb.sh's preflight is the real one; the engine's start is a fake
- * that records what it was asked (runs themselves are the engine's, docs/cutover-spec.md).
+ * "Run this workflow" (design-2 §1.3, ADR-0048): plan and launch against real temp git repos, with
+ * the real compiler. The Gateway's preflight and the engine's start are fakes that record what
+ * they were asked (the dress is planned by the Compiler and laid by the engine, ADR-0056: their
+ * own tests). Nothing here may write the person's repository.
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import type { WorkflowFile } from '@flowbench/schema';
-import type { HarnessReadiness, MachineReadiness, ReadinessAsk } from '@flowbench/contracts';
+import type { HarnessReadiness, MachineReadiness, PreflightAnswer, ReadinessAsk } from '@flowbench/contracts';
 import { afterAll, describe, expect, it } from 'vitest';
 import {
   claudeMiddleware,
@@ -16,12 +17,13 @@ import {
   createLauncher,
   createRunManager,
   realPath,
-  shellFb,
   STAGES,
+  type EnginePreflight,
   type EngineReader,
   type EngineStart,
   type Fb,
   type LaunchPlan,
+  type LaunchStep,
   type RunEvent,
 } from '../src/index.js';
 import { createServer, request, type Server } from 'node:http';
@@ -68,12 +70,6 @@ const MINI: WorkflowFile = {
   root: 'main',
 } as unknown as WorkflowFile;
 
-const withSystem = (system: string): WorkflowFile => {
-  const d = structuredClone(MINI) as unknown as { library: { agents: Array<{ system: string }> } };
-  d.library.agents[0]!.system = system;
-  return d as unknown as WorkflowFile;
-};
-
 const sh = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 const status = (cwd: string) => sh(cwd, 'status', '--porcelain', '--untracked-files=all');
 
@@ -92,13 +88,11 @@ function repo(o: { git?: boolean } = {}): string {
   return d;
 }
 
-/** Real preflight; nothing else of fb.sh is called any more. `cwds` gets the folder of each call. */
-function fakeFb(calls: string[][], cwds: string[] = []): Fb {
-  return async (at, args, stdin) => {
+/** fb.sh is never called any more: a launch has no preflight of its own (ADR-0048). `calls` gets each call. */
+function fakeFb(calls: string[][]): Fb {
+  return (_at, args) => {
     calls.push(args);
-    cwds.push(at);
-    if (args[0] === 'preflight') return shellFb(at, args, stdin);
-    return { code: 2, stdout: '', stderr: `fb.sh: unknown ${args[0] ?? ''}` };
+    return Promise.resolve({ code: 2, stdout: '', stderr: `fb.sh: unknown ${args[0] ?? ''}` });
   };
 }
 
@@ -117,48 +111,85 @@ function fakeStart(o: { refuse?: string } = {}): { start: EngineStart; started: 
   };
 }
 
-function setup(folders: string[], at?: string) {
-  const root = at ?? join(TMP, `root${++n}`);
+type PreSpec = Parameters<EnginePreflight>[0];
+/** What the harness lays on a run's branch in these tests (the Compiler's plan, faked). */
+const LAID: NonNullable<PreflightAnswer['dress']>['files'] = [
+  { path: '.claude/agents/writer.md', action: 'create' },
+  { path: '.flowbench/config.env', action: 'create' },
+];
+
+/** The Gateway's preflight: records each ask; answers ok with LAID unless `answer` says otherwise. */
+function fakePreflight(answer: (s: PreSpec) => Partial<PreflightAnswer> & { conflicts?: Array<{ path: string; reason: string }>; blockers?: string[] } = () => ({})): { preflight: EnginePreflight; asked: PreSpec[] } {
+  const asked: PreSpec[] = [];
+  return {
+    asked,
+    preflight: (s) => {
+      asked.push(s);
+      const { conflicts = [], blockers = [], ...rest } = answer(s);
+      const stop = conflicts.length > 0 || blockers.length > 0;
+      return Promise.resolve({ ok: !stop && !(rest.problems ?? []).length, commit: s.at, problems: [], dress: { harness: { name: 'mini', version: '0.1.0', hash: 'h' }, files: LAID, conflicts, blockers }, ...rest });
+    },
+  };
+}
+
+function setup(folders: string[], o: { answer?: Parameters<typeof fakePreflight>[0] } = {}) {
+  const root = join(TMP, `root${++n}`);
   const cfg = configStore(root);
   const streams = new Set<(e: RunEvent) => void>();
   const events: RunEvent[] = [];
   streams.add((e) => events.push(e));
   const calls: string[][] = [];
-  const cwds: string[] = [];
-  const runs = createRunManager({ readDirs: folders, fb: fakeFb(calls, cwds), streams, recents: cfg });
+  const runs = createRunManager({ readDirs: folders, fb: fakeFb(calls), streams, recents: cfg });
   const engine = fakeStart();
-  return { runs, launcher: createLauncher(runs, { start: engine.start }), started: engine.started, cfg, events, calls, cwds, root };
+  const pre = fakePreflight(o.answer);
+  return { runs, launcher: createLauncher(runs, { start: engine.start, preflight: pre.preflight }), started: engine.started, asked: pre.asked, preflight: pre.preflight, cfg, events, calls, root };
 }
 
 const body = (folder: string, doc: WorkflowFile = MINI, version = 4) => ({ project: 'p1', workflow: 'main', version, doc, folder });
 const stage = (p: LaunchPlan, s: string) => p.steps.find((x) => x.stage === s)!;
+const headOf = (d: string) => sh(d, 'rev-parse', 'HEAD').trim();
+/** The repository as git sees it: its branches' heads and its status. A run never changes it. */
+const untouched = (d: string) => sh(d, 'for-each-ref', '--format=%(refname) %(objectname)') + status(d);
+
+/** QA P5-4: words that tell the person to do something belong in a fix, with its action. */
+const ORDERS = /\b(then (run|look) again|look again|fix (it|them)|set it|pick (a|the)|add it|commit (it|them)|check that|switch to|remove it)\b/i;
+const ACTS = ['look', 'replace', 'workflow', 'settings'];
+/** Every failed stage names its fix and the action that does it; no other words of a stage give orders. */
+function actionable(steps: LaunchStep[]): void {
+  for (const s of steps) {
+    expect(s.text).not.toMatch(ORDERS);
+    if (s.note) expect(s.note).not.toMatch(ORDERS);
+    if (s.fix) expect(ACTS).toContain(s.fix.act);
+  }
+}
 
 describe('POST /runs/launch/plan', { timeout: 60_000 }, () => { // real compiles and git: slow on Windows CI
-  it('plans a clean repo in six stages and writes nothing', async () => {
+  it('plans a clean repo in three stages through the Gateway preflight, and writes nothing', async () => {
     const d = repo();
-    const { launcher } = setup([d]);
-    const before = status(d);
+    const { launcher, asked, calls } = setup([d]);
+    const before = untouched(d);
     const p = await launcher.plan(body(d));
-    expect(p.steps.map((s) => s.stage)).toEqual([...STAGES]);
+    expect(p.steps.map((s) => s.stage)).toEqual(['compile', 'check', 'start']);
     expect(p.ok).toBe(true);
-    expect(p.dress).toBe('new');
     expect(p.command).toBe('/mini');
     expect(p.workflowName).toBe('Mini');
     expect(p.inputs.map((i) => i.port)).toEqual(['request']);
+    expect(p.base).toBe(headOf(d));
     expect(stage(p, 'compile')).toMatchObject({ state: 'done', text: `v4 compiles (#${p.harness.hash.slice(0, 8)})` });
-    expect(stage(p, 'check')).toMatchObject({ state: 'done', text: expect.stringContaining('on main · clean') });
-    expect(stage(p, 'dress').text).toBe(`Writes ${p.files.length} files`);
-    expect(p.files.length).toBeGreaterThan(5);
-    expect(p.files.map((f) => f.path)).toContain('.flowbench/bin/fb.sh');
-    expect(p.commit).toMatchObject({ message: `Dress with mini 0.1.0 (#${p.harness.hash.slice(0, 8)})`, branch: 'main' });
-    expect(p.commit!.paths).toContain('.flowbench/lock.json');
-    expect(status(d)).toBe(before);
+    expect(stage(p, 'check')).toMatchObject({ state: 'done', text: `${basename(d)} · main at ${headOf(d).slice(0, 8)}` });
+    expect(stage(p, 'start')).toMatchObject({ state: 'todo', text: 'Starts /mini on a new branch · the harness laid on its branch (2 files)', output: 'create .claude/agents/writer.md\ncreate .flowbench/config.env' });
+    expect(p.files).toEqual(LAID);
+    // the preflight asks about the branch's commit, with the repository's picks; no fb.sh, nothing written
+    expect(asked).toEqual([{ dir: d, project: 'p1', version: 4, workflow: 'main', at: headOf(d), bindings: [] }]);
+    expect(calls).toEqual([]);
+    expect(untouched(d)).toBe(before);
+    actionable(p.steps);
   });
 
-  it('checks the version against the machine\'s readiness, by the compiler\'s rules, before anything is written (ADR-0046)', async () => {
+  it('checks the version against the machine\'s readiness, by the compiler\'s rules (ADR-0046)', async () => {
     const d = repo();
-    const { runs } = setup([d]);
-    const before = status(d);
+    const { runs, preflight } = setup([d]);
+    const before = untouched(d);
     const at = '2026-12-06T10:00:00.000Z';
     const h = (harness: string, o: Partial<HarnessReadiness> = {}): HarnessReadiness => ({ harness, command: `${harness}-acp`, found: true, started: true, transports: { http: true, sse: true }, authMethods: [], signIn: 'signed-in', signInBy: 'agent', from: 'environment', checkedAt: at, ...o });
     const asks: ReadinessAsk[] = [];
@@ -170,71 +201,128 @@ describe('POST /runs/launch/plan', { timeout: 60_000 }, () => { // real compiles
         return answer();
       },
     });
-    const asked = (harnesses: HarnessReadiness[]) => createLauncher(runs, { start: fakeStart().start, engine: reader(() => Promise.resolve({ harnesses, secrets: [], programs: [], servers: [], checkedAt: at })) }).plan(body(d));
+    const asked = (harnesses: HarnessReadiness[]) => createLauncher(runs, { start: fakeStart().start, preflight, engine: reader(() => Promise.resolve({ harnesses, secrets: [], programs: [], servers: [], checkedAt: at })) }).plan(body(d));
     // MINI's agents run on Claude Code
     expect(stage(await asked([h('claude')]), 'compile').state).toBe('done');
     expect(asks[0]).toEqual({ secrets: [], programs: [], harnesses: ['claude'], fresh: false });
     const none = await asked([h('codex')]);
     expect(none.ok).toBe(false);
-    expect(stage(none, 'compile')).toMatchObject({ state: 'failed', text: 'v4 cannot run on this machine yet', fix: 'Fix it in Settings › Runs, then Look again.', output: 'This workflow runs agents on Claude Code, and this machine runs no Claude Code agent. Add it in Settings › Runs (or FLOWBENCH_ENGINE_AGENTS).' });
+    expect(stage(none, 'compile')).toMatchObject({ state: 'failed', text: 'v4 cannot run on this machine yet', fix: { text: 'Set it up in Settings › Runs.', act: 'settings' }, output: 'This workflow runs agents on Claude Code, and this machine runs no Claude Code agent. Add it in Settings › Runs (or FLOWBENCH_ENGINE_AGENTS).' });
     const out = await asked([h('claude', { signIn: 'signed-out' }), h('codex')]);
     expect(stage(out, 'compile')).toMatchObject({ state: 'failed', output: 'Claude Code is not signed in where FlowBench runs it. Sign it in (docs/docker.md, "Sign in"), then check again in Settings › Runs.' });
-    expect(out.files).toEqual([]);
-    expect(status(d)).toBe(before);
     // an agent that cannot say is a note, never "ready"; a harness this version does not use stops nothing
     const unknown = await asked([h('claude', { signIn: 'unknown', signInBy: 'none' }), h('codex', { signIn: 'signed-out' })]);
     expect(stage(unknown, 'compile')).toMatchObject({ state: 'done', note: "FlowBench can't tell if Claude Code is signed in. If it is not, its first step stops. Give it a readiness command in Settings › Runs to check." });
-    const down = await createLauncher(runs, { start: fakeStart().start, engine: reader(() => Promise.reject(new Error('The Gateway does not answer.'))) }).plan(body(d));
-    expect(stage(down, 'compile')).toMatchObject({ state: 'failed', text: 'FlowBench could not check the machine it runs on: The Gateway does not answer.' });
+    const down = await createLauncher(runs, { start: fakeStart().start, preflight, engine: reader(() => Promise.reject(new Error('The Gateway does not answer.'))) }).plan(body(d));
+    expect(stage(down, 'compile')).toMatchObject({ state: 'failed', text: 'FlowBench could not check the machine it runs on: The Gateway does not answer.', fix: { act: 'look' } });
+    expect(untouched(d)).toBe(before);
   });
 
-  it('fails the stage that cannot pass, with its fix, and writes nothing', async () => {
-    // a dirty file the dress writes: Check names it and offers to commit it or set it aside
-    const dirty = repo();
-    writeFileSync(join(dirty, '.gitignore'), 'mine\n');
-    sh(dirty, 'add', '.gitignore');
-    sh(dirty, 'commit', '-q', '-m', 'ignore');
-    writeFileSync(join(dirty, '.gitignore'), 'mine\nmore\n');
-    const { launcher } = setup([dirty]);
-    const before = status(dirty);
-    let p = await launcher.plan(body(dirty));
-    expect(p.ok).toBe(false);
-    expect(stage(p, 'check')).toMatchObject({ state: 'failed', text: '.gitignore has changes not committed yet', fix: expect.stringContaining('This run would write over it'), dirty: ['.gitignore'] });
-    expect(stage(p, 'dress').state).toBe('todo');
-    expect(status(dirty)).toBe(before);
-
+  it('fails the stage that cannot pass, with its fix and the action that does it (QA P5-4)', async () => {
     // not a git repository
     const plain = repo({ git: false });
-    p = await setup([plain]).launcher.plan(body(plain));
-    expect(stage(p, 'check')).toMatchObject({ state: 'failed', text: 'Not a git repository', fix: expect.stringContaining('git init') });
+    let p = await setup([plain]).launcher.plan(body(plain));
+    expect(stage(p, 'check')).toMatchObject({ state: 'failed', text: `${basename(plain)} is not a git repository`, fix: { act: 'look', text: expect.stringContaining('git init in that folder') } });
+    actionable(p.steps);
 
-    // a detached HEAD
-    const det = repo();
-    sh(det, 'checkout', '-q', '--detach');
-    p = await setup([det]).launcher.plan(body(det));
-    expect(stage(p, 'check')).toMatchObject({ state: 'failed', text: 'No branch checked out' });
-    expect(status(det)).toBe('');
+    // a repository with no commit yet: a run starts from one
+    const empty = join(TMP, `empty${++n}`);
+    mkdirSync(empty);
+    sh(empty, 'init', '-q');
+    p = await setup([empty]).launcher.plan(body(empty));
+    expect(stage(p, 'check')).toMatchObject({ state: 'failed', text: `${basename(empty)} has no commit yet, and a run starts from one`, fix: { act: 'look' } });
 
     // a folder FlowBench may not use
-    p = await setup([det]).launcher.plan(body(join(TMP, 'elsewhere')));
-    expect(stage(p, 'check')).toMatchObject({ state: 'failed', fix: expect.stringContaining('Add a folder') });
+    const d = repo();
+    p = await setup([d]).launcher.plan(body(join(TMP, 'elsewhere')));
+    expect(stage(p, 'check')).toMatchObject({ state: 'failed', text: 'That folder is not open to FlowBench.', fix: { act: 'look' } });
 
-    // a version with errors
+    // a version with errors: its fix opens the workflow
     const bad = structuredClone(MINI) as unknown as { workflows: Array<{ steps: Array<{ agent?: string }> }> };
     bad.workflows[0]!.steps[1]!.agent = 'nobody';
-    p = await setup([det]).launcher.plan(body(det, bad as unknown as WorkflowFile));
-    expect(stage(p, 'compile')).toMatchObject({ state: 'failed', text: 'v4 has errors' });
+    p = await setup([d]).launcher.plan(body(d, bad as unknown as WorkflowFile));
+    expect(stage(p, 'compile')).toMatchObject({ state: 'failed', text: 'v4 has errors', fix: { act: 'workflow' } });
     expect(stage(p, 'check').state).toBe('todo');
+    actionable(p.steps);
+
+    // the engine would not admit it: its own words, and Settings › Runs
+    const before = untouched(d);
+    p = await setup([d], { answer: () => ({ problems: ['The tool server "atlassian" needs the secret JIRA_TOKEN, which this machine does not have.'] }) }).launcher.plan(body(d));
+    expect(p.ok).toBe(false);
+    expect(stage(p, 'check')).toMatchObject({ state: 'failed', text: 'The tool server "atlassian" needs the secret JIRA_TOKEN, which this machine does not have.', fix: { act: 'settings' } });
+    actionable(p.steps);
+
+    // the dress cannot be planned on the branch
+    p = await setup([d], { answer: () => ({ blockers: ['.claude/settings.json is not valid JSON.'] }) }).launcher.plan(body(d));
+    expect(stage(p, 'check')).toMatchObject({ state: 'failed', text: '.claude/settings.json is not valid JSON.', fix: { act: 'look' } });
+
+    // the Gateway does not answer
+    const down = createLauncher(setup([d]).runs, { start: fakeStart().start, preflight: () => Promise.reject(new Error('The Gateway does not answer.')) });
+    p = await down.plan(body(d));
+    expect(stage(p, 'check')).toMatchObject({ state: 'failed', text: `FlowBench could not check ${basename(d)}: The Gateway does not answer.`, fix: { act: 'look' } });
+    actionable(p.steps);
+    expect(untouched(d)).toBe(before);
+  });
+
+  it('a checkout with changes, on a run branch or detached, still runs: from its commit, nothing written', async () => {
+    const d = repo();
+    writeFileSync(join(d, 'run-dashboard.cmd'), '@echo off\n');
+    writeFileSync(join(d, 'README.md'), '# changed\n');
+    const { launcher } = setup([d]);
+    const before = untouched(d);
+    let p = await launcher.plan(body(d));
+    expect(p.ok).toBe(true);
+    expect(stage(p, 'check')).toMatchObject({ state: 'done', note: "README.md, run-dashboard.cmd aren't committed, so this run won't see them." });
+    actionable(p.steps);
+    sh(d, 'stash', '-q', '--include-untracked');
+    sh(d, 'checkout', '-q', '-b', 'flowbench/run-0123456789ab');
+    p = await launcher.plan(body(d));
+    expect(stage(p, 'check')).toMatchObject({ state: 'done', text: `${basename(d)} · flowbench/run-0123456789ab at ${headOf(d).slice(0, 8)}` });
+    sh(d, 'checkout', '-q', '--detach');
+    p = await launcher.plan(body(d));
+    expect(stage(p, 'check')).toMatchObject({ state: 'done', text: `${basename(d)} · ${headOf(d).slice(0, 8)}` });
+    expect(before).not.toBe(untouched(d)); // the test moved it, not the launcher
+  });
+
+  it('files of the repository that conflict with the harness: the fix plans again on the workflow\'s version', async () => {
+    const d = repo();
+    const conflicts = [{ path: '.claude/agents/writer.md', reason: 'yours differs from the harness\'s' }];
+    const { launcher, asked, started } = setup([d], { answer: (s) => (s.dress?.replace ? {} : { conflicts }) });
+    const c = await launcher.plan(body(d));
+    expect(c.ok).toBe(false);
+    expect(stage(c, 'check')).toMatchObject({ state: 'failed', text: `1 file of ${basename(d)} conflicts with the workflow's`, fix: { act: 'replace', text: "The run can use the workflow's .claude/agents/writer.md instead; yours stays as it is on main." }, output: ".claude/agents/writer.md: yours differs from the harness's" });
+    actionable(c.steps);
+    const p = await launcher.plan({ ...body(d), replace: true });
+    expect(p.ok).toBe(true);
+    expect(p.replace).toBe(true);
+    expect(asked.at(-1)?.dress).toEqual({ replace: true });
+    expect(p.token).not.toBe(c.token);
+    expect(stage(p, 'check').note).toContain("The run uses the workflow's version of the files that conflicted");
+    expect(await launcher.launch({ token: p.token, inputs: { request: 'x' } })).toMatchObject({ ok: true });
+    expect(started[0]?.dress).toEqual({ replace: true });
+    // a conflict the harness's version cannot stand in for: fixed in the repository
+    const hard = setup([d], { answer: () => ({ conflicts }) });
+    const r = await hard.launcher.plan({ ...body(d), replace: true });
+    expect(stage(r, 'check')).toMatchObject({ state: 'failed', fix: { act: 'look' } });
+  });
+
+  it('another harness on the base is named: the run lays this one over it on its branch', async () => {
+    const d = repo();
+    const p = await setup([d], { answer: () => ({ dress: { harness: { name: 'mini', version: '0.1.0', hash: 'h' }, replaced: { name: 'other', version: '1.0.0' }, files: LAID, conflicts: [], blockers: [] } }) }).launcher.plan(body(d));
+    expect(p.ok).toBe(true);
+    expect(p.replaced).toEqual({ name: 'other', version: '1.0.0' });
+    expect(stage(p, 'check').note).toBe("The run's branch uses mini instead of other 1.0.0.");
   });
 
   it('refuses a malformed body with 400', async () => {
     const { launcher } = setup([]);
     await expect(launcher.plan({ project: 'p1', workflow: 'main', version: 0, doc: MINI, folder: '/x' })).rejects.toThrow(/version/);
     await expect(launcher.plan({ project: '../x', workflow: 'main', version: 1, doc: MINI, folder: '/x' })).rejects.toThrow(/project/);
+    for (const replace of ['x', ['a.md'], 1]) await expect(launcher.plan({ ...body('/x'), replace })).rejects.toMatchObject({ status: 400 });
   });
 });
 
-describe('POST /runs/launch', { timeout: 60_000 }, () => { // git + dress + bash preflight: slow on Windows CI
+describe('POST /runs/launch', { timeout: 60_000 }, () => {
   it('binds every need to the servers of the plugin the repository picks (use_<need>), for any capability', async () => {
     const doc = structuredClone(MINI) as unknown as { library: { plugins?: unknown[] }; workflows: Array<{ steps: Array<{ id: string; needs?: unknown[] }> }> };
     doc.library.plugins = [
@@ -249,30 +337,28 @@ describe('POST /runs/launch', { timeout: 60_000 }, () => { // git + dress + bash
     const { launcher, started } = setup([d]);
     const p = await launcher.plan(body(d, doc as unknown as WorkflowFile));
     expect(p.settings?.map((x) => x.name)).toEqual(['use_tracker']);
+    await expect(launcher.launch({ token: p.token, inputs: { request: 'Tea.' }, settings: { use_tracker: 'asana' } })).rejects.toThrow(/Pick the tracker/);
     const r = await launcher.launch({ token: p.token, inputs: { request: 'Tea.' }, settings: { use_tracker: 'linear' } });
     expect(r).toEqual({ ok: true, rid: 'run-10000000' });
     // the optional need the repo did not pick is left out; the picked plugin's servers, in its order
     expect(started[0]?.bindings).toEqual([{ capability: 'tracker', servers: ['linear-mcp', 'linear-docs'] }]);
+    // the pick travels with the run: a config.env the dress makes holds it; the repository is not written
+    expect(started[0]?.dress).toEqual({ set: { use_tracker: 'linear' } });
+    expect(status(d)).toBe('');
   });
 
-  it('dresses, commits exactly the plan paths, preflights and starts on the engine; then plans skip; a changed doc updates', async () => {
+  it('starts on the engine from the commit the plan checked, and the repository stays as it was', async () => {
     const d = repo();
     const { runs, launcher, started, cfg, events, calls } = setup([d]);
     const p = await launcher.plan(body(d));
-    const head0 = sh(d, 'rev-parse', 'HEAD').trim();
+    const before = untouched(d);
     const r = await launcher.launch({ token: p.token, inputs: { request: 'A note about tea.' } });
     expect(r).toEqual({ ok: true, rid: 'run-10000000' });
+    expect(untouched(d)).toBe(before);
+    expect(calls).toEqual([]);
 
-    // one commit on main, exactly the plan's paths, with the message
-    expect(sh(d, 'rev-list', '--count', `${head0}..HEAD`).trim()).toBe('1');
-    expect(sh(d, 'log', '-1', '--format=%s').trim()).toBe(p.commit!.message);
-    const committed = sh(d, 'show', '--name-only', '--format=', 'HEAD').trim().split('\n').sort();
-    expect(committed).toEqual(p.commit!.paths);
-    expect(sh(d, 'status', '--porcelain', '--untracked-files=all', '--', '.', ':!.work').trim()).toBe('');
-    expect(calls.map((c) => c[0])).toEqual(['preflight']);
-
-    // the engine starts the published version, in this repository, with the inputs
-    expect(started).toEqual([{ dir: d, project: 'p1', version: 4, inputs: { request: 'A note about tea.' }, params: {}, bindings: [], workflow: 'main' }]);
+    // the engine starts the published version, in this repository, from its commit, with the inputs
+    expect(started).toEqual([{ dir: d, project: 'p1', version: 4, inputs: { request: 'A note about tea.' }, params: {}, bindings: [], workflow: 'main', base: headOf(d) }]);
 
     // launch events in stage order, each stage ending done
     const ls = events.filter((e): e is Extract<RunEvent, { type: 'launch' }> => e.type === 'launch' && e.token === p.token);
@@ -284,213 +370,51 @@ describe('POST /runs/launch', { timeout: 60_000 }, () => { // git + dress + bash
     expect(cfg.recent('p1')).toEqual([d]);
     cfg.save({ agent: 'claude', models: {} });
     expect(cfg.recent('p1')).toEqual([d]);
-    expect(JSON.parse(readFileSync(cfg.file, 'utf8')).runs.recent.p1).toEqual([d]);
     const folders = await runs.folders('p1');
-    expect(folders[0]).toMatchObject({ path: d, recent: true, dressed: true, git: { repo: true, branch: 'main' }, harness: { name: 'mini', hash: p.harness.hash } });
+    expect(folders[0]).toMatchObject({ path: d, recent: true, dressed: false, git: { repo: true, branch: 'main' } });
 
-    // the same version again: nothing to dress or commit
-    const again = await launcher.plan(body(d));
-    expect(again.dress).toBe('same');
-    expect(stage(again, 'dress')).toMatchObject({ state: 'skip', text: 'Already dressed with this harness · skipped' });
-    expect(stage(again, 'commit')).toMatchObject({ state: 'skip' });
-    expect(again.files).toEqual([]);
-    expect(again.commit).toBeUndefined();
-
-    // a changed doc: an update
-    const next = await launcher.plan(body(d, withSystem('You write one short note of three sentences.'), 5));
-    expect(next.dress).toBe('update');
-    expect(next.files.some((f) => f.action === 'update')).toBe(true);
+    // two launches in one repository both start, each from its commit
+    const again = await launcher.launch({ token: (await launcher.plan(body(d))).token, inputs: { request: 'two' } });
+    expect(again.ok).toBe(true);
+    expect(started.map((s) => s.inputs.request)).toEqual(['A note about tea.', 'two']);
   });
 
   it('without the engine service, or without a published version, or to continue a run, the plan says the run cannot start', async () => {
     const d = repo();
-    const { runs } = setup([d]);
+    const { runs, preflight } = setup([d]);
     const none = await createLauncher(runs).plan(body(d));
     expect(none.ok).toBe(false);
     expect(stage(none, 'start')).toMatchObject({ state: 'failed', text: expect.stringContaining('not connected') });
     const { launcher } = setup([d]);
     const unsaved = await launcher.plan({ workflow: 'main', doc: MINI, folder: d });
-    expect(stage(unsaved, 'start')).toMatchObject({ state: 'failed', text: 'Only a published version of a project can run.' });
-    const cont = await launcher.plan({ ...body(d), continues: 'run-1' });
+    expect(stage(unsaved, 'start')).toMatchObject({ state: 'failed', text: 'Only a published version of a project can run.', fix: { act: 'workflow' } });
+    const cont = await createLauncher(runs, { start: fakeStart().start, preflight }).plan({ ...body(d), continues: 'run-1' });
     expect(stage(cont, 'start')).toMatchObject({ state: 'failed', text: expect.stringContaining('not connected') });
     // the engine's refusal stops the start, in its words
-    const refusing = createLauncher(runs, { start: fakeStart({ refuse: 'That version is not runnable.' }).start });
+    const refusing = createLauncher(runs, { start: fakeStart({ refuse: 'That version is not runnable.' }).start, preflight });
     const r = await refusing.launch({ token: (await refusing.plan(body(d))).token, inputs: { request: 'x' } });
     expect(r).toMatchObject({ ok: false, error: 'That version is not runnable.' });
   });
 
-  it('two launches in one repo both start', async () => {
+  it('answers 409 with a new plan when the branch moved since the plan; uncommitted files do not count', async () => {
     const d = repo();
     const { launcher, started } = setup([d]);
-    const r1 = await launcher.launch({ token: (await launcher.plan(body(d))).token, inputs: { request: 'one' } });
-    const r2 = await launcher.launch({ token: (await launcher.plan(body(d))).token, inputs: { request: 'two' } });
-    expect([r1.ok, r2.ok]).toEqual([true, true]);
-    expect(started.map((s) => s.inputs.request)).toEqual(['one', 'two']);
-    expect(sh(d, 'symbolic-ref', '--short', 'HEAD').trim()).toBe('main');
-  });
-
-  it('a file of yours the run does not touch stays out of the commit and does not block the run', async () => {
-    const d = repo();
-    writeFileSync(join(d, 'run-dashboard.cmd'), '@echo off\n');
-    const { launcher } = setup([d]);
-    const p = await launcher.plan(body(d));
-    expect(p.ok).toBe(true);
-    expect(stage(p, 'check')).toMatchObject({ state: 'done', text: expect.stringContaining('1 file not committed'), note: "run-dashboard.cmd isn't committed, so this run won't see it.", dirty: ['run-dashboard.cmd'] });
-    expect(p.commit!.paths).not.toContain('run-dashboard.cmd');
-  });
-
-  it("the dialog's fixes commit or set aside the files Check names, and nothing else", () => {
-    const d = repo();
-    writeFileSync(join(d, 'a.ts'), 'a\n');
-    writeFileSync(join(d, 'b.ts'), 'b\n');
-    const { launcher } = setup([d]);
-    expect(launcher.fixFolder({ folder: d, action: 'commit', paths: ['a.ts'] })).toMatchObject({ ok: true, text: 'Committed a.ts on main.' });
-    expect(sh(d, 'log', '-1', '--format=%s').trim()).toBe('Add a.ts');
-    expect(status(d).trim()).toBe('?? b.ts');
-    expect(launcher.fixFolder({ folder: d, action: 'stash', paths: ['b.ts'] })).toMatchObject({ ok: true, text: expect.stringContaining('Set aside b.ts') });
-    expect(status(d).trim()).toBe('');
-    expect(sh(d, 'stash', 'list').trim()).toContain('Set aside by FlowBench');
-    expect(launcher.fixFolder({ folder: d, action: 'commit', paths: ['gone.ts'] })).toMatchObject({ text: 'Nothing left to commit.' });
-    expect(() => launcher.fixFolder({ folder: d, action: 'commit', paths: 'a.ts' })).toThrow(/as a list/);
-  });
-
-  it('refuses a repo whose checkout is on a run branch: the dress would commit onto that run', async () => {
-    const d = repo();
-    sh(d, 'checkout', '-q', '-b', 'flowbench/feature-20261101-090000');
-    const { launcher } = setup([d]);
-    const p = await launcher.plan(body(d));
-    expect(p.ok).toBe(false);
-    expect(stage(p, 'check')).toMatchObject({ state: 'failed', text: `${basename(d)} is on the run branch flowbench/feature-20261101-090000`, fix: expect.stringContaining('git checkout main') });
-    expect(stage(p, 'commit').state).toBe('todo');
-  });
-
-  it('the dialog\'s fix switches a clean checkout off a run branch; the run branch stays', async () => {
-    const d = repo();
-    sh(d, 'checkout', '-q', '-b', 'flowbench/feature-20261101-090000');
-    const { runs, launcher } = setup([d]);
-    expect((await runs.folders('p1'))[0]!.git).toMatchObject({ branch: 'flowbench/feature-20261101-090000', base: 'main' });
-    writeFileSync(join(d, 'b.ts'), 'y\n');
-    expect(() => launcher.fixFolder({ folder: d, action: 'switch' })).toThrow(/b\.ts has changes not committed/);
-    rmSync(join(d, 'b.ts'));
-    expect(launcher.fixFolder({ folder: d, action: 'switch' })).toMatchObject({ ok: true, text: expect.stringContaining('is on main') });
-    expect(sh(d, 'symbolic-ref', '--short', 'HEAD').trim()).toBe('main');
-    expect(sh(d, 'branch', '--list', 'flowbench/*').trim()).toBe('flowbench/feature-20261101-090000');
-    expect((await launcher.plan(body(d))).ok).toBe(true);
-    expect(() => launcher.fixFolder({ folder: d, action: 'switch' })).toThrow(/not on a run branch/);
-    expect(() => launcher.fixFolder({ folder: '/nowhere', action: 'switch' })).toThrow(/not open/);
-  });
-
-  it('the dialog\'s fix removes another harness and commits that, so this one can dress', async () => {
-    const d = repo();
-    const { launcher } = setup([d]);
-    const other = { ...MINI, harness: { ...MINI.harness, name: 'other' } } as WorkflowFile;
-    const first = await launcher.plan(body(d, other));
-    expect((await launcher.launch({ token: first.token, inputs: { request: 'x' } })).ok).toBe(true);
-    const blocked = await launcher.plan(body(d));
-    expect(stage(blocked, 'check')).toMatchObject({ state: 'failed', text: 'Dressed with another harness "other"' });
-    const before = Number(sh(d, 'rev-list', '--count', 'HEAD').trim());
-    expect(launcher.fixFolder({ folder: d, action: 'undress' })).toMatchObject({ ok: true, text: expect.stringContaining('Removed other') });
-    expect(Number(sh(d, 'rev-list', '--count', 'HEAD').trim())).toBe(before + 1);
-    expect(sh(d, 'log', '-1', '--format=%s').trim()).toMatch(/^Remove harness other /);
-    expect(sh(d, 'status', '--porcelain')).toBe('');
-    expect(existsSync(join(d, '.flowbench', 'lock.json'))).toBe(false);
-    expect((await launcher.plan(body(d))).ok).toBe(true);
-    expect(() => launcher.fixFolder({ folder: d, action: 'undress' })).toThrow(/not dressed/);
-  });
-
-  it('answers 409 with a new plan when the repo changed since the plan', async () => {
-    const d = repo();
-    const { launcher } = setup([d]);
     const p = await launcher.plan(body(d));
     writeFileSync(join(d, 'b.ts'), 'y\n');
-    const before = status(d);
-    await expect(launcher.launch({ token: p.token, inputs: { request: 'x' } })).rejects.toMatchObject({ status: 409, message: expect.stringContaining('Look again'), plan: expect.objectContaining({ ok: true }) });
-    expect(status(d)).toBe(before);
-    await expect(launcher.launch({ token: 'nope', inputs: {} })).rejects.toMatchObject({ status: 409 });
-  });
-
-  it('a conflict fails Dress and writes nothing', async () => {
-    const d = repo();
-    const { launcher } = setup([d]);
-    const p = await launcher.plan(body(d));
     expect(await launcher.launch({ token: p.token, inputs: { request: 'x' } })).toMatchObject({ ok: true });
-    sh(d, 'checkout', '-q', 'main');
-    // the person edits the agent's prompt line, and the new version changes the same line
-    const agentFile = sh(d, 'ls-files', '.claude/agents').trim().split('\n')[0]!;
-    const text = readFileSync(join(d, agentFile), 'utf8').replace('You write one short note of two sentences. Nothing else.', 'Mine: write a haiku.');
-    writeFileSync(join(d, agentFile), text);
-    sh(d, 'commit', '-q', '-am', 'mine');
-    const before = sh(d, 'rev-parse', 'HEAD');
-    const c = await launcher.plan(body(d, withSystem('Theirs: write a limerick.'), 5));
-    expect(stage(c, 'dress')).toMatchObject({ state: 'failed', text: '1 file conflicts with yours', replace: [agentFile], fix: expect.stringContaining('stays in git history') });
-    expect(stage(c, 'dress').link).toBeUndefined();
-    expect(c.ok).toBe(false);
-    const r = await launcher.launch({ token: c.token, inputs: { request: 'x' } });
-    expect(r).toMatchObject({ ok: false });
-    expect(sh(d, 'rev-parse', 'HEAD')).toBe(before);
-    expect(sh(d, 'status', '--porcelain', '--', '.', ':!.work')).toBe('');
-  });
-
-  it('a file of the repo own where the workflow writes one: replacing it from the dialog dresses, commits and runs', async () => {
-    // a repo with its own agent of the same name (any workflow, any agent): learn the path from a dress elsewhere
-    const probe = repo();
-    const first = setup([probe]);
-    const pp = await first.launcher.plan(body(probe));
-    expect(await first.launcher.launch({ token: pp.token, inputs: { request: 'x' } })).toMatchObject({ ok: true });
-    const agentFile = sh(probe, 'ls-files', '.claude/agents').trim().split('\n')[0]!;
-    const d = repo();
-    mkdirSync(join(d, agentFile, '..'), { recursive: true });
-    writeFileSync(join(d, agentFile), '---\nname: mine\n---\nMy own agent.\n');
-    sh(d, 'add', '-A');
-    sh(d, 'commit', '-q', '-m', 'my own agent');
-    const mine = sh(d, 'rev-parse', 'HEAD').trim();
-    const { launcher, started } = setup([d]);
-    const c = await launcher.plan(body(d));
-    expect(stage(c, 'dress')).toMatchObject({ state: 'failed', replace: [agentFile] });
-    // planning again with the person's choice: the dress writes the workflow's version over it, nothing beside it
-    const p = await launcher.plan({ ...body(d), replace: [agentFile] });
-    expect(p.ok).toBe(true);
-    expect(stage(p, 'dress')).toMatchObject({ state: 'todo', note: expect.stringContaining(`Replaces your ${agentFile}`) });
-    expect(p.files).toContainEqual({ path: agentFile, action: 'update' });
-    expect(p.files.some((f) => f.path.endsWith('.flowbench-new'))).toBe(false);
-    expect(p.token).not.toBe(c.token);
-    expect(await launcher.launch({ token: p.token, inputs: { request: 'x' } })).toMatchObject({ ok: true });
-    expect(started.length).toBe(1);
-    expect(readFileSync(join(d, agentFile), 'utf8')).toBe(readFileSync(join(probe, agentFile), 'utf8'));
-    // yours is in git history, the dress commit holds the replacement, and nothing is left behind
-    expect(sh(d, 'show', `${mine}:${agentFile}`)).toContain('My own agent.');
-    expect(sh(d, 'log', '-1', '--name-only', '--format=')).toContain(agentFile);
-    expect(sh(d, 'status', '--porcelain', '--untracked-files=all', '--', '.', ':!.work')).toBe('');
-  });
-
-  it('refuses a replace list that is not paths in the repository', async () => {
-    const d = repo();
-    const { launcher } = setup([d]);
-    for (const replace of ['x', [1], ['/etc/passwd'], ['a/../../b'], ['a\nb']]) await expect(launcher.plan({ ...body(d), replace })).rejects.toMatchObject({ status: 400 });
-  });
-
-  it('a failed commit stops at Commit; the next plan offers to commit what was written', async () => {
-    const d = repo();
-    const { launcher } = setup([d]);
-    sh(d, 'config', 'core.hooksPath', join(TMP, `hooks${n}`));
-    mkdirSync(join(TMP, `hooks${n}`), { recursive: true });
-    writeFileSync(join(TMP, `hooks${n}`, 'pre-commit'), '#!/bin/sh\necho "no commits today" >&2\nexit 1\n', { mode: 0o755 });
-    const p = await launcher.plan(body(d));
-    const r = await launcher.launch({ token: p.token, inputs: { request: 'x' } });
-    expect(r).toMatchObject({ ok: false, error: 'no commits today' });
-    const after = await launcher.plan(body(d));
-    expect(after.dress).toBe('same');
-    expect(stage(after, 'check')).toMatchObject({ state: 'done', text: expect.stringContaining('harness files to commit') });
-    expect(stage(after, 'dress').state).toBe('skip');
-    expect(stage(after, 'commit').state).toBe('todo');
-    expect(after.ok).toBe(true);
+    const q = await launcher.plan(body(d));
+    sh(d, 'add', 'b.ts');
+    sh(d, 'commit', '-qm', 'b');
+    await expect(launcher.launch({ token: q.token, inputs: { request: 'x' } })).rejects.toMatchObject({ status: 409, message: 'The repository changed since you looked. This is the plan now.', plan: expect.objectContaining({ ok: true, base: headOf(d) }) });
+    await expect(launcher.launch({ token: 'nope', inputs: {} })).rejects.toMatchObject({ status: 409, message: 'The plan is too old.' });
+    expect(started).toHaveLength(1);
   });
 });
 
 describe('the launch routes', { timeout: 60_000 }, () => {
   let server: Server | undefined;
   afterAll(() => server?.close());
-  it('serves plan, launch, ?project= and refuses cross-site posts', async () => {
+  it('serves plan, launch, ?project=; refuses cross-site posts and has no route that writes the repository', async () => {
     const d = repo();
     const s = setup([d]);
     const mw = claudeMiddleware({ readDirs: [d], config: s.cfg, runs: s.runs, launcher: s.launcher });
@@ -520,6 +444,11 @@ describe('the launch routes', { timeout: 60_000 }, () => {
     expect((f.json.folders as Array<{ recent?: true }>)[0]!.recent).toBe(true);
     const stale = await call('POST', `${B}/launch`, { token: plan.token, inputs: { request: 'x' } });
     expect(stale.status).toBe(409);
+    // ADR-0048 item 4: the dialog changes nothing in the repository: no init, stash, switch, undress or commit
+    writeFileSync(join(d, 'a.ts'), 'a\n');
+    const before = untouched(d);
+    for (const action of ['init', 'switch', 'undress', 'commit', 'stash']) expect((await call('POST', `${B}/folders/fix`, { folder: d, action })).status).toBe(404);
+    expect(untouched(d)).toBe(before);
   });
 });
 
@@ -565,12 +494,12 @@ describe('the MCP run tools', { timeout: 60_000 }, () => {
     r = await tool('start_run', { repo: basename(d), input: 'tea' });
     expect(r).toMatchObject({ ok: false, error: expect.stringContaining('saved version of a project') });
 
-    // dry run: the six stages, nothing written
+    // dry run: the three stages, nothing written
     const before = status(d);
     r = await tool('start_run', { repo: d, file: 'mini.workflow.json', dryRun: true });
     // a file is not a published version: it plans, but only a saved project version starts on the engine
-    expect(r).toMatchObject({ ok: false, command: '/mini', dress: 'new', inputs: [{ port: 'request' }], missing: ['request (request)'] });
-    expect(r.stages).toHaveLength(6);
+    expect(r).toMatchObject({ ok: false, command: '/mini', inputs: [{ port: 'request' }], missing: ['request (request)'] });
+    expect(r.stages).toHaveLength(3);
     expect(r.stages.at(-1)).toContain('start: failed · Only a published version of a project can run.');
     expect(status(d)).toBe(before);
 
@@ -610,7 +539,7 @@ describe('the MCP run tools', { timeout: 60_000 }, () => {
       expect(r).toMatchObject({ ok: false, error: expect.stringContaining('no project nope') });
 
       r = await tool('start_run', { repo: d, project: 'notes', workflow: 'main', dryRun: true });
-      expect(r).toMatchObject({ ok: true, command: '/mini', dress: 'new' });
+      expect(r).toMatchObject({ ok: true, command: '/mini', files: ['create .claude/agents/writer.md', 'create .flowbench/config.env'] });
       r = await tool('start_run', { repo: d, project: 'draft', workflow: 'main', dryRun: true });
       expect(r).toMatchObject({ ok: false, error: expect.stringContaining('no project draft') });
       await client.close();
@@ -626,7 +555,7 @@ describe('the MCP run tools', { timeout: 60_000 }, () => {
   });
 });
 
-describe('repo settings (config.env) before preflight', { timeout: 60_000 }, () => {
+describe('repo settings (config.env) at the base', { timeout: 60_000 }, () => {
   const withParam = (names: Array<[string, string | undefined]>): WorkflowFile => {
     const d = structuredClone(MINI) as unknown as { params: unknown[]; harness: { version: string } };
     d.params = names.map(([name, value]) => ({ name, description: `What ${name} is`, scope: 'target', ...(value !== undefined ? { value } : {}) }));
@@ -634,64 +563,38 @@ describe('repo settings (config.env) before preflight', { timeout: 60_000 }, () 
     return d as unknown as WorkflowFile;
   };
 
-  it('asks for a setting the repo leaves empty, writes and commits it before preflight', async () => {
+  it('asks for a setting the base leaves empty; the values travel with the start, the repository is not written', async () => {
     const d = repo();
-    const { launcher, calls, started } = setup([d]);
-    // the first dress: one setting with a default
+    const { launcher, started, asked } = setup([d]);
+    // a setting with the version's own value: not asked, and the dress writes it into a config.env it makes
     let p = await launcher.plan(body(d, withParam([['test_command', 'npm test']])));
     expect(p.settings).toBeUndefined();
-    let a = await launcher.launch({ token: p.token, inputs: { request: 'one' } });
-    expect(a.ok).toBe(true);
-    expect(readFileSync(join(d, '.flowbench/config.env'), 'utf8')).toContain('test_command=npm test');
-    // the engine gets the value config.env holds, so a step that names it gets it filled in
-    expect(started[0]?.params).toEqual({ test_command: 'npm test' });
+    expect(asked.at(-1)?.dress).toEqual({ set: { test_command: 'npm test' } });
+    expect(await launcher.launch({ token: p.token, inputs: { request: 'one' } })).toMatchObject({ ok: true });
+    expect(started[0]).toMatchObject({ params: { test_command: 'npm test' }, dress: { set: { test_command: 'npm test' } } });
 
-    // v2 needs two more: one with a default (the re-dress adds it), one without (asked for)
-    const v2 = withParam([['test_command', 'npm test'], ['game_command', undefined], ['lint_command', 'npm run lint']]);
+    // one without a value: asked, checked, and carried
+    const v2 = withParam([['test_command', 'npm test'], ['game_command', undefined]]);
     p = await launcher.plan(body(d, v2, 5));
     expect(p.ok).toBe(true);
     expect(p.settings).toEqual([{ name: 'game_command', description: 'What game_command is' }]);
-    expect(p.files).toContainEqual({ path: '.flowbench/config.env', action: 'merge' });
-    expect(p.commit!.paths).toContain('.flowbench/config.env');
-    const before = calls.filter((c) => c[0] === 'preflight').length;
     await expect(launcher.launch({ token: p.token, inputs: { request: 'two' } })).rejects.toThrow(/Fill in game_command/);
     await expect(launcher.launch({ token: p.token, inputs: { request: 'two' }, settings: { game_command: 'a\nb' } })).rejects.toThrow(/one line/);
-    a = await launcher.launch({ token: p.token, inputs: { request: 'two' }, settings: { game_command: 'npm start' } });
-    expect(a).toMatchObject({ ok: true });
-    expect(calls.filter((c) => c[0] === 'preflight')).toHaveLength(before + 1);
-    // the one just asked for and the ones already set alike
-    expect(started.at(-1)?.params).toEqual({ test_command: 'npm test', game_command: 'npm start', lint_command: 'npm run lint' });
-    const cfg = readFileSync(join(d, '.flowbench/config.env'), 'utf8');
-    expect(cfg).toContain('test_command=npm test');
-    expect(cfg).toContain('lint_command=npm run lint');
-    expect(cfg).toContain('game_command=npm start');
+    expect(await launcher.launch({ token: p.token, inputs: { request: 'two' }, settings: { game_command: 'npm start' } })).toMatchObject({ ok: true });
+    expect(started.at(-1)).toMatchObject({ params: { test_command: 'npm test', game_command: 'npm start' }, dress: { set: { test_command: 'npm test', game_command: 'npm start' } } });
     expect(status(d)).toBe('');
-    expect(sh(d, 'show', '--stat', '--format=%s', 'HEAD')).toContain('.flowbench/config.env');
 
-    // already dressed with v2 and every setting set: nothing asked, nothing committed
+    // a value the branch's commit holds is not asked; one only in the working tree is not read
+    mkdirSync(join(d, '.flowbench'), { recursive: true });
+    writeFileSync(join(d, '.flowbench/config.env'), 'game_command=go run .\n');
+    p = await launcher.plan(body(d, v2, 5));
+    expect(p.settings?.map((x) => x.name)).toEqual(['game_command']);
+    sh(d, 'add', '.flowbench/config.env');
+    sh(d, 'commit', '-qm', 'settings');
     p = await launcher.plan(body(d, v2, 5));
     expect(p.settings).toBeUndefined();
-    expect(p.commit).toBeUndefined();
-  });
-
-  it('asks on a repo already dressed with this harness whose setting is empty, and commits only that', async () => {
-    const d = repo();
-    const { launcher } = setup([d]);
-    const doc = withParam([['game_command', undefined]]);
-    let p = await launcher.plan(body(d, doc));
-    expect(p.settings).toEqual([{ name: 'game_command', description: 'What game_command is' }]);
-    let a = await launcher.launch({ token: p.token, inputs: { request: 'one' }, settings: { game_command: 'go run .' } });
-    expect(a.ok).toBe(true);
-    // the person empties it by hand and commits that
-    writeFileSync(join(d, '.flowbench/config.env'), readFileSync(join(d, '.flowbench/config.env'), 'utf8').replace('game_command=go run .', 'game_command='));
-    sh(d, 'commit', '-qam', 'empty it');
-    p = await launcher.plan(body(d, doc));
-    expect(stage(p, 'dress').state).toBe('skip');
-    expect(p.commit).toMatchObject({ message: 'Set FlowBench settings: game_command', paths: ['.flowbench/config.env'] });
-    a = await launcher.launch({ token: p.token, inputs: { request: 'two' }, settings: { game_command: 'go run ./cmd' } });
-    expect(a.ok).toBe(true);
-    expect(sh(d, 'log', '-1', '--format=%s')).toContain('Set FlowBench settings: game_command');
-    expect(status(d)).toBe('');
+    expect(await launcher.launch({ token: p.token, inputs: { request: 'three' } })).toMatchObject({ ok: true });
+    expect(started.at(-1)?.params).toEqual({ test_command: 'npm test', game_command: 'go run .' });
   });
 });
 
@@ -722,35 +625,20 @@ describe('settings per workflow', { timeout: 60_000 }, () => {
     return d as unknown as WorkflowFile;
   };
 
-  it('asks only for the settings the chosen workflow uses, and preflight checks only those', async () => {
+  it('asks only for the settings the chosen workflow uses', async () => {
     const d = repo();
-    const { launcher, calls } = setup([d]);
+    const { launcher, started } = setup([d]);
     const doc = twoFlows();
     let p = await launcher.plan(body(d, doc));
     expect(p.ok).toBe(true);
     expect(p.settings).toEqual([{ name: 'note_style', description: 'How notes read' }]);
-    const a = await launcher.launch({ token: p.token, inputs: { request: 'one' }, settings: { note_style: 'plain' } });
-    expect(a).toMatchObject({ ok: true });
-    expect(calls.find((c) => c[0] === 'preflight')).toEqual(['preflight', '--workflow', 'main']);
-    const m = JSON.parse(readFileSync(join(d, '.flowbench/manifest.json'), 'utf8')) as { params: unknown[] };
-    expect(m.params).toEqual([
-      { name: 'game_command', workflows: ['game'] },
-      { name: 'note_style', workflows: ['main'] },
-    ]);
-    // the real fb.sh: main passes without game_command; game, and the whole harness, do not
-    const pre = (args: string[]) => shellFb(d, ['preflight', ...args]).then((r) => r.stdout.trim().split('\n'));
-    expect((await pre(['--workflow', 'main'])).at(-1)).toBe('PREFLIGHT OK');
-    const game = await pre(['--workflow', 'game']);
-    expect(game.at(-1)).toMatch(/^PREFLIGHT FAILED/);
-    expect(game.join('\n')).toContain('"game_command" is not set');
-    expect(game.join('\n')).not.toContain('config note_style');
-    expect((await pre([])).at(-1)).toMatch(/^PREFLIGHT FAILED/);
-    // planning the game workflow asks for game_command only
+    expect(await launcher.launch({ token: p.token, inputs: { request: 'one' }, settings: { note_style: 'plain' } })).toMatchObject({ ok: true });
+    expect(started[0]?.params).toEqual({ note_style: 'plain' });
     p = await launcher.plan({ ...body(d, doc), workflow: 'game' });
     expect(p.settings).toEqual([{ name: 'game_command', description: 'Starts the game' }]);
   });
 
-  it('an optional setting is not asked for, and preflight passes with it empty', async () => {
+  it('an optional setting is not asked for', async () => {
     const d = repo();
     const { launcher } = setup([d]);
     const doc = twoFlows() as unknown as { params: Array<{ optional?: boolean; value?: string }> };
@@ -760,10 +648,5 @@ describe('settings per workflow', { timeout: 60_000 }, () => {
     expect(p.ok).toBe(true);
     expect(p.settings).toBeUndefined();
     expect(await launcher.launch({ token: p.token, inputs: {} })).toMatchObject({ ok: true });
-    const m = JSON.parse(readFileSync(join(d, '.flowbench/manifest.json'), 'utf8')) as { params: unknown[] };
-    expect(m.params).toContainEqual({ name: 'game_command', workflows: ['game'], optional: true });
-    const pre = (await shellFb(d, ['preflight', '--workflow', 'game'])).stdout.trim().split('\n');
-    expect(pre).toContain('ok    config game_command (empty, optional)');
-    expect(pre.at(-1)).toBe('PREFLIGHT OK');
   });
 });

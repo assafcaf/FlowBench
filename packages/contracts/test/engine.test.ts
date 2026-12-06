@@ -1,6 +1,6 @@
 /** The engine contract's checks: worker results against their effect, and log lines read back. */
 import { describe, expect, it } from 'vitest';
-import { EMPTY_PLAN, STDERR_MAX, checkEvent, checkResult, fail, issuesText, stderrEnd, welcome, type EffectInput } from '../src/index.js';
+import { EMPTY_PLAN, STDERR_MAX, checkEvent, checkResult, fail, issuesText, readEngineEvent, stderrEnd, welcome, type EffectInput } from '../src/index.js';
 
 const snapshot: EffectInput = { kind: 'snapshot', inst: 'main:a', paths: ['out.md'] };
 
@@ -40,6 +40,10 @@ describe('checkEvent', () => {
     const r = checkEvent(started);
     expect(r.ok && r.value.seq).toBe(1);
   });
+  it('reads a log started at every earlier minor, and one with a dress (engine/1.4)', () => {
+    expect(checkEvent({ ...started, contract: 'engine/1.1', layout: 2 }).ok).toBe(true);
+    expect(checkEvent({ ...started, contract: 'engine/1.4', layout: 2, dress: { hash: `sha256:${'1'.repeat(64)}`, effects: 3 } }).ok).toBe(true);
+  });
   it('refuses what is not an object', () => {
     expect(checkEvent('RunStarted')).toMatchObject({ ok: false, error: { message: 'A log line is not an object.' } });
     expect(checkEvent(null)).toMatchObject({ ok: false });
@@ -47,6 +51,12 @@ describe('checkEvent', () => {
   it('refuses a line without a place in the log', () => {
     expect(checkEvent({ ...started, seq: 0 })).toMatchObject({ ok: false, error: { code: 'invalid' } });
     expect(checkEvent({ ...started, at: 'yesterday' })).toMatchObject({ ok: false });
+  });
+  it('refuses, in plain words, a run folder layout it does not know: must-understand, never read as an older layout (ADR-0055 item 1)', () => {
+    expect(checkEvent({ ...started, layout: 3 }).ok).toBe(true);
+    for (const r of [checkEvent({ ...started, layout: 4 }), readEngineEvent({ ...started, layout: 4 })]) {
+      expect(r.ok ? '' : r.error.message).toContain('This run was started by a newer engine (layout 4): update FlowBench.');
+    }
   });
   it('refuses a body that is no event', () => {
     const r = checkEvent({ ...started, type: 'Nonsense' });

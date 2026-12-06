@@ -21,7 +21,7 @@ export type HarnessId = z.infer<typeof HarnessId>;
 export const SecretName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/, 'a secret name is letters, digits and "_", starting with a letter or "_"');
 export type SecretName = z.infer<typeof SecretName>;
 
-/** How the engine knows whether a harness is signed in: its agent said so over ACP `auth/status`, its readiness command's exit code, or nothing. */
+/** Who answered whether a harness is signed in: its agent (over ACP `auth/status`, or by opening a session just to check, AC21), its readiness command's exit code, or nobody. */
 export const SignInSource = z.enum(['agent', 'command', 'none']);
 export type SignInSource = z.infer<typeof SignInSource>;
 
@@ -58,6 +58,8 @@ export const HarnessReadiness = z.strictObject({
   authMethods: z.array(z.string().max(200)).max(20),
   signIn: SignInState,
   signInBy: SignInSource,
+  /** The variables the engine signed it in with for that check (ACP `env_var`, AC21): the key is used, not yet proven, until a step first calls the model. */
+  signedInWith: z.array(SecretName).max(20).optional(),
   /** Why it is not ready, or why sign-in is unknown, in people's words. */
   reason: z.string().max(2000).optional(),
   from: SetupSource,
@@ -199,7 +201,7 @@ export function machineGaps(d: MachineDemand, r: MachineReadiness): MachineGap[]
       out.push({ level: 'error', kind: 'program', harness: h, message: `${who}'s agent program "${x.command}" is not on this machine. Install it, or change its program in Settings › Runs.` });
       continue;
     }
-    if (x.signIn === 'signed-out') out.push({ level: 'error', kind: 'sign-in', harness: h, message: `${who} is not signed in where FlowBench runs it. Sign it in (docs/docker.md, "Sign in"), then check again in Settings › Runs.` });
+    if (x.signIn === 'signed-out') out.push({ level: 'error', kind: 'sign-in', harness: h, message: `${who} is not signed in where FlowBench runs it${x.reason ? ` (${x.reason})` : ''}. Sign it in (docs/docker.md, "Sign in"), then check again in Settings › Runs.` });
     else if (x.signIn === 'unknown') out.push({ level: 'warning', kind: 'sign-in', harness: h, message: `FlowBench can't tell if ${who} is signed in${x.reason ? ` (${x.reason})` : ''}. If it is not, its first step stops. ${x.signInBy === 'none' ? `Give it a readiness command in Settings › Runs to check.` : ''}`.trim() });
   }
   const secrets = new Map(r.secrets.map((s) => [s.name, s.present]));

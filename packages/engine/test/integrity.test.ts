@@ -7,7 +7,7 @@
  * - the person's words are recorded before an agent gets them.
  */
 import type { EffectInput, EffectResult, EngineEvent, EngineEventBody, PlanWf, RunPlanContract, StartRunInput } from '@flowbench/contracts';
-import { RUN_LAYOUT } from '@flowbench/contracts';
+import { ENGINE_CONTRACT, RUN_LAYOUT } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
 import { EngineFault, expand, fold, proveEvents, type Workers } from '../src/index.js';
 import { agent, asking, planOf } from './plans.js';
@@ -348,7 +348,7 @@ describe('a run is pinned to what runs it (F3, F7, F22)', () => {
     await run.start({ plan: needing(false), ...PIN, bindings: tracker, workflow: 'main', params: { token: 't' } });
     await run.settled();
     // a new run records the run folder's layout (ADR-0049), and its workers get it with the pins
-    expect(log.of('pin1')[0]).toMatchObject({ type: 'RunStarted', contract: 'engine/1.5', project: 'p1', harness: PIN.harness, place: PIN.place, layout: RUN_LAYOUT, bindings: tracker });
+    expect(log.of('pin1')[0]).toMatchObject({ type: 'RunStarted', contract: ENGINE_CONTRACT, project: 'p1', harness: PIN.harness, place: PIN.place, layout: RUN_LAYOUT, bindings: tracker });
     expect(seen[0]?.pinned).toEqual({ harness: PIN.harness, place: PIN.place, layout: RUN_LAYOUT });
     // a run started at engine/1.0 names no layout: its log still reads, and it keeps its old folder
     expect(started).toMatchObject({ contract: 'engine/1.0' });

@@ -6,11 +6,11 @@
  * it is never a control. Hints only while editing, where a user can't see the fact.
  */
 import type { WorkflowFile } from '@flowbench/schema';
-import { useEffect, useState } from 'react';
 import { editor, useEditor } from '../store/editor';
 import { renameProject, useProjectName } from '../store/projects';
+import { NameField } from '../ui/NameField';
 import { slugify } from '../store/ops';
-import { Button, Segmented, TextInput } from '../ui/controls';
+import { Segmented, TextInput } from '../ui/controls';
 import { Icon } from '../ui/Icon';
 import { TARGET_NAME, aliasesInUse, setTargetModel, targetsOf } from '../targets/targets';
 import { TargetToggles } from '../targets/TargetToggles';
@@ -32,27 +32,7 @@ export function HarnessIdentityBlock({ doc }: { doc: WorkflowFile }) {
  *  of the draft). A name another project uses is refused with a free one to use instead. */
 function ProjectName() {
   const name = useProjectName();
-  const [v, setV] = useState(name);
-  useEffect(() => setV(name), [name]);
-  const changed = v.trim() !== '' && v.trim() !== name;
-  return (
-    <form
-      className="x-sec x-projname"
-      aria-label="Project name"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (changed) void renameProject(v.trim());
-      }}
-    >
-      <label>
-        <span className="x-l">Project name</span>
-        <input className="fb-input" value={v} aria-label="Project name" onChange={(e) => setV(e.target.value)} />
-      </label>
-      <Button small type="submit" disabled={!changed}>
-        Rename
-      </Button>
-    </form>
-  );
+  return <NameField className="x-sec x-projname" ariaLabel="Project name" label="Project name" initial={name} action="Rename" whyId="fb-projname-why" onSubmit={renameProject} />;
 }
 
 /** Locked: the same rows as plain text; empty values are left out. */

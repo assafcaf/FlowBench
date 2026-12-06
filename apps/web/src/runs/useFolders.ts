@@ -6,10 +6,9 @@
 import { useEffect, useRef, useState } from 'react';
 import type { RepoClone } from '@flowbench/schema';
 import { errorText } from '../server/http';
-import { addFolder, cloneRepo, createRepo, dismissClone, fixFolder, newRepo, pickPlace, readFolders, removeFolder, type RunFolder } from './api';
+import { addFolder, cloneRepo, createRepo, dismissClone, newRepo, pickPlace, readFolders, removeFolder, type RunFolder } from './api';
 import { defaultFolder, folderOrder, folderState, repoNameProblem, type FolderState } from './dialogModel';
 
-export type FolderFix = 'switch' | 'undress' | 'init' | 'stash' | 'remove';
 
 /** How often the list is read again while a repository is being cloned (RR4). */
 export const CLONE_POLL_MS = 2000;
@@ -17,7 +16,7 @@ export const CLONE_POLL_MS = 2000;
 /** The form that adds a repository in the repositories folder (ADR-0044): a clone of an address, or a new one. */
 export type Adder = { kind: 'clone' | 'new'; url: string; name: string; error?: string };
 
-export function useFolders({ project, harness, folder }: { project: string; harness: { name: string; hash?: string }; folder?: string }) {
+export function useFolders({ project, folder }: { project: string; folder?: string }) {
   const [folders, setFolders] = useState<RunFolder[] | undefined>();
   const [canAdd, setCanAdd] = useState(false);
   const [place, setPlace] = useState<string | undefined>();
@@ -29,6 +28,8 @@ export function useFolders({ project, harness, folder }: { project: string; harn
   const [addNote, setAddNote] = useState<{ text: string; error?: boolean } | undefined>();
   const [loadErr, setLoadErr] = useState<string | undefined>();
   const [path, setPath] = useState<string | undefined>();
+  /** Counts the picks a fix, an add or a new repo made, so the same repo picked again is checked again (QA P10-2). */
+  const [picks, setPicks] = useState(0);
   const [fixing, setFixing] = useState<string | undefined>();
   const [fixNote, setFixNote] = useState<{ path: string; text: string; error?: boolean } | undefined>();
   /** ADR-0044: the repositories folder the app adds to, and its clones; unset where there is none. */
@@ -37,7 +38,7 @@ export function useFolders({ project, harness, folder }: { project: string; harn
   const [adder, setAdder] = useState<Adder | undefined>();
   /** The names being cloned at the last read: one gone from the list since has finished. */
   const cloning = useRef<string[]>([]);
-  const stateOf = (f: RunFolder): FolderState => folderState(f, harness);
+  const stateOf = (f: RunFolder): FolderState => folderState(f);
 
   /** Reads the rows again. `pick` (after a fix, an add, a new repo) picks `want`; otherwise a row the
    *  person already picked stays picked while it can still be used: a read that lands late (the
@@ -45,7 +46,7 @@ export function useFolders({ project, harness, folder }: { project: string; harn
   const reread = (want: string | undefined, pick = true): Promise<void> =>
     readFolders(project).then(
       (r) => {
-        const ok = (f: RunFolder) => folderState(f, harness).ok;
+        const ok = (f: RunFolder) => folderState(f).ok;
         const sorted = folderOrder(r.folders, ok);
         setFolders(sorted);
         setCanAdd(!!r.canAdd);
@@ -62,7 +63,8 @@ export function useFolders({ project, harness, folder }: { project: string; harn
         const keep = !pick && !done;
         const next = defaultFolder(sorted, ok, target);
         setPath((cur) => (keep && cur !== undefined && sorted.some((f) => f.path === cur && ok(f)) ? cur : next));
-        // a repo just added but blocked (not a git repo yet): its row is shown, its fix next to it
+        if (!keep) setPicks((n) => n + 1);
+        // a repo just added but blocked (not a git repo): its row is shown, with why
         if (target && !next) document.querySelector<HTMLElement>(`[data-folder="${CSS.escape(target)}"]`)?.scrollIntoView({ block: 'nearest' });
       },
       (e: Error) => setLoadErr(e.message),
@@ -114,14 +116,14 @@ export function useFolders({ project, harness, folder }: { project: string; harn
     }
   };
 
-  /** A blocked row's one fix: the server does it, then the rows are read again and the fixed repo is picked. */
-  const fix = async (f: RunFolder, action: FolderFix) => {
+  /** A row's one action, taking a folder added here off the list (ADR-0048: nothing writes the folder); then the rows are read again. */
+  const fix = async (f: RunFolder) => {
     setFixing(f.path);
     setFixNote(undefined);
     try {
-      const text = action === 'remove' ? await removeFolder(f.path) : await fixFolder(f.path, action);
+      const text = await removeFolder(f.path);
       setFixNote({ path: f.path, text });
-      await reread(action === 'remove' ? path : f.path);
+      await reread(path);
     } catch (e) {
       setFixNote({ path: f.path, text: errorText(e, 'That did not work.'), error: true });
     } finally {
@@ -173,5 +175,7 @@ export function useFolders({ project, harness, folder }: { project: string; harn
     }
   };
 
-  return { folders, canAdd, addHow, place, creating, setCreating, adding, addNote, loadErr, path, setPath, fixing, fixNote, stateOf, fix, addExisting, changePlace, create, into, clones, adder, setAdder, addIn, dismiss };
+  /** Reads the rows again, keeping the picked one (a row's "Look again"). */
+  const lookAgain = (): Promise<void> => reread(path, false);
+  return { lookAgain, picks, folders, canAdd, addHow, place, creating, setCreating, adding, addNote, loadErr, path, setPath, fixing, fixNote, stateOf, fix, addExisting, changePlace, create, into, clones, adder, setAdder, addIn, dismiss };
 }

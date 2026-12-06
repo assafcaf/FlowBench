@@ -91,6 +91,8 @@ export class Story {
   /** The model the agent last reported at the path its configuration declares (`modelAt`). */
   private named: string | undefined;
 
+  /** The context use last reported (`used/size`), so a repeat is not reported again. */
+  private usage: string | undefined;
   /** The session's config options as the agent last sent them in a `config_option_update`. */
   private options: unknown;
 
@@ -136,6 +138,10 @@ export class Story {
         const used = num(update['used']);
         const size = num(update['size']);
         if (used === undefined && size === undefined) return [];
+        // an agent repeats its usage as it goes (claude-agent-acp sends one per message): only a change is news
+        const shown = `${String(used)}/${String(size)}`;
+        if (shown === this.usage) return [];
+        this.usage = shown;
         return [{ kind: 'usage', ...(used !== undefined ? { used } : {}), ...(size !== undefined ? { size } : {}) }];
       }
       default:

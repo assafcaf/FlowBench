@@ -15,8 +15,11 @@ import { EffectInput, EffectResult, Progress, RunLayout, RunPlace } from './engi
 // 1.1: `perform.pinned` carries the run folder's layout (ADR-0049)
 // 1.2: a tool call's progress carries its id and status from its start (`call`, `status`; ADR-0051)
 // 1.3: a turn effect names its tool servers with their pinned definitions (ADR-0047)
-// 1.4: a turn's result keeps the end of the agent's stderr (`stderr`, ADR-0051)
-export const WORKER_CONTRACT = 'worker/1.4';
+// 1.4: a `work` effect may ask to commit what the run left (`commit`, ADR-0048 item 6)
+// 1.5: `perform.pinned.layout` may be 3 (ADR-0049 amendment 1).
+// 1.6: a `work` result names the uncommitted files (`files`).
+// 1.7: a turn's result keeps the end of the agent's stderr (`stderr`, ADR-0051)
+export const WORKER_CONTRACT = 'worker/1.7';
 export const WORKER_SERVICE = 'worker';
 
 /** A call's id: the engine's effect id. */

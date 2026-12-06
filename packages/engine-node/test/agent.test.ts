@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { WorkerCtx } from '@flowbench/engine';
 import { describe, expect, it } from 'vitest';
-import { Workspace, hashOf, runTurn, type TurnCall } from '../src/index.js';
+import { Workspace, hashOf, proveAgentFolders, runTurn, type TurnCall } from '../src/index.js';
 import { repo, sh } from './support.js';
 
 const ctx = (signal = new AbortController().signal): WorkerCtx => ({
@@ -19,6 +19,25 @@ const ctx = (signal = new AbortController().signal): WorkerCtx => ({
 const turn = { kind: 'turn' as const, inst: 'main:a', agent: 'a', step: 'a', fresh: true, prompt: 'Read .work/runs/r1/plan.md.', outputs: ['out.md'] };
 
 describe('an agent turn', () => {
+  it('ADR-0049: refuses, before any turn, a folder outside the run checkout and its worktrees, as a platform fault', async () => {
+    const p = repo();
+    const ws = new Workspace(p);
+    // a single step and a nested copy work in the checkout; an item in a worktree under the run's worktrees
+    expect(() => { proveAgentFolders(ws.place, p.dir, []); }).not.toThrow();
+    expect(() => { proveAgentFolders(ws.place, join(p.worktrees, 'main-do-1-a1'), [p.files]); }).not.toThrow();
+    expect(() => { proveAgentFolders(ws.place, p.dir, [join(p.dir, '..')]); }).toThrow(/Platform fault: .* outside the run's checkout and worktrees \(ADR-0049\)/);
+    let ran = false;
+    const outside = join(p.dir, '..', `elsewhere-${String(process.pid)}`);
+    mkdirSync(outside, { recursive: true });
+    await expect(
+      runTurn(ws, () => {
+        ran = true;
+        return Promise.resolve({ stopReason: 'end_turn', last: '' });
+      }, { ...turn, cwd: outside }, ctx()),
+    ).rejects.toThrow(/Platform fault/);
+    expect(ran).toBe(false);
+  });
+
   it('names the files folder of a run made before the files moved into the checkout (W13)', async () => {
     const p = repo();
     const outside = join(p.dir, '..', `${p.runId}-files-${String(process.pid)}`);

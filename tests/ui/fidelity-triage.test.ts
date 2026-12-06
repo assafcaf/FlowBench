@@ -11,7 +11,7 @@
  */
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { events, expectFaithful, ofType } from './support/log.js';
+import { events, expectFaithful, expectNoSharedSegment, ofType } from './support/log.js';
 import { skipReason, useSuite, UI_WORKFLOWS, unexpected } from './support/suite.js';
 
 const WF = join(UI_WORKFLOWS, 'fidelity-triage.json');
@@ -61,6 +61,8 @@ describe.skipIf(skip !== undefined)('incident triage: parallel questions, copies
 
     const evs = await events(ui, run.id);
     expectFaithful(evs, WF);
+    // ADR-0049: no folder an agent was shown names the run or a runs folder (single steps, worktree items, nested copies)
+    expectNoSharedSegment(s.mock.shownFolders(), run.id);
     expect(ofType(evs, 'RunEnded')[0]?.['result']).toBe('success');
 
     // each answer reached its own session only, as that session's next prompt

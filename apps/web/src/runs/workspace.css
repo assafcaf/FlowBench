@@ -24,7 +24,17 @@
 .fb-rband .x-sum .is-running { color: var(--running-fg); }
 .fb-rband .x-sum .is-failed { color: var(--failed-fg); }
 .fb-rband .x-refold { font: var(--text-caption); }
-.fb-rband .x-graph { margin: var(--sp-2) calc(-1 * var(--sp-4)) calc(-1 * var(--sp-2)); height: var(--band-h); border-top: 1px solid var(--line); }
+.fb-rband { position: relative; }
+.fb-rband .x-graph { position: relative; margin: var(--sp-2) calc(-1 * var(--sp-4)) calc(-1 * var(--sp-2)); height: var(--band-h); border-top: 1px solid var(--line); }
+/* the band's bottom edge: drag (or arrow keys) to make the graph taller, like the Talk panel's left edge */
+.fb-rband .x-grip { position: absolute; left: 0; right: 0; bottom: -4px; height: 8px; cursor: row-resize; z-index: var(--z-lift); touch-action: none; }
+.fb-rband .x-grip::after { content: ''; position: absolute; left: 0; right: 0; top: 3px; height: 2px; background: transparent; transition: background .12s; }
+.fb-rband .x-grip:hover::after, .fb-rband .x-grip:focus-visible::after, body.is-resizing-v .fb-rband .x-grip::after { background: var(--focus); }
+.fb-rband .x-grip:focus-visible { outline: none; }
+body.is-resizing-v { cursor: row-resize; user-select: none; }
+/* a block's panel over the graph (RunInspector), as on the editor's canvas; the zoom bar stays clear of it */
+.fb-rband .fb-rinsp { top: var(--sp-2); bottom: var(--sp-2); right: var(--sp-2); }
+.fb-rband .x-graph:has(.fb-rinsp) .fb-cbar.is-bottom { right: 392px; }
 /* The run's graph is the editor's canvas, read only: blocks wear their run state, glyph + word. */
 .fb-runcanvas { height: 100%; }
 .fb-runcanvas .fb-block { cursor: pointer; }

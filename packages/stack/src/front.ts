@@ -5,12 +5,12 @@
  * the container image, ADR-0032). Wiring only: every rule it relies on is proven where it lives.
  */
 import { randomUUID } from 'node:crypto';
-import { definitionsOf, openCompiler } from '@flowbench/compiler';
+import { definitionsOf, openCompiler, type Compiler } from '@flowbench/compiler';
 import type { RequestEnvelope } from '@flowbench/contracts';
 import { judgeEntity, rankCatalog } from '@flowbench/core';
 import { KIT } from '@flowbench/kit';
 import { openLibrary, type Catalog, type OpenedLibrary } from '@flowbench/library';
-import { openRegistry, type Definitions, type OpenedRegistry } from '@flowbench/registry';
+import { nameRestoreLine, openRegistry, type Definitions, type OpenedRegistry } from '@flowbench/registry';
 
 export type Env = Readonly<Record<string, string | undefined>>;
 
@@ -29,6 +29,8 @@ export function registryCatalog(handle: (r: RequestEnvelope) => Promise<{ ok: tr
 }
 
 export interface Front {
+  /** The Compiler (ADR-0004: in-process): the Registry's Definitions, and the Gateway's planner of a run's dress (ADR-0056). */
+  compiler: Compiler;
   registry: OpenedRegistry;
   library: OpenedLibrary;
   /** Closes the Library's store, then the Registry's. */
@@ -40,12 +42,9 @@ export interface Front {
  * naming the variable when one cannot start, having closed what it opened.
  */
 export function openFront(env: Env, o: { definitions?: Definitions; report: (what: string, error?: unknown) => void; now: () => string }): Front {
-  let definitions = o.definitions;
-  if (definitions === undefined) {
-    const compiler = openCompiler({ nodeVersion: process.versions.node, env, kit: KIT, onError: o.report.bind(undefined, 'compiler'), version: '0.1.0' });
-    if (!compiler.ok) throw new Error(compiler.error.message);
-    definitions = definitionsOf(compiler.value);
-  }
+  const compiler = openCompiler({ nodeVersion: process.versions.node, env, kit: KIT, onError: o.report.bind(undefined, 'compiler'), version: '0.1.0' });
+  if (!compiler.ok) throw new Error(compiler.error.message);
+  const definitions = o.definitions ?? definitionsOf(compiler.value);
   const opened = openRegistry({ nodeVersion: process.versions.node, env, definitions, now: o.now, newId: randomUUID, onError: o.report.bind(undefined, 'registry'), version: '0.1.0' });
   if (!opened.ok) throw new Error(opened.error.message);
   const registry = opened.value;
@@ -67,6 +66,7 @@ export function openFront(env: Env, o: { definitions?: Definitions; report: (wha
   }
   const library = lib.value;
   return {
+    compiler: compiler.value,
     registry,
     library,
     close() {
@@ -74,4 +74,17 @@ export function openFront(env: Env, o: { definitions?: Definitions; report: (wha
       registry.store.close();
     },
   };
+}
+
+/**
+ * The Registry's one-time fix at start: names the old publish overwrote are given back (tech lead,
+ * 2026-12-06). Each change is said on `note`; a failure is reported and the service still starts
+ * (the fix is not recorded as done, so the next start tries again).
+ */
+export async function restoreNames(front: Front, note: (line: string) => void, report: (what: string, error?: unknown) => void): Promise<void> {
+  try {
+    for (const r of await front.registry.registry.restoreNames()) note(nameRestoreLine(r));
+  } catch (e) {
+    report('registry: giving back names an old publish overwrote', e);
+  }
 }

@@ -45,6 +45,8 @@ import {
   type ServiceError,
   type RunCommandType,
   type StartRequestInput,
+  PreflightAnswer,
+  type PreflightRequestInput,
   type SetupHarness,
 } from '@flowbench/contracts';
 import type { z } from 'zod';
@@ -146,7 +148,12 @@ export class GatewayClient {
     return this.call('POST', '/v1/runs', CommandAnswer, request, key);
   }
 
-  /** One command to a run (answer, retry, message, stop, resume, abandon). */
+  /** gateway/1.8 (ADR-0048 item 3): everything a start would check, with nothing written. */
+  preflight(request: PreflightRequestInput): Promise<Result<PreflightAnswer>> {
+    return this.call('POST', '/v1/runs/preflight', PreflightAnswer, request);
+  }
+
+  /** One command to a run (answer, retry, message, stop, resume, abandon, commitWork). */
   command(runId: string, key: string, type: RunCommandType, body: Record<string, unknown>): Promise<Result<CommandAnswer>> {
     return this.call('POST', `/v1/runs/${encodeURIComponent(runId)}/commands`, CommandAnswer, { type, body }, key);
   }

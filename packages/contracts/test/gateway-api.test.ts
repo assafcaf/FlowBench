@@ -3,9 +3,9 @@ import { ClientKey, GATEWAY_CONTRACT, GATEWAY_LIMITS, Person, RegistryCall, RunC
 
 const place = { repo: 'demo', base: 'a'.repeat(40), branch: 'b' };
 
-describe('gateway/1.7', () => {
+describe('gateway/1.9', () => {
   it('names itself as a service contract', () => {
-    expect(parseVersion(GATEWAY_CONTRACT)).toEqual({ service: 'gateway', major: 1, minor: 7 });
+    expect(parseVersion(GATEWAY_CONTRACT)).toEqual({ service: 'gateway', major: 1, minor: 9 });
   });
 
   it('a Registry call names only its type, revision and body; the Gateway fills the rest', () => {

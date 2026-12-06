@@ -7,7 +7,7 @@
  * The host keeps nothing a restart needs: the log and the leases are in the store (R11). Its maps
  * are only which `Run` objects are open now.
  */
-import { ContractError, EngineCommands, StartRun, checkEvent, check, fail, ok, type CommandRequest, type EngineCommandType, type EngineEvent, type Probe, type ImportAnswer, type ImportPart, type Result, type RunDeleted, type RunSummary, RunImported, checkImported } from '@flowbench/contracts';
+import { ContractError, EngineCommands, StartRun, checkEvent, check, fail, ok, type CommandRequest, type EngineCommandType, type EngineEvent, type Probe, type ImportAnswer, type ImportPart, type Result, type RunDeleted, type RunLayout, type RunSummary, type StartDress, RunImported, checkImported } from '@flowbench/contracts';
 import { EngineFault, Run, type Workers } from '@flowbench/engine';
 import { LeaseLost, type RunHead, type SqliteLogStore } from '@flowbench/engine-node';
 import type { CommandResult } from './commands.js';
@@ -37,10 +37,21 @@ export interface HostOptions {
   onEvents?: (runId: string, events: readonly EngineEvent[]) => void;
   /** Whether this engine can run a start as asked (its repository is one it knows): a refusal names why. */
   admit: (start: z.infer<typeof StartBody>) => Promise<Result<undefined>>;
+  /**
+   * ADR-0048: make the run's checkout from the engine's clone and lay its harness over it, hidden
+   * from git, before the run's log exists. Answers the dress laid (RunStarted records it), or why it
+   * could not (nothing of the run is left behind then). Absent: the engine makes the checkout at the
+   * first effect, from the base as it is.
+   */
+  layDown?: (runId: string, start: z.infer<typeof StartBody>) => Promise<Result<StartDress>>;
   /** Remove a run's own folder and, when named, its branches (ES26); throws a named error when it cannot. */
   clear: (runId: string, repo: string | undefined, branches: readonly string[]) => Promise<{ files: boolean; branches: string[] }>;
   /** A run was deleted: its streams end. */
   onDeleted?: (runId: string) => void;
+  /** Where a run's own folder is on this engine's disk, by the layout its RunStarted records (ADR-0049): shown to an operator. */
+  folderOf: (runId: string, layout: RunLayout | undefined) => string;
+  /** What an operator should know that is not an error (a run taken up again, and where): the process log. */
+  info?: (what: string) => void;
 }
 
 /** A run that could not be opened again: left closed, named on /readyz (ES15). */
@@ -78,7 +89,9 @@ export class RunHost {
     for (const id of ids) {
       if (this.runs.has(id) || this.broken.has(id)) continue;
       if (this.openFailed.has(id) && !this.mayReopen(id)) continue;
-      await this.take(id);
+      const run = await this.take(id);
+      // an operator finds a run taken up again on its disk (ADR-0049: the folder's name does not say which run it is)
+      if (run !== undefined) this.o.info?.(`Run ${id} goes on in ${this.o.folderOf(id, run.state.layout)}`);
     }
   }
 
@@ -207,6 +220,15 @@ export class RunHost {
       if (!held.ok) return held;
       const run = held.value;
       try {
+        // a start not yet in the log lays the harness down first: the run's first event names the commit it made
+        if (proven.value.type === 'start' && run.state.runId === '' && this.o.layDown !== undefined) {
+          const laid = await this.o.layDown(req.runId, proven.value.body);
+          if (!laid.ok) {
+            await this.letGo(req.runId, run);
+            return laid;
+          }
+          proven.value.body.dress = laid.value;
+        }
         await apply(run, proven.value, by, req.idempotencyKey);
         return ok({ runId: req.runId, seq: run.state.seq });
       } catch (e) {
@@ -374,7 +396,7 @@ export class RunHost {
     // whatever came after, a run held elsewhere only by its last event
     const halted = held !== undefined ? [...held.state.insts.values()].some((st) => st.status === 'halted') : h.lastType === 'Halted';
     const status = h.lastType === 'RunEnded' ? 'ended' : h.lastType === 'RunFaulted' ? 'faulted' : held?.state.stopped === true || h.lastType === 'Stopped' ? 'stopped' : halted ? 'halted' : 'running';
-    return { runId: h.run, status, seq: h.seq, workflow: first.value.workflow, project: first.value.project, startedAt: first.value.at };
+    return { runId: h.run, status, seq: h.seq, workflow: first.value.workflow, project: first.value.project, startedAt: first.value.at, folder: this.o.folderOf(h.run, first.value.layout) };
   }
 
   /** The run's events after `after`, at most `limit`, as stored. */
@@ -429,6 +451,7 @@ type Proven =
   | { type: 'retry'; body: z.infer<typeof EngineCommands.retry> }
   | { type: 'message'; body: z.infer<typeof EngineCommands.message> }
   | { type: 'abandon'; body: z.infer<typeof EngineCommands.abandon> }
+  | { type: 'commitWork'; body: z.infer<typeof EngineCommands.commitWork> }
   | { type: 'stop' }
   | { type: 'resume' };
 
@@ -469,6 +492,10 @@ function prove(type: EngineCommandType, req: CommandRequest): Result<Proven> {
       const r = check(EngineCommands.abandon, req.body);
       return r.ok ? ok({ type, body: r.value }) : r;
     }
+    case 'commitWork': {
+      const r = check(EngineCommands.commitWork, req.body);
+      return r.ok ? ok({ type, body: r.value }) : r;
+    }
     case 'stop': {
       const r = check(EngineCommands.stop, req.body);
       return r.ok ? ok({ type }) : r;
@@ -495,6 +522,8 @@ function apply(run: Run, c: Proven, by: string, key: string): Promise<void> {
       return run.message({ ...c.body, by, key });
     case 'abandon':
       return run.abandon({ ...c.body, by, key });
+    case 'commitWork':
+      return run.commitWork({ ...c.body, by, key });
     case 'stop':
       return run.stop({ key });
     case 'resume':

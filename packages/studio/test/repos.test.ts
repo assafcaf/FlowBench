@@ -52,11 +52,9 @@ describe('add a repo from the Run dialog', { timeout: 60_000 }, () => {
     answers.push(d);
     expect(await repos.addExisting()).toMatchObject({ text: 'picked is already in the list.' });
     expect(cfg.repos()).toEqual([d]);
-    // make it a git repo: what was there is the first commit, on main
-    expect(repos.init(d).text).toMatch(/git repository on main; what was there is its first commit/);
-    expect(sh(d, 'symbolic-ref', '--short', 'HEAD').trim()).toBe('main');
-    expect(sh(d, 'ls-files').trim()).toBe('a.txt');
-    expect(() => repos.init(d)).toThrow(/already/);
+    // ADR-0048 item 4: the app never makes it a repository; the folder stays as it is
+    expect(repos).not.toHaveProperty('init');
+    expect(existsSync(join(d, '.git'))).toBe(false);
     // off the list; the folder stays
     expect(repos.remove(d).text).toMatch(/off the list/);
     expect(runs.known(d)).toBeUndefined();

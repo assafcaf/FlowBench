@@ -58,3 +58,38 @@ export function asShown(doc: WorkflowFile): WorkflowFile {
   }
   return d;
 }
+
+const ran = new WeakMap<WorkflowFile, WeakMap<object, WorkflowFile>>();
+
+/**
+ * A run's pinned workflow as the run shows it: every block carries the name the run's plan gave
+ * it when the run was compiled (`rows`, the run's step rows keyed `<workflow>.<step>`), never one
+ * worked out again today, so a later change to naming never renames an old run (ADR-0052, one
+ * source per fact: the plan, for anything about a run). A block the plan has no row for shows its
+ * id. Workflow blocks get their workflow's ports, as `asShown`. For drawing only.
+ */
+export function asRun(doc: WorkflowFile, rows: ReadonlyArray<{ key: string; name: string }>): WorkflowFile {
+  let byRows = ran.get(doc);
+  if (!byRows) {
+    byRows = new WeakMap();
+    ran.set(doc, byRows);
+  }
+  let d = byRows.get(rows);
+  if (!d) {
+    const named = new Map(rows.map((r) => [r.key, r.name]));
+    d = {
+      ...doc,
+      workflows: doc.workflows.map((w) => ({
+        ...w,
+        steps: w.steps.map((s) => {
+          const name = named.get(`${w.id}.${s.id}`) ?? s.id;
+          if (s.kind !== 'workflow') return { ...s, name };
+          const p = nestedPorts(doc, s.workflow);
+          return p ? { ...s, name, inputs: p.inputs, outputs: p.outputs } : { ...s, name };
+        }),
+      })),
+    };
+    byRows.set(rows, d);
+  }
+  return d;
+}

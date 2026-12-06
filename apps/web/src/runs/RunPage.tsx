@@ -34,7 +34,7 @@ import { OUT_WORD, pendingOf } from './outputs';
 import { settle, workflowOf, type RunWithVersion } from './graph';
 import { useNow } from './useNow';
 import { closeView, loadView, useRuns } from './store';
-import { asShown } from '../store/names';
+import { asRun } from '../store/names';
 import { RUN_STATE, agoWord, between, clock, runEnd, isFinished, size, tokensTitle, tokensWord } from './words';
 
 import './runs.css';
@@ -249,8 +249,9 @@ export function RunPage({ rid, item, review }: { rid: string; item?: string; rev
   // run is pinned to (a run started from a workflow file has no saved version); without either the
   // page keeps the step list.
   const pinnedRaw = ownVersion(run)?.doc ?? pinnedDoc;
-  // read only here: every block named as it shows (ADR-0052), so the workspace reads `name`
-  const doc = pinnedRaw ? asShown(pinnedRaw) : undefined;
+  // every block named as the run's plan named it when it was compiled (ADR-0052), so the
+  // workspace reads `name` and an old run keeps its names
+  const doc = pinnedRaw ? asRun(pinnedRaw, run.steps) : undefined;
   const root = doc ? workflowOf(doc, run.workflowId ?? doc.root) : undefined;
   const open = run.items.filter((i) => !i.answered && !i.expired);
   const last = !open.length ? run.items[0] : undefined;

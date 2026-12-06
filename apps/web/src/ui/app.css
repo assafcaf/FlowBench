@@ -536,6 +536,7 @@ select.fb-input { padding-right: var(--sp-1); }
 .fb-ptile { flex: none; width: 40px; height: 40px; display: grid; place-items: center; border-radius: var(--r-lg); background: var(--bg-raised); font-size: var(--fs-xl); color: var(--fg-2); }
 .fb-addrow { display: flex; gap: var(--sp-2); align-items: center; margin-top: 10px; }
 .fb-addrow .fb-input { flex: 1; max-width: 320px; }
+.fb-shared-name { margin: var(--sp-3) 0 0; font-size: var(--fs-sm); color: var(--fg-2); }
 .fb-pgrid { list-style: none; margin: 16px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--sp-3); }
 .fb-pgrid .x-card { background: var(--bg-raised); border-radius: var(--r-lg); padding: var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-2); }
 .fb-pgrid .x-card.is-open { box-shadow: var(--sel-bar); }

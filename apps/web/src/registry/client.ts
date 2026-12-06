@@ -123,7 +123,9 @@ export function registryClient(transport: Transport = fetchTransport(), newKey: 
     ask,
     listProjects: () => all<RegistryAnswer<'project.list'>['items'][number], string>((after) => ask('project.list', { limit: 100, ...(after ? { after } : {}) })),
     getProject: (project: string) => ask('project.get', { project }),
-    createProject: (project: string, name: string, doc: WorkflowFile, note: string) => ask('project.create', { project, name, doc: asDoc(doc), note }),
+    createProject: (project: string | undefined, name: string, doc: WorkflowFile, note: string) => ask('project.create', { ...(project ? { project } : {}), name, doc: asDoc(doc), note }),
+    /** The first project (G18): made once by the Registry, the same answer for every tab. */
+    starterProject: (name: string, doc: WorkflowFile, note: string) => ask('project.starter', { name, doc: asDoc(doc), note }),
     renameProject: (project: string, expectedRevision: number, name: string) => ask('project.rename', { project, expectedRevision, name }),
     deleteProject: (project: string, expectedRevision: number) => ask('project.delete', { project, expectedRevision }),
     importProject: (body: ImportBody, key: string) => ask('project.import', body, key),

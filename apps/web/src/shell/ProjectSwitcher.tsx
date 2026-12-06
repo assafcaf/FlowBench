@@ -3,6 +3,7 @@
  * all, start a new one, import a .json, load the example. It also holds the open project's file
  * action, Download .json (expert review 2026-11-29: IA F7, product F7).
  */
+import { useProjectName } from '../store/projects';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { editor, useEditor } from '../store/editor';
 import { exampleDoc, readFile, saveFile } from '../store/persist';
@@ -23,7 +24,7 @@ const draftOpen = (): boolean => {
 function loadExample() {
   if (draftOpen()) return;
   const d = exampleDoc();
-  void createProject(d.harness.name, d).then((id) => {
+  void createProject(d.harness.name, d, { freeName: true }).then((id) => {
     if (!id) return;
     editor().getState().navigate({ screen: 'workflow', workflow: d.root });
     editor().getState().toast('Opened the example as a new project');
@@ -33,7 +34,7 @@ function loadExample() {
 export function ProjectSwitcher({ rail }: { rail: boolean }) {
   const items = useProjects((r) => r.items);
   const current = useProjects((r) => r.current);
-  const name = useEditor((s) => (s.draft ? s.draft.base : s.doc).harness.name);
+  const name = useProjectName();
   const [open, setOpen] = useState(false);
   // Another project's run that needs you stays said here, not only in a toast that fades (design-2 §2).
   const runs = useRuns((s) => s.runs);
@@ -84,7 +85,7 @@ export function ProjectSwitcher({ rail }: { rail: boolean }) {
           const st = editor().getState();
           if (!r.ok) return st.toast(r.message);
           if (draftOpen()) return;
-          const id = await createProject(r.doc.harness?.name || f.name.replace(/\..*$/, ''), r.doc);
+          const id = await createProject(r.doc.harness?.name || f.name.replace(/\..*$/, ''), r.doc, { freeName: true });
           if (!id) return;
           st.navigate({ screen: 'workflow', workflow: r.doc.root });
           st.toast(`Imported ${f.name} as a new project${r.problems ? `: ${r.problems} schema problem${r.problems > 1 ? 's' : ''} to fix` : ''}`);

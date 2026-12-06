@@ -205,7 +205,7 @@ export class GatewayClient {
   catalogList(body: { after?: string; limit?: number } = {}): Promise<Result<RegistryAnswer<'catalog.list'>>> {
     return this.reg('catalog.list', RegistryAnswers['catalog.list'], body);
   }
-  projectCreate(key: string, body: { project: string; name: string; doc: unknown; note: string }): Promise<Result<RegistryAnswer<'project.create'>>> {
+  projectCreate(key: string, body: { project?: string; name: string; doc: unknown; note: string }): Promise<Result<RegistryAnswer<'project.create'>>> {
     return this.reg('project.create', RegistryAnswers['project.create'], body, key);
   }
   draftSave(key: string, body: { project: string; expectedRevision: number; doc: unknown }): Promise<Result<RegistryAnswer<'draft.save'>>> {

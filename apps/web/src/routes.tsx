@@ -2,6 +2,7 @@
  *  the project home is the landing page. This file also keeps the URL and the open project in
  *  step: a link to another project opens it, switching projects rewrites the URL, and an old
  *  unscoped hash is rewritten to its scoped form. */
+import { useProjectName } from './store/projects';
 import { useEffect } from 'react';
 import { WorkflowScreen } from './canvas/WorkflowScreen';
 import { DressExport } from './export';
@@ -93,7 +94,7 @@ function useProjectUrls() {
 /** A hash nothing answers: the header says "Nothing here"; the page offers the way home. Inside
  *  a project it keeps the project's chrome. */
 function NotFound() {
-  const name = useEditor((s) => (s.draft ? s.draft.base : s.doc).harness.name);
+  const name = useProjectName();
   const scoped = useEditor((s) => s.route.screen !== 'notfound' || !!s.route.scoped);
   return (
     <div className="fb-mount fb-notfound">

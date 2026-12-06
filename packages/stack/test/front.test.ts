@@ -2,7 +2,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { openFront } from '../src/front.js';
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { WorkflowDocument } from '@flowbench/contracts';
+import { DERIVED_NAMES_FIX, adoptDerivedDoc, openFront, upgradeDrafts } from '../src/front.js';
 
 const TMP = mkdtempSync(join(tmpdir(), 'fb-front-'));
 afterAll(() => {
@@ -29,5 +32,35 @@ describe('the Gateway process modules (openFront)', () => {
     expect(() => openFront({ FLOWBENCH_REGISTRY_DATA_DIR: join(TMP, 'r4'), FLOWBENCH_LIBRARY_DATA_DIR: 'relative' }, { definitions, ...quiet })).toThrow(/FLOWBENCH_LIBRARY_DATA_DIR/);
     // the Registry's database was closed: it opens again
     openFront({ FLOWBENCH_REGISTRY_DATA_DIR: join(TMP, 'r4'), FLOWBENCH_LIBRARY_DATA_DIR: join(TMP, 'l4') }, { definitions, ...quiet }).close();
+  });
+});
+
+describe('the drafts upgrade at start (QA P13-4)', () => {
+  /** The example as a file saved before ADR-0052 (its End stores the name it shows), and as the old editor rewrote it on open. */
+  const migrated = WorkflowDocument.parse(JSON.parse(readFileSync(new URL('../../../examples/pad-like/workflow.json', import.meta.url), 'utf8')));
+  const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+  const named = (s: unknown): unknown => (isRecord(s) && s['kind'] === 'end' && s['name'] === undefined ? { ...s, name: 'Done' } : s);
+  const older: WorkflowDocument = { ...migrated, workflows: migrated.workflows.map((w) => (isRecord(w) && Array.isArray(w['steps']) ? { ...w, steps: w['steps'].map(named) } : w)) };
+
+  it('a stray draft the old editor wrote on open reads as no change, once', async () => {
+    const f = openFront({ FLOWBENCH_REGISTRY_DATA_DIR: join(TMP, 'r5'), FLOWBENCH_LIBRARY_DATA_DIR: join(TMP, 'l5') }, { definitions: { compiler: 'test', compile: () => Promise.resolve({ runnable: false, problems: [{ message: 'not compiled here' }] }) }, ...quiet });
+    try {
+      const ask = async (type: string, body: unknown) => {
+        const r = await f.registry.registry.handle({ id: randomUUID(), type, v: 1, at: quiet.now(), by: { client: 'test' }, idempotencyKey: randomUUID(), body });
+        if (!r.ok) throw new Error(r.error.message);
+        return r.value;
+      };
+      await ask('project.create', { project: 'mp', name: 'matt-peacock', doc: older, note: 'imported' });
+      await ask('draft.save', { project: 'mp', expectedRevision: 1, doc: migrated });
+      expect(await ask('project.get', { project: 'mp' })).toMatchObject({ draftChanged: true });
+      const lines: string[] = [];
+      await upgradeDrafts(f, (l) => lines.push(l), (what, e) => { throw new Error(`${what}: ${String(e)}`); });
+      expect(lines).toEqual([`Registry: ${DERIVED_NAMES_FIX}: project mp's draft differed from its newest version only in format; it is that version again.`]);
+      expect(await ask('project.get', { project: 'mp' })).toMatchObject({ draftChanged: false });
+      expect(adoptDerivedDoc(older)?.what).toMatch(/^\d+ block names? and \d+ port lists? the app works out were dropped$/);
+      expect(adoptDerivedDoc(migrated)).toBeUndefined();
+    } finally {
+      f.close();
+    }
   });
 });

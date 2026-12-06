@@ -389,6 +389,48 @@ export class Registry {
     return out;
   }
 
+  /**
+   * Brings the drafts in this store up to a document format, once per store (`fix` names the
+   * upgrade; QA P13-4). This is the third place a format upgrade runs, beside a document entering
+   * the Registry through create and import: opening a document never writes. `upgrade` gives the
+   * upgraded document and what it changed, or undefined when there is nothing to change.
+   * - A project with no draft change (its draft is its newest version) is left as it is: rewriting
+   *   it would show a change the person never made, and published versions are frozen.
+   * - A draft that differs from its newest version only in format is reset to that version
+   *   (`DraftReset`), so a stray draft an earlier editor wrote on open reads as no change.
+   * - Any other draft is saved upgraded (`DraftSaved`).
+   * Each change is one write keyed by the fix, the project and its revision; a project that changed
+   * meanwhile is left (`changed`). Says what it did and records it in the store.
+   */
+  async upgradeDrafts(fix: string, upgrade: (doc: WorkflowDocument) => { doc: WorkflowDocument; what: string } | undefined): Promise<DraftUpgrade[]> {
+    const s = this.o.store;
+    if ((await s.fixDone(fix)) !== undefined) return [];
+    const out: DraftUpgrade[] = [];
+    for (const p of await allProjects(s)) {
+      if (p.draftHash === p.latestHash) continue;
+      const draft = await s.draft(p.project);
+      const newest = await s.version(p.project, p.latest);
+      if (draft === undefined || newest === undefined) throw new RegistryFault(`Project ${p.project} has a draft change but the store holds no draft or no v${String(p.latest)}.`);
+      const up = upgrade(draft);
+      const target = up?.doc ?? draft;
+      const asVersion = proven(upgrade(newest.doc)?.doc ?? newest.doc).hash === proven(target).hash;
+      if (!up && !asVersion) continue;
+      const at = this.o.now();
+      const key = `${fix}:${p.project}:${String(p.revision)}`;
+      const doc = asVersion ? newest.doc : target;
+      const c = proven(doc);
+      const project: ProjectRow = { ...p, revision: p.revision + 1, ...(asVersion ? { basedOn: newest.version } : {}), draftHash: asVersion ? newest.hash : c.hash, savedAt: at, updatedAt: at };
+      const head = { id: this.o.newId(), v: 1, at, stream: REGISTRY_STREAM } as const;
+      const event: Write['event'] = asVersion
+        ? { ...head, type: 'DraftReset', body: { project: p.project, revision: project.revision, version: newest.version, hash: newest.hash } }
+        : { ...head, type: 'DraftSaved', body: { project: p.project, revision: project.revision, hash: c.hash } };
+      const w = await s.write({ key, requestHash: hashText(key), answer: summaryOf(project), at, since: keptSince(at), expected: p.revision, project, draft: { doc, text: c.text }, versions: [], event });
+      out.push({ project: p.project, outcome: w.kind === 'written' ? (asVersion ? 'reset' : 'upgraded') : 'changed', what: up?.what ?? 'nothing to change' });
+    }
+    await s.markFixDone(fix, JSON.stringify({ at: this.o.now(), drafts: out }));
+    return out;
+  }
+
   /* ─────────── queries ─────────── */
 
   private async query(type: RegistryQueryType, raw: unknown): Promise<Result<unknown>> {
@@ -530,6 +572,36 @@ export function nameRestoreLine(r: NameRestore): string {
   if (r.outcome === 'restored') return `Registry: restored ${what}.`;
   if (r.outcome === 'inUse') return `Registry: kept ${what}, which another project uses now. Rename one in Project settings.`;
   return `Registry: kept ${what}; it changed since, so the newer name stays.`;
+}
+
+/** What `upgradeDrafts` did for one project's draft: `upgraded` (saved in the new format), `reset` to its newest version (it differed only in format), or left because the project `changed` meanwhile. */
+export interface DraftUpgrade {
+  project: string;
+  outcome: 'upgraded' | 'reset' | 'changed';
+  /** What the upgrade changed, in words. */
+  what: string;
+}
+
+/** One line for the service log. */
+export function draftUpgradeLine(fix: string, u: DraftUpgrade): string {
+  if (u.outcome === 'reset') return `Registry: ${fix}: project ${u.project}'s draft differed from its newest version only in format; it is that version again.`;
+  if (u.outcome === 'upgraded') return `Registry: ${fix}: project ${u.project}'s draft is in the current format (${u.what}).`;
+  return `Registry: ${fix}: project ${u.project} changed meanwhile; its draft is left as it is.`;
+}
+
+/** Pages of projects read at a time, and the most pages one read takes (every loop bounded). */
+const PROJECT_PAGE = 200;
+const MAX_PROJECT_PAGES = 100_000;
+
+/** Every live project, in id order. */
+async function allProjects(s: RegistryStore): Promise<ProjectRow[]> {
+  const out: ProjectRow[] = [];
+  for (let i = 0; i < MAX_PROJECT_PAGES; i++) {
+    const page = await s.projects(out.at(-1)?.project, PROJECT_PAGE);
+    out.push(...page);
+    if (page.length < PROJECT_PAGE) return out;
+  }
+  throw new RegistryFault(`The Registry holds more than ${String(PROJECT_PAGE * MAX_PROJECT_PAGES)} live projects, more than one read takes.`);
 }
 
 /** Pages of events read at a time, and the most pages one read takes (every loop bounded). */

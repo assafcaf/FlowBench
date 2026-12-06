@@ -50,7 +50,7 @@ export interface RunsState {
 
 export const initialRuns = (): RunsState => ({ runs: [], loaded: false, live: 'connecting', view: null, items: {}, launches: {} });
 
-const STAGES = ['compile', 'check', 'dress', 'commit', 'preflight', 'start'] as const;
+const STAGES = ['compile', 'check', 'start'] as const;
 /** One stage's newest step replaces the one before it; the list stays in stage order. */
 export const mergeStep = (steps: LaunchStep[] | undefined, step: LaunchStep): LaunchStep[] =>
   [...(steps ?? []).filter((x) => x.stage !== step.stage), step].sort((a, b) => STAGES.indexOf(a.stage) - STAGES.indexOf(b.stage));

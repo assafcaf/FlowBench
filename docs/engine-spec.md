@@ -112,13 +112,13 @@ The kinds of effect are `commit`, `worktree`, `snapshot`, `turn`, `check`, `scri
 |---|---|---|
 | `start` | the run has not started; a restart (`restartOf`) or a continuation (`continues`), not both, never of itself, carrying only steps the plan has | `RunStarted`; later `InstanceCarried` for each carried step the scheduler reaches |
 | `answer` | the item is open; a gate's answer is one of its answers; a comment is given where required | `Answered` |
-| `resumeHalt` | `halt` names an open halt and `action` is one it allows (`haltActions`: `retry` always; `continue` for an agent step's own halt with a session); a note only where an agent works next, and one required for `continue` | `HaltResumed` (+ `LoopWentBack` count 1 for a loop out of tries) |
+| `resumeHalt` | `halt` names an open halt and `action` is one it allows (`haltActions`: `retry` always; `continue` for an agent step's own halt with a session); a note only where an agent works next, and one required for `continue` | `HaltResumed`, naming who sent it (`by`, engine/1.6), as `Answered` does (+ `LoopWentBack` count 1 for a loop out of tries) |
 | `retry` | deprecated alias (engine-api/1.9): `resumeHalt {action: retry}` on the instance's open halt, the same checks; a key it was sent with already answers ok | `HaltResumed` |
 | `message` | the instance is working and has a worker that takes words | `Messaged`, written **before** the worker gets the words; `MessageNotTaken` when it could not take them (then refused) |
 | `stop` | the run is running | `Stopped` (open permissions expire) |
 | `resume` | the run is stopped | `Resumed` |
 | `abandon` | the run has started and not ended | `RunEnded` result `abandoned`, with `why` and `by`; work in flight is told to stop |
-| `commitWork` | the run has ended and its last `work` result has uncommitted files (ADR-0048: the person's "Commit to the run's branch"; the engine never commits for the workflow otherwise) | `EffectRequested` kind `work` with `commit {message, by}` and the command's key; the workspace commits, mirrors the branch and reads it again |
+| `commitWork` | the run has ended and its last `work` result has uncommitted files (ADR-0048: the person's "Commit to the run's branch"; the engine never commits for the workflow otherwise) | `EffectRequested` kind `work` with `commit {message, by}` and the command's key; the workspace commits, mirrors the branch and reads it again (its result names the files still uncommitted, `files`, engine/1.7) |
 
 Each command that acts on the run's work (`answer`, `resumeHalt`, `message`) also needs a run that has started, and that hasn't ended or faulted.
 

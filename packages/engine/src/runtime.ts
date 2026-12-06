@@ -207,7 +207,7 @@ export class Run {
    * `haltActions` allows it), and the person's note for the next turn. A loop out of tries goes back
    * once more; a conflict's item is done again; every kind takes its note the same way.
    */
-  resumeHalt(cmd: ResumeHalt): Promise<void> {
+  resumeHalt(cmd: ResumeHalt & { by?: string }): Promise<void> {
     return this.serial(() => this.resumeHaltNow(cmd));
   }
 
@@ -215,9 +215,9 @@ export class Run {
    * Deprecated (engine-api/1.9, ADR-0051): `resumeHalt {action: 'retry'}` on the instance's open
    * halt, on the same path; nothing of its own.
    */
-  retry(cmd: Retry): Promise<void> {
+  retry(cmd: Retry & { by?: string }): Promise<void> {
     return this.serial(() => {
-      const c = proven(check(Retry, cmd));
+      const c = proven(check(Retry, { inst: cmd.inst, ...(cmd.note !== undefined ? { note: cmd.note } : {}), ...(cmd.key !== undefined ? { key: cmd.key } : {}) }));
       // a key it was sent with already: answered as the first time, as resumeHalt answers it
       if (this.repeat(c.key, 'HaltResumed')) return Promise.resolve();
       // refused in the order it was before 1.8: a run that is not running, then the step
@@ -225,12 +225,12 @@ export class Run {
       const st = this.state.insts.get(c.inst);
       if (!st) return refuse('not_found', `No step ${c.inst} in this run.`);
       if (!st.halt) return refuse('conflict', 'Only a halted step can be retried.');
-      return this.resumeHaltNow({ halt: st.halt.id, action: 'retry', ...(c.note !== undefined ? { note: c.note } : {}), ...(c.key !== undefined ? { key: c.key } : {}) });
+      return this.resumeHaltNow({ halt: st.halt.id, action: 'retry', ...(c.note !== undefined ? { note: c.note } : {}), ...(cmd.by ? { by: cmd.by } : {}), ...(c.key !== undefined ? { key: c.key } : {}) });
     });
   }
 
-  private async resumeHaltNow(cmd: ResumeHalt): Promise<void> {
-    const c = proven(check(ResumeHalt, cmd));
+  private async resumeHaltNow(cmd: ResumeHalt & { by?: string }): Promise<void> {
+    const c = proven(check(ResumeHalt, { halt: cmd.halt, action: cmd.action, ...(cmd.note !== undefined ? { note: cmd.note } : {}), ...(cmd.key !== undefined ? { key: cmd.key } : {}) }));
     if (this.repeat(c.key, 'HaltResumed')) return;
     this.running_();
     const st = [...this.state.insts.values()].find((x) => x.halt?.id === c.halt);
@@ -240,7 +240,7 @@ export class Run {
     const note = c.note?.trim() ? c.note : undefined;
     if (way.note === 'none' && note !== undefined) refuse('invalid', 'No agent works next here, so a note would reach nobody. Retry without one.');
     if (way.note === 'required' && note === undefined) refuse('invalid', 'Continue tells the agent your note in its session: write what it should do.');
-    const evs: EngineEventBody[] = [{ type: 'HaltResumed', halt: c.halt, inst: st.id, action: c.action, ...(note !== undefined ? { note } : {}), ...(c.key !== undefined ? { key: c.key } : {}) }];
+    const evs: EngineEventBody[] = [{ type: 'HaltResumed', halt: c.halt, inst: st.id, action: c.action, ...(note !== undefined ? { note } : {}), ...(cmd.by ? { by: cmd.by } : {}), ...(c.key !== undefined ? { key: c.key } : {}) }];
     const lk = st.halt.loop;
     if (lk !== undefined) {
       const p = parseInst(st.id);

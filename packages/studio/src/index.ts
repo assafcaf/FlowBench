@@ -7,7 +7,7 @@ export { configStore, DEFAULT_CONFIG, MAX_RECENT, type PanelConfig, type ConfigS
 export type { LaunchStage, StageState, LaunchStep, LaunchPlan, RunEvent } from './runs/types.js';
 export { createRunManager, RunError, NEEDS_CLAUDE, lockHarness, type RunManager, type RunManagerOptions, type FolderInfo, type RecentStore, type RepoStore } from './runs/manager.js';
 export { createRepos, osPickFolder, type PickFolder, type Repos } from './runs/repos.js';
-export { createLauncher, emptySettings, launchBody, commitMessage, ownedBy, STAGES, PLAN_TTL_MS, type Launcher, type LaunchBody, type EngineStart, type EngineReader } from './runs/launch.js';
+export { createLauncher, emptySettings, launchBody, STAGES, PLAN_TTL_MS, type Launcher, type LaunchBody, type EngineStart, type EnginePreflight, type EngineReader } from './runs/launch.js';
 export { git, gitInfo, commitPaths, type GitInfo } from './runs/git.js';
 export { shellFb, stopTree, FB_TIMEOUT_MS, type Fb, type FbOptions, type FbResult } from './runs/fb.js';
 export { ENGINE, ENGINE_PATH, ENTRY, installEngine, mainCheckout, delegates } from './runs/engine.js';

@@ -302,7 +302,8 @@ export class RunFold {
         const it = h !== undefined ? this.items.get(h) : undefined;
         const action = e.type === 'HaltResumed' ? e.action : HALT_RETRY;
         const label = it?.item.answers.find((a) => a.id === action)?.label ?? 'Retry';
-        if (it && !it.answered) it.answered = { answer: action, label, ...(e.note !== undefined ? { comment: e.note } : {}), at: e.at, by: 'elsewhere' };
+        // the person who resumed it reads it as theirs; a 1.0 RetryPressed or a 1.2 HaltResumed names nobody
+        if (it && !it.answered) it.answered = { answer: action, label, ...(e.note !== undefined ? { comment: e.note } : {}), at: e.at, by: this.byOf(e.type === 'HaltResumed' ? e.by : undefined) };
         this.milestone(e.at, action === HALT_CONTINUE ? 'continue' : 'retry', e.inst, e.note !== undefined ? [e.note] : []);
         break;
       }
@@ -484,6 +485,12 @@ export class RunFold {
     if (r.kind === 'commit') {
       const ef = this.core.effects.get(e.id);
       if (ef?.input.kind === 'commit') this.push({ at: e.at, kind: 'milestone', text: `commit "${ef.input.message}"`, verb: 'commit', fields: [ef.input.message], ok: true });
+    }
+    if (r.kind === 'work') {
+      // a person's commit of what the run left: theirs in the log, in their words (ADR-0048 item 6)
+      const ef = this.core.effects.get(e.id);
+      const c = ef?.input.kind === 'work' ? ef.input.commit : undefined;
+      if (c) this.push({ at: e.at, kind: 'milestone', text: `commit "${c.message}"${c.by !== undefined ? ` by ${c.by}` : ''}`, verb: 'commit', fields: [c.message], ok: true });
     }
     if (r.kind === 'integrate') {
       const ef = this.core.effects.get(e.id);
@@ -955,6 +962,7 @@ export class RunFold {
       ...(title !== undefined ? { title } : {}),
       ...(this.core.restartOf !== undefined ? { restartOf: this.core.restartOf } : {}),
       ...(this.core.continues !== undefined ? { continues: this.core.continues.run } : {}),
+      ...(finished ? this.uncommitted(steps) : {}),
       driver: 'engine',
     };
   }
@@ -968,6 +976,19 @@ export class RunFold {
     }
     out.sort((a, b) => Number(b.open) - Number(a.open) || b.item.since.localeCompare(a.item.since) || b.seq - a.seq);
     return out.map(({ item, open }) => ({ item, open }));
+  }
+
+  /**
+   * What the engine's last reading of the checkout found uncommitted (ADR-0048 item 6), and a commit
+   * of it a person asked for that is not done yet. A commit that failed leaves the reading before it.
+   */
+  private uncommitted(steps: StepRow[]): Pick<RunSummary, 'uncommitted'> {
+    const work = [...this.core.effects.values()].filter((e) => e.input.kind === 'work');
+    const read = work.filter((e) => e.result?.kind === 'work').at(-1)?.result;
+    if (read?.kind !== 'work' || read.dirty === 0) return {};
+    const committing = work.some((e) => e.input.kind === 'work' && e.input.commit !== undefined && e.result === undefined && e.error === undefined && !e.abandoned);
+    const step = steps.filter((x) => x.status === 'done' && x.kind === 'agent').sort((a, b) => (a.endedAt ?? '').localeCompare(b.endedAt ?? '')).at(-1)?.name;
+    return { uncommitted: { n: read.dirty, files: [...(read.files ?? [])], ...(step !== undefined ? { step } : {}), ...(committing ? { committing: true as const } : {}) } };
   }
 
   /** Oldest first. */

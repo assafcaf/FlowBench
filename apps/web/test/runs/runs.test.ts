@@ -12,7 +12,7 @@ import { launchOrder, lastFolder, rowLine, workflowsOf } from '../../src/runs/li
 import { stepTime } from '../../src/runs/graph';
 import { atWork, parseTarget, targetValue } from '../../src/runs/TalkPanel';
 import { agentHint, endWord, runVoiceName } from '../../src/runs/words';
-import { ACTION_WORD, commandsOf, commitExtra, defaultFolder, fileFold, folderOrder, folderState, liveSteps, openNote, primaryLabel, repoNameProblem, runBlocker, settingsMissing, runTitle as runButtonTitle } from '../../src/runs/dialogModel';
+import { ACT_LABEL, checkingSteps, commandsOf, defaultFolder, folderOrder, folderState, liveSteps, openNote, primaryLabel, repoNameProblem, runBlocker, settingsMissing, runTitle as runButtonTitle } from '../../src/runs/dialogModel';
 import type { Subscribe, TopicFrame } from '@flowbench/gateway-client';
 import { followLaunches, launch, parseEvent, readFolders, planLaunch, runPath, type LaunchPlan, type LaunchStep, type NeedsItem, type RunFolder, type RunState, type RunSummary, type RunView, type StepStatus } from '../../src/runs/api';
 import { exampleDoc } from '../../src/store/persist';
@@ -250,10 +250,10 @@ describe('store', () => {
   });
   it('launch events keep the newest step of each stage, in stage order, per token', () => {
     let s = initialRuns();
-    s = reduceRuns(s, { type: 'launch', token: 't', step: { stage: 'dress', state: 'running', text: 'Writes 14 files' } });
+    s = reduceRuns(s, { type: 'launch', token: 't', step: { stage: 'start', state: 'running', text: 'Starts /mini' } });
     s = reduceRuns(s, { type: 'launch', token: 't', step: { stage: 'compile', state: 'done', text: 'v4 compiles' } });
-    s = reduceRuns(s, { type: 'launch', token: 't', step: { stage: 'dress', state: 'done', text: 'Wrote 14 files' } });
-    expect(s.launches.t!.map((x) => `${x.stage}:${x.state}`)).toEqual(['compile:done', 'dress:done']);
+    s = reduceRuns(s, { type: 'launch', token: 't', step: { stage: 'start', state: 'done', text: 'Run 1 started' } });
+    expect(s.launches.t!.map((x) => `${x.stage}:${x.state}`)).toEqual(['compile:done', 'start:done']);
     expect(mergeStep(undefined, { stage: 'start', state: 'todo', text: '' }).length).toBe(1);
     expect(parseEvent({ type: 'launch', token: 't', step: { stage: 'check', state: 'done', text: 'clean' } })?.type).toBe('launch');
   });
@@ -383,10 +383,8 @@ const plan = (o: Partial<LaunchPlan> = {}): LaunchPlan => ({
   command: '/feature',
   workflowName: 'Feature',
   inputs: [],
-  dress: 'new',
   files: [{ path: '.claude/agents/a.md', action: 'create' }],
-  commit: { message: 'Dress with feature 0.1.0 (#ef3671c8)', branch: 'main', paths: ['.claude/agents/a.md', '.flowbench/lock.json'] },
-  steps: [step('compile', 'done'), step('check', 'done'), step('dress', 'todo'), step('commit', 'todo'), step('preflight', 'todo'), step('start', 'todo')],
+  steps: [step('compile', 'done'), step('check', 'done'), step('start', 'todo')],
   ok: true,
   ...o,
 });
@@ -418,43 +416,27 @@ describe('Run button', () => {
 });
 
 describe('Run dialog', () => {
-  it('the primary says what will happen: new, update, same, uncommitted, failed', () => {
-    expect(primaryLabel(plan())).toBe('Dress, commit and run');
-    expect(primaryLabel(plan({ dress: 'update' }))).toBe('Dress, commit and run');
-    expect(primaryLabel(plan({ dress: 'same', files: [] }))).toBe('Commit and run');
-    const { commit: _c, ...same } = plan({ dress: 'same', files: [] });
-    expect(primaryLabel(same)).toBe('Run');
+  it('the primary runs a plan that can run, and looks again at one that cannot: nothing is written either way', () => {
+    expect(primaryLabel(plan())).toBe('Run');
     expect(primaryLabel(plan({ ok: false }))).toBe('Look again');
     expect(primaryLabel(undefined)).toBe('Look again');
   });
-  it('lists 8 files, the rest under "and n more"; each with its action word', () => {
-    const files = Array.from({ length: 14 }, (_, i) => i);
-    expect(fileFold(files).shown.length).toBe(8);
-    expect(fileFold(files).more.length).toBe(6);
-    expect(fileFold(files.slice(0, 8)).more).toEqual([]);
-    expect(Object.values(ACTION_WORD)).toEqual(['New', 'Changed', 'Merged', 'Removed']);
-    // the lock and the base copies the commit also holds are folded under the commit
-    expect(commitExtra(plan())).toEqual(['.flowbench/lock.json']);
+  it('every action a fix can name has its button (QA P5-4)', () => {
+    expect(ACT_LABEL).toEqual({ look: 'Look again', replace: "Use the workflow's version", workflow: 'Open the workflow', settings: 'Open Settings › Runs' });
   });
-  it('a repo row has one state; the two that cannot run cannot be picked', () => {
+  it('a repo row has one state: only a folder that is not a repository cannot be picked (ADR-0048)', () => {
     const f = (o: Partial<RunFolder>): RunFolder => ({ path: '/w/a', name: 'a', dressed: false, commands: [], git: { repo: true, branch: 'main', dirty: 0 }, ...o });
-    const h = { name: 'feature', hash: 'abc' };
-    expect(folderState(f({}), h)).toEqual({ icon: 'add', text: 'Not dressed · will dress', ok: true });
-    expect(folderState(f({ harness: { name: 'feature', version: '0.1.0', hash: 'abc' } }), h)).toMatchObject({ icon: 'check', text: 'Dressed with this harness', ok: true });
-    expect(folderState(f({ harness: { name: 'feature', version: '0.0.9', hash: 'old' } }), h)).toMatchObject({ text: 'Dressed with 0.0.9 · will update', ok: true });
-    // unfinished runs here do not stop a new one (each run has its own worktree): the row says how many
-    expect(folderState(f({ harness: { name: 'feature', version: '0.1.0', hash: 'abc' }, open: { rid: 'x-r1', runId: 'r1', state: 'needs-you', count: 2 } }), h)).toEqual({ icon: 'check', text: 'Dressed with this harness · 2 runs open here', ok: true });
-    expect(folderState(f({ open: { rid: 'x-r1', runId: 'r1', state: 'running', count: 1 } }), h)).toMatchObject({ text: 'Not dressed · will dress · 1 run open here', ok: true });
-    // a checkout left on a run's branch cannot take a dress commit
-    expect(folderState(f({ git: { repo: true, branch: 'flowbench/feature-1', dirty: 0, base: 'main' } }), h)).toMatchObject({ ok: false, text: 'On the run branch flowbench/feature-1 · a new run starts from your own branch', fix: { label: 'Switch to main', action: 'switch' } });
-    expect(folderState(f({ git: { repo: true, branch: 'flowbench/feature-1', dirty: 2 } }), h).fix).toEqual({ label: 'Set them aside', action: 'stash' });
-    expect(folderState(f({ git: { repo: false, dirty: 0 } }), h)).toMatchObject({ ok: false, text: 'Not a git repository yet', fix: { label: 'Make it a git repository', action: 'init' } });
+    expect(folderState(f({}))).toEqual({ icon: 'check', text: 'Runs from main', ok: true });
+    // the harness it holds, a run's branch, changes not committed: none stops a run, which starts from the commit on its own branch
+    expect(folderState(f({ harness: { name: 'x', version: '1' } }))).toEqual({ icon: 'check', text: 'Runs from main', ok: true });
+    expect(folderState(f({ git: { repo: true, branch: 'flowbench/run-1', dirty: 2, base: 'main' } }))).toEqual({ icon: 'check', text: 'Runs from flowbench/run-1', ok: true });
+    expect(folderState(f({ git: { repo: true, dirty: 0 } }))).toMatchObject({ text: 'Runs from its commit', ok: true });
+    // unfinished runs here do not stop a new one: the row says how many
+    expect(folderState(f({ open: { rid: 'x-r1', runId: 'r1', state: 'needs-you', count: 2 } }))).toEqual({ icon: 'check', text: 'Runs from main · 2 runs open here', ok: true });
+    expect(folderState(f({ git: { repo: false, dirty: 0 } }))).toEqual({ icon: 'error', text: 'Not a git repository', ok: false, fix: { text: 'Make it a git repository yourself (git init in that folder), or add it from Repositories.', act: 'look' } });
     // a .git pointing outside (a worktree or submodule): can't run here, and no "make it a repository"
-    expect(folderState(f({ git: { repo: false, dirty: 0, outside: 'C:/src/app/.git/worktrees/a' } }), h)).toEqual({ icon: 'error', text: 'Can\'t run here · a worktree or submodule, its repository is outside this folder', ok: false });
-    expect(folderState(f({ harness: { name: 'x', version: '1' } }), h)).toMatchObject({ ok: false, text: 'Dressed with another harness “x”', fix: { label: 'Remove “x”', action: 'undress' } });
-    // dirty files are not a row state (Check names them)
-    expect(folderState(f({ git: { repo: true, branch: 'main', dirty: 3 } }), h).ok).toBe(true);
-    const order = folderOrder([f({ name: 'c' }), f({ name: 'b', git: { repo: false, dirty: 0 } }), f({ name: 'a' }), f({ name: 'z', recent: true })], (x) => folderState(x, h).ok);
+    expect(folderState(f({ git: { repo: false, dirty: 0, outside: 'C:/src/app/.git/worktrees/a' } }))).toEqual({ icon: 'error', text: 'Can\'t run here · a worktree or submodule, its repository is outside this folder', ok: false });
+    const order = folderOrder([f({ name: 'c' }), f({ name: 'b', git: { repo: false, dirty: 0 } }), f({ name: 'a' }), f({ name: 'z', recent: true })], (x) => folderState(x).ok);
     expect(order.map((x) => x.name)).toEqual(['z', 'a', 'c', 'b']);
   });
 
@@ -482,10 +464,16 @@ describe('Run dialog', () => {
   });
   it('while it runs: the stream replaces the plan’s rows; one row runs at a time', () => {
     const p = plan().steps;
-    expect(liveSteps(p, undefined).map((s) => s.state)).toEqual(['running', 'todo', 'todo', 'todo', 'todo', 'todo']);
-    const heard = [step('compile', 'done'), step('check', 'done'), step('dress', 'skip')];
-    expect(liveSteps(p, heard).map((s) => s.state)).toEqual(['done', 'done', 'skip', 'running', 'todo', 'todo']);
-    expect(liveSteps(p, [step('compile', 'done'), step('check', 'failed')]).map((s) => s.state)).toEqual(['done', 'failed', 'todo', 'todo', 'todo', 'todo']);
+    expect(liveSteps(p, undefined).map((s) => s.state)).toEqual(['running', 'todo', 'todo']);
+    const heard = [step('compile', 'done'), step('check', 'done')];
+    expect(liveSteps(p, heard).map((s) => s.state)).toEqual(['done', 'done', 'running']);
+    expect(liveSteps(p, [step('compile', 'done'), step('check', 'failed')]).map((s) => s.state)).toEqual(['done', 'failed', 'todo']);
+  });
+  it('while it looks again, Check shows it is checking and no row keeps an answer from before (QA P10-2)', () => {
+    const p = [step('compile', 'done'), { ...step('check', 'failed'), fix: { text: 'Sign in.', act: 'settings' as const } }, step('start', 'todo')];
+    const rows = checkingSteps(p, 'shop');
+    expect(rows.map((s) => s.state)).toEqual(['done', 'running', 'todo']);
+    expect(rows[1]).toEqual({ stage: 'check', state: 'running', text: 'Checking shop…' });
   });
 });
 
@@ -521,8 +509,8 @@ describe('run files', () => {
     expect(urls).toEqual(['/__flowbench/gateway/v1/launch/folders?project=p%201', '/__flowbench/claude/runs/folders/adding?project=p%201']);
     expect(clients).toEqual(['web', null]);
     const again = plan({ token: 't2' });
-    expect(await launch({ token: 't', inputs: {} }, (async () => ok({ ok: false, error: 'The repo changed since you looked. Look again.', plan: again }, 409)) as typeof fetch)).toEqual({ ok: false, error: 'The repo changed since you looked. Look again.', plan: again });
-    expect(await launch({ token: 't', inputs: {} }, (async () => ok({ ok: false, error: 'x', steps: [step('commit', 'failed', 'no user')] })) as typeof fetch)).toMatchObject({ ok: false, steps: [{ stage: 'commit' }] });
+    expect(await launch({ token: 't', inputs: {} }, (async () => ok({ ok: false, error: 'The repository changed since you looked. This is the plan now.', plan: again }, 409)) as typeof fetch)).toEqual({ ok: false, error: 'The repository changed since you looked. This is the plan now.', plan: again });
+    expect(await launch({ token: 't', inputs: {} }, (async () => ok({ ok: false, error: 'x', steps: [step('start', 'failed', 'refused')] })) as typeof fetch)).toMatchObject({ ok: false, steps: [{ stage: 'start' }] });
     expect(await launch({ token: 't', inputs: {} }, (async () => ok({ ok: true, rid: 'r9' })) as typeof fetch)).toEqual({ ok: true, rid: 'r9' });
   });
 });

@@ -73,10 +73,21 @@ describe('the drafts upgrade at start (QA P13-4)', () => {
       const revision = typeof p === 'object' && p !== null && 'revision' in p && typeof p.revision === 'number' ? p.revision : 0;
       await ask(f.registry.registry, 'draft.save', { project: 'mp', expectedRevision: revision, doc: migrated });
       expect(await ask(f.registry.registry, 'project.get', { project: 'mp' })).toMatchObject({ draftChanged: false });
-      expect(adoptDerivedDoc(older)?.what).toMatch(/^\d+ block names? and \d+ port lists? the app works out were dropped$/);
+      expect(adoptDerivedDoc(older)?.what).toBe('1 block name and 0 port lists the app works out were dropped');
       expect(adoptDerivedDoc(migrated)).toBeUndefined();
     } finally {
       f.close();
     }
+  });
+
+  it('says what it dropped in words, and a failure is reported while the service starts', async () => {
+    const ported = (d: WorkflowDocument): WorkflowDocument => ({ ...d, workflows: d.workflows.map((w) => (isRecord(w) && Array.isArray(w['steps']) ? { ...w, steps: w['steps'].map((x: unknown) => (isRecord(x) && x['kind'] === 'workflow' ? { ...x, inputs: [] } : x)) } : w)) });
+    expect(adoptDerivedDoc(ported(migrated))?.what).toBe('0 block names and 1 port list the app works out were dropped');
+    expect(adoptDerivedDoc(ported(older))?.what).toBe('1 block name and 1 port list the app works out were dropped');
+    const f = openFront({ FLOWBENCH_REGISTRY_DATA_DIR: join(TMP, 'r6'), FLOWBENCH_LIBRARY_DATA_DIR: join(TMP, 'l6') }, { definitions, ...quiet });
+    f.close();
+    const reported: string[] = [];
+    await upgradeDrafts(f, () => undefined, (what) => reported.push(what));
+    expect(reported).toEqual(['registry: upgrading drafts to the current format']);
   });
 });

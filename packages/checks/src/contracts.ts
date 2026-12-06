@@ -142,6 +142,26 @@ function optionKey(o: Json, i: number): string {
   return `#${String(i)}`;
 }
 
+/**
+ * Whether union option `now` is option `old` with some of its constants opened to patterns that
+ * still match them: every other constant is the same, and at least one was opened.
+ */
+function opened(old: Json, now: Json): boolean {
+  if (!isObj(old) || !isObj(now) || !isObj(old['properties']) || !isObj(now['properties'])) return false;
+  const nowProps = now['properties'];
+  let any = false;
+  for (const [k, p] of Object.entries(old['properties'])) {
+    if (!isObj(p) || p['const'] === undefined) continue;
+    const n = nowProps[k];
+    if (!isObj(n)) return false;
+    if (same(n['const'], p['const'])) continue;
+    const pattern = n['pattern'];
+    if (n['const'] !== undefined || typeof pattern !== 'string' || typeof p['const'] !== 'string' || !matches(pattern, p['const'])) return false;
+    any = true;
+  }
+  return any;
+}
+
 function compareOptions(old: Obj, now: Obj, at: string, out: Change[], dir: Direction): void {
   for (const k of ['anyOf', 'oneOf'] as const) {
     const was = old[k];
@@ -154,13 +174,20 @@ function compareOptions(old: Obj, now: Obj, at: string, out: Change[], dir: Dire
     const before = new Map(was.map((o, i) => [optionKey(o, i), o]));
     const after = new Map(is.map((o, i) => [optionKey(o, i), o]));
     const open = now['open'] === true && old['open'] === true;
+    const paired = new Set<string>();
     for (const [key, o] of before) {
-      const n = after.get(key);
-      if (n === undefined) out.push(dir === 'command' ? { kind: 'breaking', what: `${at} no longer accepts ${key}` } : { kind: 'additive', what: `${at} no longer sends ${key}` });
-      else compareSchema(o, n, `${at}(${key})`, out, dir);
+      // an option whose version constant was opened to its major (sameMajor) is the same option
+      const sameKey = after.has(key) ? key : [...after.entries()].find(([k, n]) => !before.has(k) && !paired.has(k) && opened(o, n))?.[0];
+      const n = sameKey === undefined ? undefined : after.get(sameKey);
+      if (sameKey === undefined || n === undefined) {
+        out.push(dir === 'command' ? { kind: 'breaking', what: `${at} no longer accepts ${key}` } : { kind: 'additive', what: `${at} no longer sends ${key}` });
+        continue;
+      }
+      paired.add(sameKey);
+      compareSchema(o, n, `${at}(${key})`, out, dir);
     }
     for (const key of after.keys()) {
-      if (before.has(key)) continue;
+      if (before.has(key) || paired.has(key)) continue;
       if (dir === 'command') out.push({ kind: 'additive', what: `${at} accepts a new option ${key}` });
       else out.push(open ? { kind: 'additive', what: `${at} has a new option ${key}, which older readers skip` } : { kind: 'breaking', what: `${at} has a new option ${key}, which older readers refuse` });
     }

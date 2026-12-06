@@ -11,7 +11,8 @@ import type { Browser, Context, Locator, Page } from './pw.js';
 /** Every hook this suite selects on, by what it is. */
 export const SELECTORS = {
   projectSwitcher: '.fb-psw .x-cur',
-  projectImport: '.fb-psw input[type=file]',
+  projectImport: '.fb-psw input[data-import="new"]',
+  projectImportInto: '.fb-psw input[data-import="into"]',
   headPrimary: '.fb-head .x-acts .fb-btn.is-primary',
   canvasBlock: '.fb-block[data-step]',
   launchDialog: '.fb-launch',

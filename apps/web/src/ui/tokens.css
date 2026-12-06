@@ -71,6 +71,16 @@
   /* control heights (round 4, system F1; Primer/Radix size enum): every control is 28 (--h-md: header,
      toolbar, row) or 32 (--h-lg: page and dialog actions, inputs). Chips are 22 (--h-sm). */
   --h-sm: 22px; --h-md: 28px; --h-lg: 32px;
+  /* stacking inside the page (ADR-0053). Menus, popovers, tooltips, toasts and dialogs need none:
+     they open in the browser's top layer (ui/layer.tsx). These order what stays in the page, and
+     scripts/check-css.mjs refuses any other z-index. Low to high: */
+  --z-lift: 1;    /* a mark over its own block or row: a badge, a grip, a focused row */
+  --z-label: 2;   /* labels on the canvas's wires */
+  --z-control: 3; /* controls on wires and at the canvas's edge: the wire's +, "n more" */
+  --z-bar: 10;    /* the canvas's floating bars and a wire's toolbar */
+  --z-drawer: 20; /* drawers over the bars: Problems */
+  --z-panel: 30;  /* side panels over the drawers: the tool rail, the left panel, the inspector */
+  --z-pane: 40;   /* panes over the whole page: Talk */
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {

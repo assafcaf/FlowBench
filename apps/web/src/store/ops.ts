@@ -444,7 +444,8 @@ export function newEntity(doc: WorkflowFile, kind: EntityKind, wanted = ''): Slu
   const name = uniqueName(wanted.trim() ? slugify(wanted, kind) : `new-${kind}`, entitiesOf(doc, kind).map((e) => e.name));
   switch (kind) {
     case 'agent':
-      doc.library.agents.push({ name, description: '', system: '', model: 'sonnet' });
+      // No model pinned: the agent uses its harness's default until someone picks one (authoring #23).
+      doc.library.agents.push({ name, description: '', system: '' });
       break;
     case 'skill':
       doc.library.skills.push({ name, description: '', instructions: '' });

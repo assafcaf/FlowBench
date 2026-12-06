@@ -1,6 +1,6 @@
 /**
  * The checks of the engineering standard that read the whole tree: architecture (A1–A3), stack
- * (TS1–TS3) and joining (R1, R2, R9). Each returns findings; the command line prints them.
+ * (TS1–TS3), joining (R1, R2, R9) and the UI's overlays (D7). Each returns findings; the command line prints them.
  */
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -10,12 +10,13 @@ import { checkDecisions, waitingFor, type Waiting } from './decisions.js';
 import type { Finding } from './findings.js';
 import { checkJoined } from './joined.js';
 import { checkContracts, SHAPES_FILE, writeShapes } from './contracts.js';
+import { checkOverlays } from './overlays.js';
 import type { StandardPackage } from './policy.js';
 import { checkNpmrc, checkPins, checkRegister, checkRuntimeFacts, ciNodeMatrix, parseRegister } from './stack.js';
 import { checkTrace } from './trace.js';
-import { asManifest, decisionFiles, fileOnMain, readManifest, readPolicy, readText, sourceFiles, tsFiles, workspaceDirs } from './tree.js';
+import { asManifest, decisionFiles, fileOnMain, readManifest, readPolicy, readText, sourceFiles, tsFiles, uiFiles, workspaceDirs } from './tree.js';
 
-export const CHECKS = ['architecture', 'contracts', 'decisions', 'stack'] as const;
+export const CHECKS = ['architecture', 'contracts', 'decisions', 'stack', 'overlays'] as const;
 
 /** Where main is, for the contracts check (ADR-0055): `origin/main` unless FLOWBENCH_CONTRACTS_BASE names another. */
 export const DEFAULT_BASE = 'origin/main';
@@ -101,6 +102,14 @@ export function stack(root: string): Finding[] {
   return out;
 }
 
+/** The folders that hold UI code and style sheets (D7). */
+export const UI_ROOTS = ['apps/web/src'] as const;
+
+/** D7 (ADR-0053): overlays open in the top layer; stacking uses the --z-* tokens. */
+export function overlays(root: string): Finding[] {
+  return checkOverlays(UI_ROOTS.flatMap((d) => uiFiles(root, d)));
+}
+
 /** A8 (ADR-0055): the kept shapes match the contracts, and each contract's version follows its changes since main. */
 export function contracts(root: string, base: string = DEFAULT_BASE): Finding[] {
   // a tree with no contracts package has nothing to keep (the checks' own test trees)
@@ -130,6 +139,8 @@ export function runCheck(name: CheckName, root: string, base: string = DEFAULT_B
       return decisions(root);
     case 'stack':
       return stack(root);
+    case 'overlays':
+      return overlays(root);
   }
 }
 

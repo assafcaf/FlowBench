@@ -224,7 +224,8 @@ export function TalkPanel({ run, open, onClose }: { run: RunView; open: { tid?: 
   // A chat's scroll: follow the newest line only at the bottom; scrolled up, it stays put.
   const follow = useFollow<HTMLDivElement>(`${shownCount}:${talk?.permission?.id ?? ''}:${talk?.working ? 1 : 0}`, targetValue(target, talk));
   useEffect(() => {
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && !(e.target as HTMLElement)?.closest?.('.fb-rdlg') && onClose();
+    // Escape inside an overlay (a dialog, a menu) is that overlay's; it never also closes the panel
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && !e.defaultPrevented && !(e.target as HTMLElement)?.closest?.('dialog, [popover]') && onClose();
     document.addEventListener('keydown', esc);
     return () => document.removeEventListener('keydown', esc);
   }, [onClose]);

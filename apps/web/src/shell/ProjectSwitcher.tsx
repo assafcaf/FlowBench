@@ -10,8 +10,11 @@ import { exampleDoc, readFile, saveFile } from '../store/persist';
 import { createProject, openProject, useProjects } from '../store/projects';
 import { href } from '../store/route';
 import { Icon } from '../ui/Icon';
+import { Popover } from '../ui/layer';
 import { needWord, openByProject, useRuns } from '../runs/store';
 import type { IconName } from '../ui/icons';
+import type { WorkflowFile } from '@flowbench/schema';
+import { ImportInto } from './ImportInto';
 
 /** A new project is made from outside the open one: refused while its draft is open. */
 const draftOpen = (): boolean => {
@@ -40,20 +43,11 @@ export function ProjectSwitcher({ rail }: { rail: boolean }) {
   const runs = useRuns((s) => s.runs);
   const need = useMemo(() => openByProject(runs), [runs]);
   const route = useEditor((s) => s.route);
-  const box = useRef<HTMLDivElement>(null);
+  const btn = useRef<HTMLButtonElement>(null);
   const file = useRef<HTMLInputElement>(null);
+  const into = useRef<HTMLInputElement>(null);
+  const [importing, setImporting] = useState<{ doc: WorkflowFile; file: string } | null>(null);
   useEffect(() => setOpen(false), [route]);
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: Event) => box.current && !box.current.contains(e.target as Node) && setOpen(false);
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
-    document.addEventListener('pointerdown', away);
-    document.addEventListener('keydown', esc);
-    return () => {
-      document.removeEventListener('pointerdown', away);
-      document.removeEventListener('keydown', esc);
-    };
-  }, [open]);
   const item = (icon: IconName, label: string, run: () => void, title?: string) => (
     <li>
       <button
@@ -71,9 +65,10 @@ export function ProjectSwitcher({ rail }: { rail: boolean }) {
     </li>
   );
   return (
-    <div className="fb-pswitch fb-psw" ref={box}>
+    <div className="fb-pswitch fb-psw">
       <input
         ref={file}
+        data-import="new"
         type="file"
         accept=".json,application/json"
         hidden
@@ -91,7 +86,24 @@ export function ProjectSwitcher({ rail }: { rail: boolean }) {
           st.toast(`Imported ${f.name} as a new project${r.problems ? `: ${r.problems} schema problem${r.problems > 1 ? 's' : ''} to fix` : ''}`);
         }}
       />
+      <input
+        ref={into}
+        data-import="into"
+        type="file"
+        accept=".json,application/json"
+        hidden
+        onChange={async (e) => {
+          const f = e.target.files?.[0];
+          e.target.value = '';
+          if (!f) return;
+          const r = await readFile(f);
+          if (!r.ok) return editor().getState().toast(r.message);
+          setImporting({ doc: r.doc, file: f.name });
+        }}
+      />
+      {importing ? <ImportInto incoming={importing.doc} file={importing.file} onClose={() => setImporting(null)} /> : null}
       <button
+        ref={btn}
         type="button"
         className="x-cur"
         aria-expanded={open}
@@ -114,7 +126,7 @@ export function ProjectSwitcher({ rail }: { rail: boolean }) {
         )}
       </button>
       {open ? (
-        <ul className="x-menu" role="menu" aria-label="Projects">
+        <Popover as="ul" anchor={btn} onDismiss={() => setOpen(false)} className="x-menu" role="menu" aria-label="Projects">
           <li className="x-mh">Projects</li>
           {items.map((p) => (
             <li key={p.id}>
@@ -148,9 +160,10 @@ export function ProjectSwitcher({ rail }: { rail: boolean }) {
           </li>
           <li className="x-sep x-mh">File</li>
           {item('download', 'Download .json', () => saveFile(editor().getState().doc), 'Download the open project as a .json file (what the CLI reads)')}
-          {item('import', 'Import .json…', () => file.current?.click(), 'Open a FlowBench .json file as a new project')}
+          {item('import', 'Import .json as a new project…', () => file.current?.click(), 'Open a FlowBench .json file as a new project')}
+          {item('import', 'Import workflow into this project…', () => into.current?.click(), "Add a FlowBench .json file's workflows to this project, merging its Library entries")}
           {item('example', 'Load example', loadExample, 'Open the PAD-like example as a new project')}
-        </ul>
+        </Popover>
       ) : null}
     </div>
   );

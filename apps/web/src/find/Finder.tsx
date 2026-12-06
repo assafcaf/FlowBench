@@ -18,6 +18,7 @@ import { addWorkflow } from '../store/ops';
 import { href, workflowHref } from '../store/route';
 import { editThen } from '../ui/editGate';
 import { Icon, TypeIcon } from '../ui/Icon';
+import { Modal } from '../ui/layer';
 import { askAgent, canAsk } from './ask';
 import { catalogEntries } from './catalog';
 import './find.css';
@@ -159,8 +160,7 @@ function FinderDialog() {
 
   const nothing = !!q && !rows.length && ask.state !== 'asking';
   return (
-    <div className="fb-overlay fb-find-wrap" onMouseDown={(e) => e.target === e.currentTarget && closeFinder()}>
-      <div className="fb-find" role="dialog" aria-modal="true" aria-label="Find a workflow" onKeyDown={onKey}>
+    <Modal onClose={closeFinder} className="fb-find" aria-label="Find a workflow" onKeyDown={onKey}>
         <label className="x-field">
           <Icon name="search" size={20} />
           <input
@@ -266,8 +266,7 @@ function FinderDialog() {
             <kbd>esc</kbd> close
           </span>
         </footer>
-      </div>
-    </div>
+    </Modal>
   );
 }
 

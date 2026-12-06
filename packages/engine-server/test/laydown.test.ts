@@ -10,7 +10,7 @@ import Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
 import { ENGINE_API_CONTRACT, checkEvent, type Effect, type EngineEvent } from '@flowbench/contracts';
 import { fingerprint } from '@flowbench/service-node';
-import { TOKEN, agent, clone, command, engine, settled, sh, startBody, tmp, writingRunner } from './support.js';
+import { TOKEN, agent, clone, command, engine, placeOf, settled, sh, startBody, tmp, writingRunner } from './support.js';
 
 const EFFECTS: Effect[] = [
   { op: 'write', path: '.flowbench/lock.json', content: '{"format":"flowbench.lock/v2"}\n', mode: 'plain' },
@@ -114,7 +114,7 @@ describe('a start lays the harness over the run checkout, never into history (AD
       expect(gone.body).toMatchObject({ code: 'refused', message: expect.stringContaining('has no commit') as string });
       const caller = await e.send(command('start', 'r4', startBody(c.base, [agent('write')], { continues: { run: 'r0', commit: 'a'.repeat(40), carry: ['main:write'] } })));
       expect(caller.body).toMatchObject({ code: 'invalid', message: expect.stringContaining('place.base must be') as string });
-      for (const id of ['r1', 'r2', 'r3', 'r4']) expect(existsSync(join(e.cfg.dataDir, 'runs', id, 'checkout'))).toBe(false);
+      for (const id of ['r1', 'r2', 'r3', 'r4']) expect(existsSync(join(placeOf(e.cfg.dataDir, id), 'checkout'))).toBe(false);
       expect(sh(c.dir, 'branch', '--list', 'flowbench/*').trim()).toBe('');
       expect((await e.get('/v1/runs')).body).toMatchObject({ runs: [] });
     } finally {
@@ -281,7 +281,7 @@ describe('the run branch and its mirror over a run\'s life (ADR-0056)', () => {
       expect(read.body).toMatchObject({ code: 'refused', message: expect.stringContaining("Could not bring demo up to date in the engine's clone") as string });
       const start = await e.send(command('start', 'r1', startBody(c.base, [agent('write')], { dress: dress() })));
       expect(start.body).toMatchObject({ code: 'refused' });
-      expect(existsSync(join(data, 'runs', 'r1'))).toBe(false);
+      expect(existsSync(placeOf(data, 'r1'))).toBe(false);
     } finally {
       await e.close();
     }
@@ -309,7 +309,7 @@ describe('the harness a run keeps is the one it started with (ADR-0056)', () => 
     // someone edits the harness the engine keeps, and the run's folder is gone (a new machine)
     const kept = join(data, 'overlays', `${fingerprint(EFFECTS).replace(/^sha256:/, '')}.json`);
     writeFileSync(kept, JSON.stringify([{ op: 'write', path: '.claude/agents/a-write.md', content: '# not the harness\n', mode: 'plain' }]));
-    rmSync(join(data, 'runs', 'run1'), { recursive: true, force: true });
+    rmSync(placeOf(data, 'run1'), { recursive: true, force: true });
 
     const b = await engine({ dataDir: data, clone: c, cfg: { instance: 'engine-B' } });
     try {
@@ -318,7 +318,7 @@ describe('the harness a run keeps is the one it started with (ADR-0056)', () => 
       await settled(b, 'run1');
       const said = JSON.stringify(await events(b, 'run1'));
       expect(said).toContain(`The harness kept for run run1 is not the one it started with (${fingerprint(EFFECTS)}).`);
-      expect(existsSync(join(data, 'runs', 'run1', 'checkout', '.claude', 'agents', 'a-write.md'))).toBe(false);
+      expect(existsSync(join(placeOf(data, 'run1'), 'checkout', '.claude', 'agents', 'a-write.md'))).toBe(false);
     } finally {
       await b.close();
     }
@@ -343,14 +343,15 @@ describe('a run started before ADR-0048 (no dress) keeps working where it was', 
     await started;
     await a.close();
     go();
-    // the log as an engine before 1.7 wrote it: no dress, the run's branch and checkout in the person's repository
+    // the log as an engine before 1.7 wrote it: no dress, layout 2 (its folder named by the run, runs/<run>), the run's branch and checkout in the person's repository
     const db = new Database(join(data, 'engine.db'));
     const row = db.prepare(`SELECT body FROM events WHERE run = 'run1' AND seq = 1`).get() as { body: string };
     const ev = JSON.parse(row.body) as Record<string, unknown>;
     delete ev['dress'];
+    ev['layout'] = 2;
     db.prepare(`UPDATE events SET body = ? WHERE run = 'run1' AND seq = 1`).run(JSON.stringify(ev));
     db.close();
-    rmSync(join(data, 'runs', 'run1'), { recursive: true, force: true });
+    rmSync(placeOf(data, 'run1'), { recursive: true, force: true });
     sh(c.dir, 'branch', '-D', 'flowbench/old');
 
     const b = await engine({ dataDir: data, clone: c, cfg: { instance: 'engine-B' } });

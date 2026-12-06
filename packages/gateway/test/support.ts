@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CONTRACT_HEADER, GATEWAY_CONTRACT, IDEMPOTENCY_HEADER, fail, ok, type PlanAgent, type PlanStep, type Readiness, type RequestEnvelope, type Result, type RunPlanContract } from '@flowbench/contracts';
+import { CONTRACT_HEADER, GATEWAY_CONTRACT, IDEMPOTENCY_HEADER, MyRun, fail, ok, type PlanAgent, type PlanStep, type Readiness, type RequestEnvelope, type Result, type RunPlanContract } from '@flowbench/contracts';
 import { Machine, SetupStore, startEngine, type EngineConfig, type EngineDeps, type RunningEngine } from '@flowbench/engine-server';
 import { afterEach, expect } from 'vitest';
 import { startGateway, type CompilerPort, type GatewayConfig, type LibraryPort, type RegistryPort, type RunnableVersion, type RunningGateway } from '../src/index.js';
@@ -123,6 +123,14 @@ export interface World {
 let keys = 0;
 /** A fresh idempotency key. */
 export const newKey = (): string => `key-${String((keys += 1))}`;
+
+/** Where the engine keeps a run on its disk, as the run's summary names it (ADR-0049: the folder's name does not say which run it is). */
+export async function folderOf(w: World, session: string, runId: string): Promise<string> {
+  const got = MyRun.parse((await w.call(`/v1/runs/${runId}`, { session })).body);
+  const folder = got.engine?.folder;
+  if (folder === undefined) throw new Error(`The engine names no folder for run ${runId}.`);
+  return folder;
+}
 
 export async function world(o: { hold?: boolean; registry?: TableRegistry; library?: LibraryPort; compiler?: CompilerPort; repo?: { dir: string; base: string }; gateway?: Partial<GatewayConfig>; timers?: Array<() => void>; assistantToken?: string; launcherKey?: string } = {}): Promise<World> {
   const c = o.repo ?? clone();

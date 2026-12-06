@@ -1,18 +1,11 @@
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { GATEWAY_LIMITS, IMPORT_CONTRACT, MyRun } from '@flowbench/contracts';
-import { TableRegistry, V1, newKey, plan, settled, startOf, world, type World } from './support.js';
+import { GATEWAY_LIMITS, IMPORT_CONTRACT } from '@flowbench/contracts';
+import { TableRegistry, V1, newKey, plan, settled, folderOf, startOf, world } from './support.js';
 
 type Started = { runId: string; seq: number };
 
-/** Where the engine keeps a run on its disk, as the run's summary names it. */
-async function folderOf(w: World, session: string, runId: string): Promise<string> {
-  const got = MyRun.parse((await w.call(`/v1/runs/${runId}`, { session })).body);
-  const folder = got.engine?.folder;
-  if (folder === undefined) throw new Error(`The engine names no folder for run ${runId}.`);
-  return folder;
-}
 
 describe('a person\'s runs (GW4, GW5, GW6)', () => {
   it('start asks the Registry for the version\'s plan, then the engine, as the person; the run is theirs', async () => {

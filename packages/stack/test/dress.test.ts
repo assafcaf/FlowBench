@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startApp, type RunningApp } from '../src/app.js';
+import { MyRun } from '@flowbench/contracts';
 
 const TMP = mkdtempSync(join(tmpdir(), 'fb-dress-'));
 const SHOP = join(TMP, 'shop');
@@ -46,6 +47,14 @@ interface Preflight {
   commit?: string;
   problems: string[];
   dress?: { harness: { name: string }; replaced?: { name: string }; files: Array<{ path: string; action: string }>; conflicts: Array<{ path: string; reason: string }>; blockers: string[] };
+}
+
+/** Where the engine keeps a run on its disk, as the run's summary names it (ADR-0049). */
+async function folderOf(runId: string): Promise<string> {
+  const got = MyRun.parse(await (await fetch(`${app.urls.web}/__flowbench/gateway/v1/runs/${runId}`, { headers: web })).json());
+  const folder = got.engine?.folder;
+  if (folder === undefined) throw new Error(`The engine names no folder for run ${runId}.`);
+  return folder;
 }
 
 async function events(runId: string, until: string): Promise<Array<Record<string, unknown>>> {
@@ -113,7 +122,7 @@ describe('a run lays its harness down on its own branch (ADR-0048, ADR-0056)', {
     // the run branch starts at the base; the harness is in the run's checkout, where git does not see it
     expect(git('merge-base', '--is-ancestor', base, 'flowbench/run-mini')).toBe('');
     expect(git('diff', '--name-only', base, 'flowbench/run-mini').split('\n').filter((f) => f.startsWith('.flowbench/') || f.startsWith('.claude/') || f.startsWith('.work/'))).toEqual([]);
-    const checkout = join(TMP, 'engine', 'runs', runId, 'checkout');
+    const checkout = join(await folderOf(runId), 'checkout');
     expect(readFileSync(join(checkout, '.flowbench', 'lock.json'), 'utf8')).toContain('"mini"');
     expect(look()).toEqual(before);
     expect(readFileSync(join(SHOP, 'notes.txt'), 'utf8')).toBe('mine, not committed\n');
@@ -144,7 +153,7 @@ describe('a run lays its harness down on its own branch (ADR-0048, ADR-0056)', {
     const { runId } = (await ran.json()) as { runId: string };
     await events(runId, 'RunStarted');
     // the run works on the harness's file; theirs stays in every history, the run branch's too
-    expect(readFileSync(join(TMP, 'engine', 'runs', runId, 'checkout', owned), 'utf8')).not.toBe('the person’s own\n');
+    expect(readFileSync(join(await folderOf(runId), 'checkout', owned), 'utf8')).not.toBe('the person’s own\n');
     expect(git('show', `flowbench/run-replace:${owned}`)).toBe('the person’s own');
     expect(git('show', `main:${owned}`)).toBe('the person’s own');
     expect(look()).toEqual(before);

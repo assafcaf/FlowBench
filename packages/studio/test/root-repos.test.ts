@@ -12,7 +12,7 @@ import { Readable } from 'node:stream';
 import { mintLaunchGrant } from '@flowbench/service-node';
 import { afterAll, describe, expect, it } from 'vitest';
 import { claudeMiddleware, configStore, createRunManager, realPath, reposRoot, type LaunchGrants } from '../src/index.js';
-import { cloneSource, createRootRepos, type Cloner } from '../src/runs/root-repos.js';
+import { cloneArgs, cloneSource, createRootRepos, unwritable, type Cloner } from '../src/runs/root-repos.js';
 
 const TMP = realPath(mkdtempSync(join(tmpdir(), 'fb-root-')));
 afterAll(() => rmSync(TMP, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
@@ -80,6 +80,9 @@ describe('adding a repository in the repositories folder (ADR-0044)', { timeout:
     const adds = createRootRepos(root);
     expect(adds.create({ name: 'todo' })).toEqual({ ok: true, path: join(root, 'todo'), text: 'Created todo on main.' });
     expect(sh(join(root, 'todo'), 'symbolic-ref', '--short', 'HEAD').trim()).toBe('main');
+    // RR7: file modes and line endings of the shared folder do not count as changes
+    expect(sh(join(root, 'todo'), 'config', '--local', 'core.filemode').trim()).toBe('false');
+    expect(sh(join(root, 'todo'), 'config', '--local', 'core.autocrlf').trim()).toBe('false');
     expect((await runs.folders()).map((f) => [f.name, f.git.repo])).toEqual([['notes', false], ['todo', true]]);
     expect(() => adds.create({ name: 'todo' })).toThrow(/already in the repositories folder/);
     for (const bad of ['', '../x', 'a/b', '.git', 'con']) expect(() => adds.create({ name: bad })).toThrow(/Name it with letters/);
@@ -179,5 +182,24 @@ describe('through the Gateway (ADR-0033, ADR-0044)', { timeout: 60_000 }, () => 
     const m = claudeMiddleware({ readDirs: [], config: configStore(join(TMP, `cfgx${String(++n)}`)), root: '', grants, addHow: 'Put it there.' });
     expect((await ask(m, 'GET', '/runs/folders')).body).toEqual({ ok: true, folders: [], addHow: 'Put it there.' });
     expect(await ask(m, 'POST', '/runs/folders/create', { name: 'todo' })).toMatchObject({ status: 404 });
+  });
+});
+
+describe('a repositories folder FlowBench may not write in', () => {
+  it('is said in plain words with the fix, before anything is made, for a new repository and a clone alike', () => {
+    const root = join(mkdtempSync(join(tmpdir(), 'fb-ro-')), 'not-made');
+    expect(unwritable(root, 1000)).toBe(`FlowBench may not write in the repositories folder (${root}). On this machine, give the user FlowBench runs as (uid 1000) write access to the folder FLOWBENCH_REPOS_DIR names: chmod -R a+rwX <that folder> or sudo chown -R 1000 <that folder>. Then try again.`);
+    expect(unwritable(root, undefined)).toContain('give the user FlowBench runs as write access');
+    expect(unwritable(tmpdir(), 1000)).toBeUndefined();
+    const r = createRootRepos(root, { clone: () => Promise.resolve({ code: 0, output: '' }) });
+    expect(() => r.create({ name: 'demo' })).toThrow(/^FlowBench may not write in the repositories folder/u);
+    expect(() => r.clone({ url: 'https://example.com/a/demo.git' })).toThrow(/^FlowBench may not write in the repositories folder/u);
+    expect(existsSync(root)).toBe(false);
+  });
+});
+
+describe('a clone into the repositories folder (RR7)', () => {
+  it('writes the folder\'s settings into the new repository', () => {
+    expect(cloneArgs('https://example.com/a.git', '/repos/.cloning-a')).toEqual(['clone', '--quiet', '-c', 'core.filemode=false', '-c', 'core.autocrlf=false', '--', 'https://example.com/a.git', '/repos/.cloning-a']);
   });
 });

@@ -22,6 +22,8 @@ export interface Script {
   /** The answer to a steering request. */
   steer?: 'injected' | 'idle' | 'fail' | undefined;
   usage?: unknown;
+  /** Advertises ACP `auth/status` and answers it with this state ('fail': the request fails; 'hang': it never answers). */
+  auth?: string;
   /** The session's config options (default: one model option, "small"); `session/set_config_option` changes their current values. */
   options?: Array<{ id: string; name: string; category?: string; type: 'select'; currentValue: string; options: Array<{ value: string; name: string }> }>;
 }
@@ -74,7 +76,7 @@ export function fake(script: Script): { connect: Connect; log: Log; exit: (e: Er
   const app = agentApp({ name: 'fake' })
     .onRequest(methods.agent.initialize, () => ({
       protocolVersion: 1,
-      agentCapabilities: { loadSession: caps.load === true, mcpCapabilities: { http: caps.http === true }, sessionCapabilities: caps.resume === true ? { resume: {} } : {} },
+      agentCapabilities: { loadSession: caps.load === true, mcpCapabilities: { http: caps.http === true }, sessionCapabilities: caps.resume === true ? { resume: {} } : {}, ...(script.auth !== undefined ? { auth: { status: {} } as never } : {}) },
       authMethods: [],
       ...(caps.steering === true ? { _meta: { steering: { supported: true } } } : {}),
     }))
@@ -111,6 +113,11 @@ export function fake(script: Script): { connect: Connect; log: Log; exit: (e: Er
       log.steered.push(params.prompt.map((b) => b.text).join(''));
       changed();
       return { outcome: script.steer ?? 'injected' };
+    }) as never)
+    .onRequest('auth/status' as never, ((p: unknown) => p) as never, (() => {
+      if (script.auth === 'hang') return new Promise(() => undefined);
+      if (script.auth === 'fail') throw new Error('cannot tell');
+      return { state: script.auth };
     }) as never)
     .onRequest(methods.agent.session.prompt, async ({ params, client }) => {
       const text = params.prompt.map((b) => (b.type === 'text' ? b.text : '')).join('');

@@ -1,6 +1,6 @@
 /** import/0, the proposed imported-run log (docs/cutover-spec.md §6: CONV3). */
 import { describe, expect, it } from 'vitest';
-import { IMPORT_CONTRACT, IMPORT_LIMITS, ImportPart, checkImported, isImportedStart } from '../src/index.js';
+import { IMPORT_CONTRACT, IMPORT_LIMITS, ImportPart, checkImported, checkImportedLine, isImportedStart } from '../src/index.js';
 
 const AT = '2026-12-02T10:00:00.000Z';
 const run = {
@@ -43,5 +43,12 @@ describe('import/0 (CONV3)', () => {
     expect(ImportPart.safeParse({ runId: 'imported-x', from: 0, events: [run], last: true }).success).toBe(false);
     expect(ImportPart.safeParse({ runId: 'imported-x', from: 1, events: [], last: true }).success).toBe(false);
     expect(IMPORT_LIMITS.lines % IMPORT_LIMITS.chunk).toBe(0);
+  });
+
+  it('one stored line of an imported run is proven alone, with its place in the log', () => {
+    expect(checkImportedLine({ ...chunk, seq: 2, at: AT })).toEqual({ ok: true, value: { ...chunk, seq: 2, at: AT } });
+    expect(checkImportedLine(null)).toMatchObject({ ok: false, error: { message: 'An imported line is an object.' } });
+    expect(checkImportedLine({ ...chunk, seq: 0, at: AT }).ok).toBe(false);
+    expect(checkImportedLine({ ...chunk, type: 'StepStarted', seq: 2, at: AT }).ok).toBe(false);
   });
 });

@@ -18,7 +18,7 @@ export const keep = (secret: string): string => createHash('sha256').update(secr
 
 const PersonRow = z.object({ person: z.string().min(1) });
 const SessionRow = z.object({ person: z.string().min(1), expires_at: z.number().int() });
-const RunRow = z.object({ n: z.number().int(), run: z.string().min(1), person: z.string().min(1), fingerprint: z.string().min(1), project: z.string().min(1).nullable(), version: z.number().int().nullable(), created_at: z.number().int(), deleted_at: z.number().int().nullable(), refused_at: z.number().int().nullable(), unproven: z.number().int().nullable(), engine_store: z.string().min(1).nullable() });
+const RunRow = z.object({ n: z.number().int(), run: z.string().min(1), person: z.string().min(1), fingerprint: z.string().min(1), project: z.string().min(1).nullable(), version: z.number().int().nullable(), created_at: z.number().int(), deleted_at: z.number().int().nullable(), refused_at: z.number().int().nullable(), unproven: z.number().int().nullable(), engine_store: z.string().min(1).nullable(), elsewhere: z.string().min(1).nullable() });
 const NRow = z.object({ n: z.number().int() });
 
 /** A run as the Gateway recorded its start. */
@@ -40,6 +40,12 @@ export interface RunRecord {
   unproven?: true;
   /** The engine store the run was written to (engine-api 1.13), as the engine named it at the start or when it proved the record. */
   store?: string;
+  /**
+   * The engine store that answered it has no such run while the run belongs to another store
+   * (one made after this record, or not the store it was written to): the run is kept elsewhere,
+   * never refused (QA P6-4, Settings › Runs). Cleared when the engine has the run again.
+   */
+  elsewhere?: string;
 }
 
 function proven<T>(schema: z.ZodType<T>, row: unknown, what: string): T {
@@ -58,6 +64,7 @@ const record = (r: z.infer<typeof RunRow>): RunRecord => ({
   ...(r.deleted_at !== null ? { deletedAt: r.deleted_at } : {}),
   ...(r.unproven !== null ? { unproven: true as const } : {}),
   ...(r.engine_store !== null ? { store: r.engine_store } : {}),
+  ...(r.elsewhere !== null ? { elsewhere: r.elsewhere } : {}),
 });
 
 export class GatewayStore {
@@ -103,7 +110,8 @@ export class GatewayStore {
           deleted_at  INTEGER,
           refused_at  INTEGER,
           unproven    INTEGER,
-          engine_store TEXT
+          engine_store TEXT,
+          elsewhere   TEXT
         );
         CREATE INDEX IF NOT EXISTS runs_person ON runs (person, n);
       `);
@@ -141,11 +149,12 @@ export class GatewayStore {
       // schema 3 → 4 (QA P6-4): a start refused before schema 3 left a record that names a run the
       // engine never had. The store alone cannot tell it from one the engine has, so every live
       // record from before is marked unproven, once; the engine's answer settles each (Gateway.settle).
-      // Each record also gets the engine store it was written to, unknown for these (engine-api 1.13).
+      // Each record also gets the engine store it was written to, unknown for these (engine-api 1.13),
+      // and the store that said it has the run elsewhere, none yet.
       this.db.transaction(() => {
         const v3 = proven(z.object({ v: z.string() }), this.db.prepare(`SELECT v FROM meta WHERE k = 'schema'`).get(), 'its schema version').v;
         if (v3 !== '3') return;
-        this.db.exec(`ALTER TABLE runs ADD COLUMN unproven INTEGER; ALTER TABLE runs ADD COLUMN engine_store TEXT; UPDATE runs SET unproven = 1 WHERE refused_at IS NULL AND deleted_at IS NULL; UPDATE meta SET v = '4' WHERE k = 'schema';`);
+        this.db.exec(`ALTER TABLE runs ADD COLUMN unproven INTEGER; ALTER TABLE runs ADD COLUMN engine_store TEXT; ALTER TABLE runs ADD COLUMN elsewhere TEXT; UPDATE runs SET unproven = 1 WHERE refused_at IS NULL AND deleted_at IS NULL; UPDATE meta SET v = '4' WHERE k = 'schema';`);
       }).immediate();
       const v = proven(z.object({ v: z.string() }), this.db.prepare(`SELECT v FROM meta WHERE k = 'schema'`).get(), 'its schema version').v;
       if (v !== SCHEMA_VERSION) throw new Error(`The Gateway database ${path} has schema ${v}; this Gateway reads schema ${SCHEMA_VERSION}.`);
@@ -269,12 +278,23 @@ export class GatewayStore {
 
   /** A start the engine took (the same key again, too): its run is one, written to `store` (engine-api 1.13; an older engine names none). */
   started(key: string, run: string, store: string | undefined): void {
-    this.db.prepare('UPDATE runs SET refused_at = NULL, unproven = NULL, engine_store = COALESCE(?, engine_store) WHERE key = ? AND run = ?').run(store ?? null, key, run);
+    this.db.prepare('UPDATE runs SET refused_at = NULL, unproven = NULL, elsewhere = NULL, engine_store = COALESCE(?, engine_store) WHERE key = ? AND run = ?').run(store ?? null, key, run);
   }
 
-  /** An unproven record (schema 4, QA P6-4) whose run the engine has: proven, in `store`. */
+  /**
+   * A record whose run the engine has: proven, and no longer elsewhere. The store it was written to
+   * is kept; one not known yet becomes `store` (when the engine named it).
+   */
   proved(run: string, store: string | undefined): void {
-    this.db.prepare('UPDATE runs SET unproven = NULL, engine_store = COALESCE(?, engine_store) WHERE run = ? AND unproven IS NOT NULL').run(store ?? null, run);
+    this.db.prepare('UPDATE runs SET unproven = NULL, elsewhere = NULL, engine_store = COALESCE(engine_store, ?) WHERE run = ? AND refused_at IS NULL').run(store ?? null, run);
+  }
+
+  /**
+   * A record whose run engine store `store` has none of, while it belongs to another store: kept,
+   * marked elsewhere (QA P6-4); `null`: the store answering now is the record's own, so it is not.
+   */
+  elsewhere(run: string, store: string | null): void {
+    this.db.prepare('UPDATE runs SET elsewhere = ? WHERE run = ? AND refused_at IS NULL').run(store, run);
   }
 
   /**
@@ -310,6 +330,24 @@ export class GatewayStore {
       .prepare('SELECT * FROM runs WHERE person = ? AND n < ? AND deleted_at IS NULL AND refused_at IS NULL ORDER BY n DESC LIMIT ?')
       .all(person, below, limit)
       .map((r) => record(proven(RunRow, r, 'a run')));
+  }
+
+  /**
+   * The person's runs kept in another engine store (QA P6-4), newest first, older than `before`
+   * (one of them), at most `limit`, and how many there are in all.
+   */
+  elsewhereOf(person: string, before: string | undefined, limit: number): { runs: RunRecord[]; count: number } {
+    const where = 'person = ? AND deleted_at IS NULL AND refused_at IS NULL AND elsewhere IS NOT NULL';
+    const count = proven(z.object({ c: z.number().int() }), this.db.prepare(`SELECT COUNT(*) AS c FROM runs WHERE ${where}`).get(person), 'a count').c;
+    let below = Number.MAX_SAFE_INTEGER;
+    if (before !== undefined) {
+      const row: unknown = this.db.prepare(`SELECT n FROM runs WHERE run = ? AND ${where}`).get(before, person);
+      // a cursor that is not one of them starts nowhere: the page is empty
+      if (row === undefined) return { runs: [], count };
+      below = proven(NRow, row, 'a run number').n;
+    }
+    const runs = this.db.prepare(`SELECT * FROM runs WHERE ${where} AND n < ? ORDER BY n DESC LIMIT ?`).all(person, below, limit).map((r) => record(proven(RunRow, r, 'a run')));
+    return { runs, count };
   }
 
   close(): void {

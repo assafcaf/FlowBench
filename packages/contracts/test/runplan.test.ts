@@ -1,6 +1,6 @@
 /** The run plan contract: each kind of broken plan is refused by name (the compiler's own plans: @flowbench/engine test/runplan.test.ts). */
 import { describe, expect, it } from 'vitest';
-import { EMPTY_PLAN, PLAN_LIMITS, checkRunPlan, type RunPlanContract } from '../src/index.js';
+import { EMPTY_PLAN, PLAN_LIMITS, checkRunPlan, planHarnesses, type RunPlanContract } from '../src/index.js';
 
 /** A small valid plan to break, one way per test. */
 function base(): RunPlanContract {
@@ -255,5 +255,18 @@ describe('checkRunPlan: tool servers (ADR-0047)', () => {
     expect(refused(p)).toMatch(/tool server tracker, which is not in the plan's servers/);
     p.servers = { tracker: { transport: 'stdio', command: 'tracker-mcp', args: [], env: { TOKEN: '${TRACKER_TOKEN}' } } };
     expect(refused(p)).toBe('');
+  });
+});
+
+describe('planHarnesses (ADR-0043)', () => {
+  it('names each harness the agent steps name, once, in order of first use; other steps and unnamed ones add none', () => {
+    const plan = {
+      workflows: {
+        main: { steps: { a: { kind: 'agent', harness: 'codex' }, s: { kind: 'script', harness: 'claude' }, b: { kind: 'agent' }, c: { kind: 'agent', harness: 'pi' } } },
+        sub: { steps: { d: { kind: 'agent', harness: 'codex' } } },
+      },
+    };
+    expect(planHarnesses(plan)).toEqual(['codex', 'pi']);
+    expect(planHarnesses({ workflows: {} })).toEqual([]);
   });
 });

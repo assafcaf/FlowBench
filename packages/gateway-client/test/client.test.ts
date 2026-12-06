@@ -78,6 +78,11 @@ describe('GatewayClient (GC1–GC6)', () => {
     expect((await c.runs('run-0', 10)).ok).toBe(true);
     expect(seen.at(-1)?.url).toBe('http://g/v1/runs?before=run-0&limit=10');
     expect((await c.runs()).ok).toBe(true);
+    // gateway/1.10: only the runs kept in another engine store, with their count
+    expect((await c.runsElsewhere('run-0', 10)).ok).toBe(true);
+    expect(seen.at(-1)?.url).toBe('http://g/v1/runs?only=elsewhere&before=run-0&limit=10');
+    expect((await c.runsElsewhere()).ok).toBe(true);
+    expect(seen.at(-1)?.url).toBe('http://g/v1/runs?only=elsewhere');
     expect((await c.run('run-1')).ok).toBe(true);
     const ev = await c.events('run-1', 0, 5);
     expect(ev.ok && ev.value.events.map((e) => e.seq)).toEqual([1, 2]);
@@ -87,6 +92,9 @@ describe('GatewayClient (GC1–GC6)', () => {
     expect(start).toEqual({ ok: true, value: { runId: 'run-1', seq: 1 } });
     expect(await c.engineAgent()).toEqual({ ok: true, value: { target: 'codex' } });
     expect(seen.at(-1)?.url).toBe('http://g/v1/engine/agent');
+    // a preflight goes to its own route, and the Gateway's refusal comes back as it is
+    expect(await c.preflight({ project: 'p', version: 1, repo: 'r', at: 'a'.repeat(40) })).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    expect(seen.at(-1)).toMatchObject({ url: 'http://g/v1/runs/preflight', init: { method: 'POST' } });
   });
 
   it('GC3: Registry requests go through the door as {type, v, body}, keys on commands only', async () => {

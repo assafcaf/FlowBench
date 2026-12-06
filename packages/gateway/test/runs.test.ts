@@ -290,7 +290,6 @@ describe('a person\'s runs (GW4, GW5, GW6)', () => {
         { status: 404, body: { code: 'not_found', message: 'There is nothing at GET.', retryable: false } },
         { status: 404, body: { code: 'not_found', message: 'Wrong setup.', retryable: false, reason: 'deployment' } },
         { status: 404, body: { code: 'not_found', message: 'No run.', retryable: false, reason: 'no-such-run' } },
-        { status: 404, body: { code: 'not_found', message: 'No run.', retryable: false, reason: 'no-such-run', details: { store: { id: 'store-2', createdAt: '2026-12-02T10:00:00.001Z' } } } },
       ];
       for (const answer of notDefinite) {
         own = answer;
@@ -298,11 +297,20 @@ describe('a person\'s runs (GW4, GW5, GW6)', () => {
         expect(await w.call(`/v1/runs/${legacy}`, { session })).toMatchObject({ status: 200, body: { runId: legacy, engine: null } });
         expect(unproven()).toEqual({ unproven: 1, refused_at: null });
       }
+      // a store made after the record says nothing about it: the run is kept elsewhere, and the list says so
+      own = { status: 404, body: { code: 'not_found', message: 'No run.', retryable: false, reason: 'no-such-run', details: { store: { id: 'store-2', createdAt: '2026-12-02T10:00:00.001Z' } } } };
+      expect(await listed()).toEqual([{ runId: legacy, project: 'p1', version: 1, createdAt: '2026-12-02T10:00:00.000Z', elsewhere: true, engine: null }]);
+      expect(await w.call(`/v1/runs/${legacy}`, { session })).toMatchObject({ status: 200, body: { runId: legacy, elsewhere: true, engine: null } });
+      expect(unproven()).toEqual({ unproven: 1, refused_at: null });
+      // Settings › Runs asks for them all, with their count
+      expect(await w.call('/v1/runs?only=elsewhere', { session })).toMatchObject({ status: 200, body: { runs: [{ runId: legacy, elsewhere: true, engine: null }], count: 1 } });
+      expect(await w.call('/v1/runs?only=everything', { session })).toMatchObject({ status: 400 });
       // the engine's own answer, by its reason, from a store that existed when the record was made: it was a refused start
       own = { status: 404, body: { code: 'not_found', message: 'No run.', retryable: false, reason: 'no-such-run', details: { store } } };
       expect(await listed()).toEqual([]);
       expect(unproven()).toEqual({ unproven: null, refused_at: w.clock.t });
       expect(await w.call(`/v1/runs/${legacy}`, { session })).toMatchObject({ status: 404 });
+      expect(await w.call('/v1/runs?only=elsewhere', { session })).toMatchObject({ status: 200, body: { runs: [], count: 0 } });
       db.close();
     } finally {
       await w.close();
@@ -327,6 +335,35 @@ describe('a person\'s runs (GW4, GW5, GW6)', () => {
         { run: 'run-never', unproven: null, engine_store: null, refused_at: w.clock.t },
       ]);
       db.close();
+    } finally {
+      await w.close();
+    }
+  });
+
+  it('lists every run kept in another engine store, checked across all of the person\'s runs, with the count (QA P6-4, Settings › Runs)', async () => {
+    const w = await world();
+    try {
+      const session = await w.signIn('assaf');
+      const ran = ((await w.call('/v1/runs', { method: 'POST', session, key: newKey(), body: startOf(w.base) })).body as Started).runId;
+      await settled(w, ran);
+      // more records than one check takes, all made before this engine's store: it has none of them
+      const db = new Database(join(w.gwData, DATABASE_FILE));
+      const old = Array.from({ length: GATEWAY_LIMITS.page + 1 }, (_, i) => `run-old-${String(i).padStart(3, '0')}`);
+      const add = db.prepare(`INSERT INTO runs (run, person, key, fingerprint, project, version, created_at) VALUES (?, 'assaf', ?, 'f', 'p1', 1, 0)`);
+      for (const id of old) add.run(id, `assaf:${id}`);
+      db.close();
+      const first = await w.call(`/v1/runs?only=elsewhere&limit=${String(GATEWAY_LIMITS.page)}`, { session });
+      const body = first.body as { runs: Array<{ runId: string; elsewhere?: true; engine: unknown }>; next: string; count: number };
+      expect(body.count).toBe(old.length);
+      expect(body.runs.map((r) => r.runId)).toEqual(old.slice(1).reverse());
+      expect(body.runs.every((r) => r.elsewhere === true && r.engine === null)).toBe(true);
+      expect(await w.call(`/v1/runs?only=elsewhere&before=${body.next}`, { session })).toMatchObject({ status: 200, body: { runs: [{ runId: old[0], elsewhere: true }], count: old.length } });
+      // the run this engine has is not one of them, and the plain list says which are
+      const plain = (await w.call('/v1/runs?limit=2', { session })).body as { runs: Array<{ runId: string; elsewhere?: true }> };
+      expect(plain.runs).toMatchObject([{ runId: old.at(-1), elsewhere: true }, { runId: old.at(-2), elsewhere: true }]);
+      expect((await w.call(`/v1/runs/${ran}`, { session })).body).not.toHaveProperty('elsewhere');
+      const dana = await w.signIn('dana');
+      expect(await w.call('/v1/runs?only=elsewhere', { session: dana })).toEqual({ status: 200, body: { runs: [], count: 0 } });
     } finally {
       await w.close();
     }

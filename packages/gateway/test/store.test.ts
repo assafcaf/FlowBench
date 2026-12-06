@@ -130,6 +130,20 @@ describe('the Gateway\'s database', () => {
     // an engine from before engine-api 1.13 names no store: the one known stays
     s.started('assaf:k1', 'old-refused', undefined);
     expect(s.run('old-refused')).toMatchObject({ store: 's2' });
+    // a store made later has none of 'ran' or 'new': both are kept elsewhere, listed with their count, newest first
+    s.elsewhere('ran', 's3');
+    s.elsewhere('new', 's3');
+    expect(s.run('ran')).toMatchObject({ elsewhere: 's3' });
+    expect(s.elsewhereOf('assaf', undefined, 1)).toEqual({ runs: [expect.objectContaining({ run: 'new' })], count: 2 });
+    expect(s.elsewhereOf('assaf', 'new', 10)).toEqual({ runs: [expect.objectContaining({ run: 'ran' })], count: 2 });
+    // a cursor that is not one of them starts nowhere
+    expect(s.elsewhereOf('assaf', 'old-refused', 10)).toEqual({ runs: [], count: 2 });
+    expect(s.elsewhereOf('dana', undefined, 10)).toEqual({ runs: [], count: 0 });
+    // the engine has 'ran' again, and the store answering for 'new' is its own: neither is elsewhere
+    s.proved('ran', 's3');
+    s.elsewhere('new', null);
+    expect(s.run('ran')).toEqual({ run: 'ran', person: 'assaf', fingerprint: 'f', project: 'p1', version: 1, createdAt: 1, store: 's1' });
+    expect(s.elsewhereOf('assaf', undefined, 10)).toEqual({ runs: [], count: 0 });
     s.close();
     const again = new GatewayStore(path);
     expect(again.runsOf('assaf', undefined, 10).map((r) => r.run)).toEqual(['new', 'old-refused', 'ran']);

@@ -19,7 +19,9 @@ import { DressOptions } from './compiler.js';
 // 1.7: the run command `resumeHalt` (ADR-0051); `retry` stays as its deprecated alias.
 // 1.8: `POST /v1/runs/preflight` and a start's `dress` (ADR-0048, ADR-0056, GW19).
 // 1.9: a run's engine summary names its folder on the engine's disk (ADR-0049 amendment 1).
-export const GATEWAY_CONTRACT = 'gateway/1.9';
+// 1.10: a run kept in another engine store says so (`MyRun.elsewhere`), and `GET /v1/runs?only=elsewhere`
+// lists them all with their count (QA P6-4, GW5, Settings › Runs).
+export const GATEWAY_CONTRACT = 'gateway/1.10';
 export const GATEWAY_SERVICE = 'gateway';
 
 /** The header a request names its idempotency key in (every POST but sign-in, GW6). */
@@ -160,16 +162,31 @@ export const MyRun = z.strictObject({
   createdAt: z.iso.datetime(),
   /** An imported run (GW12, `import/0`): a record of an old run, never run here. */
   imported: z.literal(true).optional(),
+  /**
+   * 1.10 (QA P6-4): the engine's store answered it has no such run, while the run belongs to another
+   * store (one made after this run started, or not the one it was written to). `engine` is null.
+   */
+  elsewhere: z.literal(true).optional(),
   engine: RunSummary.nullable(),
 });
 export type MyRun = z.infer<typeof MyRun>;
 
-/** `GET /v1/runs`: the person's runs, newest first; `before` is the `next` of the page before. */
+/**
+ * `GET /v1/runs`: the person's runs, newest first; `before` is the `next` of the page before.
+ * 1.10: `only=elsewhere` lists only the runs kept in another engine store, after checking every run of
+ * the person's against the engine, and the page says how many there are in all (`count`).
+ */
 export const MyRunPageQuery = z.strictObject({
   before: RunId.optional(),
   limit: z.coerce.number().int().min(1).max(GATEWAY_LIMITS.page).default(GATEWAY_LIMITS.defaultPage),
+  only: z.literal('elsewhere').optional(),
 }).meta({ direction: 'command' });
-export const MyRunPage = z.strictObject({ runs: z.array(MyRun).max(GATEWAY_LIMITS.page), next: RunId.optional() });
+export const MyRunPage = z.strictObject({
+  runs: z.array(MyRun).max(GATEWAY_LIMITS.page),
+  next: RunId.optional(),
+  /** 1.10, with `only`: how many runs match in all. */
+  count: z.number().int().nonnegative().optional(),
+});
 export type MyRunPage = z.infer<typeof MyRunPage>;
 
 /**

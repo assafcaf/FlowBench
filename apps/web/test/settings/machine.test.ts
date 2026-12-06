@@ -1,7 +1,7 @@
 /** Settings › Runs (ADR-0046): each harness in words, never "works" when FlowBench cannot tell; the calls through the Gateway. */
-import type { HarnessReadiness, Result, SetupView } from '@flowbench/contracts';
+import type { HarnessReadiness, MachineReadiness, Result, SetupView } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
-import { harnessRow, readReadiness, removeSecret, resetHarness, saveHarness, saveSecret, type MachinePort } from '../../src/settings/machine';
+import { harnessRow, serverRow, readReadiness, removeSecret, resetHarness, saveHarness, saveSecret, type MachinePort } from '../../src/settings/machine';
 
 const at = '2026-12-06T10:00:00.000Z';
 const h = (o: Partial<HarnessReadiness> = {}): HarnessReadiness => ({ harness: 'codex', command: 'codex-acp', found: true, started: true, version: '0.16.0', transports: { http: true, sse: false }, authMethods: [], signIn: 'signed-in', signInBy: 'command', from: 'environment', checkedAt: at, ...o });
@@ -42,14 +42,27 @@ describe('the Runs calls', () => {
       putSecret: (name, v) => okView('secret', name, v),
       removeSecret: (name) => okView('unset', name),
     };
-    await readReadiness(true, port);
+    await readReadiness(true, [], port);
     await saveHarness('codex', { command: 'codex-acp', args: [], env: {}, readiness: { command: 'codex', args: ['login', 'status'] } }, port);
     await resetHarness('codex', port);
     expect(await saveSecret('JIRA_TOKEN', 's3cret', port)).toEqual(view);
     await removeSecret('JIRA_TOKEN', port);
     expect(calls.map((c) => c[0])).toEqual(['readiness', 'put', 'remove', 'secret', 'unset']);
-    expect(calls[0]).toEqual(['readiness', { fresh: true }]);
+    expect(calls[0]).toEqual(['readiness', { fresh: true, secrets: [], programs: [] }]);
     const refused: MachinePort = { ...port, putSecret: () => Promise.resolve({ ok: false, error: { code: 'invalid', message: 'a secret name is letters', retryable: false } }) };
     await expect(saveSecret('bad name', 'x', refused)).rejects.toThrow('a secret name is letters');
+  });
+});
+
+describe('serverRow (ADR-0047)', () => {
+  const r = (o: Partial<MachineReadiness> = {}): MachineReadiness => ({ harnesses: [], secrets: [{ name: 'JIRA_TOKEN', present: false }], programs: [{ command: 'gh-mcp', found: true }], servers: [], checkedAt: at, ...o });
+  it('says what a Library server needs of this machine: each secret set or not, its program found or not', () => {
+    expect(serverRow({ name: 'atlassian', plugin: 'jira', transport: 'http', secrets: ['JIRA_TOKEN'] }, r())).toEqual({ server: 'atlassian', plugin: 'jira', transport: 'Remote (HTTP)', secrets: [{ name: 'JIRA_TOKEN', set: false }], overridden: false, state: 'Missing something', tone: 'failed' });
+    expect(serverRow({ name: 'gh', plugin: 'github', transport: 'stdio', secrets: [], program: 'gh-mcp' }, r())).toMatchObject({ transport: 'Local program', program: { command: 'gh-mcp', found: true }, state: 'Ready', tone: 'done' });
+  });
+
+  it('reads a server this machine defines itself as its own definition', () => {
+    const row = serverRow({ name: 'atlassian', plugin: 'jira', transport: 'http', secrets: ['JIRA_TOKEN'] }, r({ servers: [{ name: 'atlassian', transport: 'stdio', secrets: [], program: 'gh-mcp' }] }));
+    expect(row).toMatchObject({ overridden: true, transport: 'Local program', secrets: [], state: 'Ready' });
   });
 });

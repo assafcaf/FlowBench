@@ -1,5 +1,6 @@
 /** Which targets a harness compiles for, with defaults (docs/research/harness-targets.md §3.1). Pure. */
 import { TARGET_IDS, type AgentDef, type TargetConfig, type TargetId, type WorkflowFile } from '@flowbench/schema';
+import type { ToolServers } from '@flowbench/contracts';
 import { must } from '../../fault.js';
 
 export interface ResolvedTarget {
@@ -12,6 +13,18 @@ export interface ResolvedTarget {
 export const isTargetId = (id: string): id is TargetId => (TARGET_IDS as readonly string[]).includes(id);
 
 export const DEFAULT_ORCHESTRATION: Record<TargetId, 'native' | 'exec'> = { claude: 'native', codex: 'exec', pi: 'exec' };
+
+/**
+ * What tool servers each harness's ACP agent takes when no machine says (ADR-0047), the same word
+ * the machine's configuration declares (`toolServers`): pi-acp 0.0.35 drops every session server.
+ * A newer agent that takes them is a configuration change on the machine; this is only the default.
+ */
+export const TOOL_SERVERS: Record<TargetId, ToolServers> = { claude: 'http', codex: 'http', pi: 'none' };
+
+/** What a harness takes: the machine's word when checked against one, else its default; a harness nobody declares takes stdio, as ACP requires of every agent (it may announce more on a machine). */
+export function toolServersOn(harness: string, machine: ReadonlyMap<string, ToolServers>): ToolServers {
+  return machine.get(harness) ?? (isTargetId(harness) ? TOOL_SERVERS[harness] : 'stdio');
+}
 
 /**
  * The configs in force: `override` ids (each keeps the file's config for that id) or the file's

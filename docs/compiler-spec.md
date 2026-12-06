@@ -1,4 +1,4 @@
-# The Compiler (`compiler/1.0`)
+# The Compiler (`compiler/1.1`)
 
 The Compiler turns a workflow document into the two things the rest of FlowBench runs on: the **run plan** the engine walks, and the **harness** a repository is dressed with. It also plans how to **dress** a repository with a harness, and how to **undress** it, from a snapshot of what the repository holds. It keeps nothing. Every client reaches it only through the `compiler/1.0` contract (ADR-0003). This file is the contract the code and its tests hold to (rule D1).
 

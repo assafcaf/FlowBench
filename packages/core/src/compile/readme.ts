@@ -29,7 +29,7 @@ export function pluginLines(m: Model): Array<{ text: string; o: ReturnType<typeo
 /* ──────────────── README ──────────────── */
 
 /** `targets`: the selected targets, each with the line its adapter gives the README. */
-export function emitReadme(m: Model, p: Perms, targets: Array<{ id: string; readme?: string }> = [{ id: 'claude' }]): FileEntry {
+export function emitReadme(m: Model, p: Perms, targets: Array<{ id: string; readme?: string }> = [{ id: 'claude' }], servers: 'harness' | 'engine' = 'harness'): FileEntry {
   const h = m.file.harness;
   const w = new LineWriter();
   const c = O.compiler('readme');
@@ -92,7 +92,7 @@ export function emitReadme(m: Model, p: Perms, targets: Array<{ id: string; read
     w.blank(c);
     w.add('## Plugins', c);
     w.blank(c);
-    w.add('Their MCP servers are merged into `.mcp.json` (your own servers are kept). The harness holds no credentials:', c);
+    w.add(servers === 'harness' ? 'Their MCP servers are merged into `.mcp.json` (your own servers are kept). The harness holds no credentials:' : 'FlowBench\'s engine gives their MCP servers to each agent session; the harness writes none into `.mcp.json` and holds no credentials:', c);
     w.blank(c);
     for (const x of plugins) w.add(x.text, x.o);
   }

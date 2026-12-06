@@ -8,11 +8,10 @@
  * the tool server of every need the run binds: as the machine defines it when it does
  * (FLOWBENCH_ENGINE_SERVERS, the definition the engine runs), else as the Library's plugin does.
  */
-import { machineGaps, type GapKind, type MachineDemand, type MachineReadiness } from '@flowbench/contracts';
+import { factsOfServer, machineGaps, type GapKind, type MachineDemand, type MachineReadiness, type ServerFacts } from '@flowbench/contracts';
 import type { DiagnosticTarget, McpServerDef, RuleId, WorkflowFile } from '@flowbench/schema';
 import { harnessOfAgent, runHarnesses } from '../compile/targets/config.js';
 import { needsOf, type NeedBinding } from '../needs/index.js';
-import { pluginEnv } from './plugins.js';
 import { stepAt, type Ctx } from './context.js';
 
 /** The machine a version is checked against: its readiness, and the needs a repo binds there. */
@@ -24,31 +23,38 @@ export interface MachineCheck {
 
 const RULE: Readonly<Record<GapKind, RuleId>> = { harness: 'M1', program: 'M1', 'sign-in': 'M2', transport: 'M4', secret: 'M5', 'server-program': 'M6' };
 
-/** A Library server as facts: how it is reached, the `${NAME}`s it reads, its program. */
-function libraryFacts(def: McpServerDef): { transport: McpServerDef['transport']; secrets: string[]; program?: string } {
-  const secrets = pluginEnv({ name: 'x', description: '', servers: [def] });
-  return { transport: def.transport, secrets, ...(def.transport === 'stdio' && def.command !== undefined ? { program: def.command } : {}) };
+/** A Library server as facts, by the one definition the engine reads too (ADR-0047). */
+function libraryFacts(def: McpServerDef): ServerFacts {
+  const d = def.transport === 'stdio' ? { transport: 'stdio' as const, command: def.command ?? '', args: def.args ?? [], env: def.env ?? {} } : { transport: def.transport, url: def.url ?? '', headers: def.headers ?? {} };
+  return factsOfServer(def.name, d);
+}
+
+/** Every server the file's Library plugins define, as facts (ADR-0047): what Settings › Runs shows per server. */
+export function libraryServers(file: WorkflowFile): Array<ServerFacts & { plugin: string }> {
+  const out: Array<ServerFacts & { plugin: string }> = [];
+  for (const p of file.library.plugins ?? []) for (const x of p.servers) if (!out.some((o) => o.name === x.name)) out.push({ ...libraryFacts(x), plugin: p.name });
+  return out;
 }
 
 /**
- * What a run of `file` asks of a machine: every harness its agent steps run on, and every server
- * the bindings give a step, with the harnesses of the agents given it. A bound server neither the
- * machine nor the Library defines is in `undefinedServers`.
+ * What a run of `file` asks of a machine: every harness its agent steps run on, every server the
+ * bindings give a step and every server of its agents' own plugins (ADR-0047), with the harnesses
+ * of the agents given it. A bound server neither the machine nor the Library defines is in
+ * `undefinedServers`.
  */
 export function machineDemand(file: WorkflowFile, readiness: Pick<MachineReadiness, 'servers'>, bindings: readonly NeedBinding[] = [], targets?: readonly string[]): { demand: MachineDemand; undefinedServers: Array<{ capability: string; server: string }> } {
   const harnesses = runHarnesses(file, targets);
   const agents = new Map(file.library.agents.map((a) => [a.name, a]));
   const byNeed = new Map<string, Set<string>>();
+  const byPlugin = new Map<string, Set<string>>();
   for (const wf of file.workflows)
     for (const s of wf.steps) {
       if (s.kind !== 'agent') continue;
       const a = agents.get(s.agent);
       if (a === undefined) continue;
-      for (const n of needsOf(s)) {
-        const set = byNeed.get(n.capability) ?? new Set<string>();
-        set.add(harnessOfAgent(file, a, targets));
-        byNeed.set(n.capability, set);
-      }
+      const h = harnessOfAgent(file, a, targets);
+      for (const n of needsOf(s)) byNeed.set(n.capability, (byNeed.get(n.capability) ?? new Set<string>()).add(h));
+      for (const p of a.plugins ?? []) byPlugin.set(p, (byPlugin.get(p) ?? new Set<string>()).add(h));
     }
   const machine = new Map(readiness.servers.map((x) => [x.name, x]));
   const library = new Map((file.library.plugins ?? []).flatMap((p) => p.servers.map((x) => [x.name, x] as const)));
@@ -64,6 +70,12 @@ export function machineDemand(file: WorkflowFile, readiness: Pick<MachineReadine
         continue;
       }
       servers.push({ server, usedBy: `the run's ${b.capability}`, transport: f.transport, harnesses: [...(byNeed.get(b.capability) ?? [])], secrets: [...f.secrets], ...(f.program !== undefined ? { program: f.program } : {}) });
+    }
+  for (const [plugin, on] of byPlugin)
+    for (const def of (file.library.plugins ?? []).find((p) => p.name === plugin)?.servers ?? []) {
+      const f = machine.get(def.name) ?? libraryFacts(def);
+      if (servers.some((x) => x.server === def.name)) continue;
+      servers.push({ server: def.name, usedBy: `plugin "${plugin}"`, transport: f.transport, harnesses: [...on], secrets: [...f.secrets], ...(f.program !== undefined ? { program: f.program } : {}) });
     }
   return { demand: { harnesses, servers }, undefinedServers };
 }

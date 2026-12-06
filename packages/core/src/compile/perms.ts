@@ -34,13 +34,13 @@ export function permissionsOf(m: Model): Perms {
   return p;
 }
 
-export function emitSettings(m: Model, p: Perms): FileEntry {
+export function emitSettings(m: Model, p: Perms, servers: 'harness' | 'engine' = 'harness'): FileEntry {
   const list = (xs: Perms['allow']) => (xs.length ? xs.map((x) => tag(x.rule, x.o)) : undefined);
   const value = {
     permissions: { allow: list(p.allow), ask: list(p.ask), deny: list(p.deny) },
     worktree: p.worktree ? tag({ baseRef: 'head' }, O.compiler('worktree')) : undefined,
     // The harness's own servers are approved with it: no "use this .mcp.json server?" prompt.
-    enabledMcpjsonServers: m.usedPlugins.length ? m.usedPlugins.flatMap((x) => x.servers.map((s) => tag(s.name, O.ent('plugin', x.name, 'servers')))) : undefined,
+    enabledMcpjsonServers: servers === 'harness' && m.usedPlugins.length ? m.usedPlugins.flatMap((x) => x.servers.map((s) => tag(s.name, O.ent('plugin', x.name, 'servers')))) : undefined,
   };
   return entryOf('payload/settings.json', writeJson(new LineWriter(), value, O.compiler('settings')));
 }

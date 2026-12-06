@@ -23,7 +23,7 @@ export { RULES, KNOWN_TOOLS, type RuleInfo } from './rules.js';
 export { MAX_ATTEMPTS, MAX_DEPTH, MAX_FANOUT } from './connections.js';
 export { emittedNames } from './references.js';
 export { pluginEnv, pluginAuth } from './plugins.js';
-export { machineDemand, type MachineCheck } from './machine.js';
+export { libraryServers, machineDemand, type MachineCheck } from './machine.js';
 
 /** Parse (S0) then validate. */
 export function validate(input: unknown, opts: ValidateOptions = {}): Diagnostic[] {

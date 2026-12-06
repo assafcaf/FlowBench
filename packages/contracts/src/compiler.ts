@@ -13,7 +13,8 @@ import { DocHash, WorkflowDocument } from './registry.js';
 import { RunPlanSchema } from './runplan.js';
 
 /** The contract this file defines (ADR-0003: a minor only adds, a major breaks). */
-export const COMPILER_CONTRACT = 'compiler/1.0';
+// 1.1: a compiled plan pins its tool servers (`plan.servers`) and agent steps name theirs (ADR-0047)
+export const COMPILER_CONTRACT = 'compiler/1.1';
 /** The service name in a hello. */
 export const COMPILER_SERVICE = 'compiler';
 

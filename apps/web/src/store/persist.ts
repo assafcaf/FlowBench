@@ -1,8 +1,8 @@
 /** What changed between versions, open / save a workflow .json, and the default example. The
  *  project, its draft and its versions are kept by the Registry (store/projects.ts). */
 import { nameOf } from './names';
-import { adoptDerived } from '@flowbench/core';
-import { parseWorkflowText, type WorkflowFile } from '@flowbench/schema';
+import { adoptDerived, COLLECTION, ENTITY_KINDS } from '@flowbench/core';
+import { parseWorkflowText, type LibraryBase, type WorkflowFile } from '@flowbench/schema';
 import example from '../../../../examples/pad-like/workflow.json';
 
 /** The PAD-like example (examples/pad-like/workflow.json): the first project of an empty Registry. */
@@ -55,12 +55,13 @@ export function changeSummary(a: WorkflowFile, b: WorkflowFile): string {
   }
   for (const w of a.workflows) if (!b.workflows.some((x) => x.id === w.id)) parts.push(`deleted ${w.name}`);
   let lib = 0;
-  for (const k of Object.keys(b.library) as Array<keyof WorkflowFile['library']>) {
+  for (const k of COLLECTIONS) {
     const la = new Map((a.library[k] ?? []).map((e) => [e.name, JSON.stringify(e)]));
     const lb = new Map((b.library[k] ?? []).map((e) => [e.name, JSON.stringify(e)]));
     for (const [n, v] of lb) if (la.get(n) !== v) lib++;
     for (const n of la.keys()) if (!lb.has(n)) lib++;
   }
+  lib += originChanges(a, b).length;
   if (lib) parts.push(`Library: ${plural(lib, 'entry')}`.replace('entrys', 'entries'));
   // Save version bumps the harness version itself: that alone is not a settings change.
   const settings = (d: WorkflowFile) => JSON.stringify([{ ...d.harness, version: '' }, d.params]);
@@ -77,12 +78,33 @@ export interface DraftChange {
     | { kind: 'workflow'; workflow: string }
     | { kind: 'step'; workflow: string; step: string }
     | { kind: 'wire'; workflow: string; wire: string }
-    | { kind: 'entity'; collection: keyof WorkflowFile['library']; name: string }
+    | { kind: 'entity'; collection: Collection; name: string }
     | { kind: 'settings' }
     | null;
 }
 
 const same = (x: unknown, y: unknown) => JSON.stringify(x) === JSON.stringify(y);
+
+type Collection = (typeof COLLECTION)[keyof typeof COLLECTION];
+/** The Library's collections (not `from`, which records where copies came from). */
+const COLLECTIONS: readonly Collection[] = ENTITY_KINDS.map((k) => COLLECTION[k]);
+
+/** Copies in both files whose recorded Library origin differs. An added, removed or renamed
+ *  entity is listed as that; its origin goes with it. */
+function originChanges(a: WorkflowFile, b: WorkflowFile): Array<{ collection: Collection; name: string; base: LibraryBase | undefined }> {
+  const out: Array<{ collection: Collection; name: string; base: LibraryBase | undefined }> = [];
+  for (const k of COLLECTIONS) {
+    const fa = a.library.from?.[k] ?? {};
+    const fb = b.library.from?.[k] ?? {};
+    const was = new Set((a.library[k] ?? []).map((e) => e.name));
+    const there = new Set((b.library[k] ?? []).map((e) => e.name));
+    for (const name of new Set([...Object.keys(fa), ...Object.keys(fb)])) {
+      if (!was.has(name) || !there.has(name) || same(fa[name], fb[name])) continue;
+      out.push({ collection: k, name, base: fb[name] });
+    }
+  }
+  return out;
+}
 
 /**
  * What the draft changed, one row per thing a person did (round 4): a block added, removed or
@@ -145,7 +167,8 @@ export function draftChanges(a: WorkflowFile, b: WorkflowFile): DraftChange[] {
     for (const c of o.connections) if (!cb.has(c.id) && !touches(c) && !spliced(c)) out.push({ label: `Disconnected ${wireWords(c)}`, to: { kind: 'workflow', workflow: w.id } });
   }
   for (const w of a.workflows) if (!b.workflows.some((x) => x.id === w.id)) out.push({ label: `Deleted ${w.name}`, to: null });
-  for (const k of Object.keys(b.library) as Array<keyof WorkflowFile['library']>) {
+  for (const o of originChanges(a, b)) out.push({ label: o.base ? `Recorded ${o.name} as Library v${String(o.base.version)}` : `Forgot where ${o.name} came from`, to: o.base ? { kind: 'entity', collection: o.collection, name: o.name } : null });
+  for (const k of COLLECTIONS) {
     const la = new Map((a.library[k] ?? []).map((e) => [e.name, e]));
     const lb = new Map((b.library[k] ?? []).map((e) => [e.name, e]));
     for (const [n, e] of lb) {

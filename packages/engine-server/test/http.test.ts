@@ -1,7 +1,8 @@
-import { ENGINE_API_CONTRACT, ENGINE_API_LIMITS, ENGINE_CONTRACT, checkEvent, type EngineEvent } from '@flowbench/contracts';
+import { ENGINE_API_CONTRACT, ENGINE_API_LIMITS, ENGINE_CONTRACT, checkEvent, type EngineEvent, type StartRunInput } from '@flowbench/contracts';
+import type { TurnCall } from '@flowbench/engine-node';
 import { existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { TOKEN, agent, clone, command, engine, settled, startBody } from './support.js';
+import { TOKEN, agent, clone, command, engine, settled, startBody, writingRunner } from './support.js';
 
 const types = (events: unknown): string[] =>
   (events as unknown[]).map((l) => {
@@ -144,7 +145,7 @@ describe('the engine over HTTP', () => {
     const e = await engine({ clone: c, cfg: { servers }, env: { GH_TOKEN: 'set', GH_HOST: '' } });
     try {
       const none = await e.send(command('start', 'r1', bound(['linear-mcp'])));
-      expect(none.body).toMatchObject({ code: 'refused', message: 'The tracker this run binds is the tool server "linear-mcp", and this engine has none by that name. Add it to FLOWBENCH_ENGINE_SERVERS. Then start the run again.' });
+      expect(none.body).toMatchObject({ code: 'refused', message: 'The run\'s tracker is the tool server "linear-mcp", and neither the workflow version nor this machine defines it. Publish the version again, or add "linear-mcp" to FLOWBENCH_ENGINE_SERVERS. Then start the run again.' });
       const unset = await e.send(command('start', 'r2', bound(['jira-mcp'])));
       expect(unset.body).toMatchObject({ code: 'refused', message: 'The tool server "jira-mcp" (the run\'s tracker) needs JIRA_TOKEN, and this machine has no value for it. Set JIRA_TOKEN in Settings › Runs. Then start the run again.' });
       // an empty value is no value: the server would start without its host
@@ -160,6 +161,31 @@ describe('the engine over HTTP', () => {
       await settled(ok, 'r4');
     } finally {
       await ok.close();
+    }
+  });
+
+  it('gives a turn its agent\'s own plugins\' servers as the version pins them, filling only ${NAME}, and refuses a start without the value (ADR-0047)', async () => {
+    const c = clone();
+    const jira = { transport: 'http' as const, url: 'https://jira.example/mcp', headers: { Authorization: 'Bearer ${JIRA_TOKEN}' } };
+    const body = (): Omit<StartRunInput, 'runId'> => {
+      const b = startBody(c.base, [{ ...agent('write'), servers: ['jira'] }]);
+      return { ...b, plan: { ...b.plan, servers: { jira } } };
+    };
+    const without = await engine({ clone: c });
+    try {
+      const r = await without.send(command('start', 'r1', body()));
+      expect(r.body).toMatchObject({ code: 'refused', message: 'The tool server "jira" (a plugin of the run\'s agents) needs JIRA_TOKEN, and this machine has no value for it. Set JIRA_TOKEN in Settings › Runs. Then start the run again.' });
+    } finally {
+      await without.close();
+    }
+    const calls: TurnCall[] = [];
+    const e = await engine({ clone: c, env: { JIRA_TOKEN: 't' }, runner: writingRunner(calls) });
+    try {
+      expect((await e.send(command('start', 'r2', body()))).status).toBe(200);
+      await settled(e, 'r2');
+      expect(calls.map((x) => x.servers)).toEqual([[{ as: 'jira', server: 'jira', def: jira }]]);
+    } finally {
+      await e.close();
     }
   });
 

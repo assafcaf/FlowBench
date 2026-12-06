@@ -113,7 +113,23 @@ export interface Library {
   /** Outside tools (MCP servers) agents can use, e.g. Jira. Optional: a file without plugins
    *  omits the key, so existing files and their hashes are unchanged. */
   plugins?: PluginDef[];
+  /**
+   * Where each copy came from: per collection, the shared Library version a copy was taken from
+   * or saved as, with that version's content hash (ADR-0015 provenance; the tech lead on authoring
+   * QA). Not part of any entity, so a Library match is unchanged; the compiler ignores it. The
+   * hash is what counts: a base is recognised only by a Library that holds that content.
+   * Optional: a file without it omits the key.
+   */
+  from?: LibraryProvenance;
 }
+
+/** The Library version a copy came from: its number there and its content hash ("sha256:…"). */
+export interface LibraryBase {
+  version: number;
+  hash: string;
+}
+
+export type LibraryProvenance = Partial<Record<'agents' | 'skills' | 'rules' | 'artifacts' | 'scripts' | 'plugins', Record<Slug, LibraryBase>>>;
 
 /**
  * Library Plugin: brings an outside system's tools (one or more MCP servers) to the agents that
@@ -578,6 +594,12 @@ export interface CompileOptions {
   targets?: string[];
   /** @flowbench/core version, written into VERSION, the manifest and the harness lock. */
   compilerVersion: string;
+  /**
+   * Who gives agents their plugins' tool servers (ADR-0047). `harness` (the default): the harness
+   * carries them in `.mcp.json`, for a harness installed in a repository and used outside FlowBench.
+   * `engine`: FlowBench's engine gives every server through ACP, so the harness carries none.
+   */
+  servers?: 'harness' | 'engine';
 }
 
 export interface CompileResult {

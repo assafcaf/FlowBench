@@ -195,6 +195,10 @@ export interface RunView extends RunSummary {
   lastEventAt?: string;
   answersNow?: boolean;        // the run is working and takes a message now (it answers, then carries on)
   copies?: CopySet[];          // blocks that ran a nested workflow once per item
+  /** Every block of every workflow the run's plan holds, copies' workflows included, keyed
+   *  `<wf>.<step>`: the name the plan gave it when the run was compiled (ADR-0052). Absent for a
+   *  run imported from before the plan (its step rows carry its names). */
+  names?: Record<string, string>;
 }
 
 export interface TranscriptLine {

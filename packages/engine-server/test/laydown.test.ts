@@ -137,7 +137,7 @@ describe('a start lays the harness over the run checkout, never into history (AD
   });
 });
 
-describe('what the Run dialog asks the engine (engine-api/1.10)', () => {
+describe('what the Run dialog asks the engine (engine-api/1.11)', () => {
   it('reads a branch or a commit as the person\'s repository holds it now, never their working tree', async () => {
     const c = clone();
     const e = await engine({ clone: c });

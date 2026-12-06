@@ -40,9 +40,9 @@ describe('checkEvent', () => {
     const r = checkEvent(started);
     expect(r.ok && r.value.seq).toBe(1);
   });
-  it('reads a log started at every earlier minor, and one with a dress (engine/1.3)', () => {
+  it('reads a log started at every earlier minor, and one with a dress (engine/1.4)', () => {
     expect(checkEvent({ ...started, contract: 'engine/1.1', layout: 2 }).ok).toBe(true);
-    expect(checkEvent({ ...started, contract: 'engine/1.3', layout: 2, dress: { hash: `sha256:${'1'.repeat(64)}`, effects: 3 } }).ok).toBe(true);
+    expect(checkEvent({ ...started, contract: 'engine/1.4', layout: 2, dress: { hash: `sha256:${'1'.repeat(64)}`, effects: 3 } }).ok).toBe(true);
   });
   it('refuses what is not an object', () => {
     expect(checkEvent('RunStarted')).toMatchObject({ ok: false, error: { message: 'A log line is not an object.' } });

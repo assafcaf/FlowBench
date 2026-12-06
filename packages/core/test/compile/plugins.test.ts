@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { parse as parseYaml } from 'yaml';
 import type { FileEntry, PluginDef, WorkflowFile } from '@flowbench/schema';
-import { compile, pluginAuth, pluginEnv, sourceHash, validate } from '../../src/index.js';
+import { compile, pluginAuth, pluginEnv, runPlan, sourceHash, validate } from '../../src/index.js';
 import { COMPILER_VERSION, KIT_STUB } from '../kit-stub.js';
 import { must } from '../../src/fault.js';
 
@@ -91,7 +91,7 @@ describe('plugins', () => {
     expect(rules(url)).toContain('F23');
   });
 
-  it('F22, F1, F2 and T8', () => {
+  it('F22, F1, F2, and T9 by what a harness takes (ADR-0047)', () => {
     expect(rules(withPlugin({ ...JIRA, servers: [{ name: 'a', transport: 'http' }] }))).toContain('F22');
     expect(rules(withPlugin({ ...JIRA, servers: [{ name: 'a', transport: 'stdio', url: 'https://x' }] }))).toContain('F22');
     expect(rules(withPlugin({ ...JIRA, servers: [] }))).toContain('F22');
@@ -103,6 +103,36 @@ describe('plugins', () => {
     expect(rules(dup)).toContain('F2');
     const codex = withPlugin();
     codex.harness.targets = [{ id: 'claude' }, { id: 'codex' }];
-    expect(validate(codex).filter((d) => d.rule === 'T8')).toHaveLength(1);
+    // Codex takes tool servers: its agent's plugins reach it like Claude Code's
+    expect(validate(codex).filter((d) => d.rule === 'T8' || d.rule === 'T9')).toEqual([]);
+    const pi = withPlugin();
+    const agent = must(pi.library.agents.find((a) => a.plugins?.length), 'an agent with plugins');
+    agent.harness = 'pi';
+    expect(validate(pi).filter((d) => d.rule === 'T9').map((d) => d.level)).toEqual(['error']);
+    // a capability, not a name: a machine whose Pi agent takes servers clears it, and one whose Codex agent takes none raises it
+    const at = '2026-12-06T10:00:00.000Z';
+    const h = (harness: string, toolServers: 'none' | 'stdio' | 'http') => ({ harness, command: 'x', found: true, started: true, toolServers, authMethods: [], signIn: 'signed-in' as const, signInBy: 'agent' as const, from: 'environment' as const, checkedAt: at });
+    const on = (hs: ReturnType<typeof h>[]) => ({ machine: { readiness: { harnesses: hs, secrets: [], programs: [], servers: [], checkedAt: at } } });
+    expect(validate(pi, on([h('claude', 'http'), h('pi', 'stdio')])).filter((d) => d.rule === 'T9')).toEqual([]);
+    agent.harness = 'codex';
+    expect(validate(pi, on([h('claude', 'http'), h('codex', 'none')])).filter((d) => d.rule === 'T9')).toHaveLength(1);
+  });
+  it('engine runs (ADR-0047): the plan pins the definitions, steps name them, and no .mcp.json is written', () => {
+    const r = compile(withPlugin(), { ...opts, servers: 'engine' });
+    expect(r.diagnostics).toEqual([]);
+    const files = must(r.tree, 'r.tree').files;
+    expect(at(files, 'payload/mcp.json')).toBeUndefined();
+    expect((JSON.parse(must(at(files, 'payload/settings.json'), 'settings').content) as { enabledMcpjsonServers?: unknown }).enabledMcpjsonServers).toBeUndefined();
+    const p = runPlan(withPlugin());
+    if (!p.ok) throw new Error(JSON.stringify(p.diagnostics));
+    expect(p.plan.servers).toEqual({ atlassian: { transport: 'http', url: 'https://mcp.atlassian.com/v2/mcp', headers: {} } });
+    const steps = Object.values(p.plan.workflows).flatMap((w) => Object.values(w.steps)).filter((s) => s.kind === 'agent');
+    const named = steps.filter((s) => s.servers !== undefined);
+    expect(named.length).toBeGreaterThan(0);
+    for (const s of named) expect(s.servers).toEqual(['atlassian']);
+    const plain = runPlan(base());
+    expect(plain.ok && plain.plan.servers).toBeUndefined();
+    // the definitions are part of the version's hash: a changed server definition is another version
+    expect(sourceHash(withPlugin({ ...JIRA, servers: [{ name: 'atlassian', transport: 'http', url: 'https://other.example/mcp' }] }))).not.toBe(sourceHash(withPlugin()));
   });
 });

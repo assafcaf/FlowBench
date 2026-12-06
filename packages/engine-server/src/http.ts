@@ -58,9 +58,9 @@ export interface ApiOptions {
   token: string;
   /** ES28: what the engine's agent needs of a workflow (`GET /v1/agent`), from its setup. */
   agent: () => Promise<EngineAgent>;
-  /** 1.10 (ADR-0056): fetch a repository into the engine's clone and read what a dress plan reads at a commit or branch. */
+  /** 1.11 (ADR-0056): fetch a repository into the engine's clone and read what a dress plan reads at a commit or branch. */
   read: (r: RepoRead) => Promise<Result<RepoReadAnswer>>;
-  /** 1.10 (ADR-0048 item 3): why this engine could not start a run of a plan on a repository with its bindings now; admission runs the same. */
+  /** 1.11 (ADR-0048 item 3): why this engine could not start a run of a plan on a repository with its bindings now; admission runs the same. */
   check: (c: StartCheck) => Promise<string[]>;
   /** ADR-0046: the machine's setup and readiness (`/v1/readiness`, `/v1/setup`). */
   machine: Machine;

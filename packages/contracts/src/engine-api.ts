@@ -16,8 +16,9 @@ import { RunPlanSchema } from './runplan.js';
 // 1.7: RunStarted carries the run folder's layout (ADR-0049)
 // 1.8: readiness and the machine's setup (ADR-0046)
 // 1.9: `resumeHalt`, one way on from every halt (ADR-0051); `retry` stays as its deprecated alias.
-// 1.10: /v1/repos/read, /v1/check and a start's dress (ADR-0048, ADR-0056)
-export const ENGINE_API_CONTRACT = 'engine-api/1.10';
+// 1.10: a harness's readiness says what tool servers it takes and its folder slots; plans pin tool servers (ADR-0047)
+// 1.11: /v1/repos/read, /v1/check and a start's dress (ADR-0048, ADR-0056)
+export const ENGINE_API_CONTRACT = 'engine-api/1.11';
 export const ENGINE_API_SERVICE = 'engine-api';
 
 /** The header every request names its contract in, and the one that carries the service token. */

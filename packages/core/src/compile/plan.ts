@@ -8,9 +8,9 @@
  * `{attempt}` (a number `fb.sh next-path` gives). The engine fills them in.
  */
 import { RUN_PLAN_FORMAT } from '@flowbench/contracts';
-import type { AgentStep, CheckStep, Connection, EndStep, GateStep, ScriptStep, Slug, Step, TriggerStep, WorkflowStep } from '@flowbench/schema';
+import type { AgentStep, CheckStep, McpServerDef, PluginDef, Connection, EndStep, GateStep, ScriptStep, Slug, Step, TriggerStep, WorkflowStep } from '@flowbench/schema';
 import { decisionsOf, shownName } from '../graph/index.js';
-import { needsOf, type Need } from '../needs/index.js';
+import { needsOf, providersOf, type Need } from '../needs/index.js';
 import { briefOf, definitionParams, type PlanBrief } from './brief.js';
 import { CHECK_FAIL, CHECK_PASS, type Model, type WfInfo } from './model.js';
 import { MERGE_TRIES, keyOf } from './fbsh.js';
@@ -98,6 +98,8 @@ export interface PlanAgent extends PlanBase {
   sends?: Array<{ to: Slug; file: string }>;
   /** Kinds of outside tool it needs (needs/index.ts): the engine gives it the servers of the plugin the repo picked. */
   needs?: Need[];
+  /** Its agent's own plugins' tool servers, by name in the plan's `servers` (ADR-0047). */
+  servers?: string[];
   /** Harness files its agent reads that name a repository setting as `{param:<name>}` (its definition, rules, skills; dressed paths, every target): the engine fills them in where the agent works before each turn (ADR-0041). */
   fills?: string[];
 }
@@ -182,6 +184,30 @@ export interface RunPlan {
    * engine reads these and has no policy of its own.
    */
   policy?: RunPolicy;
+  /** Every tool server the version's agents and needs may use, as its plugin defines it (ADR-0047): pinned with the version; the engine fills only `${NAME}`s. */
+  servers?: Record<string, PlanServer>;
+}
+
+/** A plugin's server as the plan pins it (contracts `PlanServer`). */
+export type PlanServer =
+  | { transport: 'stdio'; command: string; args: string[]; env: Record<string, string> }
+  | { transport: 'http' | 'sse'; url: string; headers: Record<string, string> };
+
+function planServer(d: McpServerDef): PlanServer {
+  // F22 refuses a server without its command or url before a plan is made, so `must` only guards a caller that skipped validation
+  return d.transport === 'stdio' ? { transport: 'stdio', command: must(d.command, `server ${d.name}'s command`), args: [...(d.args ?? [])], env: { ...(d.env ?? {}) } } : { transport: d.transport, url: must(d.url, `server ${d.name}'s url`), headers: { ...(d.headers ?? {}) } };
+}
+
+/** The servers a run of the model may give a turn: its used agents' plugins', and every plugin that provides a need some step has. */
+function serversOfPlan(m: Model): Record<string, PlanServer> {
+  const out: Record<string, PlanServer> = {};
+  const add = (p: PluginDef) => {
+    for (const x of p.servers) out[x.name] ??= planServer(x);
+  };
+  for (const p of m.usedPlugins) add(p);
+  const caps = new Set(m.wfs.flatMap((i) => i.g.steps.flatMap((st) => needsOf(st).map((n) => n.capability))));
+  for (const c of caps) for (const p of providersOf(m.file, c)) add(p);
+  return out;
 }
 
 export interface RunPolicy {
@@ -201,7 +227,8 @@ export function runPlanOf(m: Model, targets?: readonly string[]): RunPlan {
     if (!info.isRoot) continue;
     for (const s of info.g.steps) if (s.kind === 'trigger' && s.on !== 'called') entries.push({ command: m.ns + (s.command ?? s.id), workflow: info.wf.id, trigger: s.id });
   }
-  return { format: RUN_PLAN_FORMAT, workflows, entries };
+  const servers = serversOfPlan(m);
+  return { format: RUN_PLAN_FORMAT, workflows, entries, ...(Object.keys(servers).length ? { servers } : {}) };
 }
 
 /** How each library agent runs (ADR-0043): its harness, and the model and effort that harness's session takes. */
@@ -274,6 +301,8 @@ function agentPlan(m: Model, info: WfInfo, s: AgentStep, base: PlanBase, runs: R
   const by = m.dispatcher(wf, s.id);
   const items = disp ? itemsOf(m, wf, disp) : undefined;
   const fills = definitionParams(m, s).files;
+  const agent = m.agents.get(s.agent);
+  const own = agent === undefined ? [] : m.serversOf(agent).map((x) => x.server.name);
   return {
     ...base,
     kind: 'agent',
@@ -288,6 +317,7 @@ function agentPlan(m: Model, info: WfInfo, s: AgentStep, base: PlanBase, runs: R
     ...(by ? { startedBy: by.id } : {}),
     talksTo: m.liveWith(wf, s.id),
     ...(needsOf(s).length ? { needs: needsOf(s) } : {}),
+    ...(own.length ? { servers: own } : {}),
     ...(sendsOf(m, info, s).length ? { sends: sendsOf(m, info, s) } : {}),
     ...(fills.length ? { fills } : {}),
   };

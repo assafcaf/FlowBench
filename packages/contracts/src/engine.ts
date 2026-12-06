@@ -12,14 +12,15 @@ import { z } from 'zod';
 import { check, fail, ok, sameMajor, type Result } from './envelope.js';
 import { Effect } from './compiler.js';
 import { readAnswer, readEvent, type SkippedEvent } from './readers.js';
-import { PLAN_LIMITS, RunPlanSchema } from './runplan.js';
+import { PLAN_LIMITS, PlanServer, RunPlanSchema } from './runplan.js';
 
 // 1.1: RunStarted carries the run folder's layout (ADR-0049).
-// 1.2: a halt names its kind, `HaltResumed` (ADR-0051), tool calls reported from their start (`call`, `status`). A log started at 1.0 or 1.1 stays readable.
-// 1.3: RunStarted carries the run's dress, its harness overlay (ADR-0048, ADR-0056). Logs started at 1.0, 1.1 and 1.2 stay readable.
-export const ENGINE_CONTRACT = 'engine/1.3';
+// 1.2: a halt names its kind, `HaltResumed` (ADR-0051), tool calls reported from their start (`call`, `status`).
+// 1.3: a run's plan pins its tool servers, and a turn effect names the ones it gets (ADR-0047). A log started at 1.0, 1.1 or 1.2 stays readable.
+// 1.4: RunStarted carries the run's dress, its harness overlay (ADR-0048, ADR-0056). Logs started at 1.0 to 1.3 stay readable.
+export const ENGINE_CONTRACT = 'engine/1.4';
 /** Every event contract a run's log may name in its RunStarted: a minor only adds. */
-export const ENGINE_CONTRACTS = ['engine/1.0', 'engine/1.1', 'engine/1.2', ENGINE_CONTRACT] as const;
+export const ENGINE_CONTRACTS = ['engine/1.0', 'engine/1.1', 'engine/1.2', 'engine/1.3', ENGINE_CONTRACT] as const;
 
 export type ScopeId = string;
 export type InstanceId = string;
@@ -224,6 +225,12 @@ export const EffectInput = z.discriminatedUnion('kind', [
     needs: z.array(Need).optional(),
     /** The servers bound to the needs, from RunStarted: the worker gives the agent exactly these. */
     bindings: z.array(Binding).optional(),
+    /**
+     * Every tool server the turn is given (ADR-0047): the needs' bound servers (`as` = the need's
+     * session name) and its agent's own plugins' (`as` = the server's name), each with the plan's
+     * pinned definition when the plan has one. The worker gives the agent exactly these.
+     */
+    servers: z.array(z.strictObject({ as: nonEmpty, server: nonEmpty, def: PlanServer.optional() })).optional(),
     /** Secret params the prompt names as `{param:<name>}`, left for the worker to fill from the secret store. */
     secrets: z.array(z.strictObject({ param: nonEmpty, secret: nonEmpty })).optional(),
     /** Harness files that name repository settings as `{param:<name>}`, and the plain values to put there, where the agent works, before the turn (ADR-0041). */

@@ -20,6 +20,7 @@ import { STEP } from '../ui/types';
 import { useDiagnostics } from '../validate/diagnostics';
 import { pickThen } from '../inspector/common';
 import { applyKind, KIND_LINE, KIND_WORD, switchOptions, type Origin } from '../inspector/connect';
+import { roomForWire } from './actions';
 import { ConnectForm, useConnectFlow } from '../inspector/ConnectForm';
 import { focusRegion, useRegionKeys } from '../inspector/lock';
 import { WireGlyph } from '../inspector/WireGlyph';
@@ -556,7 +557,10 @@ function KindChooser({ doc, wf, conn, onDone }: { doc: WorkflowFile; wf: Slug; c
           editThen(() => {
             editor()
               .getState()
-              .edit((d) => applyKind(d, wf, conn.id, kind));
+              .edit((d) => {
+                applyKind(d, wf, conn.id, kind);
+                roomForWire(d, wf, conn.id);
+              });
             editor().getState().toast(`Now ${KIND_WORD[kind].toLowerCase()}`, true);
           });
         onDone();

@@ -2,7 +2,8 @@
  *  Discard keep the replaced version. (What reaches the Registry: test/registry/.) */
 import { describe, expect, it } from "vitest";
 import { bumpPatch, createEditor, LOCKED } from "../../src/store/editor";
-import { exampleDoc, changeCount, draftChanges } from "../../src/store/persist";
+import { exampleDoc, changeCount, changeSummary, draftChanges } from "../../src/store/persist";
+import { setBase } from "@flowbench/core";
 
 const renamed = (d: ReturnType<typeof exampleDoc>, description: string) => ({
   ...d,
@@ -128,5 +129,21 @@ describe("assistant draft", () => {
     expect(t.action?.label).toBe("Edit");
     t.action!.run();
     expect(ed.getState().draft).not.toBeNull();
+  });
+});
+
+describe("where a copy came from, as a draft change", () => {
+  it("recording a copy's Library version is one change on that entity; an added copy is listed once", () => {
+    const a = exampleDoc();
+    const b = structuredClone(a);
+    const agent = b.library.agents[0];
+    if (!agent) throw new Error("the example has an agent");
+    setBase(b, "agent", agent.name, { version: 2, hash: `sha256:${"b".repeat(64)}` });
+    expect(draftChanges(a, b)).toEqual([{ label: `Recorded ${agent.name} as Library v2`, to: { kind: "entity", collection: "agents", name: agent.name } }]);
+    expect(changeSummary(a, b)).toMatch(/Library: 1 entry/);
+    const c = structuredClone(b);
+    c.library.skills.push({ name: "fresh", description: "", instructions: "x" });
+    setBase(c, "skill", "fresh", { version: 1, hash: `sha256:${"c".repeat(64)}` });
+    expect(draftChanges(b, c).map((x) => x.label)).toEqual(["Added fresh"]);
   });
 });

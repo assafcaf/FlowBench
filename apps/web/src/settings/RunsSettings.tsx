@@ -6,11 +6,13 @@
  */
 import { useEffect, useState } from 'react';
 import { harnessName, type MachineReadiness, type SetupView } from '@flowbench/contracts';
+import { libraryServers } from '@flowbench/core';
+import { useEditor } from '../store/editor';
 import { Badge } from '../ui/Chip';
 import { Button } from '../ui/controls';
 import { Icon } from '../ui/Icon';
 import { errorText } from '../server/http';
-import { harnessRow, readReadiness, readSetup, removeSecret, resetHarness, saveHarness, saveSecret } from './machine';
+import { harnessRow, serverRow, readReadiness, readSetup, removeSecret, resetHarness, saveHarness, saveSecret } from './machine';
 
 const UNREACHABLE = 'The engine does not answer. Check that FlowBench is running, then reload this page.';
 const KNOWN = ['claude', 'codex', 'pi'] as const;
@@ -65,15 +67,20 @@ export function RunsSettings() {
   const [editing, setEditing] = useState<string | null>(null);
   const [secret, setSecret] = useState({ name: '', value: '' });
   const [note, setNote] = useState<string | null>(null);
+  // the open project's Library plugins: each of their servers, and what it needs of this machine (ADR-0047)
+  const doc = useEditor((s) => s.doc);
+  const servers = libraryServers(doc);
+  const serverKey = JSON.stringify(servers);
 
   const load = (fresh: boolean) => {
     setChecking(true);
-    Promise.all([readReadiness(fresh), readSetup()])
+    Promise.all([readReadiness(fresh, servers), readSetup()])
       .then(([ready, setup]) => setLoaded({ state: 'ready', ready, setup }))
       .catch((e: unknown) => setLoaded({ state: 'unreachable', error: errorText(e, UNREACHABLE) }))
       .finally(() => setChecking(false));
   };
-  useEffect(() => load(false), []);
+  // asked again when the project's servers change, not on every render
+  useEffect(() => load(false), [serverKey]);
   const changed = () => {
     setEditing(null);
     load(true);
@@ -150,6 +157,37 @@ export function RunsSettings() {
           </select>
         ) : null}
       </div>
+      <h4>Tool servers</h4>
+      <p className="x-h">The servers this project's plugins define. Every run gets them as the published version pins them; this machine supplies only the secrets and programs they need.</p>
+      {servers.length === 0 ? (
+        <p className="x-h">This project's plugins define no tool servers.</p>
+      ) : (
+        <ul className="x-dirs" aria-label="Tool servers">
+          {servers.map((x) => {
+            const row = serverRow(x, ready);
+            return (
+              <li key={row.server}>
+                <code>{row.server}</code>
+                <span className="x-vendor">
+                  {row.transport} · {row.plugin}
+                  {row.overridden ? " · this machine's own definition" : ''}
+                </span>
+                <Badge tone={row.tone}>{row.state}</Badge>
+                {row.secrets.map((s) => (
+                  <span key={s.name} className="x-vendor">
+                    <code>{s.name}</code> {s.set ? 'set' : 'not set'}
+                  </span>
+                ))}
+                {row.program ? (
+                  <span className="x-vendor">
+                    <code>{row.program.command}</code> {row.program.found ? 'found' : 'not on this machine'}
+                  </span>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+      )}
       <h4>Secrets</h4>
       <p className="x-h">Tool servers read these as {'${NAME}'}. They stay on the engine; FlowBench shows only that they are set.</p>
       <ul className="x-dirs" aria-label="Secrets">

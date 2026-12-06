@@ -897,8 +897,16 @@ export class RunFold {
       ...(this.lastAt !== undefined ? { lastEventAt: this.lastAt } : {}),
       ...(turning ? { answersNow: true } : {}),
       ...(copies.length ? { copies } : {}),
+      names: this.names(),
     };
     return { run, lines: this.lines.map((l) => ({ ...l, ...(l.paths ? { paths: [...l.paths] } : {}), ...(l.fields ? { fields: [...l.fields] } : {}) })) };
+  }
+
+  /** Every block's name as the plan gave it, `<wf>.<step>`, in every workflow of the plan. */
+  private names(): Record<string, string> {
+    const out: Record<string, string> = {};
+    for (const [wf, w] of Object.entries(this.plan().workflows)) for (const [id, p] of Object.entries(w.steps)) out[`${wf}.${id}`] = p.name;
+    return out;
   }
 
   private request(): string | undefined {

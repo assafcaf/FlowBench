@@ -49,13 +49,13 @@ export function compile(input: unknown, opts: CompileOptions): CompileResult {
   if (targets.some((t) => t.orchestration === 'exec')) files.push(...emitExecShared(m));
   // each target's own layer
   for (const t of targets) {
-    files.push(...ADAPTERS[t.id].emit(m, { perms, target: t }));
+    files.push(...ADAPTERS[t.id].emit(m, { perms, target: t, servers: opts.servers ?? 'harness' }));
   }
   const config = emitConfig(m);
   if (config) files.push(config);
   const { manifest, tagged } = buildManifest(m, { sourceHash: src, compilerVersion: opts.compilerVersion, kitVersion }, perms);
   const ids = targets.map((t) => t.id);
-  files.push(...emitManifest(tagged), emitReadme(m, perms, targets.map((t) => ({ id: t.id, readme: ADAPTERS[t.id].readme }))), ...emitVersions(m), emitHarnessJson(file), emitDressedWorkflow(file));
+  files.push(...emitManifest(tagged), emitReadme(m, perms, targets.map((t) => ({ id: t.id, readme: ADAPTERS[t.id].readme })), opts.servers ?? 'harness'), ...emitVersions(m), emitHarnessJson(file), emitDressedWorkflow(file));
 
   // kit files, copied as they are
   for (const path of Object.keys(opts.kit.files).sort()) {

@@ -2,7 +2,7 @@
  * The Library in a WorkflowFile: its collections, renaming an entity everywhere, and who uses
  * one. Pure; the functions that change the file mutate the draft they are given.
  */
-import type { AgentDef, ArtifactType, PluginDef, RuleDef, ScriptDef, SkillDef, Slug, StepKind, WorkflowFile } from '@flowbench/schema';
+import type { AgentDef, ArtifactType, LibraryBase, PluginDef, RuleDef, ScriptDef, SkillDef, Slug, StepKind, WorkflowFile } from '@flowbench/schema';
 import { stepNames } from '../graph/index.js';
 import { must } from '../fault.js';
 
@@ -33,9 +33,30 @@ export function findEntity(doc: WorkflowFile, kind: EntityKind, name: Slug): Lib
 /** Removes an entity (references to it stay, and show up as errors). No plugins left: the
  *  `plugins` key goes, so the file is what it was before plugins. */
 export function removeEntity(doc: WorkflowFile, kind: EntityKind, name: Slug): void {
+  setBase(doc, kind, name, undefined);
   const rest = entitiesOf(doc, kind).filter((e) => e.name !== name);
   if (kind === 'plugin' && !rest.length) delete doc.library.plugins;
   else (doc.library as unknown as Record<string, LibraryEntity[]>)[COLLECTION[kind]] = rest;
+}
+
+/** The shared Library version this project's copy came from, as recorded (`library.from`). */
+export function baseOf(doc: WorkflowFile, kind: EntityKind, name: Slug): LibraryBase | undefined {
+  const b = doc.library.from?.[COLLECTION[kind]]?.[name];
+  return b ? { ...b } : undefined;
+}
+
+/**
+ * Records (or with `undefined`, forgets) where a copy came from. An empty collection and an empty
+ * `from` are dropped, so a file that never took from the Library is what it was before.
+ */
+export function setBase(doc: WorkflowFile, kind: EntityKind, name: Slug, base: LibraryBase | undefined): void {
+  const key = COLLECTION[kind];
+  const others = Object.entries(doc.library.from?.[key] ?? {}).filter(([n]) => n !== name);
+  const here = Object.fromEntries(base ? [...others, [name, { version: base.version, hash: base.hash }]] : others);
+  const rest = Object.entries(doc.library.from ?? {}).filter(([k]) => k !== key);
+  const from = Object.fromEntries(Object.keys(here).length ? [...rest, [key, here]] : rest);
+  if (Object.keys(from).length) doc.library.from = from;
+  else delete doc.library.from;
 }
 
 const swap = (xs: readonly Slug[], from: Slug, to: Slug): Slug[] => xs.map((x) => (x === from ? to : x));
@@ -47,6 +68,9 @@ export function renameEntity(doc: WorkflowFile, kind: EntityKind, from: Slug, to
   const e = findEntity(doc, kind, from);
   if (!e) return;
   e.name = to;
+  const base = baseOf(doc, kind, from);
+  setBase(doc, kind, from, undefined);
+  if (base) setBase(doc, kind, to, base);
   const L = doc.library;
   const steps = doc.workflows.flatMap((w) => w.steps);
   switch (kind) {

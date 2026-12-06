@@ -78,6 +78,17 @@ try {
   await until('the Gateway answers in dev mode', START_LIMIT_MS, answers);
   check(true, 'every service started; the Gateway answers');
   await until('compose watch is watching', 60_000, () => Promise.resolve(compose('ps', '--format', '{{.Service}}').includes('web')));
+  // the web app starts last: an edit made before its server has loaded its door (and so is watching
+  // the sources) is not one it can see, so the edit waits for the door to answer
+  await until('the web app\'s Gateway door answers', START_LIMIT_MS, async () => {
+    try {
+      const r = await fetch(`http://127.0.0.1:${WEB_PORT}/__flowbench/gateway/v1/me`, { signal: AbortSignal.timeout(5000) });
+      return (r.headers.get('content-type') ?? '').includes('json');
+    } catch {
+      return false;
+    }
+  });
+  check(true, 'the web app answers through its Gateway door');
 
   step('2. an edit restarts the Gateway, with no rebuild');
   const before = listened();

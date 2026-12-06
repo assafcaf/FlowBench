@@ -47,7 +47,8 @@ import {
   type SetupHarness,
 } from '@flowbench/contracts';
 import type { z } from 'zod';
-import { SseParser } from './sse.js';
+import { SseParser, runTopic } from '@flowbench/contracts';
+import { liveFrames, type Subscribe } from './live.js';
 
 /** The `fetch` the client uses: the platform's, or one a test or a door passes in. */
 export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
@@ -60,6 +61,11 @@ export interface ClientOptions {
   /** The session to send as a bearer token; none when a door in front adds it. */
   session?: () => string | undefined;
   fetch?: Fetch;
+  /**
+   * The shared live stream (ADR-0050): when given, `stream` reads its topic there instead of
+   * opening a connection of its own. The browser passes it; a tool that follows one run needs none.
+   */
+  live?: Subscribe;
 }
 
 export type RegistryType = RegistryRequestType;
@@ -85,27 +91,27 @@ export class GatewayClient {
     return this.call('GET', '/v1/engine/agent', EngineAgent);
   }
 
-  /** GW17 (ADR-0046): the machine's readiness; `ask` names secrets and programs to answer for, or asks a fresh check. */
+  /** GW18 (ADR-0046): the machine's readiness; `ask` names secrets and programs to answer for, or asks a fresh check. */
   engineReadiness(ask: z.input<typeof ReadinessAsk> = {}): Promise<Result<MachineReadiness>> {
     return this.call('POST', '/v1/engine/readiness', MachineReadiness, ask);
   }
 
-  /** GW17: what the machine is set up with (secret names only, never values). */
+  /** GW18: what the machine is set up with (secret names only, never values). */
   engineSetup(): Promise<Result<SetupView>> {
     return this.call('GET', '/v1/engine/setup', SetupView);
   }
 
-  /** GW17: run this harness's agent with `def` on this machine. */
+  /** GW18: run this harness's agent with `def` on this machine. */
   putHarness(harness: string, def: SetupHarness): Promise<Result<SetupView>> {
     return this.call('PUT', `/v1/engine/setup/harnesses/${encodeURIComponent(harness)}`, SetupView, def);
   }
 
-  /** GW17: back to what the environment says for this harness. */
+  /** GW18: back to what the environment says for this harness. */
   removeHarness(harness: string): Promise<Result<SetupView>> {
     return this.call('DELETE', `/v1/engine/setup/harnesses/${encodeURIComponent(harness)}`, SetupView);
   }
 
-  /** GW17: a secret's value, written and never read back. */
+  /** GW18: a secret's value, written and never read back. */
   putSecret(name: string, value: string): Promise<Result<SetupView>> {
     return this.call('PUT', `/v1/engine/setup/secrets/${encodeURIComponent(name)}`, SetupView, { value });
   }
@@ -254,6 +260,7 @@ export class GatewayClient {
    * repeated; `onLink` hears each change of the link. A refusal (not the owner, no such run) ends it.
    */
   async *stream(runId: string, after: number, signal: AbortSignal, onLink: (state: 'open' | 'lost') => void = () => undefined, retryMs: (attempt: number) => Promise<void> = () => Promise.resolve()): AsyncGenerator<EngineEvent, Result<null>> {
+    if (this.o.live !== undefined) return yield* this.liveStream(this.o.live, runId, after, signal, onLink);
     let last = after;
     let attempt = 0;
     const stopped = (): boolean => signal.aborted;
@@ -312,6 +319,27 @@ export class GatewayClient {
       await retryMs(++attempt);
     }
     return ok(null);
+  }
+
+  /** GW17: the run's topic on the shared live stream, proven as the run stream is. */
+  private async *liveStream(live: Subscribe, runId: string, after: number, signal: AbortSignal, onLink: (state: 'open' | 'lost') => void): AsyncGenerator<EngineEvent, Result<null>> {
+    const it = liveFrames(live, runTopic(runId), after, signal);
+    let last = after;
+    for (;;) {
+      const n = await it.next();
+      if (n.done === true) return n.value === undefined ? ok(null) : { ok: false, error: n.value };
+      const f = n.value;
+      if (f.kind === 'link') {
+        onLink(f.state);
+        continue;
+      }
+      if (f.kind !== 'event') continue;
+      const e = checkEvent(f.event);
+      if (!e.ok) return this.broken(`an event of ${runId}: ${e.error.message}`);
+      if (e.value.seq !== last + 1 || f.seq !== e.value.seq) return this.broken(`the stream of ${runId} sent event ${String(e.value.seq)} after ${String(last)}`);
+      last = e.value.seq;
+      yield e.value;
+    }
   }
 
   private headers(key?: string): Record<string, string> {

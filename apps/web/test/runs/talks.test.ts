@@ -1,5 +1,24 @@
 import type { AssistantEvent, Conversation } from '@flowbench/contracts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { TopicFrame } from '@flowbench/gateway-client';
+
+/** The browser's live stream, driven by the test. */
+const live = vi.hoisted(() => {
+  const subs: Array<[string, number]> = [];
+  let on: ((f: TopicFrame) => void) | undefined;
+  return {
+    subs,
+    feed: (f: TopicFrame) => on?.(f),
+    onLive: (topic: string, after: number, f: (x: TopicFrame) => void) => {
+      subs.push([topic, after]);
+      on = f;
+      return () => {
+        on = undefined;
+      };
+    },
+  };
+});
+vi.mock('../../src/live', () => ({ onLive: live.onLive, live: () => live.onLive }));
 import { aboutOf, answerTalkPermission, backoff, followTalk, getTalk, linesOf, listTalks, openTalk, refOf, sayInTalk, stopTalk, talkOf, value } from '../../src/runs/talks';
 import { ServerError } from '../../src/server/http';
 
@@ -146,44 +165,25 @@ describe('Ask on the Assistant: through the door', () => {
     await expect(answerTalkPermission('c1', 'yes')).rejects.toThrow('Nothing waits on an answer in this talk.');
   });
 
-  it('follows the stream from the last event read and shows the talk after each event', async () => {
+  it('follows the talk on the live stream from the last event read and shows the talk after each event', async () => {
     seq = 0;
     const first = ev({ type: 'turn.started', by: 'me', text: 'Why?', attachments: [] });
     const said = ev({ type: 'text', text: 'Because.', thought: false });
     const ended = ev({ type: 'turn.ended', outcome: 'done' });
-    const frames = [`id: 2\nevent: assistant\ndata: ${JSON.stringify(said)}\n\n`, `event: delta\ndata: ${JSON.stringify({ conversation: 'c1', turn: 't1', text: 'x', thought: false })}\n\n`, `id: 3\nevent: assistant\ndata: ${JSON.stringify(ended)}\n\n`];
-    let opened = 0;
-    const heard: string[] = [];
-    vi.stubGlobal('fetch', (_url: string, init: RequestInit) => {
-      opened++;
-      heard.push((init.headers as Record<string, string>)['last-event-id'] ?? '');
-      if (opened > 1) return Promise.resolve(json({ code: 'not_found', message: 'Gone.', retryable: false }, 404));
-      return Promise.resolve(
-        new Response(
-          new ReadableStream<Uint8Array>({
-            start(c) {
-              for (const f of frames) c.enqueue(new TextEncoder().encode(f));
-              c.close();
-            },
-          }),
-          { status: 200 },
-        ),
-      );
-    });
+    live.subs.length = 0;
     const shown: Array<[boolean | undefined, string[]]> = [];
-    const waits: number[] = [];
-    await followTalk('run-1', convo(), [first], new AbortController().signal, (t, l) => shown.push([t.working, l.map((x) => x.text)]), (ms) => {
-      waits.push(ms);
-      return Promise.resolve();
-    });
+    const done = followTalk('run-1', convo(), [first], new AbortController().signal, (t, l) => shown.push([t.working, l.map((x) => x.text)]));
+    await vi.waitUntil(() => live.subs.length === 1);
+    expect(live.subs[0]).toEqual(['assistant:c1', 1]);
+    live.feed({ kind: 'link', state: 'open' });
+    live.feed({ kind: 'event', seq: 2, event: said });
+    live.feed({ kind: 'live', event: { conversation: 'c1', turn: 't1', text: 'x', thought: false } });
+    live.feed({ kind: 'event', seq: 3, event: ended });
+    live.feed({ kind: 'ended', error: { code: 'not_found', message: 'Gone.', retryable: false } });
+    await done;
     expect(shown).toEqual([
       [true, ['Why?', 'Because.']],
       [undefined, ['Why?', 'Because.']],
     ]);
-    expect(heard).toEqual(['1', '3']);
-    expect(waits).toEqual([500]);
-    // the default wait is a real timer; a stream refused at once never waits
-    vi.stubGlobal('fetch', () => Promise.resolve(json({ code: 'not_found', message: 'Gone.', retryable: false }, 404)));
-    await followTalk('run-1', convo(), [], new AbortController().signal, () => undefined);
   });
 });

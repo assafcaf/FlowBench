@@ -14,6 +14,7 @@ import { EngineClient } from './engine.js';
 import { Gateway } from './gateway.js';
 import { gatewayApi } from './http.js';
 import { LauncherLink } from './launcher.js';
+import { LiveHub } from './live.js';
 import { libraryProbe, type LibraryPort } from './library.js';
 import { registryPlans, type RegistryPort } from './registry.js';
 import { GatewayStore } from './store.js';
@@ -69,16 +70,24 @@ export async function startGateway(cfg: GatewayConfig, d: GatewayDeps): Promise<
         return { name: 'store', ok: false, reason: `The Gateway database failed: ${e instanceof Error ? e.message : String(e)}` };
       }
     };
-    const streams = new Set<AbortController>();
     if (cfg.assistant !== undefined && d.assistantToken === undefined) throw new Error('The configuration names an Assistant, and no Assistant service token was passed in.');
-    const assistant = cfg.assistant !== undefined && d.assistantToken !== undefined ? new AssistantLink(cfg.assistant.url, d.assistantToken, d.report, (p) => gateway.mintGrant(p)) : undefined;
+    const assistant = cfg.assistant !== undefined && d.assistantToken !== undefined ? new AssistantLink(cfg.assistant.url, d.assistantToken, (p) => gateway.mintGrant(p)) : undefined;
     if (cfg.launcher !== undefined && d.launcherKey === undefined) throw new Error('The configuration names a launcher, and no launch key was passed in.');
     const launcherKey = d.launcherKey;
-    const launcher = cfg.launcher !== undefined && launcherKey !== undefined ? new LauncherLink(cfg.launcher.url, (c) => mintLaunchGrant(launcherKey, c, d.now()), d.report) : undefined;
+    const launcher = cfg.launcher !== undefined && launcherKey !== undefined ? new LauncherLink(cfg.launcher.url, (c) => mintLaunchGrant(launcherKey, c, d.now())) : undefined;
+    // GW17: each topic reads its source as the stream's person
+    const live = new LiveHub(
+      {
+        run: (person, runId, after, signal) => gateway.stream(person, runId, after, signal),
+        ...(assistant !== undefined ? { assistant: (person: string, conversation: string, after: number, signal: AbortSignal) => assistant.open(person, conversation, after, signal) } : {}),
+        ...(launcher !== undefined ? { launch: (person: string, signal: AbortSignal) => launcher.open(person, signal) } : {}),
+      },
+      d.report,
+    );
     const server = createServer(
       gatewayApi({
         gateway,
-        streams,
+        live,
         report: d.report,
         ...(assistant !== undefined ? { assistant } : {}),
         ...(launcher !== undefined ? { launcher } : {}),
@@ -112,7 +121,7 @@ export async function startGateway(cfg: GatewayConfig, d: GatewayDeps): Promise<
               resolve();
             });
           });
-          for (const s of streams) s.abort();
+          live.close();
           server.closeAllConnections();
           await stopped;
           store.close();

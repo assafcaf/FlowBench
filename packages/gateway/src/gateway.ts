@@ -127,17 +127,17 @@ export class Gateway {
     return this.d.engine.agent();
   }
 
-  /** GW17 (ADR-0046): the machine's readiness, for any signed-in person. */
+  /** GW18 (ADR-0046): the machine's readiness, for any signed-in person. */
   engineReadiness(ask: ReadinessAsk): Promise<Result<MachineReadiness>> {
     return this.d.engine.readiness(ask);
   }
 
-  /** GW17: what the machine is set up with; secret values never travel back. */
+  /** GW18: what the machine is set up with; secret values never travel back. */
   engineSetup(): Promise<Result<SetupView>> {
     return this.d.engine.setup();
   }
 
-  /** GW17: one harness's agent or one secret written or removed, as the person. */
+  /** GW18: one harness's agent or one secret written or removed, as the person. */
   engineSetupWrite(kind: 'harnesses' | 'secrets', name: string, body: SetupHarness | SecretWrite | undefined): Promise<Result<SetupView>> {
     return this.d.engine.setupWrite(kind, name, body);
   }

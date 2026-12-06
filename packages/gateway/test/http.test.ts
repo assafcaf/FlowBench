@@ -117,7 +117,7 @@ describe('the engine as the Gateway reaches it', () => {
     }
   });
 
-  it('passes the machine\'s readiness and setup on to a signed-in person, never a secret\'s value (GW17, ADR-0046)', async () => {
+  it('passes the machine\'s readiness and setup on to a signed-in person, never a secret\'s value (GW18, ADR-0046)', async () => {
     const w = await world();
     try {
       expect((await w.call('/v1/engine/readiness', { method: 'POST', body: {} })).status).toBe(401);

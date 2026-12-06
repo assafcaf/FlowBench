@@ -7,6 +7,7 @@ import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { LAUNCH_GRANT_HEADER } from '@flowbench/contracts';
 import { checkLaunchGrant, urlOf } from '@flowbench/service-node';
 import { afterEach, describe, expect, it } from 'vitest';
+import { LauncherLink } from '../src/launcher.js';
 import { world, type World } from './support.js';
 
 const KEY = 'the-launch-key-of-thirty-two-characters!';
@@ -57,6 +58,11 @@ async function launcher(seen: Seen[]): Promise<string> {
         });
         return;
       }
+      if (req.url === '/fb/elsewhere/runs/stream') {
+        res.writeHead(403, { 'content-type': 'application/json' });
+        res.end('{"ok":false}');
+        return;
+      }
       if (req.url === '/fb/runs/launch') {
         res.writeHead(409, { 'content-type': 'application/json' });
         res.end('{"ok":false,"error":"The repo changed since you looked."}');
@@ -96,11 +102,24 @@ describe('the Run dialog through the Gateway (GW14)', () => {
     expect(checkLaunchGrant(KEY, seen[0]?.grant ?? '', { method: 'GET', path: '/runs/folders' }, w.clock.t).ok).toBe(false);
   });
 
-  it('passes the launch progress stream through', async () => {
+  it('serves the launch progress only as the live stream\'s launch topic (gateway/1.5, ADR-0050)', async () => {
     const { w, s } = await gw(await launcher([]));
-    const r = await fetch(`${w.gw.url}/v1/launch/stream`, { headers: { authorization: `Bearer ${s}`, 'flowbench-contract': 'gateway/1.2' } });
-    expect(r.headers.get('content-type')).toMatch(/^text\/event-stream/);
-    expect(await r.text()).toBe('data: {"type":"launch"}\n\n');
+    expect(await w.call('/v1/launch/stream', { session: s })).toMatchObject({ status: 404, body: { code: 'not_found' } });
+  });
+
+  it('opens the launch topic\'s source with a grant, and names one that answers without a stream', async () => {
+    const seen: Seen[] = [];
+    const url = await launcher(seen);
+    const link = new LauncherLink(url, (c) => `${c.person} ${c.method} ${c.path}`);
+    const up = await link.open('assaf', new AbortController().signal);
+    expect(up.ok && (await up.value.text())).toBe('data: {"type":"launch"}\n\n');
+    expect(seen.map((x) => [x.url, x.grant])).toEqual([['/fb/runs/stream', 'assaf GET /runs/stream']]);
+    const json = new LauncherLink(`${url}/elsewhere`, () => 'g');
+    expect(await json.open('assaf', new AbortController().signal)).toMatchObject({ ok: false, error: { code: 'refused', message: expect.stringContaining('HTTP 403') as unknown } });
+    const other = new LauncherLink(`${url}/other`, () => 'g');
+    expect(await other.open('assaf', new AbortController().signal)).toMatchObject({ ok: false, error: { code: 'unavailable', message: expect.stringContaining('no stream') as unknown } });
+    const down = new LauncherLink('http://127.0.0.1:1/fb', () => 'g');
+    expect(await down.open('assaf', new AbortController().signal)).toMatchObject({ ok: false, error: { code: 'unavailable', message: expect.stringContaining('does not answer') as unknown } });
   });
 
   it('passes no other route, needs a session, and names a launcher that answers outside JSON', async () => {

@@ -271,7 +271,7 @@ describe('GatewayClient.stream (GC5, GC6)', () => {
     expect(await new GatewayClient({ url: 'http://g', client: 'web', fetch: f3 }).stream('run-1', 0, ctl3.signal).next()).toEqual({ done: true, value: { ok: true, value: null } });
   });
 
-  it('GC7: reads the machine\'s readiness and setup, and writes its agents and secrets (GW17)', async () => {
+  it('GC7: reads the machine\'s readiness and setup, and writes its agents and secrets (GW18)', async () => {
     const view = { harnesses: [{ harness: 'claude', command: 'agent', args: [], from: 'environment' }], secrets: [{ name: 'JIRA_TOKEN', from: 'setup' }] };
     const ready = { harnesses: [], secrets: [], programs: [], servers: [], checkedAt: AT };
     const { f, seen } = fake((s) => json(200, s.url.endsWith('/readiness') ? ready : view));

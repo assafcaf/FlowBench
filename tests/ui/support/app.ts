@@ -43,6 +43,8 @@ export const RUN_LIMIT_MS = Number(process.env['FB_UI_RUN_LIMIT_MS'] ?? 120_000)
 /** One person in one browser profile (their own local storage), on one stack. */
 export class App {
   readonly errors: string[] = [];
+  /** Every request this tab made (its page and its dedicated workers), as `METHOD path`. */
+  readonly requests: string[] = [];
 
   private constructor(
     readonly page: Page,
@@ -51,6 +53,7 @@ export class App {
     private readonly shots: string,
   ) {
     page.on('pageerror', (e) => this.errors.push(String(e)));
+    page.on('request', (r) => this.requests.push(`${r.method()} ${r.url().replace(/^https?:\/\/[^/]+/, '')}`));
     page.on('console', (m) => {
       // a failed request is named with its address below; the console's copy has none
       if (m.type() === 'error' && !m.text().startsWith('Failed to load resource')) this.errors.push(m.text());
@@ -66,12 +69,25 @@ export class App {
     });
   }
 
-  static async open(browser: Browser, base: string, shots: string, width = 1440): Promise<App> {
+  static async open(browser: Browser, base: string, shots: string, width = 1440, script?: string): Promise<App> {
     const ctx = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: 'light', deviceScaleFactor: 1 });
+    if (script !== undefined) await ctx.addInitScript(script);
     const app = new App(await ctx.newPage(), ctx, base, shots);
     await app.page.goto(base);
     await app.page.locator(SELECTORS.projectSwitcher).waitFor();
     return app;
+  }
+
+  /** Another tab of this person's browser (the same profile, so the same connections to the app). */
+  async tab(): Promise<App> {
+    return new App(await this.ctx.newPage(), this.ctx, this.base, this.shots);
+  }
+
+  /** Every request any tab of this browser profile makes, as it is made (a SharedWorker's are not seen). */
+  onRequest(f: (url: string, method: string) => void): void {
+    this.ctx.on('request', (r) => {
+      f(r.url(), r.method());
+    });
   }
 
   async close(): Promise<void> {

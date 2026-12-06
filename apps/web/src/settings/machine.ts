@@ -1,5 +1,5 @@
 /**
- * The machine's setup and readiness for runs (ADR-0046), through the door to the Gateway (GW17):
+ * The machine's setup and readiness for runs (ADR-0046), through the door to the Gateway (GW18):
  * which agent runs each harness and whether it is signed in (a fact or "can't tell"), and the
  * secrets tool servers read as `${NAME}`. The engine keeps all of it; a secret's value is sent
  * once and never read back. `harnessRow` is the pure part the page draws.

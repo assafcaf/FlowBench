@@ -25,6 +25,12 @@ describe('the needs-you card', () => {
     expect(splitAsk(REPORT).rest.startsWith('**Implement the task')).toBe(true);
     expect(splitAsk('Ship it?')).toEqual({ head: 'Ship it?', rest: '' });
   });
+  it('a halt after a turn shows what the agent wrote to stderr on its way out, as written; none when it wrote nothing', () => {
+    const html = card({ ...item('halt', 'pi ended without writing plan.md.'), stderr: 'pi v0.9\nYou have no credits remaining <here>.' });
+    expect(html).toContain('What the agent said on its way out');
+    expect(html).toContain('<pre class="x-detail">pi v0.9\nYou have no credits remaining &lt;here&gt;.</pre>');
+    expect(card(item('halt', 'Tests failed.'))).not.toContain('on its way out');
+  });
   it('a permission title stays plain words', () => {
     expect(card(item('permission', 'Allow **Bash**?'))).toContain('<p class="x-q">Allow **Bash**?</p>');
   });

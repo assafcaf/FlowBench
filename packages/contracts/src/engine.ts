@@ -17,9 +17,10 @@ import { PLAN_LIMITS, PlanServer, RunPlanSchema } from './runplan.js';
 // 1.2: a halt names its kind, `HaltResumed` (ADR-0051), tool calls reported from their start (`call`, `status`).
 // 1.3: a run's plan pins its tool servers, and a turn effect names the ones it gets (ADR-0047).
 // 1.4: `HaltResumed` names who resumed the halt (`by`), as `Answered` does, so their own page reads it as theirs. A log started at 1.0 to 1.3 stays readable.
-export const ENGINE_CONTRACT = 'engine/1.4';
+// 1.5: a turn's result keeps the end of the agent process's stderr (`stderr`, ADR-0051), shown on a halt after it.
+export const ENGINE_CONTRACT = 'engine/1.5';
 /** Every event contract a run's log may name in its RunStarted: a minor only adds. */
-export const ENGINE_CONTRACTS = ['engine/1.0', 'engine/1.1', 'engine/1.2', 'engine/1.3', ENGINE_CONTRACT] as const;
+export const ENGINE_CONTRACTS = ['engine/1.0', 'engine/1.1', 'engine/1.2', 'engine/1.3', 'engine/1.4', ENGINE_CONTRACT] as const;
 
 export type ScopeId = string;
 export type InstanceId = string;
@@ -242,6 +243,12 @@ export const EffectInput = z.discriminatedUnion('kind', [
 export type EffectInput = z.infer<typeof EffectInput>;
 export type EffectKind = EffectInput['kind'];
 
+/**
+ * The most of an agent process's stderr a turn's result keeps (ADR-0051): its last characters, with
+ * secret values redacted as everything a worker reports is. The engine adds nothing of its own to it.
+ */
+export const STDERR_MAX = 8_192;
+
 export const EffectResult = z.union([
   z.strictObject({ kind: z.literal('commit') }),
   z.strictObject({ kind: z.literal('worktree'), dir: nonEmpty, branch: nonEmpty }),
@@ -249,8 +256,9 @@ export const EffectResult = z.union([
   /**
    * `model`: the model the turn ran on, as the harness reports it after the step's model was applied
    * (absent when it says none: the run page then shows the model the step asked for, marked so).
+   * `stderr` (1.5): the last of what the agent process wrote to stderr during the turn, as it wrote it.
    */
-  z.strictObject({ kind: z.literal('turn'), stopReason: nonEmpty, last: str, session: nonEmpty.optional(), error: nonEmpty.optional(), hashes, tokens: tokens.optional(), model: nonEmpty.optional() }),
+  z.strictObject({ kind: z.literal('turn'), stopReason: nonEmpty, last: str, session: nonEmpty.optional(), error: nonEmpty.optional(), hashes, tokens: tokens.optional(), model: nonEmpty.optional(), stderr: z.string().min(1).max(STDERR_MAX).optional() }),
   z.strictObject({ kind: z.literal('check'), passed: z.boolean(), output: str }),
   z.strictObject({ kind: z.literal('script'), passed: z.boolean(), output: str, report: str.optional() }),
   z.strictObject({ kind: z.literal('list'), lines: z.array(str).max(PLAN_LIMITS.items + 1).nullable() }),

@@ -115,6 +115,8 @@ export class RunFold {
   private readonly effectLane = new Map<string, string>();
   /** The files each instance has written so far, as its effects answered (a turn's hashes, a script's stdout and report). */
   private readonly made = new Map<InstanceId, Set<string>>();
+  /** The last turn's stderr per instance, for its try (ADR-0051): shown on a halt that follows it. */
+  private readonly stderrOf = new Map<InstanceId, string>();
   private readonly items = new Map<string, ItemRec>();
   /** The latest halt item of each instance (its id is the engine's halt id). */
   private readonly haltOf = new Map<InstanceId, string>();
@@ -230,6 +232,7 @@ export class RunFold {
       }
       case 'InstanceReady': {
         this.putInst(e.inst, { startedAt: e.at, ...(e.line !== undefined ? { line: e.line } : {}) });
+        this.stderrOf.delete(e.inst);
         this.rejected.delete(e.inst);
         this.jumpedFrom.delete(e.inst);
         const p = parseInst(e.inst);
@@ -288,6 +291,8 @@ export class RunFold {
           step: this.stepName(e.inst),
           asks: 'the run',
           question: e.why,
+          // what the agent said on its way out, when a turn of this try left words on stderr (ADR-0051)
+          ...(this.stderrOf.has(e.inst) ? { stderr: need(this.stderrOf.get(e.inst), 'its stderr') } : {}),
           answers: [...ways.map((w) => this.wayOn(st, w)), { id: HALT_ABANDON, label: 'Abandon…', needsComment: true, consequence: 'Ends the run for good' }],
           show: [],
           since: e.at,
@@ -325,6 +330,7 @@ export class RunFold {
         break;
       case 'EffectDone':
         this.closeCalls(e.at, e.id);
+        this.keepStderr(e.id, e.result);
         if (live) this.effectDone(e);
         break;
       case 'EffectFailed':
@@ -545,6 +551,18 @@ export class RunFold {
       }
       if (!ok) return;
     }
+  }
+
+  /** A turn's stderr, kept for its instance's try until it halts or tries again (the last turn's wins). */
+  private keepStderr(id: string, r: Extract<EngineEvent, { type: 'EffectDone' }>['result']): void {
+    const input = this.core.effects.get(id)?.input;
+    if (input?.kind !== 'turn' || r.kind !== 'turn') return;
+    if (r.stderr === undefined) {
+      this.stderrOf.delete(input.inst);
+      return;
+    }
+    room(this.stderrOf.size, this.limits.places, 'The agents\' last words');
+    this.stderrOf.set(input.inst, r.stderr);
   }
 
   private wrote(id: string, r: Extract<EngineEvent, { type: 'EffectDone' }>['result']): void {

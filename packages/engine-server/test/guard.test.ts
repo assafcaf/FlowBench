@@ -39,7 +39,7 @@ describe('what the engine puts around every worker (ES17, ES18)', () => {
         seen = calls.of(c.id);
         c.progress({ kind: 'text', text: 'the token is s3cr3t-value' });
         await c.permission({ title: 'Run curl -H s3cr3t-value', options: [{ id: 'ok', label: 'Allow' }] });
-        return { kind: 'turn', stopReason: 'end_turn', last: 'used s3cr3t-value', hashes: {} };
+        return { kind: 'turn', stopReason: 'end_turn', last: 'used s3cr3t-value', hashes: {}, stderr: 'auth failed for s3cr3t-value' };
       },
     };
     const g = guarded(inner, { turnDeadlineMs: 10_000, effectDeadlineMs: 10_000, secrets: source({ TRACKER: 's3cr3t-value' }), calls });
@@ -48,7 +48,8 @@ describe('what the engine puts around every worker (ES17, ES18)', () => {
     expect(seen).toEqual(new Map([['token', 's3cr3t-value']]));
     expect(c.reports).toEqual([{ kind: 'text', text: 'the token is [secret TRACKER]' }]);
     expect(c.asked).toEqual([{ title: 'Run curl -H [secret TRACKER]', options: [{ id: 'ok', label: 'Allow' }] }]);
-    expect(r).toMatchObject({ last: 'used [secret TRACKER]' });
+    // the agent's stderr is kept as the log keeps everything a worker reports: secrets redacted (ADR-0051)
+    expect(r).toMatchObject({ last: 'used [secret TRACKER]', stderr: 'auth failed for [secret TRACKER]' });
     expect(calls.size).toBe(0);
     expect(calls.of('e1').size).toBe(0);
   });

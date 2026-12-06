@@ -24,6 +24,12 @@ describe('an agent as a real process', () => {
     await expect(runner('crash').run({ runId: 'r1', inst: 'main:a', agent: 'writer', step: 'a', cwd, text: 'Go.', brief: 'Go.', readDirs: [cwd], env: {}, ctx: ctx() })).rejects.toThrow('The agent stopped (exit 3). something broke out of memory');
   });
 
+  it('an agent that ends its turn as a success but says on stderr why it did nothing: the turn keeps those words, as written', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'fb-acp-'));
+    const end = await runner('quiet').run({ runId: 'r1', inst: 'main:a', agent: 'writer', step: 'a', cwd, text: 'Go.', brief: 'Go.', readDirs: [cwd], env: {}, ctx: ctx() });
+    expect(end).toEqual({ stopReason: 'end_turn', last: '', session: 'p1', stderr: 'banner line\nYou have no credits remaining.' });
+  });
+
   it('a program that cannot start fails the turn naming it', async () => {
     const cwd = mkdtempSync(join(tmpdir(), 'fb-acp-'));
     const r = acpRunner({ setup: envSetup(AgentCommand.parse({ command: join(cwd, 'no-such-agent') }), {}, process.env), servers: {}, secretsOf: () => new Map(), env: process.env, installed: () => Promise.resolve(false) });

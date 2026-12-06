@@ -166,6 +166,13 @@ export function fakeAgent(script: Script = {}): Fake {
       agent: c.agent,
       exited,
       explain: (e) => Promise.resolve(e),
+      // the Assistant ends its agent with close; finish is the engine runner's
+      finish: () => {
+        log.closed += 1;
+        c.close();
+        changed();
+        return Promise.resolve('');
+      },
       close: () => {
         log.closed += 1;
         c.close();

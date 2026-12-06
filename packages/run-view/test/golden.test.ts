@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { EngineEvent } from '@flowbench/contracts';
 import { fold } from '@flowbench/engine';
 import type { RunView } from '@flowbench/schema/runs';
-import { RunFold, haltInstOf } from '../src/index.js';
+import { RunFold } from '../src/index.js';
 import { drive, foldAll, golden, present, type Driven } from './support.js';
 
 const FIXTURES = ['fixtures/pad-like/runplan.json', 'examples/dogfood/stress.runplan.json', 'examples/dogfood/copies.runplan.json', 'examples/dogfood/feature.runplan.json', 'examples/dogfood/mini.runplan.json'];
@@ -14,7 +14,7 @@ async function toEnd(d: Driven): Promise<void> {
     const v = foldAll(d.log).view().run;
     const it = v.items.find((i) => !i.answered && !i.expired);
     if (!it) return;
-    if (it.kind === 'halt') await d.run.retry({ inst: present(haltInstOf(it.id), 'the halted step') });
+    if (it.kind === 'halt') await d.run.resumeHalt({ halt: it.id, action: 'retry' });
     else await d.run.answer({ item: it.id, answer: present(it.answers[0], 'an answer').id === 'reply' ? 'Go on' : present(it.answers[0], 'an answer').id });
     await d.settle();
   }

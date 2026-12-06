@@ -10,7 +10,7 @@ import { checkEvent, type EffectInput, type EffectResult, type EngineEvent } fro
 import type { PlanWf, RunPlanContract as RunPlan } from '@flowbench/contracts';
 import { Run, fold, instId, parseInst, type WorkerCtx } from '../src/index.js';
 import { MemLog, clock, present, PIN } from './support.js';
-import { ACTIVE, STARTED_KINDS, TERMINAL, apply, emptyState, inFlight, type RunState } from '../src/state.js';
+import { ACTIVE, STARTED_KINDS, TERMINAL, apply, emptyState, haltActions, inFlight, type RunState } from '../src/state.js';
 
 export function rng(seed: number): () => number {
   let a = seed >>> 0;
@@ -182,7 +182,12 @@ export async function simulate(o: SimOptions): Promise<SimResult> {
     if (halted.length && retries < 40)
       can.push(async () => {
         retries++;
-        await run.retry({ inst: pick(halted).id, ...(r() < 0.5 ? { note: 'Try again.' } : {}) });
+        const st = pick(halted);
+        // a note where the step that works next takes one; continue in the agent's session when it may
+        const ways = haltActions(run.state, st);
+        const way = pick(ways);
+        const note = way.note === 'required' || (way.note === 'optional' && r() < 0.5) ? { note: 'Try again.' } : {};
+        await run.resumeHalt({ halt: present(st.halt, 'its halt').id, action: way.action, ...note });
       });
     if (!can.length) {
       check(run, log, pending);
@@ -274,7 +279,7 @@ export function check(run: Run, log: MemLog, pending: Pending[]): void {
       if (e.type === 'EffectDone' && STARTED_KINDS.has(kinds.get(e.id) ?? 'work') && !startedFx.has(e.id)) fail(`I15: ${e.id} answered but never recorded as started`);
     }
     // I9 what waits on the person or is halted moves only when the person acts (or a loop or jump takes it back, or `join: first` is met without it)
-    if ('inst' in e && e.inst && e.type !== 'RetryPressed') {
+    if ('inst' in e && e.inst && e.type !== 'RetryPressed' && e.type !== 'HaltResumed') {
       const st = s.insts.get(e.inst)?.status;
       if ((st === 'waiting-person' || st === 'halted') && e.type !== 'StepSkipped' && e.type !== 'Cancelled') fail(`I9: ${e.type} on ${e.inst} while it is ${st}`);
     }

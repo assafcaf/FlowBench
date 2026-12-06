@@ -58,23 +58,39 @@ export interface CopySet {
 }
 
 export interface AnswerOption {
-  id: string;                  // gate decision | "retry" | "abandon" | ACP optionId | "reply"
-  label: string;               // "Approve", "Reject", "Retry", "Abandon…", ACP option name verbatim
+  id: string;                  // gate decision | "retry" | "continue" | "abandon" | ACP optionId | "reply"
+  label: string;               // "Approve", "Reject", "Retry", "Continue", "Abandon…", "Answer", ACP option name verbatim
   kind?: string;               // ACP option kind for permissions (allow_once, allow_always, reject_once, reject_always)
-  needsComment?: boolean;      // gate: in wait.comment; halt abandon: true (the reason)
+  needsComment?: boolean;      // gate: in wait.comment; halt continue: the note; halt abandon: true (the reason)
+  takesNote?: true;            // halt retry: a note may go with it, to the next turn of the step that works next (ADR-0051)
   consequence?: string;        // "Back to Design · try 2 of 3", "On to Implement", "Ends the run for good"
 }
 
+/**
+ * Where something in a run is, by ids (ADR-0051 item 4): a link names these, never a position in a
+ * key or a label. `copy`: the copy of a nested workflow it is in ("2", "2-1"); `n`: its item;
+ * `attempt`: its try.
+ */
+export interface StepRef {
+  workflow: string;
+  step: string;
+  copy?: string;
+  n?: number;
+  attempt?: number;
+}
+
 export interface NeedsItem {
-  id: string;                  // `${rid}:${kind}:${key ?? n}:${since}`, stable, unique
+  id: string;                  // the engine's own id: a gate's, question's or permission's item id; a halt's id (`halt<seq>`, ADR-0051)
   rid: string;
   kind: 'gate' | 'halt' | 'question' | 'permission';
-  key?: string;                // step key (gate, halt)
+  key?: string;                // step key (gate, halt): for showing; links use `at`
+  at?: StepRef;                // the step it waits on, by ids
+  halt?: 'step' | 'conflict' | 'loop' | 'crash' | 'worker';   // a halt's kind (ADR-0051)
   step?: string;               // step name
   asks?: string;               // gate: wait.ask; others: "the orchestrator" / the tool's agent
   question: string;            // one line (question: the agent's last message, which may be long; shown in full)
   lane?: string;              // question: the agent (Lane.id) that asked it in its own words; the answer goes back to it
-  answers: AnswerOption[];     // question: [{id:'reply', label:'Send', needsComment:true}]
+  answers: AnswerOption[];     // question: [{id:'reply', label:'Answer', needsComment:true}]
   show: Array<{ path: string; name: string }>;   // repo-relative evidence files
   tool?: { title: string; kind?: string; detail?: string };  // permission: detail = rawInput command or path, verbatim
   since: string;               // ISO
@@ -135,6 +151,7 @@ export interface Tokens {
 export interface Lane {
   id: string;                  // unique in the run: "a-<toolCallId>" (native agent), "d-<key>" (dispatch), "s-<key>" (script)
   key: string;                 // the step key it works for: "main.implement" or an item "main.implement.2"
+  at?: StepRef;                // the step it works for, by ids (ADR-0051)
   kind: 'agent' | 'script';
   who: string;                 // the agent ("developer") or the script ("run-tests")
   title?: string;              // what it was asked: the item's line, the Agent call's description, the script's arguments
@@ -185,7 +202,9 @@ export interface TranscriptLine {
   at: string;
   kind: 'text' | 'thought' | 'tool' | 'notice' | 'you' | 'milestone';   // thought: the agent's reasoning, when its harness streams it
   text: string;                // text: one merged agent message; tool: its title; you: what was sent; milestone: its words, plain
-  ok?: boolean;                // tool lines
+  ok?: boolean;                // tool lines, once the call has ended and said how
+  running?: true;              // a tool line whose call is still working (reported from its start, ADR-0051); `at` is when it started
+  endedAt?: string;            // a tool line that was running: when it ended (absent ok = its end was never reported: the turn ended first)
   tool?: string;               // tool lines: the tool's own name (Bash, Read, Edit, Agent…), to fold and word them
   act?: string;                // tool lines: what kind of act it was, as the protocol says (read, edit, delete, move, search, execute, think, fetch, other)
   paths?: string[];            // tool lines: the files it touched, as the protocol says

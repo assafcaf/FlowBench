@@ -6,6 +6,7 @@
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Icon, TypeIcon } from '../ui/Icon';
+import { Popover } from '../ui/layer';
 import { useMenuKeys } from '../ui/Menu';
 import type { Talk } from './api';
 import { laneLabel, type VoiceGroup } from './activity';
@@ -50,20 +51,14 @@ export function TalkTo({
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  const pop = useRef<HTMLDivElement>(null);
+  const pop = useRef<HTMLElement>(null);
   const close = (focus = true) => {
     setOpen(false);
     if (focus) trigger.current?.focus();
   };
   const keys = useMenuKeys(() => close());
   useEffect(() => {
-    if (!open) return;
-    (pop.current?.querySelector<HTMLElement>('[aria-checked="true"]') ?? pop.current?.querySelector<HTMLElement>('[role^="menuitem"]'))?.focus();
-    const out = (e: PointerEvent) => {
-      if (!wrap.current?.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener('pointerdown', out);
-    return () => document.removeEventListener('pointerdown', out);
+    if (open) (pop.current?.querySelector<HTMLElement>('[aria-checked="true"]') ?? pop.current?.querySelector<HTMLElement>('[role^="menuitem"]'))?.focus();
   }, [open]);
   const pick = (p: Pick) => {
     setOpen(false);
@@ -96,7 +91,8 @@ export function TalkTo({
         <Icon name="caret" size={14} className="x-car" />
       </button>
       {open ? (
-        <div className="x-pop" role="menu" aria-label="Talk to" ref={pop} onKeyDown={keys}>
+        // as wide as the header it opens from, and a little wider
+        <Popover anchor={wrap} style={{ width: (wrap.current?.offsetWidth ?? 320) + 40 }} onDismiss={() => setOpen(false)} className="x-pop" role="menu" aria-label="Talk to" ref={pop} onKeyDown={keys}>
           <div className="x-cap" role="presentation">
             On the side · its own context
           </div>
@@ -152,7 +148,7 @@ export function TalkTo({
               </div>
             );
           })}
-        </div>
+        </Popover>
       ) : null}
     </div>
   );

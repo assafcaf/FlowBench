@@ -14,6 +14,7 @@ import { useEditor } from '../store/editor';
 import { useVersions } from '../store/versions';
 import { Button, Segmented } from '../ui/controls';
 import { AnyIcon, Icon } from '../ui/Icon';
+import { Popover } from '../ui/layer';
 import { ProblemList } from '../validate/ProblemList';
 import { download, zipName, zipTree } from '../export/zip';
 import { FallbackBanner, HarnessId, outputDoc, takeFileLink, useHarnessIdentity } from './output';
@@ -218,22 +219,16 @@ function BlockPick({ doc, sel, setSel }: { doc: WorkflowFile; sel: Sel; setSel: 
 
 /* ───────── what each target cannot carry ───────── */
 
-/** "Codex 7": each target's T-rule findings, opened under the toolbar. */
+/** "Codex 7": each target's T-rule findings, in a popover under the toolbar. */
 function Degrades({ deg, view, enabled }: { deg: Record<string, Diagnostic[]>; view: View; enabled: TargetId[] }) {
   const ids = (Object.keys(deg) as TargetId[]).filter((id) => (view === 'all' ? enabled.includes(id) : id === view));
   const total = ids.reduce((n, id) => n + deg[id]!.length, 0);
-  const [right, setRight] = useState(false);
+  const [open, setOpen] = useState(false);
+  const btn = useRef<HTMLButtonElement>(null);
   if (!total) return null;
   return (
-    <details
-      className={`x-degrades${right ? ' is-right' : ''}`}
-      onToggle={(e) => {
-        // open toward the side with room: never past the window's right edge
-        const r = e.currentTarget.getBoundingClientRect();
-        setRight(r.left + 560 > window.innerWidth - 16);
-      }}
-    >
-      <summary>
+    <span className="x-degrades">
+      <button ref={btn} type="button" className="x-dsum" aria-expanded={open} onClick={() => setOpen(!open)}>
         Degrades{' '}
         {ids
           .filter((id) => deg[id]!.length)
@@ -242,8 +237,9 @@ function Degrades({ deg, view, enabled }: { deg: Record<string, Diagnostic[]>; v
               {TARGET_NAME[id]} {deg[id]!.length}
             </span>
           ))}
-      </summary>
-      <div className="x-dpanel">
+      </button>
+      {open ? (
+      <Popover anchor={btn} place={{ gap: 8 }} onDismiss={() => setOpen(false)} className="x-dpanel" role="dialog" aria-label="What each target cannot carry">
         {ids.map((id) =>
           deg[id]!.length ? (
             <div key={id}>
@@ -252,8 +248,9 @@ function Degrades({ deg, view, enabled }: { deg: Record<string, Diagnostic[]>; v
             </div>
           ) : null,
         )}
-      </div>
-    </details>
+      </Popover>
+      ) : null}
+    </span>
   );
 }
 

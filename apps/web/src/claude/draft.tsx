@@ -11,7 +11,7 @@
  * alone. While drafting, the menu lists what changed (each a link to it), Discard draft last. The
  * harness version (semver) is not named here: it lives in Project settings and Compile.
  */
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { editor, useEditor } from '../store/editor';
 import { draftChanges, type DraftChange } from '../store/persist';
 import { entityHref, href, isEditable, stepHref, wireHref, workflowHref } from '../store/route';
@@ -19,10 +19,12 @@ import type { EntityKind } from '../ui/types';
 import { COLLECTION } from '../ui/types';
 import { openAsDraft, useVersions, versions } from '../store/versions';
 import { Icon } from '../ui/Icon';
+import { Popover } from '../ui/layer';
 import { Button } from '../ui/controls';
 import { useMenuKeys } from '../ui/Menu';
 import { DISCARD_DRAFT, draftWords, EDIT, SAVE_VERSION, versionWord } from '../ui/stateWords';
 import { useChat } from './chat';
+import { notRunnableReason } from '../validate/diagnostics';
 
 const when = (t: number) => new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
@@ -95,23 +97,12 @@ function changeHref(to: DraftChange['to']): string | null {
   }
 }
 
-function useMenu(): [boolean, (v: boolean) => void, RefObject<HTMLDivElement | null>] {
+/** A menu's open state; a new page closes it. */
+function useMenu(): [boolean, (v: boolean) => void] {
   const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
   const route = useEditor((s) => s.route);
   useEffect(() => setOpen(false), [route]);
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: Event) => box.current && !box.current.contains(e.target as Node) && setOpen(false);
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
-    document.addEventListener('pointerdown', away);
-    document.addEventListener('keydown', esc);
-    return () => {
-      document.removeEventListener('pointerdown', away);
-      document.removeEventListener('keydown', esc);
-    };
-  }, [open]);
-  return [open, setOpen, box];
+  return [open, setOpen];
 }
 
 /** The header's version chip and the lock.
@@ -126,9 +117,9 @@ export function VersionControls() {
   const running = useChat((s) => s.running);
   const list = useVersions();
   const changes = useDraftChangeList();
-  const [open, setOpen, box] = useMenu();
+  const [open, setOpen] = useMenu();
   const chip = useRef<HTMLButtonElement>(null);
-  const pop = useRef<HTMLDivElement>(null);
+  const pop = useRef<HTMLElement>(null);
   const top = list[0];
   const v = versionWord(top?.n ?? 1);
   const word = draft ? draftWords(changes.length) : v;
@@ -149,13 +140,13 @@ export function VersionControls() {
     );
   return (
     <div className="fb-vctl">
-      <div className={`fb-vmenu${draft ? ' is-draft' : ''}`} ref={box}>
+      <div className={`fb-vmenu${draft ? ' is-draft' : ''}`}>
         <button ref={chip} type="button" className="x-vbtn" aria-expanded={open} aria-haspopup="menu" data-vstate={draft ? 'draft' : 'saved'} onClick={() => setOpen(!open)}>
           {word}
           <Icon name="menu" size={12} className="x-caret" />
         </button>
         {open ? (
-          <div className="x-pop" role="menu" aria-label={draft ? 'Draft' : 'Versions'} ref={pop} onKeyDown={keys}>
+          <Popover anchor={chip} place={{ align: 'end' }} onDismiss={() => setOpen(false)} className="x-pop" role="menu" aria-label={draft ? 'Draft' : 'Versions'} ref={pop} onKeyDown={keys}>
             {draft ? (
               <>
                 {changes.length ? (
@@ -222,7 +213,7 @@ export function VersionControls() {
                 </a>
               </>
             )}
-          </div>
+          </Popover>
         ) : null}
       </div>
       {draft ? (
@@ -256,8 +247,10 @@ export function VersionControls() {
 export function SaveVersion() {
   const running = useChat((s) => s.running);
   const next = (useVersions()[0]?.n ?? 1) + 1;
+  const why = notRunnableReason(useEditor((s) => s.doc));
+  const saves = why ? `Saves as ${versionWord(next)}. It won't run yet: ${why}` : `Saves as ${versionWord(next)}`;
   return (
-    <button type="button" className="fb-btn is-primary" disabled={running} title={running ? 'Wait for the assistant to finish, or Stop it' : `Saves as ${versionWord(next)}`} onClick={update}>
+    <button type="button" className="fb-btn is-primary" disabled={running} title={running ? 'Wait for the assistant to finish, or Stop it' : saves} onClick={update}>
       {SAVE_VERSION}
     </button>
   );

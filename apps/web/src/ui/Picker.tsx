@@ -12,6 +12,7 @@ import { addWorkflow, entitiesOf, entityBlurb, newEntity, wfOf } from '../store/
 import { Chip, StepChip } from './Chip';
 import { Button } from './controls';
 import { Icon, type TypeIconKind } from './Icon';
+import { Modal } from './layer';
 import { ENTITY, STEP, isEntityKind } from './types';
 import { nameOf } from '../store/names';
 
@@ -140,8 +141,7 @@ function PickerDialog({ req }: { req: PickerRequest }) {
   };
 
   return (
-    <div className="fb-overlay" onMouseDown={(e) => e.target === e.currentTarget && close()}>
-      <div className="fb-picker" role="dialog" aria-modal="true" aria-labelledby={`${uid}-t`}>
+    <Modal onClose={close} className="fb-picker" aria-labelledby={`${uid}-t`}>
         <header>
           <h2 id={`${uid}-t`}>{req.title}</h2>
           <input
@@ -161,7 +161,10 @@ function PickerDialog({ req }: { req: PickerRequest }) {
               if (to !== undefined) {
                 e.preventDefault();
                 move(to);
-              } else if (e.key === 'Escape') close();
+              } else if (e.key === 'Escape') {
+                e.preventDefault();
+                close();
+              }
               else if (e.key === 'Enter' && opts[i]) {
                 e.preventDefault();
                 choose(opts[i]!.value);
@@ -223,8 +226,7 @@ function PickerDialog({ req }: { req: PickerRequest }) {
             </Button>
           </footer>
         ) : null}
-      </div>
-    </div>
+    </Modal>
   );
 }
 

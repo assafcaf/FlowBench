@@ -23,7 +23,7 @@ const s = useSuite('fidelity-split', {
   mock: {
     rules: [
       { match: 'SPLIT-TICKET', turns: [{ write: 'outputs', text: TASKS.map((t) => `- ${t}`).join('\n') + '\n' }] },
-      // t4's first turn ends without its output; Retry with a note goes on in the same session
+      // t4's first turn ends without its output; Continue with a note goes on in the same session (ADR-0051)
       { match: 'DO-TASK[\\s\\S]*t4 update the docs', turns: [{ delayMs: 200, say: 'I could not find the docs.', write: false }, { write: 'outputs', text: 'docs updated\n' }] },
       { match: 'DO-TASK', turns: [{ delayMs: 300, write: 'outputs', text: 'task done\n' }] },
     ],
@@ -40,7 +40,7 @@ describe.skipIf(skip !== undefined)('ticket split: one agent step per item', () 
     // the item that wrote nothing halts; its card names the missing file; the others finish
     const card = await run.card('main.do');
     expect(await card.innerText()).toMatch(/result-4\.md|did not write|wrote no|missing/i);
-    await run.decide('main.do', 'Retry', RETRY_NOTE);
+    await run.decide('main.do', 'Continue', RETRY_NOTE);
     await run.waitForStatus(/done/i);
 
     const evs = await events(ui, run.id);
@@ -53,7 +53,7 @@ describe.skipIf(skip !== undefined)('ticket split: one agent step per item', () 
     const doneItems = ofType(evs, 'InstanceDone').map((e) => String(e['inst'])).filter((i) => i.startsWith('main:do#'));
     expect(doneItems.sort()).toEqual(TASKS.map((_, i) => `main:do#${String(i + 1)}`).sort());
     expect(ofType(evs, 'Halted').map((h) => h['inst'])).toEqual(['main:do#4']);
-    expect(ofType(evs, 'RetryPressed').map((h) => [h['inst'], h['note']])).toEqual([['main:do#4', RETRY_NOTE]]);
+    expect(ofType(evs, 'HaltResumed').map((h) => [h['inst'], h['action'], h['note']])).toEqual([['main:do#4', 'continue', RETRY_NOTE]]);
     // the siblings were not cancelled or skipped because one item halted
     expect(ofType(evs, 'Cancelled')).toEqual([]);
     expect(ofType(evs, 'StepSkipped').filter((e) => String(e['inst']).startsWith('main:do'))).toEqual([]);

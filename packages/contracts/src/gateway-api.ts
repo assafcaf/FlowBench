@@ -1,5 +1,5 @@
 /**
- * The Gateway's API, `gateway/1.6` (docs/engine-service-spec.md §6, ADR-0024): how a person's
+ * The Gateway's API, `gateway/1.7` (docs/engine-service-spec.md §6, ADR-0024): how a person's
  * client (the web app, the CLI, MCP) reaches FlowBench. A person signs in with an access token
  * issued to them and gets a session; every request after that carries the session. The Gateway
  * fills who acts, keeps each person to their own runs, starts a run from a published version,
@@ -15,8 +15,9 @@ import { z } from 'zod';
 import { Binding, EngineCommands, RunPlace, StartRun } from './engine.js';
 import { RunId, RunSummary, type EngineCommandType } from './engine-api.js';
 
-// 1.7: a run's engine summary names its folder on the engine's disk (ADR-0049)
-export const GATEWAY_CONTRACT = 'gateway/1.7';
+// 1.7: the run command `resumeHalt` (ADR-0051); `retry` stays as its deprecated alias.
+// 1.8: a run's engine summary names its folder on the engine's disk (ADR-0049 amendment 1).
+export const GATEWAY_CONTRACT = 'gateway/1.8';
 export const GATEWAY_SERVICE = 'gateway';
 
 /** The header a request names its idempotency key in (every POST but sign-in, GW6). */

@@ -31,7 +31,7 @@ import { sendsOnEnter } from './keys';
 import { baseName, changedFiles, doingNow, lastMessage } from './present';
 import { actionOf, actionsWords } from './readable';
 import { Markdown } from '../ui/Markdown';
-import { agentHint, BLOCK_STATE, between, clock, runEnd, isFinished, runVoiceName, tokensTitle, tokensWord, triesWord, contextWord, CONTEXT_TITLE, liveContext } from './words';
+import { agentHint, BLOCK_STATE, between, clock, endWord, runEnd, isFinished, runVoiceName, tokensTitle, tokensWord, triesWord, contextWord, CONTEXT_TITLE, liveContext } from './words';
 import {
   activePath,
   ancestors,
@@ -49,6 +49,7 @@ import {
   placeOf,
   scopeAt,
   settlePath,
+  stepOfItem,
   stepOfLane,
   workWords,
   type LaneNode,
@@ -494,13 +495,13 @@ function Middle(p: MiddleProps) {
   const openItem = (i: NeedsItem) => {
     if (p.onPlace(i.id)) return;
     if (i.lane) return p.onLane(i.lane);
-    const id = i.key?.split('.')[1];
-    if (id && scope.wf.steps.some((s) => s.id === id) && i.key?.startsWith(`${scope.wf.id}.`)) p.onSel({ step: id });
+    const id = stepOfItem(scope, i);
+    if (id !== undefined) p.onSel({ step: id });
     else p.onSel({ voice: 'run' });
   };
   // An agent that finished hands on to the next steps: what waits on you there is offered right under its result.
   const handoff = (l: Lane) =>
-    l.state === 'done' && step ? elsewhere.filter((i) => !i.lane && nextOf(scope.wf, step.id).some((n) => i.key === `${scope.wf.id}.${n.step.id}`)) : [];
+    l.state === 'done' && step ? elsewhere.filter((i) => !i.lane && nextOf(scope.wf, step.id).some((n) => stepOfItem(scope, i) === n.step.id)) : [];
   const voice = lane?.id ?? '';
   const shown = [...(p.older?.[voice] ?? []), ...p.lines.filter((l) => (l.lane ?? '') === voice)];
 
@@ -514,7 +515,7 @@ function Middle(p: MiddleProps) {
     to = { kind: 'run' };
   } else if (lane) {
     // its own questions, and what its step asks (a halt of the step it works for has no agent)
-    const own = items.filter((i) => i.lane === lane.id || (!i.lane && !!i.key && (i.key === `${scope.wf.id}.${step.id}` || i.key.startsWith(`${scope.wf.id}.${step.id}.`))));
+    const own = items.filter((i) => i.lane === lane.id || (!i.lane && stepOfItem(scope, i) === step.id));
     body = (
       <>
         <div className="fb-lhead">
@@ -727,7 +728,7 @@ function EndView({ scope, step }: { scope: Scope; step: Step }) {
   const files = outputsOf(b?.rows ?? []);
   return (
     <div className="fb-rgate">
-      <p className="x-q">{b?.state === 'done' ? 'The run reached its end.' : 'The run has not reached its end.'}</p>
+      <p className="x-q">{endWord(scope.run.state, b?.state === 'done', scope.path.length > 0)}</p>
       <p className="x-quiet">
         {w.word}
         {'deliver' in step && step.deliver ? ` · ${step.deliver}` : ''}

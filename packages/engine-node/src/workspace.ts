@@ -147,12 +147,16 @@ export function itemsIn(text: string, match?: string, max = Number.POSITIVE_INFI
   return items;
 }
 
-/** A file's content hash; null when it is not there or empty (assumption E4: an empty file is not written work). */
+/**
+ * A file's content hash; null when no file is there (a folder is not a file). An empty file has a
+ * hash like any other: it is written (assumption E4, ADR-0051). Whether empty is acceptable is the
+ * artifact type's own structure check, never this one.
+ */
 export function hashOf(abs: string): string | null {
   return (
     unlessAbsent(() => {
       const st = statSync(abs);
-      return st.isFile() && st.size > 0 ? createHash('sha256').update(readFileSync(abs)).digest('hex') : null;
+      return st.isFile() ? createHash('sha256').update(readFileSync(abs)).digest('hex') : null;
     }) ?? null
   );
 }

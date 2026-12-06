@@ -145,19 +145,23 @@ describe('the app crashes while two turns are at work', { timeout: 240_000 }, ()
     // the app comes back on the same data; both started turns halt, neither is redone on its own
     const second = await app(env);
     stops.push(second.stop);
-    const halted = new Set<string>();
+    // each halt's id is its own (ADR-0051): `halt<seq>` of its Halted event
+    const halted = new Map<string, string>();
     const after = await until(second.web, runId, before.at(-1)?.seq ?? 0, (e) => {
-      if (e.type === 'Halted') halted.add(String(e['inst']));
+      if (e.type === 'Halted') halted.set(String(e['inst']), `halt${String(e.seq)}`);
       return halted.has('main:code') && halted.has('main:docs');
     });
     expect(after.filter((e) => e.type === 'Resumed').map((e) => e['crash'])).toEqual([true]);
-    for (const h of after.filter((e) => e.type === 'Halted')) expect(String(h['why'])).toMatch(/part of its work/i);
+    for (const h of after.filter((e) => e.type === 'Halted')) {
+      expect(String(h['why'])).toMatch(/part of its work/i);
+      expect(h['kind']).toBe('crash');
+    }
     const turnsAfterCrash = after.filter((e) => e.type === 'EffectRequested' && (e['input'] as { kind: string }).kind === 'turn');
     expect(turnsAfterCrash).toEqual([]);
 
     // Retry each: each runs again from its brief, and the run goes on to its gate; Ship ends it
-    await command(second.web, runId, 'retry', { inst: 'main:code' });
-    await command(second.web, runId, 'retry', { inst: 'main:docs' });
+    await command(second.web, runId, 'resumeHalt', { halt: halted.get('main:code'), action: 'retry' });
+    await command(second.web, runId, 'resumeHalt', { halt: halted.get('main:docs'), action: 'retry' });
     const toGate = await until(second.web, runId, after.at(-1)?.seq ?? 0, (e) => e.type === 'AskedPerson' && e['inst'] === 'main:review');
     const ask = toGate.at(-1);
     await command(second.web, runId, 'answer', { item: String(ask?.['item']), answer: 'ship' });

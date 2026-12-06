@@ -59,10 +59,10 @@ describe.skipIf(!contracts)(`the handshake${contracts ? '' : ` (${missing('@flow
     const r = C().check(answer, { item: 'q1' });
     expect(r).toMatchObject({ ok: false, error: { code: 'invalid' } });
     expect(r.error?.message).toMatch(/answer/);
-    expect(C().check(C().EngineCommands.retry, { inst: '' }).ok).toBe(false);
+    expect(C().check(C().EngineCommands['resumeHalt'], { halt: '', action: 'retry' }).ok).toBe(false);
   });
 
   it('lists every engine/1 command of the spec', () => {
-    for (const c of ['start', 'answer', 'retry', 'stop', 'resume']) expect(Object.keys(C().EngineCommands)).toContain(c);
+    for (const c of ['start', 'answer', 'resumeHalt', 'retry', 'stop', 'resume']) expect(Object.keys(C().EngineCommands)).toContain(c);
   });
 });

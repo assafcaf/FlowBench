@@ -114,6 +114,10 @@ describe('one insert: a block on a wire keeps its own ports (round 4)', () => {
     const toGate = wf.connections.find((c) => c.to.step === g.id && c.kind !== 'loop')!;
     expect(connectionArtifact(d, wf, toGate)).toBe('spec');
     expect(g.loopTo).toBe(r.id);
+    // a new agent step says what it does before it can run (F32)
+    expect(validate(d).filter((x) => x.level === 'error' && x.at.workflow === 'triage').map((x) => x.rule)).toEqual(['F32']);
+    const added = wf.steps.find((s) => s.id === r.id);
+    if (added?.kind === 'agent') added.task = 'Write the spec.';
     expect(validate(d).filter((x) => x.level === 'error' && x.at.workflow === 'triage')).toEqual([]);
   });
 });

@@ -6,14 +6,14 @@
 .fb-wfx > .fb-canvas { position: absolute; inset: 0; }
 
 /* ───── the tool rail: add a block, the Outline ───── */
-.fb-lrail { position: absolute; top: var(--sp-3); left: var(--sp-3); z-index: 8; display: flex; flex-direction: column; gap: var(--sp-0); padding: var(--sp-1); background: var(--bg-raised); border-radius: var(--r-lg); box-shadow: var(--shadow-float); }
+.fb-lrail { position: absolute; top: var(--sp-3); left: var(--sp-3); z-index: var(--z-panel); display: flex; flex-direction: column; gap: var(--sp-0); padding: var(--sp-1); background: var(--bg-raised); border-radius: var(--r-lg); box-shadow: var(--shadow-float); }
 .fb-lrail .x-tool { width: var(--h-lg); height: var(--h-lg); display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--r-md); background: none; color: var(--fg-2); cursor: pointer; }
 .fb-lrail .x-tool:hover { background: var(--bg-hover); color: var(--fg); }
 .fb-lrail .x-tool.is-on { background: var(--bg-selected); color: var(--fg); }
 .fb-lrail .x-tool:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 
 /* ───── the Outline, floating beside the rail ───── */
-.fb-lpanel { position: absolute; top: var(--sp-3); left: 60px; height: calc(100% - 88px); width: 288px; z-index: 9; display: flex; flex-direction: column; min-height: 0; background: var(--bg-raised); border-radius: var(--r-lg); box-shadow: var(--shadow-float); overflow: hidden; animation: fb-in-left .16s ease-out; }
+.fb-lpanel { position: absolute; top: var(--sp-3); left: 60px; height: calc(100% - 88px); width: 288px; z-index: var(--z-panel); display: flex; flex-direction: column; min-height: 0; background: var(--bg-raised); border-radius: var(--r-lg); box-shadow: var(--shadow-float); overflow: hidden; animation: fb-in-left .16s ease-out; }
 .fb-lpanel > header { display: flex; align-items: center; justify-content: space-between; padding: var(--sp-3) var(--sp-2) var(--sp-2) var(--sp-4); }
 .fb-lpanel > header h2 { font: var(--text-heading); margin: 0; }
 .fb-lpanel .x-close { width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--r-md); background: none; color: var(--fg-2); cursor: pointer; }
@@ -21,13 +21,13 @@
 .fb-lpanel .fb-otree { flex: 1; min-height: 0; }
 
 /* ───── inspector: slides in over the canvas on selection ───── */
-.fb-idock { position: absolute; top: var(--sp-3); right: var(--sp-3); bottom: var(--sp-3); width: 368px; max-width: calc(100% - 88px); z-index: 9; display: flex; min-height: 0; border-radius: var(--r-lg); box-shadow: var(--shadow-float); overflow: hidden; animation: fb-in-right .18s ease-out; }
+.fb-idock { position: absolute; top: var(--sp-3); right: var(--sp-3); bottom: var(--sp-3); width: 368px; max-width: calc(100% - 88px); z-index: var(--z-panel); display: flex; min-height: 0; border-radius: var(--r-lg); box-shadow: var(--shadow-float); overflow: hidden; animation: fb-in-right .18s ease-out; }
 .fb-idock > .fb-inspector { flex: 1; min-width: 0; min-height: 0; border: 0 !important; background: var(--bg-raised); }
 .fb-idock .fb-inspector > header { position: relative; }
 .fb-idock .fb-inspector > header .x-acts { position: absolute; top: 10px; right: 10px; display: flex; gap: var(--sp-1); }
 .fb-idock .fb-inspector > header h2 { padding-right: 96px; }
 /* The selected wire's kind switch stays clickable over the panel's edge. */
-.fb-wfx .react-flow__edge-toolbar { z-index: 10; }
+.fb-wfx .react-flow__edge-toolbar { z-index: var(--z-bar); }
 @keyframes fb-in-right { from { transform: translateX(24px); opacity: 0; } to { transform: none; opacity: 1; } }
 @keyframes fb-in-left { from { transform: translateX(-16px); opacity: 0; } to { transform: none; opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .fb-idock, .fb-lpanel { animation: none; } }
@@ -41,9 +41,7 @@
 .fb-ctools .x-tool:hover, .fb-ctools .x-zoom:hover { background: var(--bg-hover); color: var(--fg); }
 .fb-ctools .x-tool.is-on { background: var(--bg-selected); color: var(--fg); }
 .fb-ctools button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-.fb-ctools .fb-cmenu.x-more { position: absolute; left: auto; right: 0; bottom: calc(100% + var(--sp-2)); }
 .fb-wfx .fb-probs { height: calc(var(--h-md) + 2 * var(--sp-1)); gap: var(--sp-1); padding: 0 var(--sp-3); border-radius: var(--r-lg); box-shadow: var(--shadow-float); font-weight: var(--fw-medium); color: var(--fg); }
-.fb-wfx .fb-keys { bottom: 64px; left: var(--sp-3); }
 .fb-wfx .fb-drawer { left: var(--sp-3); right: var(--sp-3); bottom: 60px; }
 .fb-wfx:has(.fb-idock) .fb-drawer { right: 392px; }
 .fb-wfx .fb-minimap { bottom: 60px !important; right: var(--sp-3) !important; margin: 0 !important; border-radius: var(--r-lg); box-shadow: var(--shadow-float); overflow: hidden; }

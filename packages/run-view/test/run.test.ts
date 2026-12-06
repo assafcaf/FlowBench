@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { EngineEvent, PlanGate, PlanRoute, PlanScript, PlanStep, PlanWf, RunPlanContract } from '@flowbench/contracts';
 import type { NeedsItem, RunView } from '@flowbench/schema/runs';
 import type { RunFold} from '../src/index.js';
-import { endState, haltInstOf } from '../src/index.js';
+import { endState } from '../src/index.js';
 import { agent, askingAgent, askOnce, drive, foldAll, logOf, planOf, present, started, type Answer, type Driven } from './support.js';
 
 const go: PlanRoute = { go: { skip: [] } };
@@ -147,13 +147,14 @@ describe('RV7 a halt is the run note while it waits', () => {
       ['abandon', 'Abandon…', 'Ends the run for good'],
     ]);
     expect(v.note).toBe(halt.question);
-    expect(v.lanes[0]).toMatchObject({ kind: 'script', who: 'run-tests', title: 'run-tests --all', state: 'failed', result: 'failed' });
+    // the halted script's lane needs you, as its step does: never "failed" while you can retry it (runs (r))
+    expect(v.lanes[0]).toMatchObject({ kind: 'script', who: 'run-tests', title: 'run-tests --all', state: 'waiting', result: 'failed' });
     fail = false;
-    await d.run.retry({ inst: present(haltInstOf(halt.id), 'the halted step'), note: 'Flaky' });
+    await d.run.resumeHalt({ halt: halt.id, action: 'retry' });
     await d.settle();
     const after = viewOf(d).run;
     expect(after.state).toBe('done');
-    expect(after.items[0]?.answered).toMatchObject({ answer: 'retry', label: 'Retry', comment: 'Flaky', by: 'elsewhere' });
+    expect(after.items[0]?.answered).toMatchObject({ answer: 'retry', label: 'Retry', by: 'elsewhere' });
     expect(after.lanes).toHaveLength(1);
     expect(after.lanes[0]).toMatchObject({ state: 'done', result: 'passed' });
   });
@@ -327,13 +328,49 @@ describe('RV17 a lane per try of a step that runs an agent or a script', () => {
     expect(running.lanes[0]?.endedAt).toBeUndefined();
   });
 
-  it('RV17: a loop back gives the step a new lane; a failed effect fails its lane', async () => {
+  it('RV17: a loop back gives the step a new lane; a failed effect halts the step, so its lane needs you until it is retried', async () => {
     const d = await drive(reviewPlan());
     await d.run.answer({ item: openItem(viewOf(d).run, 'gate').id, answer: 'needs-work', comment: 'More' });
     await d.settle();
     expect(viewOf(d).run.lanes.map((l) => l.id)).toEqual(['e-main.design#1', 'e-main.design#2']);
-    const broke = await drive(planOf([agent('design')], [['design']]), { answer: (i) => (i.kind === 'turn' ? Promise.reject(new Error('The agent could not start.')) : undefined) });
-    expect(viewOf(broke).run.lanes[0]?.state).toBe('failed');
+    let down = true;
+    const broke = await drive(planOf([agent('design')], [['design']]), { answer: (i) => (i.kind === 'turn' && down ? Promise.reject(new Error('The agent could not start.')) : undefined) });
+    const v = viewOf(broke).run;
+    expect(v.lanes[0]?.state).toBe('waiting');
+    const halt = openItem(v, 'halt');
+    expect(halt.halt).toBe('worker');
+    down = false;
+    await broke.run.resumeHalt({ halt: halt.id, action: 'retry' });
+    await broke.settle();
+    expect(viewOf(broke).run.lanes.map((l) => l.state)).toEqual(['done']);
+  });
+});
+
+describe('RV19 the ways on from a halt (ADR-0051)', () => {
+  it('RV21: a turn that halted in its session offers Retry from its brief (a note optional) and Continue in its session (a note needed); Continue answers it', async () => {
+    let lazy = true;
+    const d = await drive(planOf([agent('design')], [['design']]), {
+      answer: (i) => (i.kind === 'turn' && lazy ? { kind: 'turn', stopReason: 'end_turn', last: 'Done.', session: 's-design', hashes: Object.fromEntries(i.outputs.map((p) => [p, null])) } : undefined),
+    });
+    const f = foldAll(d.log);
+    const h = openItem(f.view().run, 'halt');
+    expect(h.halt).toBe('step');
+    expect(h.at).toMatchObject({ workflow: 'main', step: 'design' });
+    expect(h.answers.map((a) => [a.id, a.label, a.consequence, a.takesNote, a.needsComment])).toEqual([
+      ['retry', 'Retry', 'Runs Design again from its brief', true, undefined],
+      ['continue', 'Continue', 'Tells a-design your note in its session', undefined, true],
+      ['abandon', 'Abandon…', 'Ends the run for good', undefined, true],
+    ]);
+    expect(f.commandFor(h.id, 'continue', 'Write it now.')).toEqual({ type: 'resumeHalt', body: { halt: h.id, action: 'continue', note: 'Write it now.' } });
+    expect(f.commandFor(h.id, 'continue', '  ')).toBeUndefined();
+    expect(f.commandFor(h.id, 'retry', 'Shorter')).toEqual({ type: 'resumeHalt', body: { halt: h.id, action: 'retry', note: 'Shorter' } });
+    lazy = false;
+    await d.run.resumeHalt({ halt: h.id, action: 'continue', note: 'Write it now.' });
+    await d.settle();
+    const after = foldAll(d.log).view();
+    expect(after.run.items.find((n) => n.id === h.id)?.answered).toMatchObject({ answer: 'continue', label: 'Continue', comment: 'Write it now.' });
+    expect(after.lines.find((l) => l.kind === 'milestone' && l.verb === 'continue')?.fields).toEqual(['Write it now.']);
+    expect(after.run.state).toBe('done');
   });
 });
 
@@ -349,6 +386,37 @@ describe('RV18 the transcript', () => {
     expect(lines[2]).toMatchObject({ ok: true, tool: 'Read', act: 'read', paths: ['brief.md'] });
     expect(viewOf(d).lines.at(-1)).toMatchObject({ kind: 'notice' });
     expect(viewOf(d).lines.at(-1)?.text).toContain('the run is finished');
+  });
+
+  it('RV18: a tool call reported from its start is one line, running until it ends; a call whose end never came stops when its turn ends (ADR-0051)', async () => {
+    const seen: Array<{ running?: true; ok?: boolean; text: string; paths?: string[] }> = [];
+    const d = await drive(planOf([agent('design')], [['design']]), {
+      quiet: true,
+      answer: (i, ctx) => {
+        if (i.kind !== 'turn') return undefined;
+        ctx.progress({ kind: 'tool', name: 'Terminal', call: 'c1', status: 'pending', act: 'execute' });
+        ctx.progress({ kind: 'tool', name: 'Ran npm test', call: 'c1', status: 'running', tool: 'Bash', act: 'execute', paths: ['a.ts'] });
+        ctx.progress({ kind: 'tool', name: 'Read b.md', call: 'c2', status: 'running', act: 'read' });
+        ctx.progress({ kind: 'tool', name: 'Ran npm test', call: 'c1', status: 'failed', tool: 'Bash', act: 'execute', error: 'exit 1' });
+        return undefined;
+      },
+    });
+    await d.settle();
+    // while the turn ran: the log up to the last progress shows c1 and c2 running
+    const upTo = d.log.findLastIndex((e) => e.type === 'EffectProgress');
+    for (const l of foldAll(d.log.slice(0, upTo)).view().lines) if (l.kind === 'tool') seen.push(l);
+    expect(seen).toEqual([expect.objectContaining({ text: 'Ran npm test', running: true, paths: ['a.ts'] }), expect.objectContaining({ text: 'Read b.md', running: true })]);
+    const lines = viewOf(d).lines.filter((l) => l.kind === 'tool');
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toMatchObject({ text: 'Ran npm test', ok: false, tool: 'Bash', error: 'exit 1' });
+    expect(lines[0]).not.toHaveProperty('running');
+    expect(lines[0]).not.toHaveProperty('paths');
+    expect(lines[0]?.endedAt).toBeDefined();
+    // c2 never said how it ended: it stopped running when its turn ended, with no ok
+    expect(lines[1]).not.toHaveProperty('running');
+    expect(lines[1]).not.toHaveProperty('ok');
+    expect(lines[1]?.endedAt).toBeDefined();
+    expect(viewOf(d).run.lanes[0]?.tools).toBe(2);
   });
 
   it('RV18: what the person sends is a you line in the lane of the agent it went to; words not taken are a notice', async () => {
@@ -432,17 +500,17 @@ describe('RV19 a gate asks the person with its answers and what each does', () =
 });
 
 describe('RV20 an agent that asks gets a question item', () => {
-  it('RV20: its words as the question, its lane, one Send answer; the reply is recorded', async () => {
+  it('RV20: its words as the question, its lane, one Answer; the reply is recorded', async () => {
     const d = await drive(planOf([askingAgent('design')], [['design']]), { answer: askOnce() });
     const v = viewOf(d).run;
     const q = openItem(v, 'question');
-    expect(q).toMatchObject({ asks: 'a-design', question: 'Which colour?', show: [{ path: '.work/runs/r1/design-q.md', name: 'design-q.md' }], lane: v.lanes[0]?.id, answers: [{ id: 'reply', label: 'Send', needsComment: true }] });
+    expect(q).toMatchObject({ asks: 'a-design', question: 'Which colour?', show: [{ path: '.work/runs/r1/design-q.md', name: 'design-q.md' }], lane: v.lanes[0]?.id, answers: [{ id: 'reply', label: 'Answer', needsComment: true }] });
     expect(row(v, 'main.design')).toMatchObject({ status: 'start', waiting: true });
     expect(v.lanes[0]?.state).toBe('waiting');
     await d.run.answer({ item: q.id, answer: 'Blue' });
     await d.settle();
     const after = viewOf(d).run;
-    expect(after.items[0]?.answered).toMatchObject({ answer: 'reply', label: 'Send', comment: 'Blue' });
+    expect(after.items[0]?.answered).toMatchObject({ answer: 'reply', label: 'Answer', comment: 'Blue' });
     expect(after.lanes).toHaveLength(1);
   });
 });
@@ -457,7 +525,7 @@ describe('RV21 a halt asks the person to Retry or Abandon', () => {
     const halt = openItem(viewOf(d).run, 'halt');
     expect(halt.answers[0]?.consequence).toBe('Back to Design · one more try');
     expect(row(viewOf(d).run, 'main.ok').status).toBe('blocked');
-    await d.run.retry({ inst: present(haltInstOf(halt.id), 'inst') });
+    await d.run.resumeHalt({ halt: halt.id, action: 'retry' });
     await d.settle();
     const v = viewOf(d).run;
     expect(v.items.find((i) => i.id === halt.id)?.answered).toMatchObject({ answer: 'retry' });

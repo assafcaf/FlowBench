@@ -46,8 +46,8 @@ import { ConnectionLine } from './ConnectionLine';
 import { ContextMenu, openMenuAt } from './ContextMenu';
 import { IN, OUT, kindFor, probeConnection } from './connect';
 import { buildFlow, layoutOverlaps, type BlockNode as BlockNodeT, type WireEdge } from './derive';
-import { CANVAS_KEYS, useCanvasKeys } from './keys';
-import { CARD_W, tidy, type Size } from './layout';
+import { useCanvasKeys } from './keys';
+import { CARD_W, FLOW_Z, tidy, type Size } from './layout';
 import { QuickAdd, quickFromDrop } from './QuickAdd';
 import { openChipAt } from './RefChip';
 import { hoverWire, useCanvasUi, view } from './ui';
@@ -104,7 +104,7 @@ function CanvasInner() {
       const old = new Map(prev.map((n) => [n.id, n]));
       return derived.nodes.map((n) => {
         const o = old.get(n.id);
-        return { ...n, ...(o?.measured ? { measured: o.measured } : {}), ...(o?.dragging ? { position: o.position, dragging: true } : {}), selected: selection?.kind === 'step' && selection.id === n.id, ...(peek === n.id ? { zIndex: 1000 } : {}) };
+        return { ...n, ...(o?.measured ? { measured: o.measured } : {}), ...(o?.dragging ? { position: o.position, dragging: true } : {}), selected: selection?.kind === 'step' && selection.id === n.id, ...(peek === n.id ? { zIndex: FLOW_Z.peek } : {}) };
       });
     });
   }, [derived.nodes, selection, peek]);
@@ -377,20 +377,6 @@ function CanvasInner() {
           {statusWords(errs, warns)}
         </button>
       </div>
-      {keysOpen ? (
-        <div className="fb-keys" role="dialog" aria-label="Canvas keys">
-          <dl>
-            {CANVAS_KEYS.map(([k, w]) => (
-              <div key={k}>
-                <dt>
-                  <kbd>{k}</kbd>
-                </dt>
-                <dd>{w}</dd>
-              </div>
-            ))}
-          </dl>
-        </div>
-      ) : null}
 
       {drawer ? <ValidateDrawer /> : null}
       <QuickAdd />

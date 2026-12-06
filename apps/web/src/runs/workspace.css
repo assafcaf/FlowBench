@@ -34,7 +34,7 @@
 .fb-runcanvas .fb-block.rs-needs-you { border-color: var(--needs-solid); box-shadow: 0 0 0 2px var(--needs-solid); }
 .fb-runcanvas .fb-block.rs-failed, .fb-runcanvas .fb-block.rs-rejected { border-color: var(--failed-solid); }
 .fb-runcanvas .fb-block.is-sel { border-color: var(--fg); box-shadow: 0 0 0 1px var(--fg); }
-.fb-runcanvas .fb-block .x-rs { position: absolute; top: calc(var(--h-sm) / -2); right: calc(var(--h-sm) / -2); z-index: 1; display: grid; place-items: center; width: var(--h-sm); height: var(--h-sm); border-radius: var(--r-full); background: var(--bg-raised); box-shadow: 0 0 0 1px var(--line-strong); color: var(--fg-3); }
+.fb-runcanvas .fb-block .x-rs { position: absolute; top: calc(var(--h-sm) / -2); right: calc(var(--h-sm) / -2); z-index: var(--z-lift); display: grid; place-items: center; width: var(--h-sm); height: var(--h-sm); border-radius: var(--r-full); background: var(--bg-raised); box-shadow: 0 0 0 1px var(--line-strong); color: var(--fg-3); }
 .fb-runcanvas .fb-block .x-pl { display: none; }
 .fb-runcanvas .fb-block .x-rs.is-running { color: var(--running-fg); }
 .fb-runcanvas .fb-block .x-rs.is-done { color: var(--done-fg); }

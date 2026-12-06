@@ -37,7 +37,9 @@ async function play(h: Held, o: { gate?: (inst: string, n: number) => { answer: 
       continue;
     }
     if (op.halted.length && o.retry) {
-      await h.run.retry({ inst: nth(op.halted, 0, 'one'), note: 'Try again.' });
+      // a note where a step that works next takes one (an agent); a script takes none
+      const inst = nth(op.halted, 0, 'one');
+      await h.resume(inst, 'Try again.').catch((e: unknown) => (e instanceof Error && 'code' in e && e.code === 'invalid' ? h.resume(inst) : Promise.reject(e instanceof Error ? e : new Error(String(e)))));
       await h.settle();
       continue;
     }
@@ -78,7 +80,7 @@ describe.skipIf(!makeRun)(`regression scenarios (engine)${makeRun ? '' : ` (${mi
     const back = ofType(h.events(), 'LoopWentBack');
     expect(back.length).toBe(nth(back, 0, 'one').max);
     expect(last(ofType(h.events(), 'Halted'), 'one').loop).toBeDefined();
-    await h.run.retry({ inst: halt, note: 'Last chance: keep it short.' });
+    await h.resume(halt, 'Last chance: keep it short.');
     await h.settle();
     const after = last(ofType(h.events(), 'LoopWentBack'), 'one');
     expect(after).toMatchObject({ count: 1 });
@@ -150,7 +152,7 @@ describe.skipIf(!makeRun)(`regression scenarios (engine)${makeRun ? '' : ` (${mi
     const n = h.events().length;
     await h.work();
     expect(turns(h.events().slice(n), new RegExp(halt.inst.replace(/[#/]/g, '.'))), 'no automatic redo').toEqual([]);
-    await h.run.retry({ inst: halt.inst });
+    await h.resume(halt.inst);
     await h.settle();
     await play(h);
     expect(h.open().ended).toBe('success');
@@ -167,7 +169,7 @@ describe.skipIf(!makeRun)(`regression scenarios (engine)${makeRun ? '' : ` (${mi
     await play(h, { stop: (x) => x.open().halted.length > 0 });
     const halt = first(h.open().halted, 'a halted step');
     expect(halt).toMatch(/^main\/each#2:write$/);
-    await h.run.retry({ inst: halt });
+    await h.resume(halt);
     await h.settle();
     await play(h, { retry: true });
     expect(h.open().ended).toBe('success');
@@ -185,9 +187,9 @@ describe.skipIf(!makeRun)(`regression scenarios (engine)${makeRun ? '' : ` (${mi
     await h.settle();
     const took = ofType(h.events(), 'SlotTaken').map((e) => e.inst);
     expect(took.some((i) => /implement-task#3$/.test(i)), 'the next copy takes the freed place').toBe(true);
-    await h.run.retry({ inst: halt });
+    await h.resume(halt);
     await h.settle();
-    const sinceRetry = h.events().slice(last(ofType(h.events(), 'RetryPressed'), 'one').seq);
+    const sinceRetry = h.events().slice(last(ofType(h.events(), 'HaltResumed'), 'one').seq);
     const wait = sinceRetry.find((e) => e.type === 'WaitingForSlot');
     expect(wait, 'the retried copy waits for a place while two work').toBeDefined();
     await play(h, { retry: true });
@@ -248,11 +250,11 @@ describe.skipIf(!makeRun)(`regression scenarios (engine)${makeRun ? '' : ` (${mi
     const writes = turns(h.events(), /each#1:write$/);
     expect(writes.length).toBe((nth(loops, 0, 'one').max) + 1);
     const halt = first(h.open().halted, 'a halted step');
-    await h.run.retry({ inst: halt });
+    await h.resume(halt);
     await h.settle();
     await play(h, { stop: (x) => x.open().halted.length > 0 });
     // a fresh budget: from the Retry to the next halt, the loop goes back exactly max times again
-    const retrySeq = last(ofType(h.events(), 'RetryPressed'), 'one').seq;
+    const retrySeq = last(ofType(h.events(), 'HaltResumed'), 'one').seq;
     const again = ofType(h.events(), 'LoopWentBack').filter((e) => e.seq > retrySeq);
     expect(again.length).toBe(nth(loops, 0, 'one').max);
     expect(h.open().halted).toEqual([halt]);

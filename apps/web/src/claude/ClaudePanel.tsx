@@ -15,6 +15,7 @@ import { attachmentLabel, MAX_FILES, pastedName, readAttachment, type Attachment
 import { chatStore, toolSummary, useChat, type Ask, type ChatMessage } from './chat';
 import { tokenCount } from './fold';
 import { Icon } from '../ui/Icon';
+import { Popover } from '../ui/layer';
 import { PermissionButtons } from '../ui/PermissionPrompt';
 import './claude.css';
 
@@ -223,6 +224,7 @@ export function ClaudePanel() {
   const history = useChat((s) => s.history);
   const chatId = useChat((s) => s.chatId);
   const [showHistory, setShowHistory] = useState(false);
+  const histBtn = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (available !== null) return;
@@ -274,8 +276,10 @@ export function ClaudePanel() {
         </a>
         <div className="x-hist">
           <button
+            ref={histBtn}
             type="button"
             className="fb-btn is-quiet is-small"
+            aria-haspopup="menu"
             disabled={!history.some((h) => h.id !== chatId) || running}
             aria-expanded={showHistory}
             onClick={() => setShowHistory(!showHistory)}
@@ -285,7 +289,7 @@ export function ClaudePanel() {
             <Icon name="chats" />
           </button>
           {showHistory ? (
-            <ul className="x-menu" role="menu">
+            <Popover as="ul" anchor={histBtn} place={{ align: 'end' }} onDismiss={() => setShowHistory(false)} className="x-menu" role="menu">
               {history
                 .filter((h) => h.id !== chatId)
                 .map((h) => (
@@ -303,7 +307,7 @@ export function ClaudePanel() {
                     </button>
                   </li>
                 ))}
-            </ul>
+            </Popover>
           ) : null}
         </div>
         <button type="button" className="fb-btn is-quiet is-small" disabled={!messages.length || running} onClick={() => chatStore().getState().reset()} title="New chat: start a new conversation (this one stays in History)" aria-label="New chat">

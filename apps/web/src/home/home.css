@@ -40,7 +40,7 @@
 .fb-home .x-menu .x-mb { width: 26px; padding: 0; opacity: 0; transition: opacity .12s; }
 .fb-home .x-card:hover .x-mb, .fb-home .x-card:focus-within .x-mb, .fb-home .x-mb[aria-expanded="true"] { opacity: 1; }
 @media (hover: none) { .fb-home .x-menu .x-mb { opacity: 1; } }
-.fb-home .x-menu .x-pop { position: absolute; right: 0; bottom: 30px; z-index: 20; list-style: none; margin: 0; padding: var(--sp-1); min-width: 190px; background: var(--bg-raised); border-radius: var(--r-lg); box-shadow: var(--shadow-float); }
+.fb-home .x-menu .x-pop { list-style: none; margin: 0; padding: var(--sp-1); min-width: 190px; background: var(--bg-raised); border-radius: var(--r-lg); box-shadow: var(--shadow-float); }
 .fb-home .x-menu .x-pop button { width: 100%; text-align: left; border: 0; background: none; padding: var(--sp-1h) var(--sp-2); border-radius: var(--r-sm); color: var(--fg); font: var(--text-body); cursor: pointer; }
 .fb-home .x-menu .x-pop button:hover:not(:disabled) { background: var(--bg-hover); }
 .fb-home .x-menu .x-pop button:disabled { color: var(--fg-3); cursor: not-allowed; }

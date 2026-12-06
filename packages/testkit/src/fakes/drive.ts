@@ -4,7 +4,7 @@
  * The driver reads only the log (never the engine's state), so the same driver judges any
  * engine that keeps the contract.
  */
-import type { RunPlanContract } from '@flowbench/contracts';
+import { ContractError, type RunPlanContract } from '@flowbench/contracts';
 import { rng, type Rng } from '../rng.js';
 import { CALM, MemLog, World, settle as settleRun, watchOf, type LogEvent, type MakeRun, type EngineRun, type Trouble } from './world.js';
 import { pinFor } from './pin.js';
@@ -59,10 +59,11 @@ export interface DriveResult {
   log: MemLog;
 }
 
-/** What is open in a log: questions not answered, halts not retried. */
-export function openOf(events: readonly LogEvent[]): { items: OpenItem[]; halted: string[]; stopped: boolean; ended?: string } {
+/** What is open in a log: questions not answered, halts not resumed (`halts`: each halted step with its halt's id, `halt<seq>`, ADR-0051). */
+export function openOf(events: readonly LogEvent[]): { items: OpenItem[]; halted: string[]; halts: Array<{ inst: string; halt: string }>; stopped: boolean; ended?: string } {
   const items = new Map<string, OpenItem>();
-  const halted = new Set<string>();
+  /** Each halted step and the id of its halt. */
+  const halted = new Map<string, string>();
   let stopped = false;
   let ended: string | undefined;
   const permissionOf = new Map<string, string[]>();
@@ -88,9 +89,10 @@ export function openOf(events: readonly LogEvent[]): { items: OpenItem[]; halted
         items.delete(e.item);
         break;
       case 'Halted':
-        halted.add(e.inst);
+        halted.set(e.inst, `halt${String(e.seq)}`);
         break;
       case 'RetryPressed':
+      case 'HaltResumed':
         halted.delete(e.inst);
         break;
       case 'InstanceDone':
@@ -105,7 +107,7 @@ export function openOf(events: readonly LogEvent[]): { items: OpenItem[]; halted
         const opened = p ? `${p.scope}/${p.step}${p.n !== undefined ? `#${String(p.n)}` : ''}` : e.inst;
         const gone = (x: string) => x === e.inst || inside(x, opened);
         for (const [k, it] of items) if (gone(it.inst)) items.delete(k);
-        for (const h of [...halted]) if (gone(h)) halted.delete(h);
+        for (const h of [...halted.keys()]) if (gone(h)) halted.delete(h);
         break;
       }
       case 'LoopWentBack':
@@ -144,7 +146,7 @@ export function openOf(events: readonly LogEvent[]): { items: OpenItem[]; halted
         break;
     }
   }
-  return { items: [...items.values()], halted: [...halted], stopped, ...(ended !== undefined ? { ended } : {}) };
+  return { items: [...items.values()], halted: [...halted.keys()], halts: [...halted].map(([inst, halt]) => ({ inst, halt })), stopped, ...(ended !== undefined ? { ended } : {}) };
 }
 
 export async function drive(o: DriveOptions): Promise<DriveResult> {
@@ -219,13 +221,19 @@ export async function drive(o: DriveOptions): Promise<DriveResult> {
           } else await run.answer({ item: q.item, answer: person.question?.(q, r) ?? 'Take the first one.', by: 'sim' });
         },
       ]);
-    for (const h of open.halted)
+    for (const h of open.halts)
       can.push([
-        `retry ${h}`,
+        `retry ${h.inst}`,
         async () => {
           if (retries >= (person.maxRetries ?? 20) || !r.chance(person.retry ?? 0.8)) throw new GaveUp();
           retries++;
-          await run.retry({ inst: h, note: 'Try again.' });
+          // with a note where the step that works next takes one (an agent); a script or a block takes none
+          try {
+            await run.resumeHalt({ halt: h.halt, action: 'retry', note: 'Try again.' });
+          } catch (e) {
+            if (!(e instanceof ContractError && e.code === 'invalid')) throw e;
+            await run.resumeHalt({ halt: h.halt, action: 'retry' });
+          }
         },
       ]);
     if (!can.length) return { events: events(), left: 'stuck', moves, world, log };

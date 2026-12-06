@@ -2,7 +2,7 @@
 
 The bar is that an engineer who reviews flight software would approve every line, and every design, architecture and stack decision behind it (assaf, 2026-12-02). Any rule that a tool can check is checked by a tool in `npm run gate`. A rule that relies on goodwill isn't a rule. Where no tool can check a rule, the rule says exactly what the second reader checks.
 
-The rules come in five groups: **code** (R1–R12), **design** (D1–D6), **architecture** (A1–A8), **security** (SE1–SE4) and **tech stack** (TS1–TS5). Rule ids are their own: scenarios are S01–S45, and assumptions have their own letters in `docs/assumptions.md`.
+The rules come in five groups: **code** (R1–R12), **design** (D1–D7), **architecture** (A1–A8), **security** (SE1–SE4) and **tech stack** (TS1–TS5). Rule ids are their own: scenarios are S01–S45, and assumptions have their own letters in `docs/assumptions.md`.
 
 It applies now to the services built from first principles: `packages/contracts`, `packages/engine`, `packages/engine-node`, the Registry, `packages/registry`, the Library, `packages/library`, the Compiler service, `packages/compiler`, and the run view the app draws runs from, `packages/run-view`; to the compiler core, `packages/core`, and the workflow file's contract it reads, `packages/schema`; and to the tools that check it, `packages/checks`. The list lives in `architecture.json`. Each later service comes under it when it is built. Older code comes under it when it moves behind a contract. Nothing joins the list without meeting every rule.
 
@@ -46,6 +46,7 @@ It applies now to the services built from first principles: `packages/contracts`
 | D4 | **Designs are generic.** A design works for any workflow the platform may run. It is never tuned to one workflow or one example run, and it never compensates for a workflow's own design. | Review, plus tests on generated plans (the simulator) |
 | D5 | **Product and UX design is backed by research and minimal.** A screen or interaction cites the products it learned from, the pattern taken and the anti-pattern avoided. Every element has a reason to exist. | Review of the design doc that comes with the change |
 | D6 | **Every effect says how it survives a crash.** Each kind of effect (a commit, a worktree, a turn, a script, …) states whether doing it twice is harmless, or how the worker finds out it was already done and reconciles. A crash between the intent and the answer must leave a state the worker can recognise. | The simulator, against a world model with crash points between an effect and its answer. **Open:** the world model (P4) |
+| D7 | **Overlays open in the browser's top layer; the page has one stacking scale** (ADR-0053). A menu, popover, tooltip or toast is a `Popover` and a dialog a `Modal` (`apps/web/src/ui/layer.tsx`), so no overlay can open under another or be clipped by a scroll box. What stays in the page is ordered by the `--z-*` tokens in `ui/tokens.css`; a `z-index` is never a number. | `check:standard overlays` (`packages/checks/src/overlays.ts`): a numeric `z-index` in CSS or `zIndex` in code, an element with role menu, dialog, alertdialog or tooltip that is not a `Popover`, `Modal` or `<dialog>`, and `aria-modal` |
 
 ## Architecture rules
 

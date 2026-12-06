@@ -44,6 +44,22 @@ Rules D3 and A6 of `docs/engineering-standard.md`, for `packages/gateway` (`docs
 | The engine refuses the command | Its refusal, as it gave it. | `runs.test.ts` |
 | A bad `Last-Event-ID` or `after` | 400 `invalid`. | `stream.test.ts`, `runs.test.ts` |
 
+### The live stream (`GET /v1/live`, `POST /v1/live/<stream>`, GW17)
+
+| Case | What happens | Proven by |
+|---|---|---|
+| A change to another person's stream, or to one that ended | 404 `not_found`, saying to open a new one; the client's link opens a new stream and subscribes to every topic again. | `live.test.ts` › "a stream is its person's…"; `gateway-client/test/live.test.ts` › LV5 |
+| A malformed stream id, topic or change; a change naming no topic | 400 `invalid`. | `live.test.ts` › "a stream is its person's…"; `contracts/test/live.test.ts` |
+| The same change twice; unsubscribing a topic it does not carry | The same answer: a subscription starts the topic again from its `after`; an unsubscribe of nothing does nothing. | `live.test.ts` › "subscribing again starts the topic over…" |
+| A topic subscribed again while its old reader is still reading | The old reader stops before the new `subscribed` frame and writes nothing more; the client drops any frame of the topic before its newest `subscribed`. | `live.test.ts` › "a topic subscribed again while its old reader…"; `gateway-client/test/live.test.ts` › LV2 |
+| Another person's run as a topic; no Assistant or no launcher | The topic ends with the refusal (`not_found`, not retryable); the stream goes on. | `live.test.ts` › "a run that is not the person's…", "without an Assistant or a launcher…" |
+| A source that does not answer, opens with no body, sends what is not bytes, breaks mid-stream or closes | Reported; the topic ends `unavailable`, retryable; the client subscribes again from its last seq. | `live.test.ts` › "a source that throws…" |
+| A source event outside its contract, or a gap or repeat in its seqs | Reported; the topic ends `unavailable`, retryable, naming what was wrong. Nothing unproven is passed on. | `live.test.ts` › "an Assistant topic carries…", "proves every source event…" |
+| Too many streams for one person, or topics for one stream | 429 "Too many live connections for you: close some FlowBench tabs or windows" / 403 `refused`, saying why (GA12, GA13). Swapping a topic for another fits. | `live.test.ts` › "bounds streams per person…", "a stream carries at most…" |
+| A client that stops reading | Cut once 8 MiB are unsent (GA14); it reconnects and resumes each topic from its seq. | `live.test.ts` › "a slow client is cut…" |
+| The client goes away | Every topic's reader stops; the person's stream count drops. | `live.test.ts` › "bounds streams per person…" (a closed stream frees its place) |
+| Shutdown | Every live stream ends. | `live.test.ts` › "ends every live stream when it shuts down" |
+
 ### A run's files (`GET /v1/runs/<id>/files`)
 
 | Case | What happens | Proven by |

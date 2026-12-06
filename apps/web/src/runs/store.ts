@@ -396,7 +396,7 @@ export function startRuns(deps: StreamDeps): void {
   });
   void pollList();
   // the Run dialog's launch progress (dress, commit, preflight) comes from the server that prepares the repository, through the Gateway
-  void followLaunches((data) => {
+  followLaunches((data) => {
     const e = parseEvent(data);
     if (e) runsStore().setState(reduceRuns(runsStore().getState(), e));
   }, new AbortController().signal);

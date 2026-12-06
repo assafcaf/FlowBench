@@ -37,7 +37,10 @@ export interface Page {
   on(event: 'pageerror', fn: (e: Error) => void): void;
   on(event: 'console', fn: (m: { type(): string; text(): string }) => void): void;
   on(event: 'response', fn: (r: { status(): number; url(): string; request(): { method(): string }; text(): Promise<string> }) => void): void;
+  on(event: 'request', fn: (r: { url(): string; method(): string }) => void): void;
   keyboard: { press(key: string): Promise<void>; type(text: string): Promise<void> };
+  evaluate<R>(fn: () => R): Promise<R>;
+  waitForResponse(pred: (r: { url(): string; status(): number; request(): { method(): string } }) => boolean, o?: { timeout?: number }): Promise<{ status(): number }>;
   /** HTTP in the page's own session (its cookies): only support/log.ts uses it, to read facts. */
   request: { get(url: string, o?: { headers?: Record<string, string> }): Promise<{ ok(): boolean; status(): number; text(): Promise<string>; json(): Promise<unknown> }> };
   close(): Promise<void>;
@@ -45,6 +48,8 @@ export interface Page {
 
 export interface Context {
   newPage(): Promise<Page>;
+  on(event: 'request', fn: (r: { url(): string; method(): string }) => void): void;
+  addInitScript(script: string): Promise<void>;
   close(): Promise<void>;
 }
 

@@ -3,7 +3,6 @@
  * framework (ADR-0020). Every request is proven at the door: its contract, its session, its key,
  * its size, its body, its query. What a request may do is the `Gateway`'s to decide.
  */
-import { once } from 'node:events';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   CLIENT_HEADER,
@@ -18,6 +17,9 @@ import {
   Hello,
   IDEMPOTENCY_HEADER,
   LAUNCH_PREFIX,
+  LIVE_PATH,
+  LiveChange,
+  LiveStreamId,
   MyRunPageQuery,
   RegistryCall,
   RunCommand,
@@ -28,6 +30,8 @@ import {
   SignIn,
   StartRequest,
   StreamFrom,
+  assistantTopic,
+  runTopic,
   check,
   fail,
   ok,
@@ -40,6 +44,7 @@ import { ANSWERED, bearer, error, header, query, readBody, send, wrongMethod, ty
 import { ASSISTANT_PREFIX, type AssistantLink } from './assistant.js';
 import { GRANT_CALLS, type Acting, type Gateway } from './gateway.js';
 import type { LauncherLink } from './launcher.js';
+import type { LiveHub } from './live.js';
 
 export const GATEWAY_VERSION = '0.1.0';
 
@@ -50,13 +55,13 @@ export interface ApiOptions {
   gateway: Gateway;
   /** Readiness checks: the store, the engine, the Registry. */
   probes: () => Promise<Probe[]>;
-  /** Streams being passed through, so shutdown can end them. */
-  streams: Set<AbortController>;
   report: (what: string, error: unknown) => void;
   /** The Assistant, when this Gateway has one (docs/assistant-spec.md §6). */
   assistant?: AssistantLink;
   /** The launcher, when this Gateway passes the Run dialog on (GW14, ADR-0033). */
   launcher?: LauncherLink;
+  /** The live streams (GW17, ADR-0050), and every single-topic stream as a view of them. */
+  live: LiveHub;
 }
 
 /** The request handler for `http.createServer`. */
@@ -167,13 +172,37 @@ async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse):
 
   if (path === ASSISTANT_PREFIX || path.startsWith(`${ASSISTANT_PREFIX}/`)) {
     if (o.assistant === undefined) return error(res, fail('not_found', 'This Gateway has no Assistant.').error);
-    return o.assistant.forward(req, res, person, url, o.streams);
+    // a conversation's stream is a view of its live topic (ADR-0050): one way to read the Assistant's stream
+    const conv = /^\/conversations\/(?<id>[^/]+)\/stream$/.exec(path.slice(ASSISTANT_PREFIX.length));
+    const convId = conv?.groups?.['id'];
+    if (convId !== undefined) {
+      if (method !== 'GET') return wrongMethod(res, 'GET');
+      return view(o, req, res, url, person, assistantTopic(decodeURIComponent(convId)));
+    }
+    return o.assistant.forward(req, res, person, url);
   }
 
   // GW14: the Run dialog's repository work, as the person, through a grant for that one request
   if (path === LAUNCH_PREFIX || path.startsWith(`${LAUNCH_PREFIX}/`)) {
     if (o.launcher === undefined) return error(res, fail('not_found', 'This Gateway has no launcher: set FLOWBENCH_GATEWAY_LAUNCHER_URL and FLOWBENCH_GATEWAY_LAUNCHER_KEY_FILE to the web app\'s server and its launch key.').error);
-    return o.launcher.forward(req, res, person, url, o.streams);
+    return o.launcher.forward(req, res, person, url);
+  }
+
+  // GW17: the live stream, one per client, split by topic (ADR-0050)
+  if (path === LIVE_PATH) {
+    if (method !== 'GET') return wrongMethod(res, 'GET');
+    const opened = o.live.open(person, res);
+    return opened.ok ? ANSWERED : send(res, 429, opened.error);
+  }
+  if (path.startsWith(`${LIVE_PATH}/`)) {
+    if (method !== 'POST') return wrongMethod(res, 'POST');
+    const id = check(LiveStreamId, decodeURIComponent(path.slice(LIVE_PATH.length + 1)));
+    if (!id.ok) return error(res, id.error);
+    const body = await readBody(req, res, GATEWAY_LIMITS.bodyBytes);
+    if (body === ANSWERED) return body;
+    const change = check(LiveChange, body.json);
+    if (!change.ok) return error(res, change.error);
+    return reply(res, o.live.change(person, id.value, change.value));
   }
 
   if (path === '/v1/runs') {
@@ -240,10 +269,18 @@ async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse):
     if (!q.ok) return error(res, q.error);
     return reply(res, await o.gateway.events(person, run.value, q.value.after, q.value.limit));
   }
-  // GW7: the stream, passed through from where the client left off
+  // GW7: the run's stream from where the client left off, a view of its live topic (ADR-0050)
+  return view(o, req, res, url, person, runTopic(run.value));
+}
+
+/** One topic of the live hub as a plain stream, from `Last-Event-ID` (or `?after`). */
+function view(o: ApiOptions, req: IncomingMessage, res: ServerResponse, url: URL, person: string, topic: string): Answered {
   const from = check(StreamFrom, header(req, 'last-event-id') ?? url.searchParams.get('after') ?? '0');
   if (!from.ok) return error(res, from.error);
-  return passStream(o, res, await openStream(o, person, run.value, from.value));
+  o.live.view(person, topic, from.value, res, (e) => {
+    error(res, e);
+  });
+  return ANSWERED;
 }
 
 /** An idempotency key, when the request names one (a Registry query needs none). */
@@ -264,37 +301,6 @@ async function asGranted(o: ApiOptions, req: IncomingMessage, res: ServerRespons
   if (!call.ok) return error(res, call.error);
   if (!GRANT_CALLS.has(call.value.type)) return send(res, 403, fail('refused', only).error);
   return reply(res, await o.gateway.registry(by, key.value, call.value));
-}
-
-/** The engine's stream, opened for the run's owner, with the controller that ends it. */
-async function openStream(o: ApiOptions, person: string, runId: string, after: number): Promise<{ ctl: AbortController; up: Result<Response> }> {
-  const ctl = new AbortController();
-  return { ctl, up: await o.gateway.stream(person, runId, after, ctl.signal) };
-}
-
-async function passStream(o: ApiOptions, res: ServerResponse, s: { ctl: AbortController; up: Result<Response> }): Promise<Answered> {
-  if (!s.up.ok) return error(res, s.up.error);
-  const body = s.up.value.body;
-  if (body === null) return error(res, fail('unavailable', 'The engine opened the stream with no body. Try again.').error);
-  o.streams.add(s.ctl);
-  res.on('close', () => {
-    s.ctl.abort();
-  });
-  res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', connection: 'keep-alive', 'x-accel-buffering': 'no' });
-  try {
-    for await (const chunk of body) {
-      // the client's pace sets the engine's: nothing piles up here
-      if (!res.write(chunk)) await once(res, 'drain', { signal: s.ctl.signal });
-    }
-    res.end();
-  } catch (e) {
-    // the client left, or shutdown ended it: not a fault. Anything else is the link to the engine
-    if (!s.ctl.signal.aborted) o.report('A stream from the engine broke', e);
-    res.destroy();
-  } finally {
-    o.streams.delete(s.ctl);
-  }
-  return ANSWERED;
 }
 
 function idempotencyKey(req: IncomingMessage): Result<string> {

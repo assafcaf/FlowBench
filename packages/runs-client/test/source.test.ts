@@ -83,6 +83,13 @@ describe('runs from the Gateway (source.ts)', () => {
     expect(all.find((r) => r.runId === 'run-2')?.continuedAs).toBeUndefined();
     expect((await s.get('run-1')).run.continuedAs).toBe('run-2');
     expect((await s.get('run-2')).run.continuedAs).toBeUndefined();
+    // what a held run shows now, read from its fold with nothing fetched: the row and the page agree
+    const n = s.now('run-1');
+    expect(n?.summary.continuedAs).toBe('run-2');
+    expect(n?.run.continuedAs).toBe('run-2');
+    expect(s.now('run-2')).toMatchObject({ summary: { runId: 'run-2' }, run: { runId: 'run-2' } });
+    expect(s.now('run-2')?.summary.continuedAs).toBeUndefined();
+    expect(s.now('run-9')).toBeUndefined();
   });
 
   it('a run’s page is its fold; one that is not yours is said so', async () => {
@@ -217,6 +224,7 @@ describe('runs from the Gateway (source.ts)', () => {
     const all = await s.list('p1');
     expect(all.map((r) => [r.runId, r.state]).sort()).toEqual([['old-1', 'done'], ['r1', 'running']]);
     expect((await s.get('old-1')).run).toMatchObject({ runId: 'old-1', imported: { from: 'studio', plan: 'gone' } });
+    expect(s.now('old-1')).toMatchObject({ summary: { runId: 'old-1' }, run: { runId: 'old-1' } });
     await s.follow('old-1', new AbortController().signal, () => undefined, () => undefined);
     await expect(s.restart('old-1')).rejects.toThrow(READ_ONLY);
     await expect(s.answer('old-1', 'x', 'y')).rejects.toThrow(READ_ONLY);

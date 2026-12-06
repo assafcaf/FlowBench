@@ -202,6 +202,21 @@ export class RunsSource {
     }
   }
 
+  /**
+   * What a run held here shows now, from its fold, with nothing read: its row (as `list` gives it)
+   * and its page (as `get` gives it). Everything that shows a run draws from this one place, so the
+   * row, the Inbox and the run page change together.
+   */
+  now(runId: string): { summary: RunSummary; run: RunView; lines: TranscriptLine[] } | undefined {
+    const h = this.held.get(runId);
+    if (h === undefined) return undefined;
+    if (h.old) return h.old.page ? { summary: h.old.page.run, ...h.old.page } : undefined;
+    const as = this.continuedAs(runId);
+    const summary = h.fold.summary();
+    const v = h.fold.view();
+    return as === undefined ? { summary, ...v } : { summary: { ...summary, continuedAs: as }, run: { ...v.run, continuedAs: as }, lines: v.lines };
+  }
+
   /** The fold that holds a run (after `get`). */
   foldOf(runId: string): RunFold | undefined {
     return this.held.get(runId)?.fold;

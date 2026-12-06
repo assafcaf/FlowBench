@@ -12,8 +12,9 @@ export const claude: TargetAdapter = {
     const files = [];
     for (const a of m.usedAgents) files.push(...emitAgent(m, a));
     for (const k of m.usedSkills) files.push(...emitSkill(m, k));
-    files.push(emitSettings(m, ctx.perms));
-    const mcp = emitMcp(m);
+    files.push(emitSettings(m, ctx.perms, ctx.servers));
+    // ADR-0047: in an engine run every server reaches the session through ACP, so none is in .mcp.json
+    const mcp = ctx.servers === 'harness' ? emitMcp(m) : undefined;
     if (mcp) files.push(mcp);
     return files;
   },

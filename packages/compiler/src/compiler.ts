@@ -121,7 +121,8 @@ export class Compiler {
    * version (its Definitions port, `definitionsOf`). Proven by the contract before it is answered.
    */
   plan(doc: WorkflowDocument, targets?: readonly string[]): CompilerAnswer<'plan.compile'> {
-    const built = this.build(doc, targets);
+    // the harness an engine run dresses: every tool server through ACP, none in .mcp.json (ADR-0047)
+    const built = this.build(doc, targets, 'engine');
     if (!built.ok) return built.not;
     const planned = this.core.runPlan(doc, targets === undefined ? {} : { targets: [...targets] });
     if (!planned.ok) throw new CompilerFault(`${doc.root}: the harness compiled but the run plan did not (${String(planned.diagnostics.length)} findings).`);
@@ -171,8 +172,8 @@ export class Compiler {
   }
 
   /** Compile `doc` to its harness, or say why it does not compile. */
-  private build(doc: WorkflowDocument, targets: readonly string[] | undefined): Built {
-    const r = this.core.compile(doc, { kit: this.o.kit, compilerVersion: COMPILER_VERSION, ...(targets === undefined ? {} : { targets: [...targets] }) });
+  private build(doc: WorkflowDocument, targets: readonly string[] | undefined, servers: 'harness' | 'engine' = 'harness'): Built {
+    const r = this.core.compile(doc, { kit: this.o.kit, compilerVersion: COMPILER_VERSION, servers, ...(targets === undefined ? {} : { targets: [...targets] }) });
     const problems = problemsOf(r.diagnostics);
     if (!r.ok || r.tree === undefined) {
       const [first, ...rest] = problems;

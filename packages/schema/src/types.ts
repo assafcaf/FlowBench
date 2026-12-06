@@ -578,6 +578,12 @@ export interface CompileOptions {
   targets?: string[];
   /** @flowbench/core version, written into VERSION, the manifest and the harness lock. */
   compilerVersion: string;
+  /**
+   * Who gives agents their plugins' tool servers (ADR-0047). `harness` (the default): the harness
+   * carries them in `.mcp.json`, for a harness installed in a repository and used outside FlowBench.
+   * `engine`: FlowBench's engine gives every server through ACP, so the harness carries none.
+   */
+  servers?: 'harness' | 'engine';
 }
 
 export interface CompileResult {

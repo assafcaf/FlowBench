@@ -9,6 +9,7 @@
  */
 import { z } from 'zod';
 import { SignInState } from './engine-api.js';
+import type { PlanServer } from './runplan.js';
 
 const name = z.string().min(1).max(200);
 /** A harness id (a compile target such as "claude", "codex", "pi"); also a path segment of the setup API. */
@@ -28,6 +29,14 @@ export type SignInSource = z.infer<typeof SignInSource>;
 export const SetupSource = z.enum(['setup', 'environment']);
 export type SetupSource = z.infer<typeof SetupSource>;
 
+/**
+ * What tool servers a harness's agent takes (ADR-0047): none, local (stdio) ones only, or remote
+ * ones too. Declared in the harness's configuration where ACP cannot say it (pi-acp drops every
+ * session server: `none`); otherwise read from ACP `initialize`.
+ */
+export const ToolServers = z.enum(['none', 'stdio', 'http']);
+export type ToolServers = z.infer<typeof ToolServers>;
+
 /** One harness's agent on this machine, as last checked. */
 export const HarnessReadiness = z.strictObject({
   harness: HarnessId,
@@ -41,6 +50,8 @@ export const HarnessReadiness = z.strictObject({
   version: z.string().max(200).optional(),
   /** The tool-server transports it takes besides stdio (ACP `mcpCapabilities`); absent when it never answered. */
   transports: z.strictObject({ http: z.boolean(), sse: z.boolean() }).optional(),
+  /** The tool servers it takes: its configuration's `toolServers` when declared, else from `transports`; absent when it never answered. */
+  toolServers: ToolServers.optional(),
   /** The sign-in methods it names (ACP `authMethods`), by id. */
   authMethods: z.array(z.string().max(200)).max(20),
   signIn: SignInState,
@@ -66,6 +77,22 @@ export const ServerFacts = z.strictObject({
   program: name.optional(),
 });
 export type ServerFacts = z.infer<typeof ServerFacts>;
+
+/**
+ * A `${NAME}` slot in a server's definition (Claude Code's `.mcp.json` syntax): `${NAME}` needs a
+ * value; `${NAME:-default}` falls back to the default. `${CLAUDE_PROJECT_DIR}` is the folder the
+ * turn works in, filled by the engine, never a secret.
+ */
+export const SLOT = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g;
+export const PROJECT_DIR_SLOT = 'CLAUDE_PROJECT_DIR';
+
+/** A pinned server definition as facts: its transport, the secrets it needs (slots with no default), a local server's program. */
+export function factsOfServer(name: string, def: PlanServer): ServerFacts {
+  const values = def.transport === 'stdio' ? [def.command, ...def.args, ...Object.values(def.env)] : [def.url, ...Object.values(def.headers)];
+  const secrets: string[] = [];
+  for (const v of values) for (const m of v.matchAll(SLOT)) if (m[1] !== undefined && m[2] === undefined && m[1] !== PROJECT_DIR_SLOT && !secrets.includes(m[1])) secrets.push(m[1]);
+  return { name, transport: def.transport, secrets, ...(def.transport === 'stdio' ? { program: def.command } : {}) };
+}
 
 /** The machine's readiness: every harness it runs, the secrets and programs asked about (and the ones it holds). */
 export const MachineReadiness = z.strictObject({
@@ -94,12 +121,14 @@ export const SetupHarness = z.strictObject({
   env: z.record(z.string().min(1).max(200), z.string().max(4000)).default({}),
   /** A program whose exit code says whether the agent is signed in (0 = signed in), e.g. `codex login status`. */
   readiness: z.strictObject({ command: name, args: z.array(z.string().max(4000)).max(100).default([]) }).optional(),
+  /** What tool servers it takes, where ACP cannot say (ADR-0047); absent: as its agent says in `initialize`. */
+  toolServers: ToolServers.optional(),
 });
 export type SetupHarness = z.infer<typeof SetupHarness>;
 
 /** `GET /v1/setup`: what the machine is set up with. Secret values are never read back. */
 export const SetupView = z.strictObject({
-  harnesses: z.array(z.strictObject({ harness: HarnessId, command: name, args: z.array(z.string()), readiness: z.strictObject({ command: name, args: z.array(z.string()) }).optional(), from: SetupSource })).max(20),
+  harnesses: z.array(z.strictObject({ harness: HarnessId, command: name, args: z.array(z.string()), readiness: z.strictObject({ command: name, args: z.array(z.string()) }).optional(), toolServers: ToolServers.optional(), from: SetupSource })).max(20),
   secrets: z.array(z.strictObject({ name: SecretName, from: SetupSource })).max(500),
 });
 export type SetupView = z.infer<typeof SetupView>;
@@ -176,6 +205,8 @@ export function machineGaps(d: MachineDemand, r: MachineReadiness): MachineGap[]
     out.push(g);
   };
   for (const s of d.servers) {
+    for (const h of s.harnesses)
+      if (byHarness.get(h)?.toolServers === 'none') once(`n:${s.server}:${h}`, { level: 'error', kind: 'transport', harness: h, server: s.server, message: `${s.usedBy} is the tool server "${s.server}", and ${harnessName(h)}'s agent takes no tool servers. Run that agent on another harness, or take the plugin or need off it.` });
     if (s.transport !== 'stdio')
       for (const h of s.harnesses) {
         const t = byHarness.get(h)?.transports;

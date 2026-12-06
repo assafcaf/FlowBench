@@ -10,7 +10,7 @@
  */
 import { z } from 'zod';
 import { check, fail, ok, type Result } from './envelope.js';
-import { PLAN_LIMITS, RunPlanSchema } from './runplan.js';
+import { PLAN_LIMITS, PlanServer, RunPlanSchema } from './runplan.js';
 
 // 1.1: RunStarted carries the run folder's layout (ADR-0049). A log started at 1.0 stays readable.
 export const ENGINE_CONTRACT = 'engine/1.1';
@@ -161,6 +161,12 @@ export const EffectInput = z.discriminatedUnion('kind', [
     needs: z.array(Need).optional(),
     /** The servers bound to the needs, from RunStarted: the worker gives the agent exactly these. */
     bindings: z.array(Binding).optional(),
+    /**
+     * Every tool server the turn is given (ADR-0047): the needs' bound servers (`as` = the need's
+     * session name) and its agent's own plugins' (`as` = the server's name), each with the plan's
+     * pinned definition when the plan has one. The worker gives the agent exactly these.
+     */
+    servers: z.array(z.strictObject({ as: nonEmpty, server: nonEmpty, def: PlanServer.optional() })).optional(),
     /** Secret params the prompt names as `{param:<name>}`, left for the worker to fill from the secret store. */
     secrets: z.array(z.strictObject({ param: nonEmpty, secret: nonEmpty })).optional(),
     /** Harness files that name repository settings as `{param:<name>}`, and the plain values to put there, where the agent works, before the turn (ADR-0041). */

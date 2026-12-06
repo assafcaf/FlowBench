@@ -16,6 +16,22 @@ import { childScope, instId, label, parseInst } from './ids.js';
 import { TERMINAL, idleScope, type InstState, type RunState, type ScopeState } from './state.js';
 import { STOP_WORDS, expand, lastLines, times } from './text.js';
 
+/**
+ * Every tool server a turn of `p` is given (ADR-0047): each bound need's servers, named in the
+ * session as the need (then `<need>-2`…), and its agent's own plugins', named as themselves; each
+ * with the plan's pinned definition when the plan has one (an older plan: the engine's own).
+ */
+export function turnServers(s: Pick<RunState, 'plan'>, p: Pick<PlanAgent, 'servers'>, bound: ReadonlyArray<{ capability: string; servers: readonly string[] }>): Array<{ as: string; server: string; def?: NonNullable<RunState['plan']['servers']>[string] }> {
+  const defs = s.plan.servers ?? {};
+  const one = (as: string, server: string) => {
+    const def = defs[server];
+    return { as, server, ...(def !== undefined ? { def } : {}) };
+  };
+  const out = bound.flatMap((b) => b.servers.map((server, i) => one(i ? `${b.capability}-${String(i + 1)}` : b.capability, server)));
+  for (const server of p.servers ?? []) if (!out.some((x) => x.as === server)) out.push(one(server, server));
+  return out;
+}
+
 /** Defaults of the run plan's policy: how often a failed output check goes back to the agent (its output as is) before the step halts. */
 export const CHECK_TRIES = 2;
 
@@ -369,6 +385,7 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
     const prompt = [b, feedback, ...(fresh && st.note ? [st.note] : [])].filter(Boolean).join('\n\n');
     const needs = p.needs ?? [];
     const bound = s.bindings.filter((x) => needs.some((nd) => nd.capability === x.capability));
+    const servers = turnServers(s, p, bound);
     const secret = Object.entries(s.secrets).filter(([name]) => b.includes(`{param:${name}}`));
     // the files its agent reads get the plain values its brief declares, exactly where the workflow
     // named them; a secret never goes to disk, so it stays a placeholder there (ADR-0041)
@@ -388,6 +405,7 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
         ...(item !== undefined ? { item } : {}),
         ...(needs.length ? { needs: needs.map((x) => ({ capability: x.capability, optional: x.optional })) } : {}),
         ...(bound.length ? { bindings: bound } : {}),
+        ...(servers.length ? { servers } : {}),
         ...(secret.length ? { secrets: secret.map(([param, name]) => ({ param, secret: name })) } : {}),
         ...(p.fills?.length ? { fill: { files: p.fills, params: fillParams } } : {}),
         outputs: watched,

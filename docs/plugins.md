@@ -25,7 +25,10 @@ ticket agent the `jira` plugin and it can find, create and move Jira issues.
 | `CLAUDE.md` block, harness `README.md` | how each plugin signs in |
 | `manifest.json` | `plugins[]` (server names, variable names); `fb.sh preflight` checks the servers are in `.mcp.json` and warns about unset variables |
 
-Codex and Pi do not get plugins yet (warning T8).
+In engine runs (ADR-0047) the version's plan pins each used plugin's server definition and the engine
+hands it to every harness through ACP `mcpServers`, filling only `${NAME}`; no `.mcp.json` is written.
+A harness that cannot take tool servers (Pi today) cannot run an agent with plugins or a step with
+needs (error T9, from the machine's readiness, else the harness's declared default).
 
 ## Credentials never live in a workflow
 
@@ -60,11 +63,11 @@ version and hash.
 | Agent step | `needs: ["tracker"]`, or `[{ "capability": "tracker", "optional": true }]`. The canvas shows a hollow `tracker` chip; the inspector's **Needs** field picks it |
 | Repo | `use_tracker=linear` in `.flowbench/config.env` (yours once written). Dress writes it: one choice → picked; several → `flowbench dress … --use tracker=linear`, else left empty |
 | Run dialog | An empty required pick is asked as a choice of the plugins that provide it, with the one the repo already points at preselected (a server in its `.mcp.json`, or a git remote's host). Saved to `config.env` and committed before the run, like any repo setting |
-| Engine | The step's own ACP session gets the picked plugin's servers in `session/new` `mcpServers`: stdio for every agent, http/sse only where the agent says it takes them. `${NAME}` is filled from the app's environment and never written. Only steps that need it get it; nothing is added to the prompt |
+| Engine | The step's own ACP session gets the picked plugin's servers, and its agent's own plugins' servers, in `session/new` `mcpServers`, as the version's plan pins them (ADR-0047): stdio for every agent, http/sse only where the agent says it takes them. `${NAME}` (and `${NAME:-default}`) is filled from the machine's secrets and never written; `${CLAUDE_PROJECT_DIR}` is the turn's folder. Nothing is added to the prompt |
 
-Before a run starts, the engine checks it can serve every binding: a bound server missing from
-`FLOWBENCH_ENGINE_SERVERS`, or a `${NAME}` it reads that the engine's environment leaves empty, refuses
-the start naming it, instead of failing the step that needs it after the steps before it did their
+Before a run starts, the engine checks the version against the machine (ADR-0046): a server's
+program that is not there, a `${NAME}` it reads that the machine has no value for, or a harness
+that takes no tool servers refuses the start naming it, instead of failing the step that needs it after the steps before it did their
 work. `start_run` and `continue_run` (MCP) take the pick as `settings`, like the Run dialog.
 
 Dressing a repo whose own `.mcp.json` already has a server by a plugin server's name stops the dress

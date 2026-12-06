@@ -56,7 +56,7 @@ services:
       # the agents for the other harnesses a workflow's agents may run on (ADR-0043, docs/docker.md
       # "Codex and Pi"): Codex with its own sandbox off (the container is the sandbox: it has no
       # bubblewrap), Pi through pi-approved so the harness's guard extension loads
-      FLOWBENCH_ENGINE_AGENTS: ${FLOWBENCH_ENGINE_AGENTS:-{"codex":{"command":"codex-acp","args":["-c","developer_instructions={role|json}","-c","projects={ {cwd|json} = { trust_level = \"trusted\" } }"],"env":{"FLOWBENCH_AGENT":"{agent}"},"options":{"mode":"full-access"}},"pi":{"command":"pi-acp","args":[],"env":{"PI_ACP_PI_COMMAND":"/opt/flowbench-agents/pi-approved","FLOWBENCH_AGENT":"{agent}","FLOWBENCH_ROLE":"{role}"}}}}
+      FLOWBENCH_ENGINE_AGENTS: ${FLOWBENCH_ENGINE_AGENTS:-{"codex":{"command":"codex-acp","args":["-c","developer_instructions={role|json}","-c","projects={ {cwd|json} = { trust_level = \"trusted\" } }"],"env":{"FLOWBENCH_AGENT":"{agent}"},"options":{"mode":"full-access"}},"pi":{"command":"pi-acp","args":[],"env":{"PI_ACP_PI_COMMAND":"/opt/flowbench-agents/pi-approved","FLOWBENCH_AGENT":"{agent}","FLOWBENCH_ROLE":"{role}"},"toolServers":"none"}}}
       # tool servers runs may bind, by name (docs/docker.md "Tool servers"); their programs can live in /tools
       FLOWBENCH_ENGINE_SERVERS: ${FLOWBENCH_ENGINE_SERVERS:-{}}
       ANTHROPIC_API_KEY:

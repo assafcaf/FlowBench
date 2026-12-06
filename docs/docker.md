@@ -135,26 +135,26 @@ id); `{agent}`, `{cwd}`, `{role}` and `{roleFile}` are filled per turn, `{x|json
 
 ## Tool servers (a tracker, …)
 
-A step that needs an outside tool gets the MCP servers its run binds, as the engine knows them by
-name (`FLOWBENCH_ENGINE_SERVERS`, ADR-0026). In compose that takes three settings in `.env`, for
-any workflow:
+A run's tool servers come from the workflow version: each Library plugin's server definition is
+pinned in the version's plan (ADR-0047), and the engine fills only its `${NAME}`s from the
+environment below. Nothing needs configuring on the engine for a plugin whose program or URL it can
+reach. `FLOWBENCH_ENGINE_SERVERS` is an override only: an entry by a server's name replaces the
+version's definition on this machine (a local build under `/tools`, a mock tracker):
 
-- `FLOWBENCH_ENGINE_SERVERS`: the servers as JSON, each keyed by the server name its Library plugin
-  gives (a plugin `jira` whose server is `atlassian` needs an `atlassian` entry; the repo's
-  `use_<need>` picks the plugin). An HTTP server needs nothing more:
-  `{"atlassian":{"type":"http","url":"https://tracker.example/mcp","headers":{}}}`.
-  A local one runs in the engine container: `{"atlassian":{"type":"stdio","command":"node","args":["/tools/atlassian/server.js"],"env":{}}}`
-  (`npx -y <package>` works too when the network allows it).
+- `FLOWBENCH_ENGINE_SERVERS` (optional): the overrides as JSON, each keyed by the plugin's server
+  name: `{"atlassian":{"type":"http","url":"https://tracker.example/mcp","headers":{}}}`, or a local
+  one that runs in the engine container:
+  `{"atlassian":{"type":"stdio","command":"node","args":["/tools/atlassian/server.js"],"env":{}}}`.
 - `FLOWBENCH_TOOLS_DIR` (default `./docker/tools`): a folder mounted read-only at `/tools` in the
   engine, for what a local server needs that the image does not have: its script or build, a config
   file. It is never built into an image or committed.
 - `FLOWBENCH_TOOLS_ENV` (default `./docker/tools.env`, optional): `KEY=value` lines the engine
   container gets in its environment (a tracker's site, user and token). Keep it out of git; it never
-  enters an image. Name a token in a server's `headers` or `env` as `${NAME}` and the engine fills
-  it when a turn starts, so the definition holds no secret:
+  enters an image. A plugin names a token in its server's `headers` or `env` as `${NAME}` and the engine
+  fills it when a turn starts, so no definition holds a secret; the same goes for an override:
   `FLOWBENCH_ENGINE_SERVERS='{"github":{"type":"http","url":"https://api.githubcopilot.com/mcp/","headers":{"Authorization":"Bearer ${GITHUB_PERSONAL_ACCESS_TOKEN}"}}}'`
   in `.env` (single quotes, so compose leaves `${…}` for the engine) with
-  `GITHUB_PERSONAL_ACCESS_TOKEN=…` in this file. A variable named that way, and every
+  `GITHUB_PERSONAL_ACCESS_TOKEN=…` in this file (or in Settings › Runs › Secrets). A variable named that way, and every
   `FLOWBENCH_*` variable, is kept out of the agents' environment, and every service (started as
   root, then becoming its user itself: `FLOWBENCH_RUN_AS`) keeps its own environment from them too
   (ADR-0040, ADR-0054). A variable

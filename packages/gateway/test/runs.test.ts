@@ -216,13 +216,24 @@ describe('a person\'s runs (GW4, GW5, GW6)', () => {
     }
   });
 
-  it('a start the engine refuses is the engine\'s answer, and the run shows with no engine record', async () => {
+  it('a start the engine refuses is the engine\'s answer and leaves no run anywhere (QA P6-4)', async () => {
     const w = await world();
     try {
       const session = await w.signIn('assaf');
-      const r = await w.call('/v1/runs', { method: 'POST', session, key: newKey(), body: { ...startOf(w.base), place: { repo: 'other', base: w.base, branch: 'b' } } });
+      const key = newKey();
+      const r = await w.call('/v1/runs', { method: 'POST', session, key, body: { ...startOf(w.base), place: { repo: 'other', base: w.base, branch: 'b' } } });
       expect(r).toMatchObject({ status: 422, body: { code: 'refused' } });
-      expect(await w.call('/v1/runs', { session })).toMatchObject({ status: 200, body: { runs: [{ project: 'p1', engine: null }] } });
+      // a refusal answers the start: no run in the person's list, none in the engine's
+      expect(await w.call('/v1/runs', { session })).toMatchObject({ status: 200, body: { runs: [] } });
+      // asked again, the key still answers the refusal, and still makes no run
+      expect(await w.call('/v1/runs', { method: 'POST', session, key, body: { ...startOf(w.base), place: { repo: 'other', base: w.base, branch: 'b' } } })).toMatchObject({ status: 422 });
+      expect(await w.call('/v1/runs', { session })).toMatchObject({ status: 200, body: { runs: [] } });
+      // the corrected request, under its own key, is the person's only run
+      const again = await w.call('/v1/runs', { method: 'POST', session, key: newKey(), body: startOf(w.base) });
+      expect(again.status).toBe(200);
+      const id = (again.body as Started).runId;
+      await settled(w, id);
+      expect((await w.call('/v1/runs', { session })).body).toMatchObject({ runs: [{ runId: id }] });
     } finally {
       await w.close();
     }

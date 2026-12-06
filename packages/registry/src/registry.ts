@@ -39,6 +39,7 @@ import {
   type Readiness,
   type RegistryAnswer,
   type RegistryCommandType,
+  type RegistryEvent,
   type RegistryQueryType,
   type Result,
   type VersionSummary,
@@ -47,6 +48,7 @@ import {
 import type { z } from 'zod';
 import { REQUEST_BOUNDS, canonicalOf, hashText, type Canonical } from './canonical.js';
 import { compileProven, DefinitionsFault, type Definitions } from './definitions.js';
+import { publishesFollowedByRename, publishRenames } from './names.js';
 import { nameKey, type ProjectRow, type RegistryStore, type VersionHead, type VersionRow, type Write } from './store.js';
 
 export interface RegistryOptions {
@@ -343,6 +345,50 @@ export class Registry {
     return this.write(act, answer, { expected: p.value.revision, project, versions: [], event: { ...this.eventBase(act), type: 'ProjectDeleted', body: { project: b.project, revision: project.revision } } });
   }
 
+  /**
+   * Gives back the names the old publish overwrote (names.ts), once per store: a project whose
+   * newest name is a publish-rename gets the name it had before, as a `ProjectRenamed` whose
+   * `causation` is the rename it undoes. A name another live project uses now is kept as it is
+   * (duplicates are the person's to settle, G17), and so is a project that changed meanwhile.
+   * Says what it did, and records it in the store, so the next start does nothing.
+   */
+  async restoreNames(): Promise<NameRestore[]> {
+    const s = this.o.store;
+    if ((await s.fixDone(RESTORE_NAMES)) !== undefined) return [];
+    const events = await allEvents(s);
+    const harness = new Map<string, string>();
+    for (const { project, version } of publishesFollowedByRename(events)) {
+      const v = await s.version(project, version);
+      if (v !== undefined) harness.set(`${project}@${String(version)}`, v.doc.harness.name);
+    }
+    const out: NameRestore[] = [];
+    for (const r of publishRenames(events, (p, v) => harness.get(`${p}@${String(v)}`))) {
+      const p = await s.project(r.project);
+      if (p === undefined || p.deletedAt !== null || p.name !== r.current) {
+        out.push({ project: r.project, from: r.current, to: r.earlier, outcome: 'changed' });
+        continue;
+      }
+      const at = this.o.now();
+      const project: ProjectRow = { ...p, name: r.earlier, revision: p.revision + 1, updatedAt: at };
+      const key = `${RESTORE_NAMES}:${r.project}:${String(p.revision)}`;
+      const w = await s.write({
+        key,
+        requestHash: hashText(key),
+        answer: summaryOf(project),
+        at,
+        since: keptSince(at),
+        expected: p.revision,
+        project,
+        uniqueName: true,
+        versions: [],
+        event: { id: this.o.newId(), v: 1, at, stream: REGISTRY_STREAM, causation: r.event, type: 'ProjectRenamed', body: { project: r.project, revision: project.revision, name: r.earlier } },
+      });
+      out.push({ project: r.project, from: r.current, to: r.earlier, outcome: w.kind === 'written' ? 'restored' : w.kind === 'nameTaken' ? 'inUse' : 'changed' });
+    }
+    await s.markFixDone(RESTORE_NAMES, JSON.stringify({ at: this.o.now(), names: out }));
+    return out;
+  }
+
   /* ─────────── queries ─────────── */
 
   private async query(type: RegistryQueryType, raw: unknown): Promise<Result<unknown>> {
@@ -465,6 +511,40 @@ export class Registry {
     if (requestHash !== act.requestHash) return fail('refused', `The idempotency key "${act.key}" was used for a different request. Use a new key for a new request.`);
     return ok(answer);
   }
+}
+
+/** The one-time fix that gives back names the old publish overwrote. */
+export const RESTORE_NAMES = 'restore-publish-renames';
+
+/** What `restoreNames` did for one project: `restored`, or kept because the name is `inUse` by another live project, or the project `changed` meanwhile. */
+export interface NameRestore {
+  project: string;
+  from: string;
+  to: string;
+  outcome: 'restored' | 'inUse' | 'changed';
+}
+
+/** One line for the service log. */
+export function nameRestoreLine(r: NameRestore): string {
+  const what = `project ${r.project}: "${r.from}" was its harness name, set by an old publish; its name before was "${r.to}"`;
+  if (r.outcome === 'restored') return `Registry: restored ${what}.`;
+  if (r.outcome === 'inUse') return `Registry: kept ${what}, which another project uses now. Rename one in Project settings.`;
+  return `Registry: kept ${what}; it changed since, so the newer name stays.`;
+}
+
+/** Pages of events read at a time, and the most pages one read takes (every loop bounded). */
+const EVENT_PAGE = 500;
+const MAX_EVENT_PAGES = 1_000_000;
+
+/** Every event in the stream, in order. */
+async function allEvents(s: RegistryStore): Promise<RegistryEvent[]> {
+  const out: RegistryEvent[] = [];
+  for (let i = 0; i < MAX_EVENT_PAGES; i++) {
+    const page = await s.events(out.at(-1)?.seq ?? 0, EVENT_PAGE);
+    out.push(...page);
+    if (page.length < EVENT_PAGE) return out;
+  }
+  throw new RegistryFault(`The Registry's event stream holds more than ${String(EVENT_PAGE * MAX_EVENT_PAGES)} events, more than one read takes.`);
 }
 
 /* ─────────── refusals, said plainly ─────────── */

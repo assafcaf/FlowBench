@@ -188,6 +188,9 @@ describe('a dressed harness runs end to end on the engine', { timeout: 180_000 }
     expect(git(repo, 'log', '--name-only', '--format=', `${base}..flowbench/run-e2e`).split('\n').filter((l) => l.startsWith('.work'))).toEqual([]);
     expect(git(repo, 'rev-parse', '--abbrev-ref', 'HEAD').trim()).toBe('main');
     expect(readdirSync(repo).includes('.work')).toBe(false);
+    // ADR-0048: the run never wrote the person's repository: main where it was, nothing staged or changed
+    expect(git(repo, 'rev-parse', 'main').trim()).toBe(base);
+    expect(git(repo, 'status', '--porcelain=v1', '--untracked-files=all')).toBe('');
   });
 
   it('a Library plugin\'s server needs no engine configuration: the plan names its missing secret, and once it is set the turn gets the server (ADR-0047, QA P5-6)', async () => {

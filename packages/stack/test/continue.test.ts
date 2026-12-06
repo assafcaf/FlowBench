@@ -9,7 +9,6 @@ import { sessionKeeper } from '../src/door.js';
 
 const AT = '2026-12-02T10:00:00.000Z';
 const C = 'c'.repeat(40);
-const M = 'd'.repeat(40);
 const TMP = mkdtempSync(join(tmpdir(), 'fb-cont-'));
 afterAll(() => {
   rmSync(TMP, { recursive: true, force: true });
@@ -76,18 +75,19 @@ function gateway(o: { forgetOnce?: boolean; contract?: string } = {}) {
 }
 
 describe('continuing a run (START4)', () => {
-  it('starts from the commit made for it, and names the run it continues, its branch head and what it carries', async () => {
+  it('starts from the run it continues: its branch head is the base, and it names what it carries (ADR-0048)', async () => {
     const dir = join(TMP, 'cont');
-    execFileSync('git', ['init', '-q', dir]);
+    execFileSync('git', ['init', '-q', '-b', 'main', dir]);
     writeFileSync(join(dir, 'a.txt'), 'a\n');
+    execFileSync('git', ['add', '.'], { cwd: dir });
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'one'], { cwd: dir });
     const g = gateway();
     const start = engineStart({ gateway: 'http://gw', keeper: g.keeper, repos: { cont: dir }, random: () => 'f'.repeat(12), key: () => 'k9', fetch: g.fetch });
-    // no commit in the folder: a continue never reads its HEAD
-    expect(await start({ dir, project: 'p1', version: 3, inputs: {}, params: {}, bindings: [], continues: { run: 'r1', commit: C, carry: ['main:start'], base: M } })).toBe('run-9');
+    expect(await start({ dir, project: 'p1', version: 3, inputs: {}, params: {}, bindings: [], continues: { run: 'r1', commit: C, carry: ['main:start'] } })).toBe('run-9');
     expect(g.calls.find((c) => c.what === 'POST /v1/runs')?.body).toEqual({
       project: 'p1',
       version: 3,
-      place: { repo: 'cont', base: M, branch: `flowbench/run-${'f'.repeat(12)}` },
+      place: { repo: 'cont', base: C, baseRef: 'main', branch: `flowbench/run-${'f'.repeat(12)}` },
       inputs: {},
       params: {},
       bindings: [],

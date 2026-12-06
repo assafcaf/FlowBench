@@ -7,13 +7,15 @@
  * listen. Order at shutdown (ES3): stop listening, end streams, close runs, give back leases,
  * close stores.
  */
+import { existsSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
-import { join } from 'node:path';
-import { checkEvent, factsOfServer, fail, machineGaps, ok, type MachineDemand, type Probe, type RunLayout, type RunPlace as RunPin, type RunPlanContract } from '@flowbench/contracts';
+import { dirname, join } from 'node:path';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { DRESS_BASE_DIRS, DRESS_STATE_PATHS, RUN_LAYOUT, checkEvent, factsOfServer, fail, machineGaps, ok, type Binding, type EngineEventBody, type MachineDemand, type Probe, type RepoRead, type RepoReadAnswer, type Result, type RunLayout, type RunPlace as RunPin, type RunPlanContract, type StartDress, type StartRun } from '@flowbench/contracts';
 import { factsOf, harnessOf, type ServerDefs } from '@flowbench/agent-acp';
-import { repoFolder, urlOf } from '@flowbench/service-node';
+import { fingerprint, repoFolder, urlOf } from '@flowbench/service-node';
 import type { Workers } from '@flowbench/engine';
-import { SqliteLogStore, makeRunPlace, nodeWorkers, removeRunPlace, runFolder, runPlaceIn, type MachineTools, type TurnRunner } from '@flowbench/engine-node';
+import { SqliteLogStore, cloneIn, commitIn, readAt, dropMirror, makeRunPlace, mirrorBranch, nodeWorkers, removeRunPlace, runFolder, runPlaceIn, syncClone, type DressEffect, type MachineTools, type TurnRunner } from '@flowbench/engine-node';
 import { CommandStore, Idempotent, KEY_DAYS } from './commands.js';
 import type { EngineConfig } from './config.js';
 import { CallSecrets, guarded } from './guard.js';
@@ -73,15 +75,120 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
   const runner = d.runner(calls);
   const secrets = secretsIn(cfg.secretsDir, d.posix);
 
+  /**
+   * The engine's own clone of a repository (ADR-0054 item 2), fetched from the person's folder now:
+   * a run is checked and started from what the person's repository holds at this moment.
+   */
+  const fetched = async (repo: string): Promise<Result<{ source: string; clone: string }>> => {
+    const source = repoOf(repo);
+    if (source === undefined) return fail('refused', `This engine has no clone of the repository "${repo}". ${ADD_IT} Then start the run again.`);
+    try {
+      return ok({ source, clone: await syncClone(source, cloneIn(cfg.dataDir, repo)) });
+    } catch (e) {
+      return fail('refused', `Could not bring ${repo} up to date in the engine's clone: ${said(e)}`);
+    }
+  };
+
+  /**
+   * ADR-0048 item 3: why a run of `plan` on `repo` with `bindings` could not start here now. The
+   * Run dialog asks it (`/v1/check`) and admission runs it, so both refuse for the same reasons.
+   */
+  const startProblems = async (repo: string, plan: RunPlanContract, bindings: readonly Binding[]): Promise<string[]> => {
+    if (repoOf(repo) === undefined) return [`This engine has no clone of the repository "${repo}". ${ADD_IT}`];
+    // ADR-0046: the machine checked now for what this run asks, by the one function every screen uses
+    const { demand, undefinedServers } = runDemand(plan, bindings, cfg.servers, harnessOf(cfg.agent));
+    const ready = await machine.readiness({ harnesses: [...demand.harnesses], secrets: demand.servers.flatMap((x) => [...x.secrets]), programs: demand.servers.flatMap((x) => (x.program === undefined ? [] : [x.program])) });
+    return [...undefinedServers, ...machineGaps(demand, ready).filter((g) => g.level === 'error').map((g) => g.message)];
+  };
+
+  /** engine-api 1.11 (ADR-0056): what a dress plan reads, at a commit or branch of the repository as the person's folder holds it now. */
+  const readRepo = async (q: RepoRead): Promise<Result<RepoReadAnswer>> => {
+    const at = await fetched(q.repo);
+    if (!at.ok) return at;
+    const { clone } = at.value;
+    try {
+      const commit = await commitIn(clone, q.at);
+      if (commit === undefined) return fail('not_found', `${q.repo} has no branch or commit "${q.at}".`);
+      const r = await readAt(clone, commit, [...new Set([...DRESS_STATE_PATHS, ...q.paths])], DRESS_BASE_DIRS);
+      const found = new Map(Object.entries(r.files));
+      const locks = DRESS_STATE_PATHS.flatMap((path) => [...found].filter(([p]) => p === path).map(([, text]) => ({ path, text })));
+      const files = Object.fromEntries(q.paths.flatMap((p) => [...found].filter(([f]) => f === p)));
+      // each file under a base folder, named by the folder it is under and its path inside it
+      const base = Object.entries(r.under).flatMap(([path, text]) => DRESS_BASE_DIRS.filter((dir) => path.startsWith(dir)).slice(0, 1).map((dir) => ({ dir, path: path.slice(dir.length), text })));
+      return ok({ repo: q.repo, commit, snapshot: { locks, files, base, git: { isRepo: true, dirtyPaths: [] } } });
+    } catch (e) {
+      return fail('unavailable', `Could not read ${q.repo} at ${q.at}: ${said(e)}`);
+    }
+  };
+
+  /** Where the engine keeps a run's harness (ADR-0056): by its hash, so it is laid again over any checkout or worktree the run makes. */
+  const overlayFile = (hash: string): string => join(cfg.dataDir, 'overlays', `${hash.replace(/^sha256:/, '')}.json`);
+
+  /** A run's RunStarted, the first line of its log; undefined before it is written. */
+  const startedOf = async (runId: string): Promise<Extract<EngineEventBody, { type: 'RunStarted' }> | undefined> => {
+    const first = checkEvent((await store.page(runId, 0, 1))[0]);
+    return first.ok && first.value.type === 'RunStarted' ? first.value : undefined;
+  };
+
+  /** The harness a run laid down, as RunStarted names it; undefined for a run started before ADR-0048. */
+  const overlayOf = async (runId: string): Promise<DressEffect[] | undefined> => {
+    const dress = (await startedOf(runId))?.dress;
+    if (dress === undefined) return undefined;
+    const effects = JSON.parse(await readFile(overlayFile(dress.hash), 'utf8')) as DressEffect[];
+    if (fingerprint(effects) !== dress.hash) throw new Error(`The harness kept for run ${runId} is not the one it started with (${dress.hash}).`);
+    return effects;
+  };
+
+  /**
+   * ADR-0048 (amended): the run's checkout from the engine's clone at its base, with its harness laid
+   * over it and hidden from git, and the run's branch shown in the person's repository. Answers the
+   * dress laid (none: an empty one), which RunStarted records.
+   */
+  const layRunDown = async (runId: string, start: Omit<StartRun, 'runId'>): Promise<Result<StartDress>> => {
+    const at = await fetched(start.place.repo);
+    if (!at.ok) return at;
+    const { source, clone } = at.value;
+    const dress = start.dress ?? { effects: [], hash: fingerprint([]) };
+    const hash = fingerprint(dress.effects);
+    if (hash !== dress.hash) return fail('invalid', `The start's dress says its hash is ${dress.hash}, and its effects hash to ${hash}. Plan the dress again.`);
+    const branch = start.place.branch;
+    // the run branch is the platform's: shown in the person's repository, so only under flowbench/, where no branch of theirs is
+    if (!branch.startsWith('flowbench/')) return fail('invalid', `A run branch is under flowbench/; ${branch} is not.`);
+    // a run that continues another starts from that run's work: its branch's head
+    const c = start.continues;
+    if (c !== undefined && c.commit !== start.place.base) return fail('invalid', `A run that continues ${c.run} starts from its work: place.base must be ${c.commit}.`);
+    // a new run: its folder in the layout it records (ADR-0049 amendment 1)
+    const dir = runDir(runId, RUN_LAYOUT);
+    try {
+      await mkdir(dirname(overlayFile(hash)), { recursive: true });
+      await writeFile(overlayFile(hash), JSON.stringify(dress.effects));
+      // a start cut short before its log was written left a folder and a branch: they go, and it is made again
+      await removeRunPlace(clone, dir, [branch]);
+      await makeRunPlace(clone, dir, runId, { base: start.place.base, branch, layout: RUN_LAYOUT, overlay: dress.effects });
+      await mirrorBranch(clone, source, branch);
+      return ok(dress);
+    } catch (e) {
+      await removeRunPlace(clone, dir, [branch]).catch((r: unknown) => {
+        d.report(`Run ${runId}: could not remove what a refused start left`, r);
+      });
+      return fail('refused', `The run could not start: ${said(e)}`);
+    }
+  };
+
   /** The workers of one run: its own folder is made (or found again) before its first effect, in the place the run is pinned to. */
   const workersFor = (runId: string): Workers => {
     let ready: Promise<Workers> | undefined;
     const get = (pin: RunPin, layout: RunLayout | undefined): Promise<Workers> =>
       (ready ??= (async () => {
-        const clone = repoOf(pin.repo);
-        if (clone === undefined) throw new Error(`This engine has no clone of the repository "${pin.repo}". ${ADD_IT}`);
-        const place = await makeRunPlace(clone, runDir(runId, layout), runId, { base: pin.base, branch: pin.branch, layout });
-        return guarded(nodeWorkers({ place, runner, tools: d.tools }), { turnDeadlineMs: cfg.turnDeadlineMs, effectDeadlineMs: cfg.effectDeadlineMs, secrets, calls });
+        const source = repoOf(pin.repo);
+        if (source === undefined) throw new Error(`This engine has no clone of the repository "${pin.repo}". ${ADD_IT}`);
+        // ADR-0048: a run that laid a harness down was made from the engine's clone; one started before works in a worktree of the person's repository
+        const overlay = await overlayOf(runId);
+        const ours = overlay !== undefined;
+        const clone = ours ? cloneIn(cfg.dataDir, pin.repo) : source;
+        const place = await makeRunPlace(clone, runDir(runId, layout), runId, { base: pin.base, branch: pin.branch, layout, overlay });
+        const mirror = ours ? () => mirrorBranch(clone, source, pin.branch) : undefined;
+        return guarded(nodeWorkers({ place, runner, tools: d.tools, ...(mirror !== undefined ? { mirror } : {}) }), { turnDeadlineMs: cfg.turnDeadlineMs, effectDeadlineMs: cfg.effectDeadlineMs, secrets, calls });
       })());
     return {
       perform: async (e, ctx) => {
@@ -98,11 +205,29 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
     };
   };
 
-  /** The layout a run's folder was made in, as its RunStarted records it (ADR-0049). */
-  const layoutOf = async (runId: string): Promise<RunLayout | undefined> => {
-    const first = checkEvent((await store.page(runId, 0, 1))[0]);
-    return first.ok && first.value.type === 'RunStarted' ? first.value.layout : undefined;
+  /**
+   * ES26 with ADR-0048: the run's folder, its branches in the engine's clone, and their copies in the
+   * person's repository (the mirrors, and the branches of a run started before, which lived there).
+   */
+  const clear = async (runId: string, repo: string | undefined, branches: readonly string[]): Promise<{ files: boolean; branches: string[] }> => {
+    const source = repo === undefined ? undefined : repoOf(repo);
+    const clone = repo === undefined ? undefined : cloneIn(cfg.dataDir, repo);
+    const ours = clone !== undefined && existsSync(clone) ? clone : undefined;
+    if (ours === undefined && source === undefined && branches.length > 0) throw new Error(`This engine has no clone of the run's repository, so it cannot delete its branches (${branches.join(', ')}). Delete the run keeping its branches.`);
+    const dir = runDir(runId, await layoutOf(runId));
+    const gone = await removeRunPlace(ours ?? source, dir, ours !== undefined ? branches : []);
+    const deleted = new Set(gone.branches);
+    if (source !== undefined) {
+      // a run started before ADR-0048 had its worktrees in the person's repository
+      const old = await removeRunPlace(source, dir, []);
+      for (const b of branches) if (await dropMirror(source, b)) deleted.add(b);
+      return { files: gone.files || old.files, branches: [...deleted] };
+    }
+    return { files: gone.files, branches: [...deleted] };
   };
+
+  /** The layout a run's folder was made in, as its RunStarted records it (ADR-0049). */
+  const layoutOf = async (runId: string): Promise<RunLayout | undefined> => (await startedOf(runId))?.layout;
 
   const hub = new StreamHub((id, after, limit) => store.page(id, after, limit), d.report);
   const host = new RunHost({
@@ -114,19 +239,16 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
     onEvents: (id, evs) => {
       hub.publish(id, evs);
     },
-    clear: async (runId, repo, branches) => removeRunPlace(repo === undefined ? undefined : repoOf(repo), runDir(runId, await layoutOf(runId)), branches),
+    clear,
+    layDown: layRunDown,
     folderOf: runDir,
     ...(d.info !== undefined ? { info: d.info } : {}),
     onDeleted: (runId) => {
       hub.end(runId);
     },
     admit: async (start) => {
-      if (repoOf(start.place.repo) === undefined) return fail('refused', `This engine has no clone of the repository "${start.place.repo}". ${ADD_IT} Then start the run again.`);
-      // ADR-0046: the machine checked now for what this run asks, by the one function every screen uses
-      const { demand, undefinedServers } = runDemand(start.plan, start.bindings, cfg.servers, harnessOf(cfg.agent));
-      const ready = await machine.readiness({ harnesses: [...demand.harnesses], secrets: demand.servers.flatMap((x) => [...x.secrets]), programs: demand.servers.flatMap((x) => (x.program === undefined ? [] : [x.program])) });
-      const errors = [...undefinedServers, ...machineGaps(demand, ready).filter((g) => g.level === 'error').map((g) => g.message)];
-      return errors.length === 0 ? ok(undefined) : fail('refused', `${errors.join(' ')} Then start the run again.`);
+      const problems = await startProblems(start.place.repo, start.plan, start.bindings);
+      return problems.length === 0 ? ok(undefined) : fail('refused', `${problems.join(' ')} Then start the run again.`);
     },
   });
   const idempotent = new Idempotent(commands, () => d.clock.ms());
@@ -138,7 +260,7 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
     d.report('the first readiness check', e);
   });
   const agent = () => Promise.resolve({ target: harnessOf(cfg.agent), harnesses: [...machine.agents().keys()] });
-  const server: Server = createServer(engineApi({ host, hub, idempotent, filesOf: async (runId) => {
+  const server: Server = createServer(engineApi({ host, hub, idempotent, read: readRepo, check: (c) => startProblems(c.repo, c.plan, c.bindings), filesOf: async (runId) => {
       const layout = await layoutOf(runId);
       return runPlaceIn(runDir(runId, layout), runId, '', layout).files;
     }, agent, machine, token: d.token, probes: async () => [await d.runnerReady()], report: d.report, ...(d.build !== undefined ? { build: d.build } : {}) }));
@@ -217,4 +339,9 @@ export function runDemand(plan: RunPlanContract, bindings: ReadonlyArray<{ capab
   for (const st of agents) for (const server of st.servers ?? []) own.set(server, (own.get(server) ?? new Set()).add(harnessOfStep(st)));
   for (const [server, on] of own) one(server, `a plugin of the run's agents`, [...on]);
   return { demand: { harnesses, servers }, undefinedServers };
+}
+
+/** What a thrown value says. */
+function said(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
 }

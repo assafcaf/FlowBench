@@ -22,6 +22,7 @@ export interface Locator {
   getAttribute(name: string): Promise<string | null>;
   inputValue(): Promise<string>;
   isDisabled(): Promise<boolean>;
+  isChecked(): Promise<boolean>;
   isVisible(): Promise<boolean>;
   waitFor(o?: { state?: 'attached' | 'detached' | 'visible' | 'hidden'; timeout?: number }): Promise<void>;
   setInputFiles(path: string): Promise<void>;

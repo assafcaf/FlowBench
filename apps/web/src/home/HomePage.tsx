@@ -19,7 +19,8 @@ import { Icon, TypeIcon } from '../ui/Icon';
 import { Popover } from '../ui/layer';
 import { PageHead } from '../ui/PageHead';
 import { COLLECTION, ENTITY, type EntityKind } from '../ui/types';
-import { errorsOf, useDiagnostics, warningsOf } from '../validate/diagnostics';
+import { errorsOf, runTodosOf, useDiagnostics, warningsOf } from '../validate/diagnostics';
+import { statusWords } from '../ui/stateWords';
 import { problemsByWorkflow, workflowForest, type ForestNode } from '../shell/wfTree';
 import { MiniGraph } from './MiniGraph';
 import { readDress } from './dressRecord';
@@ -54,6 +55,7 @@ function StatusLine({ doc }: { doc: WorkflowFile }) {
   const project = useProjects((r) => r.current);
   const e = errorsOf(diags).length;
   const w = warningsOf(diags).length;
+  const t = runTodosOf(doc).length;
   const tree = useMemo(() => {
     if (e) return undefined;
     try {
@@ -65,9 +67,9 @@ function StatusLine({ doc }: { doc: WorkflowFile }) {
   const r = readDress(project);
   return (
     <p className="x-status">
-      <a href={href({ screen: 'compile' })} className={e ? 'is-err' : w ? 'is-warn' : 'is-ok'}>
-        <Icon name={e ? 'error' : w ? 'warn' : 'check'} size={14} />
-        {e ? plural(e, 'error') : w ? plural(w, 'warning') : 'No errors'}
+      <a href={href({ screen: 'compile' })} className={e ? 'is-err' : t ? 'is-todo' : w ? 'is-warn' : 'is-ok'}>
+        <Icon name={e ? 'error' : t ? 'todo' : w ? 'warn' : 'check'} size={14} />
+        {e ? plural(e, 'error') : t ? statusWords(0, 0, t) : w ? plural(w, 'warning') : 'No errors'}
         {tree ? <span> · {plural(tree.files.length, 'file')}</span> : null}
       </a>
       <span aria-hidden>·</span>

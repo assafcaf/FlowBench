@@ -28,13 +28,13 @@ A run's files live in `<data>/runs/<run>/files`, reached from the checkout by a 
 - **Why.** Layout 2 was still not enough. The fidelity-triage rerun on assaf's machine failed: a nested-workflow fixer ran in the run checkout, `<data>/runs/<run>/checkout`, with no extra folder, and still wrote `<data>/runs/<run>/copies/N/fix.md`. The agent took the `runs/<run>` in its own working folder for the `.work/runs/<run>/` of the plan path and joined the rest onto it. Any segment the two paths share invites that join.
 - **Layout 3.** A run lives in `<data>/places/<id>/`, where `<id>` is the first 12 hex digits of the SHA-256 of the run id. The folder name has no `runs` and no run id, so the checkout (`…/places/<id>/checkout`), the worktrees (`…/places/<id>/wt/…`) and the run's files (`…/checkout/.work/runs/<run>`) share no segment with `.work/runs/<run>/…` before the `.work`. `RunStarted.layout` is 3 for new runs; runs started on layout 2 or none keep their folders (`<data>/runs/<run>/`). `layout` is must-understand (ADR-0055 item 1): a reader that meets a layout it does not know refuses the run ("This run was started by a newer engine (layout N): update FlowBench.") and never looks for it in the folder of a layout it does know.
 - **Proven before every turn.** Before an agent turn, the engine checks that the agent's working folder and every allowed folder lie inside the run's checkout or worktrees (`proveAgentFolders`). If one does not, that is a platform fault: the turn is not run and the step halts naming the folder.
-- **Operators still find a run.** The engine's run summary names the run's folder (`folder`, `engine-api/1.11`). The Gateway passes it on, and the run page's details show it. When a restarted engine picks a run up, it logs `Run <run> goes on in <folder>`.
+- **Operators still find a run.** The engine's run summary names the run's folder (`folder`, `engine-api/1.12`). The Gateway passes it on, and the run page's details show it. When a restarted engine picks a run up, it logs `Run <run> goes on in <folder>`.
 - **Proven by tests.**
   - The fidelity UI scenarios cover a single step (split), a worktree instance (release) and a nested copy (triage). Each checks that no folder any agent session was given carries `runs` or the run id before `.work/runs/` (`expectNoSharedSegment`).
   - `workspace.test.ts` checks the layout-3 name.
   - `agent.test.ts` checks the assertion.
 - **Not taken: copy in, collect out** (run agents in a scratch folder and copy files back). It adds a second copy of the run's files and a step that can lose work. An opaque name removes the cause.
-- **Contract bumps (ADR-0055).** `engine/1.4` (layout 3, `layout` must-understand), `worker/1.4`, `engine-api/1.11` (`folder`), `gateway/1.8` (it embeds the summary).
+- **Contract bumps (ADR-0055).** `engine/1.5` (layout 3, `layout` must-understand), `worker/1.5`, `engine-api/1.12` (`folder`), `gateway/1.9` (it embeds the summary).
 
 ## Alternatives considered
 

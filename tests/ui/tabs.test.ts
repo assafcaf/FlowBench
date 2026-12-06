@@ -170,9 +170,10 @@ describe.skipIf(skip !== undefined)(
       for (const t of rest) expect(unexpected(t.app.errors)).toEqual([]);
     });
     // P6-2: in a browser whose SharedWorker exists but does not work, the page must not go silent
-    // Each case proves one path. A worker whose script fails fires `error`: those cases wait far past
-    // any runner's jitter for the hello (`FLOWBENCH_LIVE_HELLO_MS`), so only that event can move the
-    // tab on. A worker that is silent is left by the 2 s deadline itself.
+    // A worker whose script throws fires `error`: that case waits far past any runner's jitter for
+    // the hello (`FLOWBENCH_LIVE_HELLO_MS`), so only that event can move the tab on. A worker that is
+    // silent is left by the 2 s deadline itself. A script that is not found takes either way (the
+    // unit tests pin its error path).
     const LONG = 60_000;
     const BROKEN: ReadonlyArray<{
       how: string;

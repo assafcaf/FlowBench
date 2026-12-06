@@ -61,22 +61,30 @@ export function asShown(doc: WorkflowFile): WorkflowFile {
 
 const ran = new WeakMap<WorkflowFile, WeakMap<object, WorkflowFile>>();
 
+/** What a run says about its blocks' names: the plan's names of every block (`names`), and its step rows. */
+export interface RunNames {
+  names?: Readonly<Record<string, string>>;
+  steps: ReadonlyArray<{ key: string; name: string }>;
+}
+
 /**
  * A run's pinned workflow as the run shows it: every block carries the name the run's plan gave
- * it when the run was compiled (`rows`, the run's step rows keyed `<workflow>.<step>`), never one
- * worked out again today, so a later change to naming never renames an old run (ADR-0052, one
- * source per fact: the plan, for anything about a run). A block the plan has no row for shows its
- * id. Workflow blocks get their workflow's ports, as `asShown`. For drawing only.
+ * it when the run was compiled (`run.names`, every block of every workflow the plan holds, copies'
+ * workflows included), never one worked out again today, so a later change to naming never renames
+ * an old run (ADR-0052, one source per fact: the plan, for anything about a run). A run imported
+ * from before the plan named its blocks in its step rows. A block neither names shows its id: a
+ * plan names every block of the version it pins, so that is a run from elsewhere (tested in
+ * run-names.test.ts). Workflow blocks get their workflow's ports, as `asShown`. For drawing only.
  */
-export function asRun(doc: WorkflowFile, rows: ReadonlyArray<{ key: string; name: string }>): WorkflowFile {
-  let byRows = ran.get(doc);
-  if (!byRows) {
-    byRows = new WeakMap();
-    ran.set(doc, byRows);
+export function asRun(doc: WorkflowFile, run: RunNames): WorkflowFile {
+  let byRun = ran.get(doc);
+  if (!byRun) {
+    byRun = new WeakMap();
+    ran.set(doc, byRun);
   }
-  let d = byRows.get(rows);
+  let d = byRun.get(run);
   if (!d) {
-    const named = new Map(rows.map((r) => [r.key, r.name]));
+    const named = new Map<string, string>([...run.steps.map((r): [string, string] => [r.key, r.name]), ...Object.entries(run.names ?? {})]);
     d = {
       ...doc,
       workflows: doc.workflows.map((w) => ({
@@ -89,7 +97,7 @@ export function asRun(doc: WorkflowFile, rows: ReadonlyArray<{ key: string; name
         }),
       })),
     };
-    byRows.set(rows, d);
+    byRun.set(run, d);
   }
   return d;
 }

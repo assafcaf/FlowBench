@@ -2,8 +2,8 @@
 import { PLAN_LIMITS, type EffectInput, type EffectResult, type EngineEvent } from '@flowbench/contracts';
 import type { PlanWf, RunPlanContract as RunPlan } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
-import { fold, type Run } from '../src/index.js';
-import { MemLog, plainResult, present, runWith, PIN } from './support.js';
+import { fold, haltActions, type Run } from '../src/index.js';
+import { MemLog, haltOf, plainResult, present, runWith, PIN } from './support.js';
 import { agent, asking, planOf } from './plans.js';
 
 /** A run whose workers answer at once, from `answer` (default: every output written, every check and script passes). */
@@ -124,8 +124,8 @@ describe('engine', () => {
     expect(d.run.state.items.size).toBe(0);
     expect(n).toBe(1);
     expect(d.run.state.insts.get('main:a')?.halt?.why).toBe('a-a ended without writing a.md.\n\nI could not write it. Which file did you mean?');
-    // Retry with a note goes on in the same session
-    await d.run.retry({ inst: 'main:a', note: 'The one in out/.' });
+    // Continue tells the same session the note
+    await d.run.resumeHalt({ halt: haltOf(d.run.state, 'main:a'), action: 'continue', note: 'The one in out/.' });
     await d.settle();
     const turns = d.seen.filter((i): i is Extract<EffectInput, { kind: 'turn' }> => i.kind === 'turn');
     expect(turns[1]).toMatchObject({ say: 'The one in out/.', session: 's1' });
@@ -138,7 +138,7 @@ describe('engine', () => {
     await d.settle();
     expect(d.run.state.items.size).toBe(1);
     expect(d.run.state.insts.get('main:a')?.status).toBe('halted');
-    await d.run.retry({ inst: 'main:a', note: 'Try again.' });
+    await d.run.resumeHalt({ halt: haltOf(d.run.state, 'main:a'), action: 'continue', note: 'Try again.' });
     await d.settle();
     expect(d.run.state.items.size).toBe(1);
     expect(d.run.state.insts.get('main:a')?.status).toBe('halted');
@@ -164,7 +164,7 @@ describe('engine', () => {
     await d.run.answer({ item: ask().id, answer: 'reject' });
     await d.settle();
     expect(d.run.state.insts.get('main:g')).toMatchObject({ status: 'halted', halt: { why: 'Sent back once; no tries left' } });
-    await d.run.retry({ inst: 'main:g', note: 'One more go.' });
+    await d.run.resumeHalt({ halt: haltOf(d.run.state, 'main:g'), action: 'retry', note: 'One more go.' });
     await d.settle();
     await d.run.answer({ item: ask().id, answer: 'approve' });
     await d.settle();
@@ -253,7 +253,7 @@ describe('engine', () => {
     expect(d.run.state.ended?.result).toBe('success');
   });
 
-  it('Retry after a merge conflict does the conflicting item again, even under join: first', async () => {
+  it('Retry after a merge conflict does the conflicting item again, even under join: first, and its note reaches that item (runs (h))', async () => {
     let conflicts = 1;
     const d = await drive(planOf([agent('a', { worktree: true, items: { list: 'l.md', max: 5, first: true } })], [['a']]), (i) => {
       if (i.kind === 'list') return { kind: 'list', lines: ['- a', '- b'] };
@@ -264,11 +264,17 @@ describe('engine', () => {
     expect(owner.status).toBe('halted');
     const redo = present(owner.halt?.redo, 'the item to redo');
     const before = present(d.run.state.attempts.get(redo), 'its attempts');
-    await d.run.retry({ inst: 'main:a' });
+    const turnsBefore = d.seen.filter((i) => i.kind === 'turn').length;
+    await d.run.resumeHalt({ halt: haltOf(d.run.state, 'main:a'), action: 'retry', note: 'Keep the header as it is on main.' });
     await d.settle();
     expect(d.run.state.attempts.get(redo)).toBe(before + 1);
     expect(d.run.state.insts.get(redo)?.status).toBe('done');
     expect(d.run.state.ended?.result).toBe('success');
+    // the person's note goes to the item's fresh turn, once, after its brief (runs (h), ADR-0051)
+    const again = d.seen.filter((i): i is Extract<EffectInput, { kind: 'turn' }> => i.kind === 'turn').slice(turnsBefore);
+    expect(again.length).toBe(1);
+    expect(present(again[0], 'the turn done again').prompt).toMatch(/\n\nKeep the header as it is on main\.$/);
+    expect(d.run.state.notes.size).toBe(0);
   });
 
   it('an inner loop starts its count again when an outer loop sends the run back over it', async () => {
@@ -428,7 +434,7 @@ describe('item steps', () => {
     expect(d.seen.find((i) => i.kind === 'list')).toMatchObject({ max: PLAN_LIMITS.items });
     expect(d.run.state.faulted).toBeUndefined();
     lines = lines.slice(0, 2);
-    await d.run.retry({ inst: 'main:a' });
+    await d.run.resumeHalt({ halt: haltOf(d.run.state, 'main:a'), action: 'retry' });
     await d.run.settled();
     expect(d.run.state.ended?.result).toBe('success');
   });
@@ -558,9 +564,112 @@ describe('start inputs (ADR-0036)', () => {
     const { run, seen } = await started(withInputs(), { request: 'r', ticket: 't' }, true);
     expect(run.state.insts.get('main:start')).toMatchObject({ status: 'halted', halt: { why: 'disk full' } });
     expect(seen.some((i) => i.kind === 'turn')).toBe(false);
-    await run.retry({ inst: 'main:start' });
+    await run.resumeHalt({ halt: haltOf(run.state, 'main:start'), action: 'retry' });
     await run.settled();
     expect(seen.filter((i) => i.kind === 'files')).toHaveLength(2);
     expect(run.state.ended?.result).toBe('success');
+  });
+});
+
+describe('every halt goes on through one command (ADR-0051)', () => {
+  const nothing = (i: EffectInput): EffectResult | undefined => (i.kind === 'turn' ? { kind: 'turn', stopReason: 'end_turn', last: 'No.', session: 's1', hashes: { 'out/a.md': null } } : undefined);
+  const turns = (d: { seen: EffectInput[] }) => d.seen.filter((i): i is Extract<EffectInput, { kind: 'turn' }> => i.kind === 'turn');
+
+  it("an agent's own halt can be retried from its brief, the note after it, or continued in its session, which needs a note", async () => {
+    let fail = true;
+    const d = await drive(planOf([agent('a')], [['a']]), (i) => (fail ? nothing(i) : undefined));
+    const st = present(d.run.state.insts.get('main:a'), 'a');
+    expect(st.halt?.kind).toBe('step');
+    expect(haltActions(d.run.state, st)).toEqual([
+      { action: 'retry', note: 'optional' },
+      { action: 'continue', note: 'required' },
+    ]);
+    const halt = haltOf(d.run.state, 'main:a');
+    await expect(d.run.resumeHalt({ halt, action: 'continue' })).rejects.toThrow(/write what it should do/);
+    await expect(d.run.resumeHalt({ halt, action: 'continue', note: '  ' })).rejects.toThrow(/write what it should do/);
+    fail = false;
+    await d.run.resumeHalt({ halt, action: 'retry', note: 'Write out/a.md this time.' });
+    await d.settle();
+    expect(turns(d).at(-1)).toMatchObject({ fresh: true, prompt: 'Do a.\n\nWrite out/a.md this time.' });
+    expect(d.run.state.ended?.result).toBe('success');
+    await expect(d.run.resumeHalt({ halt, action: 'retry' })).rejects.toThrow(/has ended/);
+  });
+
+  it('retry, the deprecated alias, is resumeHalt {action: retry} on the step\'s open halt, on the same path', async () => {
+    let fail = true;
+    const d = await drive(planOf([agent('a')], [['a']]), (i) => (fail ? nothing(i) : undefined));
+    const halt = haltOf(d.run.state, 'main:a');
+    await expect(d.run.retry({ inst: 'main:nope' })).rejects.toThrow(/No step main:nope/);
+    fail = false;
+    await d.run.retry({ inst: 'main:a', note: 'Write out/a.md this time.', key: 'k1' });
+    await d.settle();
+    expect(d.log.of('r1').filter((e) => e.type === 'HaltResumed')).toEqual([expect.objectContaining({ halt, inst: 'main:a', action: 'retry', note: 'Write out/a.md this time.', key: 'k1' })]);
+    expect(turns(d).at(-1)).toMatchObject({ fresh: true, prompt: 'Do a.\n\nWrite out/a.md this time.' });
+    // the same key again is answered as the first time, writing nothing
+    await d.run.retry({ inst: 'main:a', key: 'k1' });
+    expect(d.log.of('r1').filter((e) => e.type === 'HaltResumed')).toHaveLength(1);
+  });
+
+  it('a script takes no note: nobody would read it', async () => {
+    let fail = true;
+    const plan = planOf([{ id: 's', key: 'main.s', name: 'Build', kind: 'script', script: 'build.sh', args: [], tries: [], pass: { go: { skip: [] } }, fail: { halt: true } }], [['s']]);
+    const d = await drive(plan, (i) => (i.kind === 'script' && fail ? { kind: 'script', passed: false, output: 'boom' } : undefined));
+    const halt = haltOf(d.run.state, 'main:s');
+    expect(haltActions(d.run.state, present(d.run.state.insts.get('main:s'), 's'))).toEqual([{ action: 'retry', note: 'none' }]);
+    await expect(d.run.resumeHalt({ halt, action: 'retry', note: 'Try harder.' })).rejects.toThrow(/a note would reach nobody/);
+    await expect(d.run.resumeHalt({ halt, action: 'continue', note: 'x' })).rejects.toThrow(/goes on by retry, not continue/);
+    fail = false;
+    await d.run.resumeHalt({ halt, action: 'retry' });
+    await d.settle();
+    expect(d.run.state.ended?.result).toBe('success');
+  });
+
+  it("a loop out of tries goes back once more, and the note reaches the next turn of the step it goes back to", async () => {
+    const plan = planOf(
+      [
+        agent('a'),
+        { id: 'g', key: 'main.g', name: 'Review', kind: 'gate', question: 'Good?', answers: ['approve', 'reject'], commentOn: [], show: [], routes: { approve: { go: { skip: [] } }, reject: { loop: { key: 'main.back', max: 1, resets: ['main.a', 'main.g'], to: 'a', exhausted: 'halt' } } } },
+      ],
+      [['a'], ['g']],
+    );
+    const d = await drive(plan);
+    const ask = () => present([...d.run.state.items.values()].find((x) => !x.answered), 'an open question');
+    for (let i = 0; i < 2; i++) {
+      await d.run.answer({ item: ask().id, answer: 'reject' });
+      await d.settle();
+    }
+    const g = present(d.run.state.insts.get('main:g'), 'g');
+    expect(g.halt?.kind).toBe('loop');
+    expect(haltActions(d.run.state, g)).toEqual([{ action: 'retry', note: 'optional' }]);
+    await d.run.resumeHalt({ halt: haltOf(d.run.state, 'main:g'), action: 'retry', note: 'Make it shorter.' });
+    await d.settle();
+    expect(turns(d).at(-1)?.prompt).toBe('Do a.\n\nMake it shorter.');
+    expect(d.run.state.notes.size).toBe(0);
+  });
+
+  it('a worker that cannot do its effect halts the step as the platform\'s halt, retried like any other', async () => {
+    let down = true;
+    const d = await drive(planOf([agent('a')], [['a']]), (i) => {
+      if (i.kind === 'turn' && down) throw new Error('The claude agent is not signed in.');
+      return undefined;
+    });
+    const st = present(d.run.state.insts.get('main:a'), 'a');
+    expect(st.halt).toMatchObject({ kind: 'worker', why: expect.stringContaining('not signed in') as string });
+    down = false;
+    await d.run.resumeHalt({ halt: haltOf(d.run.state, 'main:a'), action: 'retry' });
+    await d.settle();
+    expect(d.run.state.ended?.result).toBe('success');
+  });
+
+  it('a conflict is done again, never continued', async () => {
+    let conflicts = 1;
+    const d = await drive(planOf([agent('a', { worktree: true })], [['a']]), (i) => (i.kind === 'integrate' && conflicts-- > 0 ? { kind: 'integrate', ok: false, branch: present(i.branches[0], 'a branch'), files: ['x.ts'] } : undefined));
+    const st = present(d.run.state.insts.get('main:a'), 'a');
+    expect(st.halt?.kind).toBe('conflict');
+    expect(haltActions(d.run.state, st)).toEqual([{ action: 'retry', note: 'optional' }]);
+    await d.run.resumeHalt({ halt: haltOf(d.run.state, 'main:a'), action: 'retry', note: 'Rebase on main first.' });
+    await d.settle();
+    expect(turns(d).at(-1)?.prompt).toBe('Do a.\n\nRebase on main first.');
+    expect(d.run.state.ended?.result).toBe('success');
   });
 });

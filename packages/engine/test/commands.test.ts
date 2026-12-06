@@ -33,7 +33,8 @@ describe('commands', () => {
   it('refuse a body that breaks the contract', async () => {
     const run = await waiting();
     await expect(run.answer({ item: '', answer: 'x' })).rejects.toThrow(/item/);
-    await expect(run.retry({ inst: '' })).rejects.toThrow(/inst/);
+    await expect(run.resumeHalt({ halt: '', action: 'retry' })).rejects.toThrow(/halt/);
+    await expect(run.resumeHalt({ halt: 'halt1', action: 'again' as 'retry' })).rejects.toThrow(/action/);
     await expect(run.message({ inst: 'main:a', text: '' })).rejects.toThrow(/text/);
   });
 
@@ -46,10 +47,9 @@ describe('commands', () => {
     await expect(run.answer({ item: item.id, answer: 'Again.' })).rejects.toThrow(/answered already/);
   });
 
-  it('retry: refuses an unknown step and one that is not halted', async () => {
+  it('resumeHalt: refuses a halt nothing waits on', async () => {
     const run = await waiting();
-    await expect(run.retry({ inst: 'main:ghost' })).rejects.toThrow(/No step main:ghost/);
-    await expect(run.retry({ inst: 'main:a' })).rejects.toThrow(/Only a halted step/);
+    await expect(run.resumeHalt({ halt: 'halt99', action: 'retry' })).rejects.toThrow(/Nothing in this run waits on halt99/);
   });
 
   it('message: refuses an agent that is not at work', async () => {
@@ -69,7 +69,7 @@ describe('commands', () => {
     await done.start({ plan: planOf([agent('a', { brief: noOutputs })], [['a']]), ...PIN, workflow: 'main' });
     await done.settled();
     expect(done.state.ended).toBeDefined();
-    await expect(done.retry({ inst: 'main:a' })).rejects.toThrow(/has ended/);
+    await expect(done.resumeHalt({ halt: 'halt9', action: 'retry' })).rejects.toThrow(/has ended/);
     await expect(done.stop()).rejects.toThrow(/not running/);
   });
 

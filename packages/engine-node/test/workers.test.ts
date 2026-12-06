@@ -75,7 +75,8 @@ describe('engine with its node workers', () => {
     const h = present(run.state.insts.get('main:w')?.halt, 'the step to halt');
     expect(h.why).toMatch(/conflicts with work merged since it began in shared\.md/);
     expect(sh(dir, 'status', '--porcelain', '--untracked-files=no').trim()).toBe('');
-    await run.retry({ inst: 'main:w' });
+    expect(h.kind).toBe('conflict');
+    await run.resumeHalt({ halt: h.id, action: 'retry' });
     await run.settled();
     // redone from the run branch as it is now: it merges cleanly
     expect(run.state.ended?.result).toBe('success');
@@ -88,10 +89,11 @@ describe('engine with its node workers', () => {
     await run.open();
     await run.start({ plan: plan([checkStep('chk', ['5'])], [['chk']]), ...pinOf(place), versionHash: 'h', workflow: 'main', inputs: {} });
     await run.settled();
-    expect(run.state.insts.get('main:chk')?.halt?.why).toBe('only 0 notes');
+    const halt = present(run.state.insts.get('main:chk')?.halt, 'the check to halt');
+    expect(halt.why).toBe('only 0 notes');
     // an edited script is no longer the dressed harness's
     writeFileSync(join(dir, '.flowbench', 'scripts', 'check-notes.sh'), 'exit 0\n');
-    await run.retry({ inst: 'main:chk' });
+    await run.resumeHalt({ halt: halt.id, action: 'retry' });
     await run.settled();
     expect(run.state.insts.get('main:chk')?.halt?.why).toMatch(/differs from the dressed harness/);
   });

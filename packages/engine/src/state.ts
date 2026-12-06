@@ -3,9 +3,9 @@
  * it is pure: the same events always give the same state. Every reader (the scheduler, the run
  * page, the terminal, MCP) reads this, so none can disagree (docs/engine-spec.md §State).
  */
-import { EMPTY_PLAN, type Binding, type RunLayout, type RunPlace, type EffectInput, type EffectResult, type EngineEvent, type EngineEventBody, type InstanceId, type RunPlanContract, type ScopeId } from '@flowbench/contracts';
+import { EMPTY_PLAN, type Binding, type RunLayout, type RunPlace, type EffectInput, type EffectResult, type EngineEvent, type EngineEventBody, type HaltAction, type HaltKind, type InstanceId, type PlanLoop, type PlanRoute, type PlanStep, type RunPlanContract, type ScopeId } from '@flowbench/contracts';
 import { EngineFault, must } from './fault.js';
-import { childScope, opened, openerOf, parseInst, scopeChain, within } from './ids.js';
+import { childScope, instId, opened, openerOf, parseInst, scopeChain, within } from './ids.js';
 
 /** Where one instance is. Exactly one at a time. */
 export type Status =
@@ -20,7 +20,7 @@ export type Status =
   | 'stopped'
   /** A question or a gate is on the person. */
   | 'waiting-person'
-  /** It cannot go on; the person decides (Retry). */
+  /** It cannot go on; the person decides (`resumeHalt`, ADR-0051). */
   | 'halted'
   | 'done'
   /** A branch not taken. */
@@ -70,6 +70,7 @@ export interface InstState {
   asked?: string;
   /** The cause (`question:<hash>`) of the last question its agent wrote (decision E3); a Retry keeps it, so a file left as it was is never asked again. */
   lastQuestion?: string;
+  /** 1.0 logs only: a Retry's note, read as `RunState.notes` is now. */
   note?: string;
   // steps with items or copies
   lines?: string[] | null;
@@ -78,8 +79,21 @@ export interface InstState {
   answer?: { answer: string; comment?: string };
   // scripts
   tries: number;
-  halt?: { why: string; loop?: string; redo?: InstanceId };
+  /** Why it halted (ADR-0051): its id (`halt<seq>`), its kind, and what a loop or a conflict adds. */
+  halt?: Halt;
 }
+
+/** A halt (ADR-0051): `loop` is the loop out of tries (`<scope>|<key>`), `redo` the item a conflict does again. */
+export interface Halt {
+  id: string;
+  kind: HaltKind;
+  why: string;
+  loop?: string;
+  redo?: InstanceId;
+}
+
+/** A halt's id: `halt` and the seq of its `Halted` event, so a replay names it the same. */
+export const haltId = (seq: number): string => `halt${String(seq)}`;
 
 export interface ScopeState {
   id: ScopeId;
@@ -147,6 +161,11 @@ export interface RunState {
   loopFrom: Map<string, InstanceId>;
   /** Items Retry sends to be done again (a conflict): they run even after `join: first` is met. */
   redo: Set<InstanceId>;
+  /**
+   * The person's note from a halt, for the next turn of the step that works next (ADR-0051): the
+   * halted agent, the item a conflict does again, the step a loop goes back to. Its next turn takes it.
+   */
+  notes: Map<InstanceId, string>;
   /** What a loop kept for the step it sent the run back to (a reviewer's words, a failed check's report). */
   feedback: Map<InstanceId, string>;
   /** Steps an exhausted loop sends the run to, run outside their stage's turn. */
@@ -195,6 +214,7 @@ export function emptyState(): RunState {
     loops: new Map(),
     loopFrom: new Map(),
     redo: new Set(),
+    notes: new Map(),
     feedback: new Map(),
     forced: new Set(),
     rerun: new Set(),
@@ -472,6 +492,8 @@ export function apply(s: RunState, e: EngineEvent): RunState {
           if (b.input.fresh) delete st.session;
           delete st.say;
           delete st.note;
+          // the person's note reached this turn (decide put it there)
+          s.notes.delete(st.id);
           delete st.turn;
           delete st.check;
           delete st.saved;
@@ -635,43 +657,28 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       if (st.effect !== undefined) broken(s, e, `halts ${b.inst} while its effect ${st.effect} is in flight`);
       release(s, st);
       st.status = 'halted';
-      st.halt = { why: b.why, ...(b.loop ? { loop: b.loop } : {}), ...(b.redo ? { redo: b.redo } : {}) };
+      // a 1.0 log names no kind: its conflict and loop halts say so by what they carry
+      const kind: HaltKind = b.kind ?? (b.redo !== undefined ? 'conflict' : b.loop !== undefined ? 'loop' : 'step');
+      st.halt = { id: haltId(e.seq), kind, why: b.why, ...(b.loop ? { loop: b.loop } : {}), ...(b.redo ? { redo: b.redo } : {}) };
       putInst(s, st);
       break;
     }
-    case 'RetryPressed': {
+    case 'HaltResumed': {
       const st = instOf(s, e, b.inst);
-      if (st.status !== 'halted') broken(s, e, `retries ${b.inst}, which is ${st.status}, not halted`);
-      // work that conflicts with what was merged since it began is done again
-      if (st.halt?.redo) {
-        forget(s, st.halt.redo);
-        s.redo.add(st.halt.redo);
-      }
-      delete st.halt;
-      delete st.error;
-      st.status = 'ready';
-      st.phase = 'retried';
-      st.checkTries = 0;
-      delete st.lastCause;
-      if (b.note !== undefined) st.note = b.note;
-      // continued in its session when there is something to tell it; otherwise it starts afresh
-      if (!(st.session && b.note)) {
-        delete st.session;
-        delete st.cwd;
-        delete st.baseline;
-        delete st.turn;
-        delete st.check;
-        delete st.saved;
-        delete st.committed;
-      }
-      if (st.last?.kind === 'integrate') delete st.last;
-      // a copy or nested block retried runs its workflow again from the start
-      const child = childScope(st.id);
-      for (const k of [...s.scopes.keys()]) if (k === child || within(k, child)) dropScope(s, k);
-      for (const k of [...s.insts.keys()]) if (within(k, child)) dropInst(s, k);
-      delete st.lines;
-      delete st.gathered;
-      wake(s, st.id);
+      if (st.status !== 'halted' || st.halt?.id !== b.halt) broken(s, e, `resumes ${b.halt} of ${b.inst}, which ${st.halt ? `waits on ${st.halt.id}` : `is ${st.status}`}`);
+      const allowed = haltActions(s, st).find((a) => a.action === b.action);
+      if (!allowed) broken(s, e, `resumes ${b.halt} by ${b.action}, which that halt does not allow`);
+      if (allowed.note === 'none' && b.note !== undefined) broken(s, e, `gives ${b.halt} a note, which no step after it takes`);
+      if (allowed.note === 'required' && b.note === undefined) broken(s, e, `continues ${b.halt} with no note to tell the agent`);
+      resume(s, st, b.action, b.note, true);
+      break;
+    }
+    case 'RetryPressed': {
+      // a 1.0 log's Retry: it went on in the agent's session when there was one and a note, else afresh
+      const st = instOf(s, e, b.inst);
+      if (st.status !== 'halted' || !st.halt) broken(s, e, `retries ${b.inst}, which is ${st.status}, not halted`);
+      // its loop's note went back as the loop's feedback (the LoopWentBack after it), not as a note
+      resume(s, st, st.session && b.note ? 'continue' : 'retry', b.note, st.halt.loop === undefined);
       break;
     }
     case 'ScopeEnded': {
@@ -705,7 +712,7 @@ export function apply(s: RunState, e: EngineEvent): RunState {
         delete st.effect;
         // only a turn or a script is ever marked started (the fold refuses any other)
         if (b.crash && ef.started && (ef.input.kind === 'turn' || ef.input.kind === 'script')) {
-          st.phase = 'failed';
+          st.phase = 'crashed';
           st.error = halfDone(ef.input);
           continue;
         }
@@ -733,14 +740,110 @@ export function apply(s: RunState, e: EngineEvent): RunState {
   return s;
 }
 
+/**
+ * How a halt may go on, and whether each way takes the person's note (ADR-0051): every halt can be
+ * retried; an agent's own halt (not a conflict or a loop) can also continue in its session, which
+ * needs words to tell it. A note is taken only where the step that works next is one agent that
+ * takes turns: the note reaches its next turn.
+ */
+export interface HaltOption {
+  action: HaltAction;
+  note: 'none' | 'optional' | 'required';
+}
+
+export function haltActions(s: RunState, st: InstState): HaltOption[] {
+  const h = st.halt;
+  if (st.status !== 'halted' || !h) return [];
+  const out: HaltOption[] = [{ action: 'retry', note: takesTurns(s, haltTarget(s, st, h)) ? 'optional' : 'none' }];
+  if ((h.kind === 'step' || h.kind === 'crash' || h.kind === 'worker') && st.session !== undefined && takesTurns(s, st.id)) out.push({ action: 'continue', note: 'required' });
+  return out;
+}
+
+/** The step that works next when a halt goes on: the item a conflict does again, the step a loop goes back to, else the halted step itself. */
+export function haltTarget(s: RunState, st: InstState, h: Halt): InstanceId {
+  if (h.redo !== undefined) return h.redo;
+  if (h.loop !== undefined) {
+    const l = loopOf(s, st.id, h.loop);
+    if (!l) throw new EngineFault(s.runId, `${st.id} halted on the loop ${h.loop}, which its step does not have.`);
+    return instId(parseInst(st.id).scope, l.to);
+  }
+  return st.id;
+}
+
+/** The loop of a step's routes that a scoped key (`<scope>|<key>`) names. */
+export function loopOf(s: RunState, id: InstanceId, scoped: string): PlanLoop | undefined {
+  const step = planStep(s, id);
+  if (!step) return undefined;
+  const p = parseInst(id);
+  const routes: PlanRoute[] = step.kind === 'gate' ? Object.values(step.routes) : step.kind === 'script' || step.kind === 'check' ? [step.pass, step.fail] : [];
+  for (const r of routes) if ('loop' in r && `${p.scope}|${r.loop.key}` === scoped) return r.loop;
+  return undefined;
+}
+
+/** The plan's step of an instance: its scope's workflow, then the step. */
+export function planStep(s: RunState, id: InstanceId): PlanStep | undefined {
+  const p = parseInst(id);
+  const sc = s.scopes.get(p.scope);
+  return sc ? s.plan.workflows[sc.workflow]?.steps[p.step] : undefined;
+}
+
+/** Whether an instance is one agent that takes turns (an agent step, or one item of a step over items). */
+function takesTurns(s: RunState, id: InstanceId): boolean {
+  const step = planStep(s, id);
+  return step?.kind === 'agent' && (step.items === undefined || parseInst(id).n !== undefined);
+}
+
+/**
+ * A halted step goes on (ADR-0051), the same for every kind of halt: a conflict's item is done
+ * again; `continue` tells the agent's session the note; `retry` starts its work again and the note
+ * waits for the next turn of the step that works next (`notes`). `noted`: the note goes there (a
+ * 1.0 Retry on a loop sent its note as the loop's feedback instead).
+ */
+function resume(s: RunState, st: InstState, action: HaltAction, note: string | undefined, noted: boolean): void {
+  const h = must(st.halt, s.runId, `the halt of ${st.id}`);
+  const target = haltTarget(s, st, h);
+  // work that conflicts with what was merged since it began is done again
+  if (h.redo !== undefined) {
+    forget(s, h.redo);
+    s.redo.add(h.redo);
+  }
+  delete st.halt;
+  delete st.error;
+  st.status = 'ready';
+  st.phase = 'retried';
+  st.checkTries = 0;
+  delete st.lastCause;
+  if (action === 'continue') {
+    // its session is told the note: what it did stays as it is
+    if (note !== undefined) st.say = note;
+  } else {
+    delete st.session;
+    delete st.cwd;
+    delete st.baseline;
+    delete st.turn;
+    delete st.check;
+    delete st.saved;
+    delete st.committed;
+    if (note !== undefined && noted) s.notes.set(target, note);
+  }
+  if (st.last?.kind === 'integrate') delete st.last;
+  // a copy or nested block retried runs its workflow again from the start
+  const child = childScope(st.id);
+  for (const k of [...s.scopes.keys()]) if (k === child || within(k, child)) dropScope(s, k);
+  for (const k of [...s.insts.keys()]) if (within(k, child)) dropInst(s, k);
+  delete st.lines;
+  delete st.gathered;
+  wake(s, st.id);
+}
+
 /** The effects that act outside the engine's control and may not be redone safely (decision D6). */
 export const STARTED_KINDS: ReadonlySet<EffectInput['kind']> = new Set(['turn', 'script']);
 
 /** Why a step halts when its turn or script may have half-run (decision D6). */
 function halfDone(i: Extract<EffectInput, { kind: 'turn' | 'script' }>): string {
   return i.kind === 'turn'
-    ? `${i.step} was working when the engine stopped, so its turn may have done part of its work. Look at what it left, then Retry runs the step again from its brief.`
-    : `The script ${i.script} was running when the engine stopped, so it may have done part of its work. Look at what it left, then Retry runs it again.`;
+    ? `${i.step} was working when the engine stopped, so its turn may have done part of its work. Look at what it left, then retry it from its brief or continue it in its session.`
+    : `The script ${i.script} was running when the engine stopped, so it may have done part of its work. Look at what it left, then retry it.`;
 }
 
 /** The instance an effect's answer is for: it must still be waiting for exactly that effect. */

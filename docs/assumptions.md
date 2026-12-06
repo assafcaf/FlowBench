@@ -181,6 +181,7 @@ Each number is cited in the code and tests, so it never changes. They are groupe
 | GA15 | One live change names at most **200** topics (`changeTopics`). | The same bound as a stream's topics: one change can re-subscribe all of them after a reconnect. | Approved (tech lead on assaf\'s delegation, 2026-12-06) |
 | GA16 | A reader holds at most **10,000** frames unread (`QUEUE_LIMIT`, gateway-client); past that it starts again from the last event it took. | Memory stays bounded when a page stops drawing; nothing is lost, since it resumes by seq. | Approved (tech lead on assaf\'s delegation, 2026-12-06) |
 | GA17 | The browser's live host waits **0.5 s, doubling, at most 30 s** before opening the stream or a topic again (`backoffMs`, apps/web/src/live/host.ts). | The same backoff the Assistant's talks used; a Gateway restart is caught within half a minute without a storm of tries. | Approved (tech lead on assaf\'s delegation, 2026-12-06) |
+| GA18 | A way to the browser's live host (its SharedWorker, or the leader tab) has **2 s** to answer a tab's `hello` (`HELLO_MS`, apps/web/src/live/index.ts); past that the tab takes the next way. | A worker or leader answers in milliseconds on the same machine; 2 s covers a slow start without leaving a page silent for long. A wrong guess only costs one extra stream. | Proposed |
 
 ## The workflow tools (`packages/workflow-tools`)
 

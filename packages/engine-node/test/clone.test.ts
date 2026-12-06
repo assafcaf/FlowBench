@@ -163,6 +163,34 @@ describe('the run branch (ADR-0048)', () => {
     await expect(layDown(clash, { effects: DRESS, message: 'Dress', carry: { commit: sh(old.checkout, 'rev-parse', 'HEAD').trim(), message: 'Continue' } })).rejects.toThrow('conflicts with the new version in .claude/agents/planner.md');
   });
 
+  it('a continue from its own start carries only the old run\'s work, never its harness; work that clashes with the new harness is refused', async () => {
+    const src = person();
+    const data = tmp('fb-data-');
+    const clone = await syncClone(src, cloneIn(data, 'app'));
+    const base = (await commitIn(clone, 'main')) ?? '';
+    // the old run: its own dress, then its work
+    const old = await makeRunPlace(clone, join(data, 'runs', 'old'), 'old', { base, branch: 'flowbench/run-old' });
+    const oldStart = await layDown(old, { effects: [{ op: 'write', path: '.claude/agents/planner.md', content: '# v1\n', mode: 'plain' }], message: 'Dress v1' });
+    writeFileSync(join(old.checkout, 'note.md'), 'work\n');
+    sh(old.checkout, 'add', 'note.md');
+    sh(old.checkout, 'commit', '-qm', 'work');
+    const work = sh(old.checkout, 'rev-parse', 'HEAD').trim();
+
+    const place = await makeRunPlace(clone, join(data, 'runs', 'new'), 'new', { base, branch: 'flowbench/run-new' });
+    const start = await layDown(place, { effects: DRESS, message: 'Dress v2', carry: { commit: work, message: 'Continue old: its work', since: oldStart } });
+    expect(sh(place.checkout, 'rev-list', '--parents', '-n', '1', start).trim().split(' ').slice(2)).toEqual([work]);
+    expect(sh(place.checkout, 'log', '-1', '--format=%s').trim()).toBe('Continue old: its work');
+    expect(readFileSync(join(place.checkout, 'note.md'), 'utf8')).toBe('work\n');
+    expect(readFileSync(join(place.checkout, '.claude', 'agents', 'planner.md'), 'utf8')).toBe('# planner\n');
+    expect(sh(place.checkout, 'status', '--porcelain').trim()).toBe('');
+
+    // the old run's own work edits a file the new harness writes too: refused, naming it
+    writeFileSync(join(old.checkout, '.claude', 'agents', 'planner.md'), '# edited by the run\n');
+    sh(old.checkout, 'commit', '-qam', 'edit the agent');
+    const clash = await makeRunPlace(clone, join(data, 'runs', 'c'), 'c', { base, branch: 'flowbench/run-c' });
+    await expect(layDown(clash, { effects: DRESS, message: 'Dress v2', carry: { commit: sh(old.checkout, 'rev-parse', 'HEAD').trim(), message: 'Continue', since: oldStart } })).rejects.toThrow('conflicts with the new version in .claude/agents/planner.md');
+  });
+
   it('never writes into .git or outside the checkout, also through a link the repository holds', async () => {
     const src = person();
     const outside = tmp('fb-outside-');
@@ -172,9 +200,15 @@ describe('the run branch (ADR-0048)', () => {
     const data = tmp('fb-data-');
     const clone = await syncClone(src, cloneIn(data, 'app'));
     const place = await makeRunPlace(clone, join(data, 'runs', 'r1'), 'r1', { base: (await commitIn(clone, 'main')) ?? '', branch: 'flowbench/run-1' });
-    expect(() => applyEffects(place.checkout, [{ op: 'write', path: '.git/hooks/post-commit', content: 'x', mode: 'exec' }])).toThrow("inside git's own folder");
-    expect(() => applyEffects(place.checkout, [{ op: 'write', path: 'out/evil.sh', content: 'x', mode: 'exec' }])).toThrow('leads outside');
-    expect(() => applyEffects(place.checkout, [{ op: 'write', path: '../x', content: 'x', mode: 'plain' }])).toThrow('not a path inside');
+    expect(() => {
+      applyEffects(place.checkout, [{ op: 'write', path: '.git/hooks/post-commit', content: 'x', mode: 'exec' }]);
+    }).toThrow("inside git's own folder");
+    expect(() => {
+      applyEffects(place.checkout, [{ op: 'write', path: 'out/evil.sh', content: 'x', mode: 'exec' }]);
+    }).toThrow('leads outside');
+    expect(() => {
+      applyEffects(place.checkout, [{ op: 'write', path: '../x', content: 'x', mode: 'plain' }]);
+    }).toThrow('not a path inside');
     expect(existsSync(join(outside, 'evil.sh'))).toBe(false);
     // a removal takes the folders it leaves empty with it
     applyEffects(place.checkout, [{ op: 'write', path: 'a/b/c.md', content: 'x', mode: 'plain' }]);

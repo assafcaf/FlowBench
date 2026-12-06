@@ -4,12 +4,13 @@
  * (and shown the run's branch). The repository read and the start check answer what a dress plan
  * and the Run dialog need. The person commits what a run left uncommitted, never the engine.
  */
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
 import { checkEvent, type Effect, type EngineEvent } from '@flowbench/contracts';
 import { fingerprint } from '@flowbench/service-node';
-import { agent, clone, command, engine, settled, sh, startBody, writingRunner } from './support.js';
+import { agent, clone, command, engine, settled, sh, startBody, tmp, writingRunner } from './support.js';
 
 const EFFECTS: Effect[] = [
   { op: 'write', path: '.flowbench/lock.json', content: '{"format":"flowbench.lock/v2"}\n', mode: 'plain' },
@@ -119,6 +120,15 @@ describe('what the Run dialog asks the engine (engine-api/1.7)', () => {
       const head = sh(c.dir, 'rev-parse', 'HEAD').trim();
       expect((await e.post('/v1/repos/read', { repo: 'demo', at: 'main' })).body).toMatchObject({ commit: head });
       expect((await e.post('/v1/repos/read', { repo: 'demo', at: c.base, paths: ['README.md'] })).body).toMatchObject({ commit: c.base, snapshot: { files: { 'README.md': 'hello\n' } } });
+      // a dressed commit: its lock and its base copies come with every read
+      mkdirSync(join(c.dir, '.flowbench', 'base', '.claude'), { recursive: true });
+      writeFileSync(join(c.dir, '.flowbench', 'lock.json'), '{"lock":1}\n');
+      writeFileSync(join(c.dir, '.flowbench', 'base', '.claude', 'settings.json'), '{}\n');
+      sh(c.dir, 'add', '-A');
+      sh(c.dir, 'commit', '-qm', 'dressed');
+      expect((await e.post('/v1/repos/read', { repo: 'demo', at: 'main', paths: ['.flowbench/lock.json'] })).body).toMatchObject({
+        snapshot: { locks: [{ path: '.flowbench/lock.json', text: '{"lock":1}\n' }], files: { '.flowbench/lock.json': '{"lock":1}\n' }, base: [{ dir: '.flowbench/base/', path: '.claude/settings.json', text: '{}\n' }] },
+      });
       expect((await e.post('/v1/repos/read', { repo: 'demo', at: 'nope' })).body).toMatchObject({ code: 'not_found' });
       expect((await e.post('/v1/repos/read', { repo: 'other', at: 'main' })).body).toMatchObject({ code: 'refused' });
       expect((await e.post('/v1/repos/read', { repo: 'demo', at: '--upload-pack=x' })).status).toBe(400);
@@ -176,6 +186,103 @@ describe('what a run leaves uncommitted is the person\'s to commit (ADR-0048 ite
       expect((await e.send(command('commitWork', 'r1', { message: 'again' }))).body).toMatchObject({ code: 'conflict' });
     } finally {
       await e.close();
+    }
+  });
+});
+
+describe('the run branch and its mirror over a run\'s life (ADR-0056)', () => {
+  it('a continue merges the old run\'s work after the new dress; deleting a run with its branches takes the mirror and the clone\'s branch', async () => {
+    const c = clone();
+    const data = tmp('fb-data-');
+    const runner = writingRunner([], (call) => {
+      writeFileSync(join(call.cwd, 'work.txt'), 'the old run\'s work\n');
+      return Promise.resolve({ stopReason: 'end_turn', last: 'Done.', session: 's1' });
+    });
+    const e = await engine({ clone: c, dataDir: data, runner });
+    try {
+      await e.send(command('start', 'r1', startBody(c.base, [agent('write'), { ...agent('check'), commit: true }], { dress: dress() })));
+      await settled(e, 'r1');
+      const done = sh(c.dir, 'rev-parse', 'flowbench/run').trim();
+      const r1 = (await events(e, 'r1')).find((x) => x.type === 'RunStarted');
+      const work = sh(c.dir, 'diff', '--name-only', r1?.type === 'RunStarted' ? (r1.place.start ?? '') : '', 'flowbench/run').trim();
+      expect(work).not.toBe('');
+      // the new run, on a new dress, carries the old one's step: its work is merged after the dress
+      const next = dress([{ op: 'write', path: '.claude/agents/a-write.md', content: '# write v2\n', mode: 'plain' }]);
+      const r = await e.send(command('start', 'r2', startBody(c.base, [agent('write')], { place: { repo: 'demo', base: c.base, branch: 'flowbench/run-2' }, dress: next, continues: { run: 'r1', commit: done, carry: ['main:write'] } })));
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(sh(c.dir, 'log', '--first-parent', '--format=%s', `${c.base}..flowbench/run-2`).trim().split('\n')).toEqual(['Continue r1: its work', 'Dress with demo 1.0 (#00000000)']);
+      expect(sh(c.dir, 'show', 'flowbench/run-2:.claude/agents/a-write.md')).toBe('# write v2\n');
+      // the old run's commits are in the run's history; its harness is not merged over the new one
+      expect(sh(c.dir, 'merge-base', '--is-ancestor', done, 'flowbench/run-2')).toBe('');
+      for (const f of work.split('\n')) expect(sh(c.dir, 'show', `flowbench/run-2:${f}`)).toBe(sh(c.dir, 'show', `flowbench/run:${f}`));
+      await settled(e, 'r2');
+
+      expect((await e.del('/v1/runs/r1?branches=true')).body).toMatchObject({ removed: { files: true, branches: ['flowbench/run'] } });
+      expect(sh(c.dir, 'branch', '--list', 'flowbench/run').trim()).toBe('');
+      expect(sh(c.dir, 'branch', '--list', 'flowbench/run-2').trim()).toBe('flowbench/run-2');
+      expect(sh(join(data, 'clones', 'demo.git'), 'branch', '--list', 'flowbench/run').trim()).toBe('');
+    } finally {
+      await e.close();
+    }
+  });
+
+  it('a source that is not a repository any more is named, at a read and at a start', async () => {
+    const c = clone();
+    const data = tmp('fb-data-');
+    const e = await engine({ clone: c, dataDir: data });
+    try {
+      // the folder is still there, its repository is not
+      rmSync(join(c.dir, '.git'), { recursive: true, force: true });
+      const read = await e.post('/v1/repos/read', { repo: 'demo', at: 'main' });
+      expect(read.body).toMatchObject({ code: 'refused', message: expect.stringContaining("Could not bring demo up to date in the engine's clone") as string });
+      const start = await e.send(command('start', 'r1', startBody(c.base, [agent('write')], { dress: dress() })));
+      expect(start.body).toMatchObject({ code: 'refused' });
+      expect(existsSync(join(data, 'runs', 'r1'))).toBe(false);
+    } finally {
+      await e.close();
+    }
+  });
+});
+
+describe('a run started before ADR-0048 (no place.start) keeps working where it was', () => {
+  it('works in a worktree of the person\'s repository and is not mirrored', async () => {
+    const data = tmp('fb-data-');
+    const c = clone();
+    let go: () => void = () => undefined;
+    const gate = new Promise<void>((r) => (go = r));
+    let began: () => void = () => undefined;
+    const started = new Promise<void>((r) => (began = r));
+    const inner = writingRunner();
+    const a = await engine({ dataDir: data, clone: c, runner: async (call) => {
+      began();
+      await gate;
+      return inner(call);
+    } });
+    await a.send(command('start', 'run1', startBody(c.base, [agent('write')], { place: { repo: 'demo', base: c.base, branch: 'flowbench/old' } })));
+    await started;
+    await a.close();
+    go();
+    // the log as an engine before 1.7 wrote it: no start, the run's branch and checkout in the person's repository
+    const db = new Database(join(data, 'engine.db'));
+    const row = db.prepare(`SELECT body FROM events WHERE run = 'run1' AND seq = 1`).get() as { body: string };
+    const ev = JSON.parse(row.body) as { place: Record<string, unknown> };
+    delete ev.place['start'];
+    db.prepare(`UPDATE events SET body = ? WHERE run = 'run1' AND seq = 1`).run(JSON.stringify(ev));
+    db.close();
+    rmSync(join(data, 'runs', 'run1'), { recursive: true, force: true });
+    sh(c.dir, 'branch', '-D', 'flowbench/old');
+
+    const b = await engine({ dataDir: data, clone: c, cfg: { instance: 'engine-B' } });
+    try {
+      await settled(b, 'run1');
+      expect((await b.send(command('retry', 'run1', { inst: 'main:write' }))).status).toBe(200);
+      await settled(b, 'run1');
+      expect((await b.get('/v1/runs')).body).toMatchObject({ runs: [{ runId: 'run1', status: 'ended' }] });
+      // its checkout was a worktree of the person's repository, on its branch there
+      expect(sh(c.dir, 'worktree', 'list', '--porcelain')).toContain(join(data, 'runs', 'run1', 'checkout'));
+      expect(sh(c.dir, 'branch', '--list', 'flowbench/old').trim()).toMatch(/flowbench\/old$/);
+    } finally {
+      await b.close();
     }
   });
 });

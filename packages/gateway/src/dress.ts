@@ -88,7 +88,7 @@ function notCompiled(a: { problems: ReadonlyArray<{ message: string }> }): Resul
 
 /** The repository as it is after `effects`, in memory: what the dress after an undress plans from. */
 export function overlay(snap: RepoSnapshot, effects: readonly Effect[]): RepoSnapshot {
-  const files = { ...snap.files };
+  const files = new Map(Object.entries(snap.files));
   let locks = [...snap.locks];
   let base = [...snap.base];
   const under = (path: string, dir: string): boolean => path === dir || path.startsWith(`${dir}/`);
@@ -96,21 +96,21 @@ export function overlay(snap: RepoSnapshot, effects: readonly Effect[]): RepoSna
     switch (e.op) {
       case 'write':
         if (locks.some((l) => l.path === e.path)) locks = locks.map((l) => (l.path === e.path ? { ...l, text: e.content } : l));
-        else files[e.path] = e.content;
+        else files.set(e.path, e.content);
         break;
       case 'remove':
-        delete files[e.path];
+        files.delete(e.path);
         locks = locks.filter((l) => l.path !== e.path);
         base = base.filter((b) => `${b.dir}${b.path}` !== e.path);
         break;
       case 'removeTree':
-        for (const k of Object.keys(files)) if (under(k, e.path)) delete files[k];
+        for (const k of [...files.keys()]) if (under(k, e.path)) files.delete(k);
         locks = locks.filter((l) => !under(l.path, e.path));
         base = base.filter((b) => !under(`${b.dir}${b.path}`, e.path));
         break;
     }
   }
-  return { ...snap, files, locks, base };
+  return { ...snap, files: Object.fromEntries(files), locks, base };
 }
 
 /** The undress's effects, then the paths it touched: a dress after it must read those too. */

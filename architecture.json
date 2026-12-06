@@ -344,8 +344,10 @@
       "tooling": {
         "packages": [
           "@flowbench/assistant",
+          "@flowbench/compiler",
           "@flowbench/contracts",
           "@flowbench/engine-server",
+          "@flowbench/kit",
           "@flowbench/service-node",
           "better-sqlite3",
           "vitest"

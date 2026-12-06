@@ -49,10 +49,10 @@ interface Preflight {
 }
 
 async function events(runId: string, until: string): Promise<Array<Record<string, unknown>>> {
-  for (let i = 0; i < 600; i++) {
+  for (let i = 0; i < 5000; i++) {
     const page = (await (await fetch(`${app.urls.web}/__flowbench/gateway/v1/runs/${runId}/events?after=0`, { headers: web })).json()) as { events: Array<Record<string, unknown>> };
     if (page.events.some((e) => e['type'] === until)) return page.events;
-    await new Promise((r) => setTimeout(r, 10));
+    await new Promise((r) => setImmediate(r));
   }
   throw new Error(`No ${until} in run ${runId}.`);
 }

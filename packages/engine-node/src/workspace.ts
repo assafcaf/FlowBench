@@ -135,16 +135,25 @@ export function applyEffects(root: string, effects: readonly DressEffect[]): voi
  * Lay the run's harness down on its branch (ADR-0048 item 2): apply the dress `effects` in the run
  * checkout and commit them as `message` (nothing when they change nothing: a base dressed with this
  * harness already). Then, for a run that continues another, merge that run's work (`carry`, a
- * commit) the same way; a conflict is refused, naming the files, and nothing is left half done.
+ * commit): only what it did since its own first commit (`since`), so the old run's harness never
+ * meets the new one; without `since` (a run made before ADR-0048, whose base held its harness), a
+ * plain merge. A conflict is refused, naming the files, and nothing is left half done.
  * Answers the commit the run's own work starts from. Done once, before the run's log exists: the
  * caller removes the folder when this throws.
  */
-export async function layDown(place: RunPlace, o: { effects: readonly DressEffect[]; message: string; carry?: { commit: string; message: string } | undefined }, git: Git = machineGit): Promise<string> {
+export async function layDown(place: RunPlace, o: { effects: readonly DressEffect[]; message: string; carry?: { commit: string; message: string; since?: string | undefined } | undefined }, git: Git = machineGit): Promise<string> {
   const co = place.checkout;
   applyEffects(co, o.effects);
   await commitAll(co, o.message, git);
   if (o.carry !== undefined) {
-    const m = await git(co, ['merge', '--no-ff', '--no-edit', '-q', '-m', o.carry.message, o.carry.commit]);
+    const { commit, message, since } = o.carry;
+    // a three-way merge on the old run's own start: its work, not its harness (git 2.39 has no merge-tree --merge-base)
+    const m = since === undefined ? await git(co, ['merge', '--no-ff', '--no-edit', '-q', '-m', message, commit]) : await git(co, ['merge-recursive', since, '--', 'HEAD', commit]);
+    if (m.code === 0 && since !== undefined) {
+      const tree = (await gitOk(git, co, ['write-tree'], `Could not write the merged tree in ${co}`)).trim();
+      const made = (await gitOk(git, co, ['commit-tree', tree, '-p', 'HEAD', '-p', commit, '-m', message], `Could not commit the run's work in ${co}`)).trim();
+      await gitOk(git, co, ['reset', '-q', '--soft', made], `Could not move the run's branch in ${co}`);
+    }
     if (m.code !== 0) {
       const files = (await gitOk(git, co, ['diff', '--name-only', '--diff-filter=U'], `Could not list what conflicts in ${co}`)).split(/\r?\n/).filter(Boolean);
       throw new Error(files.length > 0 ? `The run's work conflicts with the new version in ${files.slice(0, 5).join(', ')}${files.length > 5 ? ` and ${String(files.length - 5)} more` : ''}. Restart it from scratch instead, or merge its branch by hand.` : `Could not merge the run's work: ${gitSaid(m)}`);

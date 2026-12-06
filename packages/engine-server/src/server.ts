@@ -11,7 +11,7 @@ import { existsSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { join } from 'node:path';
 import { mkdir } from 'node:fs/promises';
-import { DRESS_BASE_DIRS, DRESS_STATE_PATHS, fail, ok, planHarnesses, type Binding, type EngineAgent, type HarnessSignIn, type Probe, type RepoRead, type RepoReadAnswer, type Result, type RunPlace as RunPin, type RunPlanContract, type StartRun } from '@flowbench/contracts';
+import { DRESS_BASE_DIRS, DRESS_STATE_PATHS, checkEvent, fail, ok, planHarnesses, type Binding, type EngineAgent, type HarnessSignIn, type Probe, type RepoRead, type RepoReadAnswer, type Result, type RunPlace as RunPin, type RunPlanContract, type StartRun } from '@flowbench/contracts';
 import { agentsByHarness, bindingGaps, harnessOf } from '@flowbench/agent-acp';
 import { fingerprint, repoFolder, urlOf } from '@flowbench/service-node';
 import type { Workers } from '@flowbench/engine';
@@ -85,7 +85,7 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
     try {
       return ok({ source, clone: await syncClone(source, cloneIn(cfg.dataDir, repo)) });
     } catch (e) {
-      return fail('refused', `Could not bring ${repo} up to date in the engine's clone: ${e instanceof Error ? e.message : String(e)}`);
+      return fail('refused', `Could not bring ${repo} up to date in the engine's clone: ${said(e)}`);
     }
   };
 
@@ -113,16 +113,22 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
       const commit = await commitIn(clone, q.at);
       if (commit === undefined) return fail('not_found', `${q.repo} has no branch or commit "${q.at}".`);
       const r = await readAt(clone, commit, [...new Set([...DRESS_STATE_PATHS, ...q.paths])], DRESS_BASE_DIRS);
-      const locks = DRESS_STATE_PATHS.flatMap((path) => (Object.hasOwn(r.files, path) ? [{ path, text: r.files[path] ?? '' }] : []));
-      const files = Object.fromEntries(q.paths.flatMap((p) => (Object.hasOwn(r.files, p) ? [[p, r.files[p] ?? '']] : [])));
-      const base = Object.entries(r.under).flatMap(([path, text]) => {
-        const dir = DRESS_BASE_DIRS.find((d) => path.startsWith(d));
-        return dir === undefined ? [] : [{ dir, path: path.slice(dir.length), text }];
-      });
+      const found = new Map(Object.entries(r.files));
+      const locks = DRESS_STATE_PATHS.flatMap((path) => [...found].filter(([p]) => p === path).map(([, text]) => ({ path, text })));
+      const files = Object.fromEntries(q.paths.flatMap((p) => [...found].filter(([f]) => f === p)));
+      // each file under a base folder, named by the folder it is under and its path inside it
+      const base = Object.entries(r.under).flatMap(([path, text]) => DRESS_BASE_DIRS.filter((dir) => path.startsWith(dir)).slice(0, 1).map((dir) => ({ dir, path: path.slice(dir.length), text })));
       return ok({ repo: q.repo, commit, snapshot: { locks, files, base, git: { isRepo: true, dirtyPaths: [] } } });
     } catch (e) {
-      return fail('unavailable', `Could not read ${q.repo} at ${q.at}: ${e instanceof Error ? e.message : String(e)}`);
+      return fail('unavailable', `Could not read ${q.repo} at ${q.at}: ${said(e)}`);
     }
+  };
+
+  /** The commit a run's own work starts from (ADR-0048), from its log; undefined for a run made before, or one this engine has no log of. */
+  const startOf = async (runId: string): Promise<string | undefined> => {
+    const [line] = await store.load(runId);
+    const first = line === undefined ? undefined : checkEvent(line);
+    return first?.ok === true && first.value.type === 'RunStarted' ? first.value.place.start : undefined;
   };
 
   /** ADR-0048: the run's checkout from the engine's clone, its harness laid down as the run branch's first commit, and the branch shown in the person's repository. */
@@ -147,7 +153,7 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
       const head = await layDown(place, {
         effects: dress?.effects ?? [],
         message: dress?.message ?? 'FlowBench: run harness',
-        ...(c !== undefined ? { carry: { commit: c.commit, message: `Continue ${c.run}: its work` } } : {}),
+        ...(c !== undefined ? { carry: { commit: c.commit, message: `Continue ${c.run}: its work`, since: await startOf(c.run) } } : {}),
       });
       await mirrorBranch(clone, source, branch);
       return ok(head);
@@ -155,7 +161,7 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
       await removeRunPlace(clone, dir, [branch]).catch((r: unknown) => {
         d.report(`Run ${runId}: could not remove what a refused start left`, r);
       });
-      return fail('refused', `The run could not start: ${e instanceof Error ? e.message : String(e)}`);
+      return fail('refused', `The run could not start: ${said(e)}`);
     }
   };
 
@@ -304,4 +310,9 @@ export function engineAgent(base: EngineAgent, signIn: (() => Promise<HarnessSig
     kept = value.every((s) => s.state === 'signed-in') ? { at: now(), value } : undefined;
     return { ...base, signIn: value };
   };
+}
+
+/** What a thrown value says. */
+function said(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
 }

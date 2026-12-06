@@ -32,6 +32,8 @@ export interface ProjectMeta {
   id: string;
   name: string;
   updatedAt: number;
+  /** When it was made (ms): tells apart two projects that share a name. */
+  createdAt: number;
   /** The revision the list was read at (a delete names it). */
   revision: number;
 }
@@ -48,16 +50,19 @@ export const useProjects = <T,>(sel: (r: ProjectsState) => T): T => useStore(pro
 /** Names two or more live projects share (compared as the Registry compares them, G17), each with
  *  its projects in list order. Projects made before names were unique keep theirs: nothing renames
  *  them, the list asks the person to. */
-export function sharedNames(items: ReadonlyArray<Pick<ProjectMeta, 'id' | 'name'>>): Array<{ name: string; ids: string[] }> {
-  const by = new Map<string, { name: string; ids: string[] }>();
+export function sharedNames(items: ReadonlyArray<Pick<ProjectMeta, 'id' | 'name'>>): Array<{ name: string; key: string; ids: string[] }> {
+  const by = new Map<string, { name: string; key: string; ids: string[] }>();
   for (const p of items) {
     const k = projectNameKey(p.name);
     const seen = by.get(k);
     if (seen) seen.ids.push(p.id);
-    else by.set(k, { name: p.name.trim(), ids: [p.id] });
+    else by.set(k, { name: p.name.trim(), key: k, ids: [p.id] });
   }
   return [...by.values()].filter((g) => g.ids.length > 1);
 }
+
+/** The ids of every project whose name another project shares. */
+export const sharedIds = (items: ReadonlyArray<Pick<ProjectMeta, 'id' | 'name'>>): Set<string> => new Set(sharedNames(items).flatMap((g) => g.ids));
 
 /* ───────── the Registry ───────── */
 
@@ -118,7 +123,7 @@ export async function readProject(id: string): Promise<Loaded> {
 export async function refreshProjects(): Promise<void> {
   const [list, cat] = await Promise.all([client.listProjects(), client.catalog()]);
   projects.setState({
-    items: list.map((p) => ({ id: p.project, name: p.name, updatedAt: Date.parse(p.updatedAt), revision: p.revision })),
+    items: list.map((p) => ({ id: p.project, name: p.name, updatedAt: Date.parse(p.updatedAt), createdAt: Date.parse(p.createdAt), revision: p.revision })),
     docs: Object.fromEntries(cat.map((c) => [c.project, fromDoc(c.doc)])),
   });
 }

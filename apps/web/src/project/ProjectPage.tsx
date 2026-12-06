@@ -7,6 +7,8 @@ import { useState } from 'react';
 import { useEditor } from '../store/editor';
 import { createProject, deleteProject, openProject, projectDoc, projectStats, sharedNames, useProjects, type ProjectMeta } from '../store/projects';
 import { href } from '../store/route';
+import { useRuns } from '../runs/store';
+import { tellApart } from './sameName';
 import { Button } from '../ui/controls';
 import { Icon } from '../ui/Icon';
 import { HarnessIdentityBlock } from './HarnessBlock';
@@ -27,14 +29,16 @@ export function ProjectPage() {
 
 /** Names two or more projects share (made before names were unique, G17): one quiet line each,
  *  linking to the settings where one is renamed. Nothing renames them on its own. */
-export function SharedNames({ items, current }: { items: ReadonlyArray<ProjectMeta>; current: string }) {
+export function SharedNames({ items, current, onPoint }: { items: ReadonlyArray<ProjectMeta>; current: string; onPoint?: (key: string | undefined) => void }) {
+  // Pointing at a line (hover or focus) marks the rows it means.
+  const point = (key: string | undefined) => (onPoint ? { onMouseEnter: () => onPoint(key), onMouseLeave: () => onPoint(undefined), onFocus: () => onPoint(key), onBlur: () => onPoint(undefined) } : {});
   return (
     <>
       {sharedNames(items).map((g) => {
         // Rename one in its own settings: the open one when it is among them, else the first.
         const pick = g.ids.includes(current) ? current : g.ids[0];
         return (
-          <p key={g.name} className="fb-shared-name">
+          <p key={g.key} className="fb-shared-name" {...point(g.key)}>
             {g.ids.length} projects are named “{g.name}”:{' '}
             {pick === current ? (
               <a className="fb-link" href={href({ screen: 'project' })}>
@@ -57,7 +61,11 @@ export function ProjectsPage({ create }: { create?: boolean } = {}) {
   const items = useProjects((r) => r.items);
   const current = useProjects((r) => r.current);
   useEditor((s) => s.doc); // the open project's card follows edits
+  const runs = useRuns((s) => s.runs);
   const [name, setName] = useState('');
+  // Names two projects share: their cards say so, with what differs; the notice marks them on hover.
+  const groups = sharedNames(items);
+  const [pointed, setPointed] = useState<string | undefined>(undefined);
   const [confirm, setConfirm] = useState<string | null>(null);
   return (
     <div className="fb-page fb-projects">
@@ -74,21 +82,24 @@ export function ProjectsPage({ create }: { create?: boolean } = {}) {
           + New project
         </Button>
       </form>
-      <SharedNames items={items} current={current} />
+      <SharedNames items={items} current={current} onPoint={setPointed} />
       <ul className="fb-pgrid">
         {items.map((p) => {
           const doc = projectDoc(p.id);
           const st = projectStats(doc);
           const open = p.id === current;
+          const group = groups.find((g) => g.ids.includes(p.id));
           return (
-            <li key={p.id} className={`x-card${open ? ' is-open' : ''}`}>
+            <li key={p.id} className={`x-card${open ? ' is-open' : ''}${group && group.key === pointed ? ' is-pointed' : ''}`}>
               <div className="x-top">
                 <span className="fb-ptile" aria-hidden>
                   <Icon name="project" size={16} />
                 </span>
                 <span className="x-name">{p.name}</span>
+                {group ? <span className="x-same">Same name</span> : null}
                 {open ? <span className="x-open">Open</span> : null}
               </div>
+              {group ? <p className="x-tell">{tellApart(p, doc, runs)}</p> : null}
               <p className="x-desc">{st.description || <span className="x-none">No description</span>}</p>
               <p className="x-meta">
                 {st.workflows} workflow{st.workflows === 1 ? '' : 's'} · {st.library} Library item{st.library === 1 ? '' : 's'} · {when(p.updatedAt)}

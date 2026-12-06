@@ -190,7 +190,7 @@ describe('POST /runs/launch/plan', { timeout: 60_000 }, () => { // real compiles
 
   it('checks the version against the machine\'s readiness, by the compiler\'s rules (ADR-0046)', async () => {
     const d = repo();
-    const { runs, preflight } = setup([d]);
+    const { runs, preflight, asked: preAsked } = setup([d]);
     const before = untouched(d);
     const at = '2026-12-06T10:00:00.000Z';
     const h = (harness: string, o: Partial<HarnessReadiness> = {}): HarnessReadiness => ({ harness, command: `${harness}-acp`, found: true, started: true, transports: { http: true, sse: true }, authMethods: [], signIn: 'signed-in', signInBy: 'agent', from: 'environment', checkedAt: at, ...o });
@@ -213,6 +213,9 @@ describe('POST /runs/launch/plan', { timeout: 60_000 }, () => { // real compiles
     expect(none.ok).toBe(false);
     expect(stage(none, 'compile').state).toBe('done');
     expect(stage(none, 'agents')).toMatchObject({ state: 'failed', text: "v4's agents cannot run on this machine yet", fix: { text: 'Set it up in Settings › Runs.', act: 'settings' }, output: 'This workflow runs agents on Claude Code, and this machine runs no Claude Code agent. Add it in Settings › Runs (or FLOWBENCH_ENGINE_AGENTS).' });
+    // one read, one row: a gap Agents ready shows stops the plan there, so Check never asks the preflight (which would name it again)
+    expect(stage(none, 'check').state).toBe('todo');
+    expect(preAsked).toHaveLength(1);
     const out = await asked([h('claude', { signIn: 'signed-out' }), h('codex')]);
     expect(stage(out, 'agents')).toMatchObject({ state: 'failed', output: 'Claude Code is not signed in where FlowBench runs it. Sign it in (docs/docker.md, "Sign in"), then check again in Settings › Runs.' });
     // an agent that cannot say is a note, never "ready"; a harness this version does not use stops nothing

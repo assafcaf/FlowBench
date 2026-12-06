@@ -142,6 +142,28 @@ export function fillEnv(s: string, env: Readonly<Record<string, string | undefin
   });
 }
 
+/**
+ * Why a run's bindings cannot be served by this engine, one sentence each: a bound server the
+ * engine has no definition for, or a `${NAME}` its definition reads that the engine's environment
+ * leaves unset or empty (what `serversFor` would fail a turn on). Checked when a run starts, so a
+ * step that needs a tool never finds out mid-run, after the steps before it did their work.
+ */
+export function bindingGaps(defs: ServerDefs, bindings: ReadonlyArray<{ capability: string; servers: readonly string[] }>, env: Readonly<Record<string, string | undefined>>): string[] {
+  const out: string[] = [];
+  for (const b of bindings)
+    for (const server of b.servers) {
+      const d = defs[server];
+      if (d === undefined) {
+        out.push(`The ${b.capability} this run binds is the tool server "${server}", and this engine has none by that name. Add it to FLOWBENCH_ENGINE_SERVERS.`);
+        continue;
+      }
+      const unset = new Set<string>();
+      for (const v of Object.values(d.type === 'http' ? d.headers : d.env)) for (const m of v.matchAll(ENV_REF)) if ((env[m[1] as string] ?? '') === '') unset.add(m[1] as string);
+      if (unset.size > 0) out.push(`The tool server "${server}" (the run's ${b.capability}) needs ${[...unset].join(', ')}, and the engine's environment has ${unset.size > 1 ? 'none of them' : 'none'}. Set ${unset.size > 1 ? 'them' : 'it'} where the engine starts (in Docker: FLOWBENCH_TOOLS_ENV).`);
+    }
+  return out;
+}
+
 /** Every variable a server's headers or environment name as `${NAME}`. */
 export function envRefsOf(defs: ServerDefs): Set<string> {
   const out = new Set<string>();

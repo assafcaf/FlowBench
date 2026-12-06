@@ -52,6 +52,15 @@ Each file here records one decision: its context, what was decided, what follows
 | [0042-platform-plumbing-never-touches-the-users-definitions.md](0042-platform-plumbing-never-touches-the-users-definitions.md) | Platform plumbing never touches the user's definitions; crossings are compile errors | Accepted |
 | [0043-agents-name-their-harness-and-the-engine-runs-one-agent-per-harness.md](0043-agents-name-their-harness-and-the-engine-runs-one-agent-per-harness.md) | Agents name their harness; the engine runs one ACP agent per harness | Proposed |
 | [0044-repositories-are-added-from-the-app-into-one-folder.md](0044-repositories-are-added-from-the-app-into-one-folder.md) | Repositories are added from the app (new, or cloned from an https address) into one repositories folder every service reads live | Proposed |
+| [0046-the-engine-owns-the-machine-setup-and-answers-readiness.md](0046-the-engine-owns-the-machine-setup-and-answers-readiness.md) | The engine owns the machine's setup and answers one readiness question for every screen | Accepted |
+| [0047-a-plugins-servers-are-defined-once-in-the-library.md](0047-a-plugins-servers-are-defined-once-in-the-library.md) | A plugin's tool servers are defined once, in the Library, and reach every harness through ACP | Accepted |
+| [0048-a-run-never-writes-to-the-persons-repository.md](0048-a-run-never-writes-to-the-persons-repository.md) | A run never writes to the person's repository; the engine lays the harness down on the run's own branch | Accepted |
+| [0049-a-runs-files-live-inside-its-checkout.md](0049-a-runs-files-live-inside-its-checkout.md) | A run's files live inside its checkout, so an agent sees one folder | Accepted |
+| [0050-one-event-stream-per-browser.md](0050-one-event-stream-per-browser.md) | The browser holds one event stream, shared by its tabs and split by topic | Accepted |
+| [0051-every-halt-resumes-through-one-command.md](0051-every-halt-resumes-through-one-command.md) | Every halt resumes through one command, and the run log records what the agent really did | Accepted |
+| [0052-entities-are-referenced-by-id-names-are-shown-not-copied.md](0052-entities-are-referenced-by-id-names-are-shown-not-copied.md) | Entities are referenced by id; names and derived facts are shown, never copied | Accepted |
+| [0053-overlays-use-the-browsers-top-layer.md](0053-overlays-use-the-browsers-top-layer.md) | Menus, popovers and dialogs use the browser's top layer; stacking has one scale | Accepted |
+| [0054-the-host-boundary-is-handled-once-at-container-start.md](0054-the-host-boundary-is-handled-once-at-container-start.md) | The host boundary is handled once, when a container starts, and the engine keeps its own clones | Accepted |
 
 ## Decisions to write next
 

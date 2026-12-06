@@ -12,7 +12,10 @@ import { z } from 'zod';
 import { check, fail, ok, type Result } from './envelope.js';
 import { PLAN_LIMITS, RunPlanSchema } from './runplan.js';
 
-export const ENGINE_CONTRACT = 'engine/1.0';
+// 1.1: RunStarted carries the run folder's layout (ADR-0049). A log started at 1.0 stays readable.
+export const ENGINE_CONTRACT = 'engine/1.1';
+/** Every event contract a run's log may name in its RunStarted: a minor only adds. */
+export const ENGINE_CONTRACTS = ['engine/1.0', ENGINE_CONTRACT] as const;
 
 export type ScopeId = string;
 export type InstanceId = string;
@@ -37,6 +40,15 @@ export const RunPlace = z.strictObject({
   branch: z.string().min(1),
 });
 export type RunPlace = z.infer<typeof RunPlace>;
+
+/**
+ * The layout of a run's own folder (ADR-0049): 2 = the run's files are a real folder at
+ * `<checkout>/.work/runs/<run>/`. A run whose RunStarted names none started before it and keeps its
+ * files in `<run folder>/files/`. A new run always records the current one.
+ */
+export const RUN_LAYOUT = 2;
+export const RunLayout = z.literal(RUN_LAYOUT);
+export type RunLayout = z.infer<typeof RunLayout>;
 
 /** A capability the plan's steps need, bound to the servers that provide it for this run (resolved before the start, frozen). */
 export const Binding = z.strictObject({ capability: z.string().min(1), servers: z.array(z.string().min(1)).min(1) });
@@ -249,7 +261,7 @@ export const EngineEventBody = z.discriminatedUnion('type', [
   /** Everything the run is pinned to (finding F3), and the contract that wrote the log (F17). */
   z.strictObject({
     type: z.literal('RunStarted'),
-    contract: z.literal(ENGINE_CONTRACT),
+    contract: z.enum(ENGINE_CONTRACTS),
     runId: nonEmpty,
     plan: RunPlanSchema,
     project: nonEmpty,
@@ -257,6 +269,7 @@ export const EngineEventBody = z.discriminatedUnion('type', [
     version: z.number().int().positive().optional(),
     harness: sha256,
     place: RunPlace,
+    layout: RunLayout.optional(),
     bindings: z.array(Binding),
     workflow: nonEmpty,
     inputs: params,

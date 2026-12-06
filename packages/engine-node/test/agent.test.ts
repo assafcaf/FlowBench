@@ -19,6 +19,20 @@ const ctx = (signal = new AbortController().signal): WorkerCtx => ({
 const turn = { kind: 'turn' as const, inst: 'main:a', agent: 'a', step: 'a', fresh: true, prompt: 'Read .work/runs/r1/plan.md.', outputs: ['out.md'] };
 
 describe('an agent turn', () => {
+  it('names the files folder of a run made before the files moved into the checkout (W13)', async () => {
+    const p = repo();
+    const outside = join(p.dir, '..', `${p.runId}-files-${String(process.pid)}`);
+    mkdirSync(outside, { recursive: true });
+    const ws = new Workspace({ ...p, files: outside });
+    let got: TurnCall | undefined;
+    await runTurn(ws, (c) => {
+      got = c;
+      writeFileSync(join(p.dir, 'out.md'), 'o');
+      return Promise.resolve({ stopReason: 'end_turn', last: 'Done.' });
+    }, turn, ctx());
+    expect(got?.readDirs).toEqual([p.dir, outside]);
+  });
+
   it('starts a session from the brief, with run files reachable, and hashes its outputs', async () => {
     const p = repo();
     const ws = new Workspace(p);
@@ -38,7 +52,8 @@ describe('an agent turn', () => {
     expect(got?.session).toBeUndefined();
     expect(got?.item).toBe('- one');
     expect(got?.needs).toEqual([{ capability: 'tracker', optional: false }]);
-    expect(got?.readDirs).toEqual([p.dir, p.files]);
+    // its own folder only: the run's files are in it (W13)
+    expect(got?.readDirs).toEqual([p.dir]);
     expect(r).toEqual({ kind: 'turn', stopReason: 'end_turn', last: 'Done.', session: 's1', tokens: { input: 1, output: 2 }, hashes: { 'out.md': hashOf(join(p.dir, 'out.md')) } });
   });
 

@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { ENGINE_API_CONTRACT, type CommandRequest, type EngineCommandType, type PlanAgent, type PlanStep, type Probe, type RunPlanContract, type StartRunInput } from '@flowbench/contracts';
 import type { TurnCall, TurnEnd, TurnRunner } from '@flowbench/engine-node';
 import { afterEach, expect } from 'vitest';
-import { startEngine, type CallSecrets, type EngineConfig, type RunningEngine } from '../src/index.js';
+import { startEngine, type CallSecrets, type EngineConfig, type EngineDeps, type RunningEngine } from '../src/index.js';
 
 export const tmp = (prefix = 'fb-srv-'): string => mkdtempSync(join(tmpdir(), prefix));
 export const sh = (cwd: string, ...args: string[]): string => execFileSync('git', args, { cwd, encoding: 'utf8' });
@@ -142,7 +142,7 @@ export function config(dataDir: string, repos: Record<string, string>, extra: Pa
   };
 }
 
-export async function engine(o: { env?: Record<string, string>; runner?: TurnRunner; dataDir?: string; clone?: { dir: string; base: string }; cfg?: Partial<EngineConfig>; ready?: Probe; clock?: TestClock } = {}): Promise<TestEngine> {
+export async function engine(o: { env?: Record<string, string>; runner?: TurnRunner; dataDir?: string; clone?: { dir: string; base: string }; cfg?: Partial<EngineConfig>; ready?: Probe; clock?: TestClock; signIn?: EngineDeps['signIn'] } = {}): Promise<TestEngine> {
   const c = o.clone ?? clone();
   const cfg = config(o.dataDir ?? tmp('fb-data-'), { demo: c.dir }, o.cfg);
   const clock = o.clock ?? new TestClock();
@@ -154,6 +154,7 @@ export async function engine(o: { env?: Record<string, string>; runner?: TurnRun
       return o.runner ?? writingRunner();
     },
     runnerReady: () => Promise.resolve(o.ready ?? { name: 'runner', ok: true }),
+    ...(o.signIn !== undefined ? { signIn: o.signIn } : {}),
     token: TOKEN,
     tools: { platform: process.platform, bash: cfg.bash, python: null },
     clock,

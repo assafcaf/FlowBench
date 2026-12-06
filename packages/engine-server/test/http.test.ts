@@ -1,4 +1,5 @@
 import { ENGINE_API_CONTRACT, ENGINE_API_LIMITS, checkEvent, type EngineEvent } from '@flowbench/contracts';
+import { existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { TOKEN, agent, clone, command, engine, settled, startBody } from './support.js';
 
@@ -52,6 +53,28 @@ describe('the engine over HTTP', () => {
       await settled(both, 'r2');
     } finally {
       await both.close();
+    }
+  });
+
+  it('says whether each harness\'s agent is signed in, asked in an empty folder of its own (engine-api/1.6)', async () => {
+    const asked: string[] = [];
+    const e = await engine({
+      cfg: { agents: { codex: { command: 'codex-acp', args: [], env: {} } } },
+      signIn: (cwd) => {
+        asked.push(cwd);
+        return Promise.resolve([
+          { harness: 'claude', state: 'signed-out' },
+          { harness: 'codex', state: 'unknown' },
+        ]);
+      },
+    });
+    try {
+      expect(await e.get('/v1/agent')).toEqual({ status: 200, body: { target: 'claude', harnesses: ['claude', 'codex'], signIn: [{ harness: 'claude', state: 'signed-out' }, { harness: 'codex', state: 'unknown' }] } });
+      expect(asked).toHaveLength(1);
+      expect(asked[0]).toMatch(/[\\/]sign-in$/u);
+      expect(existsSync(asked[0] ?? '')).toBe(true);
+    } finally {
+      await e.close();
     }
   });
 

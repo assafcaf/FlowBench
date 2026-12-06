@@ -152,6 +152,11 @@ export interface EngineReader {
 /** What the engine said its agent reads, why it could not say, or nothing when there is no engine. */
 type Harness = EngineAgent | { error: string } | undefined;
 
+/** The harnesses a run uses whose agents say they are signed out (engine-api/1.6). */
+function signedOut(h: EngineAgent, used: readonly string[]): string[] {
+  return (h.signIn ?? []).filter((s) => s.state === 'signed-out' && used.includes(s.harness)).map((s) => s.harness);
+}
+
 /** A target's name as people know it (the agent that reads it), else its id. */
 const targetName = (target: string): string => AGENTS.find((a) => a.target === target)?.name ?? target;
 
@@ -218,6 +223,13 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
     if (served !== undefined && missing.length > 0) {
       const names = missing.map(targetName).join(' and ');
       fail('compile', `${v} runs agents on ${names}, and FlowBench runs no ${names} agent here (it runs ${served.map(targetName).join(', ')}).`, `Set ${missing.length > 1 ? 'them' : 'it'} up in FLOWBENCH_ENGINE_AGENTS (see docs/docker.md), or run those agents on another harness.`);
+      return finish();
+    }
+    // ES28: an agent that says it is not signed in stops the run here, before the repository is dressed
+    const unsigned = harness === undefined ? [] : signedOut(harness, runHarnesses(doc, targets));
+    if (unsigned.length > 0) {
+      const names = unsigned.map(targetName).join(' and ');
+      fail('compile', `${names} ${unsigned.length > 1 ? 'are' : 'is'} not signed in where FlowBench runs ${unsigned.length > 1 ? 'them' : 'it'}, so this run could not start its agents.`, `Sign ${unsigned.length > 1 ? 'them' : 'it'} in, then Look again. With Docker: put the agent's token or key in .env and run docker compose up -d (docs/docker.md, "Sign in").`);
       return finish();
     }
     const res = compile(doc, { kit: KIT, compilerVersion: COMPILER_VERSION, targets });

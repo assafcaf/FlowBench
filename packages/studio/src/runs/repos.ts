@@ -91,8 +91,8 @@ export function identity(dir: string): string | undefined {
   return r.code === 0 ? undefined : 'Git does not know who you are. Run `git config --global user.name "Your Name"` and `git config --global user.email you@example.com`, then try again.';
 }
 
-/** `git init` on main (git 2.23 has no `init -b`), then a first commit of what is there. */
-export function initRepo(dir: string, first: { readme?: string }): void {
+/** `git init` on main (git 2.23 has no `init -b`), the repository settings `config` names, then a first commit of what is there. */
+export function initRepo(dir: string, first: { readme?: string; config?: Readonly<Record<string, string>> }): void {
   const fail = (what: string, r: { stderr: string; stdout: string }) => {
     throw Object.assign(new RunError(409, `${what} failed.`), { output: (r.stderr || r.stdout).trim() });
   };
@@ -100,6 +100,10 @@ export function initRepo(dir: string, first: { readme?: string }): void {
   if (r.code !== 0) fail('git init', r);
   r = git(dir, ['symbolic-ref', 'HEAD', 'refs/heads/main']);
   if (r.code !== 0) fail('Naming the branch main', r);
+  for (const [k, v] of Object.entries(first.config ?? {})) {
+    r = git(dir, ['config', k, v]);
+    if (r.code !== 0) fail(`Setting ${k}`, r);
+  }
   if (first.readme !== undefined) writeFileSync(join(dir, 'README.md'), first.readme);
   r = git(dir, ['add', '-A']);
   if (r.code !== 0) fail('git add', r);

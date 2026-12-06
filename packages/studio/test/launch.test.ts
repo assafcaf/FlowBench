@@ -171,6 +171,26 @@ describe('POST /runs/launch/plan', { timeout: 60_000 }, () => { // real compiles
     expect(stage(down, 'compile')).toMatchObject({ state: 'failed', text: 'The engine could not say which agent runs: The Gateway does not answer.' });
   });
 
+  it('refuses a run whose agents say they are not signed in, before anything is written (engine-api/1.6)', async () => {
+    const d = repo();
+    const { runs } = setup([d]);
+    const before = status(d);
+    type Agent = { target: string; harnesses?: string[]; signIn?: Array<{ harness: string; state: 'signed-in' | 'signed-out' | 'unknown' }> };
+    const reader = (agent: Agent): EngineReader => ({ run: () => Promise.reject(new Error('unused')), version: () => Promise.reject(new Error('unused')), agent: () => Promise.resolve(agent) });
+    const asked = (agent: Agent) => createLauncher(runs, { start: fakeStart().start, engine: reader(agent) }).plan(body(d));
+    const out = await asked({ target: 'claude', harnesses: ['claude', 'codex'], signIn: [{ harness: 'claude', state: 'signed-out' }, { harness: 'codex', state: 'signed-in' }] });
+    expect(out.ok).toBe(false);
+    expect(stage(out, 'compile')).toMatchObject({
+      state: 'failed',
+      text: 'Claude Code is not signed in where FlowBench runs it, so this run could not start its agents.',
+      fix: 'Sign it in, then Look again. With Docker: put the agent\'s token or key in .env and run docker compose up -d (docs/docker.md, "Sign in").',
+    });
+    expect(out.files).toEqual([]);
+    expect(status(d)).toBe(before);
+    // a harness this version does not use, or an agent that cannot say, stops nothing
+    expect(stage(await asked({ target: 'claude', harnesses: ['claude', 'codex'], signIn: [{ harness: 'claude', state: 'unknown' }, { harness: 'codex', state: 'signed-out' }] }), 'compile').state).toBe('done');
+  });
+
   it('fails the stage that cannot pass, with its fix, and writes nothing', async () => {
     // a dirty file the dress writes: Check names it and offers to commit it or set it aside
     const dirty = repo();

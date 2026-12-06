@@ -500,6 +500,14 @@ describe('acpCheck (AS18)', () => {
     expect(f.log.closed).toBe(1);
   });
 
+  it('says the agent is not signed in when it says so itself (ACP auth/status), opening no session; any other answer is not a no', async () => {
+    const out = fakeAgent({ auth: 'unauthenticated' });
+    expect(await check(out)).toEqual({ ok: false, error: 'The agent is not signed in where the Assistant runs it. Sign it in, then Check again. With Docker: put its token or key in .env and run docker compose up -d (docs/docker.md, "Sign in").' });
+    expect(out.log.news).toEqual([]);
+    expect(out.log.closed).toBe(1);
+    for (const auth of ['authenticated', 'unknown', 'fail']) expect((await check(fakeAgent({ auth }))).ok).toBe(true);
+  });
+
   it('answers why when the folder cannot be made, starting nothing', async () => {
     const f = fakeAgent();
     const r = await acpCheck({ agent: AGENT, env: {}, connect: f.connect, cwd: () => Promise.reject(new Error('EACCES: /data/check')) })();

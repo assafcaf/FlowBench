@@ -21,6 +21,8 @@ export interface Script {
   moreModels?: string[];
   /** How it says it can be signed in. */
   authMethods?: string[];
+  /** Advertises ACP `auth/status` and answers it with this state ('fail': the request fails). */
+  auth?: string;
   /** What it calls itself at initialize; none when absent. */
   info?: { name: string; title?: string; version: string };
   /** The prompt's work (updates, permission requests); answers its stop reason. */
@@ -112,10 +114,15 @@ export function fakeAgent(script: Script = {}): Fake {
         mcpCapabilities: { http: caps.http === true },
         promptCapabilities: { image: caps.image === true },
         sessionCapabilities: caps.resume === true ? { resume: {} } : {},
+        ...(script.auth !== undefined ? { auth: { status: {} } as never } : {}),
       },
       authMethods: (script.authMethods ?? []).map((n) => ({ id: n.toLowerCase(), name: n })),
       ...(script.info !== undefined ? { agentInfo: script.info } : {}),
     }))
+    .onRequest('auth/status' as never, ((p: unknown) => p) as never, (() => {
+      if (script.auth === 'fail') throw new Error('cannot tell');
+      return { state: script.auth };
+    }) as never)
     .onRequest(methods.agent.session.new, ({ params }) => {
       log.news.push({ cwd: params.cwd, mcpServers: params.mcpServers, ...(params._meta !== undefined && params._meta !== null ? { _meta: params._meta } : {}) });
       changed();

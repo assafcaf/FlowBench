@@ -326,7 +326,7 @@ describe('NeedsCard view', () => {
     expect(v.comment).toBe(true); // an optional note goes with Retry
     expect(v.commentLabel).toContain('Note for the retry');
   });
-  it('a halt whose way on reaches no agent takes no note; one with Continue asks for a note for the agent (ADR-0051)', () => {
+  it('a halt whose way on reaches no agent takes no note; one with Continue names both ways its one note goes with (ADR-0051)', () => {
     const base = { kind: 'halt' as const, asks: undefined, question: 'Lint failed', show: [] };
     const none = cardView(gate({ ...base, answers: [{ id: 'retry', label: 'Retry', consequence: 'Runs Lint again' }, { id: 'abandon', label: 'Abandon…', needsComment: true }] }), now);
     expect(none.comment).toBe(false);
@@ -335,7 +335,7 @@ describe('NeedsCard view', () => {
       now,
     );
     expect(cont.comment).toBe(true);
-    expect(cont.commentLabel).toBe('Note for the agent: what to do differently');
+    expect(cont.commentLabel).toBe('Note for Retry or Continue: what to do differently (Continue needs one)');
     expect(checkAnswer({ needsComment: true }, ' ')).toBe(SAY_WHAT);
     const went = gate({ ...base, answers: [], answered: { answer: 'continue', label: 'Continue', at: '2026-11-30T07:33:00Z', by: 'you' } });
     expect(cardView(went, now, true, 'done').head).toBe('Approve design passed after it continued');

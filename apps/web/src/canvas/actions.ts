@@ -32,7 +32,7 @@ import { editThen } from '../ui/editGate';
 import { STEP, WIRE } from '../ui/types';
 import { probeKind } from './connect';
 import { endWire, isNoPort } from './derive';
-import { CARD_W, COL_GAP, estimateSize } from './layout';
+import { CARD_W, COL_GAP, estimateSize, gapFor, pullLeft, pushRight, upstreamOf, widen } from './layout';
 import { clipboard, useCanvasUi, view, type QuickReq } from './ui';
 
 /** True when the project is open for editing; otherwise says so (keys and drags only: buttons
@@ -124,16 +124,19 @@ export function placeBlock(kind: StepKind, opts: NewStepOpts, req: Omit<QuickReq
       const r = kind === 'gate' || kind === 'check' ? spliceStep(d, wfId, c.id, kind, opts) : spliceOwn(d, wfId, c, kind, opts);
       if (!r) return;
       ({ id, loopTo } = r);
-      // A column goes in where the wire's receiver was: it and everything right of it shift right
-      // by the new card; every block keeps its row, nothing else moves.
+      // The new block goes where the wire's receiver was; the receiver and what comes after it move
+      // right by the new card and the room its wire out needs. Nothing before it moves (#18).
       const s = wf.steps.find((x) => x.id === id);
-      if (at && s && at.x > (shown()[c.from.step]?.x ?? -Infinity)) {
+      const from = shown()[c.from.step];
+      if (at && s && from && at.x > from.x) {
         const sz = estimateSize({ ...s, name: nameNow(d, wfId, id) });
-        for (const x of wf.steps) {
-          const p = wf.layout?.positions[x.id];
-          if (p && x.id !== id && x.id !== c.from.step && p.x >= at.x - 1) setPosition(wf, x.id, { x: p.x + sz.width + COL_GAP, y: p.y });
-        }
+        const size = (x: Slug) => (x === id ? sz : sizeOf(x));
+        const out = wf.connections.find((x) => x.from.step === id && x.to.step === c.to.step && x.kind !== 'loop');
         setPosition(wf, id, { x: at.x, y: at.y + Math.round((sizeOf(c.to.step).height - sz.height) / 2) });
+        const pos = wf.layout?.positions ?? {};
+        pushRight(wf, pos, size, c.to.step, sz.width + gapFor(out?.kind ?? 'handoff'), new Set([...upstreamOf(wf, c.from.step), c.from.step, id]));
+        // Each wire of the new block gets the room its kind needs (a dispatch shows its mark and "+").
+        for (const x of wf.connections) if (x.from.step === id || x.to.step === id) widen(wf, pos, size, x);
       } else setPosition(wf, id, req.at);
       return;
     }
@@ -257,6 +260,19 @@ export function quickOnWire(connId: Slug, screen?: { x: number; y: number }): vo
   useCanvasUi.getState().openQuick({ screen: screen ?? view.toScreen(mid), at, splice: connId });
 }
 
+/**
+ * Inside an edit, after a wire's kind changed: the room its new kind needs between its blocks (a
+ * dispatch or message shows its mark and the "+"), made by moving its receiver and what comes after
+ * it right. Nothing when the canvas does not show both of its blocks.
+ */
+export function roomForWire(d: WorkflowFile, wfId: Slug, connId: Slug): void {
+  const wf = wfOf(d, wfId);
+  const c = wf?.connections.find((x) => x.id === connId);
+  if (!wf || !c || !shown()[c.from.step] || !shown()[c.to.step]) return;
+  keepPositions(wf, shown());
+  if (wf.layout) widen(wf, wf.layout.positions, sizeOf, c);
+}
+
 /** Changes a wire's kind on the canvas; refused (with the reason) when core would refuse it. */
 export function setWireKind(connId: Slug, kind: Exclude<Connection['kind'], 'loop'>): void {
   editThen(() => {
@@ -269,6 +285,7 @@ export function setWireKind(connId: Slug, kind: Exclude<Connection['kind'], 'loo
     st.edit((d) => {
       const x = wfOf(d, wfId)?.connections.find((y) => y.id === connId);
       if (x) setConnectionKind(x, kind);
+      roomForWire(d, wfId, connId);
     });
     st.toast(`Now a ${WIRE[kind].word.toLowerCase()}: ${WIRE[kind].hint.toLowerCase()}.`, true);
   });
@@ -282,7 +299,13 @@ export function deleteStep(id: Slug): void {
   if (!s) return;
   let joined: { from: string; to: string } | undefined;
   st.edit((d) => {
+    const wf = wfOf(d, wfId);
+    const at = shown()[id];
+    // What it fed moves left into the room it leaves, as far as the rest allows; nothing before it moves.
+    const fed = wf ? wf.connections.filter((c) => c.from.step === id && c.to.step !== id && c.kind !== 'loop').map((c) => c.to.step) : [];
+    if (wf && at) keepPositions(wf, shown());
     joined = removeStepJoining(d, wfId, id);
+    if (wf && at && wf.layout) pullLeft(wf, wf.layout.positions, sizeOf, fed, sizeOf(id).width + COL_GAP);
   });
   if (st.ui.selection?.id === id) st.select(null);
   st.toast(`Deleted ${STEP[s.kind].word.toLowerCase()} "${stepNameOf(st.doc, wfId, s.id)}"${joined ? `; "${joined.from}" now goes to "${joined.to}"` : ''}`, true);

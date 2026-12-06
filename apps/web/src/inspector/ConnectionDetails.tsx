@@ -16,6 +16,7 @@ import { Menu } from '../ui/Menu';
 import { useDiagnostics } from '../validate/diagnostics';
 import { editDoc, pickThen, Row, useLocked } from './common';
 import { applyKind, applyRetype, canRetype, KIND_LINE, KIND_WORD, loopTypeNote, switchOptions } from './connect';
+import { roomForWire } from '../canvas/actions';
 import { WireGlyph } from './WireGlyph';
 
 function editConn(wf: Slug, id: Slug, fn: (c: Connection) => void, key?: string) {
@@ -86,7 +87,7 @@ export function ConnectionDetails({ doc, wf, conn }: { doc: WorkflowFile; wf: Sl
             label="Change the kind"
             kind="quiet"
             align="start"
-            items={kinds.filter((k) => k.kind !== conn.kind).map((k) => ({ label: KIND_WORD[k.kind], disabled: !k.ok, title: k.ok ? KIND_LINE[k.kind] : k.reason, run: () => editDoc((d) => applyKind(d, wf, conn.id, k.kind)) }))}
+            items={kinds.filter((k) => k.kind !== conn.kind).map((k) => ({ label: KIND_WORD[k.kind], disabled: !k.ok, title: k.ok ? KIND_LINE[k.kind] : k.reason, run: () => editDoc((d) => { applyKind(d, wf, conn.id, k.kind); roomForWire(d, wf, conn.id); }) }))}
           >
             <WireGlyph kind={conn.kind} />
             <Icon name="menu" size={14} />

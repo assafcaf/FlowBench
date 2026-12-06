@@ -112,22 +112,35 @@ describe.skipIf(skip !== undefined)('one live stream for every tab (ADR-0050)', 
     for (const t of rest) expect(unexpected(t.app.errors)).toEqual([]);
   });
   // P6-2: in a browser whose SharedWorker exists but does not work, the page must not go silent
-  const BROKEN: ReadonlyArray<{ how: string; url: string; skipped: RegExp }> = [
-    { how: 'its script is not found', url: "'/__flowbench-no-such-worker.js'", skipped: /shared worker failed/ },
-    { how: 'its script throws on start', url: "URL.createObjectURL(new Blob(['throw new Error(\"broken on start\")'], { type: 'text/javascript' }))", skipped: /shared worker (failed|did not answer)/ },
-    { how: 'it never answers', url: "URL.createObjectURL(new Blob(['onconnect = () => {}'], { type: 'text/javascript' }))", skipped: /shared worker did not answer/ },
+  // Each case proves one path. A worker whose script fails fires `error`: those cases wait far past
+  // any runner's jitter for the hello (`FLOWBENCH_LIVE_HELLO_MS`), so only that event can move the
+  // tab on. A worker that is silent is left by the 2 s deadline itself.
+  const LONG = 60_000;
+  const BROKEN: ReadonlyArray<{ how: string; url: string; hello?: number; skipped: RegExp }> = [
+    { how: 'its script is not found', url: "'/__flowbench-no-such-worker.js'", hello: LONG, skipped: /shared worker failed to load/ },
+    { how: 'its script throws on start', url: "URL.createObjectURL(new Blob(['throw new Error(\"broken on start\")'], { type: 'text/javascript' }))", hello: LONG, skipped: /shared worker failed/ },
+    { how: 'it never answers', url: "URL.createObjectURL(new Blob(['onconnect = () => {}'], { type: 'text/javascript' }))", skipped: /shared worker did not answer within 2 s/ },
   ];
   for (const [k, b] of BROKEN.entries()) {
     it(`a SharedWorker that exists but fails (${b.how}): the tab takes the next way and keeps updating live, and Settings says which`, async () => {
       const { project, runs } = shared;
       const id = runs[3 + k];
       if (id === undefined) throw new Error('the first scenario started too few runs');
-      const ui = await s.person(undefined, `(() => { const Real = globalThis.SharedWorker; const url = ${b.url}; globalThis.SharedWorker = class extends Real { constructor(_u, o) { super(url, o); } }; })();`);
+      const hello = b.hello !== undefined ? `globalThis.FLOWBENCH_LIVE_HELLO_MS = ${String(b.hello)};` : '';
+      const ui = await s.person(undefined, `(() => { ${hello} const Real = globalThis.SharedWorker; const url = ${b.url}; globalThis.SharedWorker = class extends Real { constructor(_u, o) { super(url, o); } }; })();`);
+      const logged: string[] = [];
+      ui.page.on('console', (m) => {
+        if (m.text().startsWith('[flowbench live]')) logged.push(m.text());
+      });
       const run = new Run(ui, project, id, s.repos['notes'] ?? '');
       await run.open();
       await run.waitForStep('main.write', 'needs-you');
       // the tab holds the stream itself, as the leader of its browser
-      await expect.poll(() => ui.requests.filter((r) => /^GET .*\/v1\/live$/.test(r)).length, { timeout: 10_000 }).toBe(1);
+      try {
+        await expect.poll(() => ui.requests.filter((r) => /^GET .*\/v1\/live$/.test(r)).length, { timeout: 10_000 }).toBe(1);
+      } catch (e) {
+        throw new Error(`The tab opened no stream of its own. It said: ${logged.join(' | ') || 'nothing'}`, { cause: e });
+      }
       const card = await run.card('main.write');
       const halt = await card.getAttribute('id');
       await card.locator('.x-ans').filter({ hasText: 'Retry' }).first().click();

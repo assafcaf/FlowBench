@@ -95,6 +95,16 @@ function holdTabLock(locks: LockManager, tab: string): Promise<void> {
 /** GA18: how long a way to the host has to answer the tab's `hello` before the tab takes the next one. */
 export const HELLO_MS = 2_000;
 
+/**
+ * The hello deadline in force: `HELLO_MS`, unless the page set `FLOWBENCH_LIVE_HELLO_MS` on its
+ * global before the app started (a test seam: a UI test lengthens it far past a runner's jitter,
+ * so only the worker's own `error` can move a tab on, and that path is proven by itself).
+ */
+export const helloMs = (): number => {
+  const set = (globalThis as { FLOWBENCH_LIVE_HELLO_MS?: unknown }).FLOWBENCH_LIVE_HELLO_MS;
+  return typeof set === 'number' && set > 0 ? set : HELLO_MS;
+};
+
 /** The way a tab reaches the browser's live stream. */
 export type LivePath = 'shared' | 'leader' | 'direct';
 
@@ -306,10 +316,11 @@ export function connect(env: LiveEnv, ready: Promise<void> = Promise.resolve()):
       return;
     }
     current = opened;
+    const wait = helloMs();
     if (way.path !== 'direct') {
       timer = env.setTimeout(() => {
-        if (!answered) failed(`the ${way.path === 'shared' ? 'shared worker' : 'leader tab'} did not answer within ${String(HELLO_MS / 1000)} s`);
-      }, HELLO_MS);
+        if (!answered) failed(`the ${way.path === 'shared' ? 'shared worker' : 'leader tab'} did not answer within ${String(wait / 1000)} s`);
+      }, wait);
     }
     c.hello();
   };

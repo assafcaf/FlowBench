@@ -12,7 +12,7 @@ import { launchOrder, lastFolder, rowLine, workflowsOf } from '../../src/runs/li
 import { stepTime } from '../../src/runs/graph';
 import { atWork, parseTarget, targetValue } from '../../src/runs/TalkPanel';
 import { agentHint, endWord, runVoiceName } from '../../src/runs/words';
-import { ACT_LABEL, commandsOf, defaultFolder, folderOrder, folderState, liveSteps, openNote, primaryLabel, repoNameProblem, runBlocker, settingsMissing, runTitle as runButtonTitle } from '../../src/runs/dialogModel';
+import { ACT_LABEL, checkingSteps, commandsOf, defaultFolder, folderOrder, folderState, liveSteps, openNote, primaryLabel, repoNameProblem, runBlocker, settingsMissing, runTitle as runButtonTitle } from '../../src/runs/dialogModel';
 import type { Subscribe, TopicFrame } from '@flowbench/gateway-client';
 import { followLaunches, launch, parseEvent, readFolders, planLaunch, runPath, type LaunchPlan, type LaunchStep, type NeedsItem, type RunFolder, type RunState, type RunSummary, type RunView, type StepStatus } from '../../src/runs/api';
 import { exampleDoc } from '../../src/store/persist';
@@ -468,6 +468,12 @@ describe('Run dialog', () => {
     const heard = [step('compile', 'done'), step('check', 'done')];
     expect(liveSteps(p, heard).map((s) => s.state)).toEqual(['done', 'done', 'running']);
     expect(liveSteps(p, [step('compile', 'done'), step('check', 'failed')]).map((s) => s.state)).toEqual(['done', 'failed', 'todo']);
+  });
+  it('while it looks again, Check shows it is checking and no row keeps an answer from before (QA P10-2)', () => {
+    const p = [step('compile', 'done'), { ...step('check', 'failed'), fix: { text: 'Sign in.', act: 'settings' as const } }, step('start', 'todo')];
+    const rows = checkingSteps(p, 'shop');
+    expect(rows.map((s) => s.state)).toEqual(['done', 'running', 'todo']);
+    expect(rows[1]).toEqual({ stage: 'check', state: 'running', text: 'Checking shop…' });
   });
 });
 

@@ -8,14 +8,14 @@ import { useEffect, useRef, useState } from 'react';
 import type { Slug, WorkflowFile } from '@flowbench/schema';
 import { errorText } from '../server/http';
 import { launch, planLaunch, type LaunchAct, type LaunchPlan, type LaunchStep } from './api';
-import { liveSteps } from './dialogModel';
+import { checkingSteps, liveSteps } from './dialogModel';
 import { useRuns } from './store';
 
 export type LaunchPhase = 'plan' | 'launching' | 'failed';
 /** A line under the dialog; `act` is the button it carries when it asks for something. */
 export type LaunchNote = { text: string; act?: LaunchAct };
 
-export function useLaunchPlan({ project, workflow, version, path, onStarted }: { project: string; workflow: Slug; version: { n: number; doc: WorkflowFile }; path: string | undefined; onStarted: (rid: string) => void }) {
+export function useLaunchPlan({ project, workflow, version, path, picks = 0, onStarted }: { project: string; workflow: Slug; version: { n: number; doc: WorkflowFile }; path: string | undefined; picks?: number; onStarted: (rid: string) => void }) {
   const [plan, setPlan] = useState<LaunchPlan | undefined>();
   const [planning, setPlanning] = useState(false);
   const [phase, setPhase] = useState<LaunchPhase>('plan');
@@ -44,12 +44,12 @@ export function useLaunchPlan({ project, workflow, version, path, onStarted }: {
       if (n === asked.current) setPlanning(false);
     }
   };
+  // QA P10-2: Check runs when the dialog opens and on every repo or version pick, never only at Run
   useEffect(() => {
     setPlan(undefined);
     setReplace(false);
     void look(path, false);
-    // A new folder: a new plan.
-  }, [path]);
+  }, [path, picks, project, workflow, version.n]);
 
   /** Launches the plan; `body` is what the dialog asked for (inputs, command, settings). */
   const start = async (plan: LaunchPlan, body: { inputs: Record<string, string>; command?: string; settings?: Record<string, string> }) => {
@@ -80,6 +80,6 @@ export function useLaunchPlan({ project, workflow, version, path, onStarted }: {
     await look(path, true);
   };
 
-  const steps = !plan ? [] : phase === 'launching' ? liveSteps(plan.steps, heard) : phase === 'failed' ? (failed ?? liveSteps(plan.steps, heard).map((s) => (s.state === 'running' ? { ...s, state: 'failed' as const } : s))) : plan.steps;
+  const steps = !plan ? [] : planning && phase === 'plan' ? checkingSteps(plan.steps, plan.folderName) : phase === 'launching' ? liveSteps(plan.steps, heard) : phase === 'failed' ? (failed ?? liveSteps(plan.steps, heard).map((s) => (s.state === 'running' ? { ...s, state: 'failed' as const } : s))) : plan.steps;
   return { plan, planning, phase, note, setNote, look, start, steps, replaceFiles };
 }

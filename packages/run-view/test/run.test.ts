@@ -91,6 +91,40 @@ describe('RV6 the run state is worked out from its events', () => {
     expect(v.open).toBe(0);
   });
 
+  it('an ended run says what it left uncommitted, while a person commits it and after (ADR-0048 item 6)', async () => {
+    let left = 2;
+    const answer: Answer = (i) => (i.kind === 'work' ? (i.commit ? ((left = 0), { kind: 'work', branch: 'flowbench/r1', commits: 3, dirty: 0 }) : { kind: 'work', branch: 'flowbench/r1', commits: 2, dirty: left, ...(left ? { files: ['src/a.ts', 'notes.md'] } : {}) }) : undefined);
+    let hold: (() => void) | undefined;
+    let entered: () => void = () => undefined;
+    const inside = new Promise<void>((r) => (entered = r));
+    const d = await drive(planOf([agent('design'), agent('build')], [['design'], ['build']]), {
+      answer: async (i, ctx, files) => {
+        if (i.kind === 'work' && i.commit) {
+          const held = new Promise<void>((r) => (hold = r));
+          entered();
+          await held;
+        }
+        return answer(i, ctx, files);
+      },
+    });
+    expect(viewOf(d).run.uncommitted).toEqual({ n: 2, files: ['src/a.ts', 'notes.md'], step: 'Build' });
+    const asked = d.run.commitWork({ message: 'Build: what the run left', by: 'dana' });
+    await inside;
+    expect(viewOf(d).run.uncommitted).toMatchObject({ n: 2, committing: true });
+    hold?.();
+    await asked;
+    await d.settle();
+    const v = viewOf(d);
+    expect(v.run.uncommitted).toBeUndefined();
+    expect(v.lines.find((l) => l.verb === 'commit')).toMatchObject({ text: 'commit "Build: what the run left" by dana', ok: true });
+  });
+
+  it('a running run shows nothing to commit, whatever it has changed so far', async () => {
+    const d = await drive(planOf([askingAgent('design')], [['design']]), { answer: askOnce() });
+    expect(viewOf(d).run.state).toBe('needs-you');
+    expect(viewOf(d).run.uncommitted).toBeUndefined();
+  });
+
   it('RV6: failed when the root ended with a failure result', async () => {
     const p = planOf([agent('design')], [['design']]);
     const main = present(p.workflows['main'], 'main');

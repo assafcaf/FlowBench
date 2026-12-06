@@ -17,7 +17,8 @@ import { EffectInput, EffectResult, Progress, RunLayout, RunPlace } from './engi
 // 1.3: a turn effect names its tool servers with their pinned definitions (ADR-0047)
 // 1.4: a `work` effect may ask to commit what the run left (`commit`, ADR-0048 item 6)
 // 1.5: `perform.pinned.layout` may be 3 (ADR-0049 amendment 1).
-export const WORKER_CONTRACT = 'worker/1.5';
+// 1.6: a `work` result names the uncommitted files (`files`).
+export const WORKER_CONTRACT = 'worker/1.6';
 export const WORKER_SERVICE = 'worker';
 
 /** A call's id: the engine's effect id. */

@@ -28,6 +28,8 @@ export function useFolders({ project, folder }: { project: string; folder?: stri
   const [addNote, setAddNote] = useState<{ text: string; error?: boolean } | undefined>();
   const [loadErr, setLoadErr] = useState<string | undefined>();
   const [path, setPath] = useState<string | undefined>();
+  /** Counts the picks a fix, an add or a new repo made, so the same repo picked again is checked again (QA P10-2). */
+  const [picks, setPicks] = useState(0);
   const [fixing, setFixing] = useState<string | undefined>();
   const [fixNote, setFixNote] = useState<{ path: string; text: string; error?: boolean } | undefined>();
   /** ADR-0044: the repositories folder the app adds to, and its clones; unset where there is none. */
@@ -61,6 +63,7 @@ export function useFolders({ project, folder }: { project: string; folder?: stri
         const keep = !pick && !done;
         const next = defaultFolder(sorted, ok, target);
         setPath((cur) => (keep && cur !== undefined && sorted.some((f) => f.path === cur && ok(f)) ? cur : next));
+        if (!keep) setPicks((n) => n + 1);
         // a repo just added but blocked (not a git repo): its row is shown, with why
         if (target && !next) document.querySelector<HTMLElement>(`[data-folder="${CSS.escape(target)}"]`)?.scrollIntoView({ block: 'nearest' });
       },
@@ -174,5 +177,5 @@ export function useFolders({ project, folder }: { project: string; folder?: stri
 
   /** Reads the rows again, keeping the picked one (a row's "Look again"). */
   const lookAgain = (): Promise<void> => reread(path, false);
-  return { lookAgain, folders, canAdd, addHow, place, creating, setCreating, adding, addNote, loadErr, path, setPath, fixing, fixNote, stateOf, fix, addExisting, changePlace, create, into, clones, adder, setAdder, addIn, dismiss };
+  return { lookAgain, picks, folders, canAdd, addHow, place, creating, setCreating, adding, addNote, loadErr, path, setPath, fixing, fixNote, stateOf, fix, addExisting, changePlace, create, into, clones, adder, setAdder, addIn, dismiss };
 }

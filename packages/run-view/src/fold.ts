@@ -9,7 +9,7 @@
  * tries a loop has gone back) is kept here, every list bounded (R5).
  */
 import { isImportedStart, isSkipped, readEngineEvent, checkRunPlan, type EffectInput, type EngineEvent, type InstanceId, type PlanStep, type PlanWf, type RunPlanContract, type ScopeId } from '@flowbench/contracts';
-import { EngineFault, apply as applyCore, childScope, emptyState, haltActions, haltTarget, inFlight, instId, label, parseInst, planStep, type HaltOption, type InstState, type RunState as CoreState } from '@flowbench/engine';
+import { EngineFault, runStatus, apply as applyCore, childScope, emptyState, haltActions, haltTarget, inFlight, instId, label, parseInst, planStep, type HaltOption, type InstState, type RunState as CoreState } from '@flowbench/engine';
 import type { AnswerOption, CopyMerge, CopyPass, CopyRow, CopySet, Lane, NeedsItem, PlanEntry, RunState, RunSummary, RunView, StepRef, StepRow, StepStatus, TranscriptLine } from '@flowbench/schema/runs';
 import { endState } from './end.js';
 import { SHOWN } from './states.js';
@@ -129,6 +129,8 @@ export class RunFold {
   private readonly mergeAsked = new Map<string, string>();
   /** The copy each worktree branch was made for (branch → copy id). */
   private readonly branchCopy = new Map<string, string>();
+  /** The commits people made of what the run left, oldest first (ADR-0048 item 6). */
+  private readonly committedBy: Array<{ commit?: string; by?: string; message: string; at: string }> = [];
   /** The merges of each copy's work into the run's branch (copy id → merges, in order). */
   private readonly merges = new Map<string, CopyMerge[]>();
   private passCount = 0;
@@ -375,6 +377,15 @@ export class RunFold {
         this.endedAt ??= e.at;
         this.push({ at: e.at, kind: 'notice', text: `The engine stopped the run on a fault: ${e.why}` });
         break;
+      case 'WorkCommitted': {
+        // a person's commit of an ended run's work: a fact about its branch; the run stays as it ended
+        const sha = e.work.commit !== undefined ? ` ${e.work.commit.slice(0, 7)}` : '';
+        const who = e.by !== undefined ? ` by ${e.by}` : '';
+        this.push({ at: e.at, kind: 'milestone', text: e.work.commit !== undefined ? `Committed${sha}${who}: "${e.message}"` : `Nothing to commit${who}: the files were committed already`, verb: 'commit', fields: [e.message], ok: true });
+        room(this.committedBy.length, this.limits.events, 'The commits of the run');
+        this.committedBy.push({ ...(e.work.commit !== undefined ? { commit: e.work.commit } : {}), ...(e.by !== undefined ? { by: e.by } : {}), message: e.message, at: e.at });
+        break;
+      }
       case 'EffectStarted':
       case 'WaitingForSlot':
       case 'SlotTaken':
@@ -496,7 +507,10 @@ export class RunFold {
       // a person's commit of what the run left: theirs in the log, in their words (ADR-0048 item 6)
       const ef = this.core.effects.get(e.id);
       const c = ef?.input.kind === 'work' ? ef.input.commit : undefined;
-      if (c) this.push({ at: e.at, kind: 'milestone', text: `commit "${c.message}"${c.by !== undefined ? ` by ${c.by}` : ''}`, verb: 'commit', fields: [c.message], ok: true });
+      if (c) {
+        this.push({ at: e.at, kind: 'milestone', text: `commit "${c.message}"${c.by !== undefined ? ` by ${c.by}` : ''}`, verb: 'commit', fields: [c.message], ok: true });
+        this.committedBy.push({ ...(r.commit !== undefined ? { commit: r.commit } : {}), ...(c.by !== undefined ? { by: c.by } : {}), message: c.message, at: e.at });
+      }
     }
     if (r.kind === 'integrate') {
       const ef = this.core.effects.get(e.id);
@@ -941,13 +955,20 @@ export class RunFold {
     const root = this.wf(this.core.workflow);
     const open = items.filter((x) => x.open);
     const halt = open.find((x) => x.item.kind === 'halt');
-    let state: RunState;
-    if (this.core.faulted !== undefined) state = 'failed';
-    else if (this.core.ended?.result === ABANDONED) state = 'abandoned';
-    else if (this.core.ended) state = endState(this.core.ended.result);
-    else if (this.core.stopped) state = 'stopped';
-    else if (open.length) state = 'needs-you';
-    else state = 'running';
+    // the engine's own status, worked out where the engine API works it out (QA P11-1); the page's words follow from it
+    const status = runStatus(this.core);
+    const state: RunState =
+      status === 'faulted'
+        ? 'failed'
+        : status === 'ended'
+          ? this.core.ended?.result === ABANDONED
+            ? 'abandoned'
+            : endState(this.core.ended?.result ?? '')
+          : status === 'stopped'
+            ? 'stopped'
+            : open.length
+              ? 'needs-you'
+              : 'running';
     const finished = state === 'done' || state === 'failed' || state === 'cancelled' || state === 'abandoned';
     const note = this.core.faulted ?? (state === 'abandoned' ? this.core.ended?.why : undefined) ?? (finished ? undefined : halt?.item.question);
     const current = finished ? undefined : steps.find((s) => s.status === 'start')?.name;
@@ -965,6 +986,7 @@ export class RunFold {
       workflow: root.name,
       ...(place ? { branch: place.branch } : {}),
       state,
+      engineStatus: status,
       ...(current !== undefined ? { current } : {}),
       ...(note !== undefined ? { note } : {}),
       startedAt: started.at,
@@ -978,7 +1000,7 @@ export class RunFold {
       ...(title !== undefined ? { title } : {}),
       ...(this.core.restartOf !== undefined ? { restartOf: this.core.restartOf } : {}),
       ...(this.core.continues !== undefined ? { continues: this.core.continues.run } : {}),
-      ...(finished ? this.uncommitted(steps) : {}),
+      ...(finished ? this.uncommitted() : {}),
       driver: 'engine',
     };
   }
@@ -995,16 +1017,18 @@ export class RunFold {
   }
 
   /**
-   * What the engine's last reading of the checkout found uncommitted (ADR-0048 item 6), and a commit
-   * of it a person asked for that is not done yet. A commit that failed leaves the reading before it.
+   * What the engine's last reading of the checkout found uncommitted (ADR-0048 item 6), the author
+   * a commit would take from the repository's own settings, and the last commit a person made of
+   * it. A commit asked as an effect (logs before engine/1.9) that is not done yet is `committing`.
    */
-  private uncommitted(steps: StepRow[]): Pick<RunSummary, 'uncommitted'> {
-    const work = [...this.core.effects.values()].filter((e) => e.input.kind === 'work');
-    const read = work.filter((e) => e.result?.kind === 'work').at(-1)?.result;
-    if (read?.kind !== 'work' || read.dirty === 0) return {};
-    const committing = work.some((e) => e.input.kind === 'work' && e.input.commit !== undefined && e.result === undefined && e.error === undefined && !e.abandoned);
-    const step = steps.filter((x) => x.status === 'done' && x.kind === 'agent').sort((a, b) => (a.endedAt ?? '').localeCompare(b.endedAt ?? '')).at(-1)?.name;
-    return { uncommitted: { n: read.dirty, files: [...(read.files ?? [])], ...(step !== undefined ? { step } : {}), ...(committing ? { committing: true as const } : {}) } };
+  private uncommitted(): Pick<RunSummary, 'uncommitted' | 'committed'> {
+    const read = this.core.work;
+    const facts = this.committedBy;
+    const committed = facts.at(-1);
+    const out: Pick<RunSummary, 'uncommitted' | 'committed'> = committed !== undefined ? { committed: { ...committed } } : {};
+    if (read === undefined || read.dirty === 0) return out;
+    const committing = [...this.core.effects.values()].some((e) => e.input.kind === 'work' && e.input.commit !== undefined && e.result === undefined && e.error === undefined && !e.abandoned);
+    return { ...out, uncommitted: { n: read.dirty, files: [...(read.files ?? [])], ...(read.author !== undefined ? { author: { ...read.author } } : {}), ...(committing ? { committing: true as const } : {}) } };
   }
 
   /** Oldest first. */

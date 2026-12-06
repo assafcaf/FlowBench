@@ -348,7 +348,7 @@ export function RunPage({ rid, item, review }: { rid: string; item?: string; rev
         }
       />
       {run.note && !open.length && !review ? <p className="fb-rnote">{run.note}</p> : null}
-      {run.uncommitted && !run.imported && !review ? <CommitWork key={`${rid}:${String(run.uncommitted.n)}`} run={run} /> : null}
+      {(run.uncommitted || run.committed) && !run.imported && !review ? <CommitWork key={rid} run={run} /> : null}
       {review ? (
         <RunReview
           run={run}

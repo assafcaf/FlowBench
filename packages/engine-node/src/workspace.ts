@@ -15,7 +15,7 @@
 import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, lstatSync, mkdirSync, promises as fsp, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { DRESS_LIMITS, RUN_LAYOUT, type EffectInput, type EffectResult, type RunLayout } from '@flowbench/contracts';
+import { Author, DRESS_LIMITS, RUN_LAYOUT, type EffectInput, type EffectResult, type RunLayout } from '@flowbench/contracts';
 import { asError, settle, unlessAbsent } from './fail.js';
 import { git as machineGit, gitOk, gitSaid, type Git } from './git.js';
 
@@ -558,8 +558,10 @@ export class Workspace {
       case 'work':
         return this.one(async () => {
           // the person's own commit of what the run left (ADR-0048 item 6): what is staged is theirs, said in their words
-          if (e.commit !== undefined) await commitAll(this.place.checkout, e.commit.message, this.git);
-          return this.work();
+          if (e.commit === undefined) return this.work();
+          const made = await this.commitAs(e.commit.message, e.commit.author);
+          const read = await this.work();
+          return read.kind === 'work' && made !== undefined ? { ...read, commit: made } : read;
         }, signal);
     }
   }
@@ -657,16 +659,53 @@ export class Workspace {
     return { kind: 'gather', ok: true };
   }
 
-  /** What the repository holds as the run ends: the branch, commits since the run's base, uncommitted files (W8). */
+  /**
+   * The person's commit of the run's uncommitted work, as GitHub commits from its web page: the
+   * author is the person (as given, else as the repository's own git settings hold them), the
+   * committer is FlowBench with no address of its own. Only the run's files are staged: the harness
+   * overlay is excluded or skip-worktree, so `git add -A` never sees it, and `.work/` is the
+   * platform's. Answers the commit made, or undefined when nothing was staged.
+   */
+  private async commitAs(message: string, given: Author | undefined): Promise<string | undefined> {
+    const co = this.place.checkout;
+    const author = given ?? (await this.author());
+    if (author === undefined) throw new Error("The repository's git settings name no author, and none was given.");
+    await gitOk(this.git, co, ['add', '-A'], `Could not stage the work in ${co}`);
+    await gitOk(this.git, co, ['reset', '-q', '--', '.work'], `Could not keep .work/ out of the commit in ${co}`);
+    const staged = await this.git(co, ['diff', '--cached', '--quiet']);
+    if (staged.code === 0) return undefined;
+    if (staged.code !== 1) throw new Error(`Could not read what is staged in ${co}: ${gitSaid(staged)}`);
+    await gitOk(this.git, co, ['-c', 'user.name=FlowBench', '-c', 'user.email=', '-c', 'user.useConfigOnly=false', 'commit', '-q', '--author', `${author.name} <${author.email}>`, '-m', message], `Could not commit in ${co}`);
+    return (await gitOk(this.git, co, ['rev-parse', 'HEAD'], `Could not read the commit made in ${co}`)).trim();
+  }
+
+  /** The author the repository's own git settings give (copied into the engine's clone from the person's repository), when they hold both a name and an address. */
+  private async author(): Promise<Author | undefined> {
+    const one = async (key: string): Promise<string | undefined> => {
+      const r = await this.git(this.place.checkout, ['config', '--local', '--get', key]);
+      if (r.code === 1) return undefined;
+      if (r.code !== 0) throw new Error(`Could not read ${key} in ${this.place.checkout}: ${gitSaid(r)}`);
+      return r.stdout.trim() || undefined;
+    };
+    const name = await one('user.name');
+    const email = await one('user.email');
+    if (name === undefined || email === undefined) return undefined;
+    const a = Author.safeParse({ name, email });
+    return a.success ? a.data : undefined;
+  }
+
+  /** What the repository holds as the run ends: the branch, commits since the run's base, uncommitted files (W8), and the repository's own author. */
   async work(): Promise<EffectResult> {
     const co = this.place.checkout;
     // the harness is never uncommitted work: its new files are excluded and its changed ones skip the worktree (ADR-0056), so git does not list them
     const paths = changedPaths(await gitOk(this.git, co, ['status', '--porcelain', '-z', '--untracked-files=all'], `Could not read the state of ${co}`)).filter((p) => p !== '.work' && !p.startsWith('.work/'));
     const dirty = paths.length;
     const files = dirty ? { files: paths.slice(0, DRESS_LIMITS.workFiles) } : {};
+    const who = await this.author();
+    const more = { ...files, ...(who !== undefined ? { author: who } : {}) };
     const b = (await gitOk(this.git, co, ['rev-parse', '--abbrev-ref', 'HEAD'], `Could not read the branch of ${co}`)).trim();
-    if (!b || b === 'HEAD') return { kind: 'work', dirty, ...files };
+    if (!b || b === 'HEAD') return { kind: 'work', dirty, ...more };
     const commits = Number((await gitOk(this.git, co, ['rev-list', '--count', `${this.place.base}..HEAD`], `Could not count the commits since ${this.place.base}`)).trim());
-    return { kind: 'work', branch: b, dirty, commits, ...files };
+    return { kind: 'work', branch: b, dirty, commits, ...more };
   }
 }

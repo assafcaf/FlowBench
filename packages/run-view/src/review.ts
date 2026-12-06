@@ -391,6 +391,7 @@ export class ReviewFold {
       case 'Resumed':
       case 'RunEnded':
       case 'RunFaulted':
+      case 'WorkCommitted':
         break;
     }
   }
@@ -545,6 +546,10 @@ export class ReviewFold {
       case 'RunEnded':
         this.end = { kind: e.result === 'abandoned' ? 'abandoned' : endState(e.result), at: e.at, result: e.result, ...(e.why !== undefined ? { why: e.why } : {}) };
         this.closeAll(e.at);
+        break;
+      case 'WorkCommitted':
+        // a person committed what the run left: what is uncommitted now is what this reading says
+        this.dirty = e.work.dirty > 0 ? { n: e.work.dirty, at: e.at, ...(e.work.branch !== undefined ? { branch: e.work.branch } : {}) } : undefined;
         break;
       case 'RunFaulted':
         this.end = { kind: 'faulted', at: e.at, why: e.why };

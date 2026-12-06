@@ -2,7 +2,7 @@
 import { PLAN_LIMITS, type EffectInput, type EffectResult, type EngineEvent } from '@flowbench/contracts';
 import type { PlanWf, RunPlanContract as RunPlan } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
-import { fold, haltActions, type Run } from '../src/index.js';
+import { fold, haltActions, runStatus, type Run } from '../src/index.js';
 import { MemLog, haltOf, plainResult, present, runWith, PIN } from './support.js';
 import { agent, asking, planOf } from './plans.js';
 
@@ -334,6 +334,56 @@ const script = (id: string, extra: Partial<Extract<PlanWf['steps'][string], { ki
 });
 const noOutputs = { text: 'Do it.', outputs: [], checks: [], params: [] };
 const why = (d: { run: Run }, inst: string) => d.run.state.insts.get(inst)?.halt?.why;
+
+describe('a person commits what an ended run left (ADR-0048 item 6, QA P11-1)', () => {
+  const SHA = 'b'.repeat(40);
+  const author = { name: 'Dana Q', email: 'dana@example.com' };
+  const run = async (commit: (i: Extract<EffectInput, { kind: 'work' }>) => EffectResult, reading: Partial<Extract<EffectResult, { kind: 'work' }>> = {}) =>
+    drive(planOf([], []), (i) => (i.kind !== 'work' ? undefined : i.commit ? commit(i) : { kind: 'work', branch: 'run/1', dirty: 2, files: ['a.md', 'b.md'], author, ...reading }));
+
+  it('records one fact after the end, never an effect, and the run stays ended', async () => {
+    const asked: unknown[] = [];
+    const d = await run((i) => (asked.push(i.commit), { kind: 'work', branch: 'run/1', dirty: 0, commit: SHA }));
+    const before = d.run.state.seq;
+    await d.run.commitWork({ message: 'Keep it', by: 'dana', key: 'k1' });
+    expect(asked).toEqual([{ message: 'Keep it', by: 'dana' }]);
+    expect(d.run.state.seq).toBe(before + 1);
+    expect(d.run.state.work).toMatchObject({ dirty: 0, commit: SHA });
+    expect(runStatus(d.run.state)).toBe('ended');
+    // the same key again writes nothing; nothing left, a new one is refused
+    await d.run.commitWork({ message: 'Keep it', by: 'dana', key: 'k1' });
+    expect(d.run.state.seq).toBe(before + 1);
+    await expect(d.run.commitWork({ message: 'Again' })).rejects.toMatchObject({ code: 'conflict' });
+  });
+
+  it('takes the author the person gives; refuses when neither they nor the repository name one', async () => {
+    const asked: unknown[] = [];
+    const d = await run((i) => (asked.push(i.commit), { kind: 'work', dirty: 0, commit: SHA }), { author: undefined });
+    await expect(d.run.commitWork({ message: 'Keep it' })).rejects.toMatchObject({ code: 'invalid', message: expect.stringContaining('name no author') as string });
+    await d.run.commitWork({ message: 'Keep it', author });
+    expect(asked).toEqual([{ message: 'Keep it', author }]);
+  });
+
+  it('a commit that fails, or an answer that breaks the contract, writes nothing and says why', async () => {
+    const failing = await run(() => {
+      throw new Error('git said no');
+    });
+    const seq = failing.run.state.seq;
+    await expect(failing.run.commitWork({ message: 'Keep it' })).rejects.toMatchObject({ code: 'refused', message: 'The commit was not made: git said no' });
+    expect(failing.run.state.seq).toBe(seq);
+    const odd = await run(() => ({ kind: 'files' }));
+    await expect(odd.run.commitWork({ message: 'Keep it' })).rejects.toMatchObject({ code: 'refused', message: expect.stringContaining("broke its contract") as string });
+  });
+
+  it('a run that has not started or not ended takes no commit of its work', async () => {
+    const fresh = runWith('rx', { log: new MemLog(), workers: { perform: (i) => Promise.resolve(plainResult(i)) } });
+    await fresh.open();
+    await expect(fresh.commitWork({ message: 'Keep it' })).rejects.toMatchObject({ code: 'conflict', message: 'The run has not started.' });
+    const halted = await drive(planOf([script('s', { fail: { halt: true } })], [['s']]), (i) => (i.kind === 'script' ? { kind: 'script', passed: false, output: 'no' } : undefined));
+    expect(runStatus(halted.run.state)).toBe('halted');
+    await expect(halted.run.commitWork({ message: 'Keep it' })).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('has not ended') as string });
+  });
+});
 
 describe('how a run ends, said from what the repository holds', () => {
   const ending = async (work: EffectResult) => {

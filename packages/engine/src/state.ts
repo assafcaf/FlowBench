@@ -3,7 +3,7 @@
  * it is pure: the same events always give the same state. Every reader (the scheduler, the run
  * page, the terminal, MCP) reads this, so none can disagree (docs/engine-spec.md §State).
  */
-import { EMPTY_PLAN, type Binding, type RunLayout, type RunPlace, type EffectInput, type EffectResult, type EngineEvent, type EngineEventBody, type HaltAction, type HaltKind, type InstanceId, type PlanLoop, type PlanRoute, type PlanStep, type RunPlanContract, type ScopeId } from '@flowbench/contracts';
+import { EMPTY_PLAN, type Binding, type RunLayout, type RunPlace, type EffectInput, type EffectResult, type EngineEvent, type EngineEventBody, type HaltAction, type HaltKind, type InstanceId, type PlanLoop, type PlanRoute, type PlanStep, type RunPlanContract, type RunStatus, type ScopeId, type WorkReading } from '@flowbench/contracts';
 import { EngineFault, must } from './fault.js';
 import { childScope, instId, opened, openerOf, parseInst, scopeChain, within } from './ids.js';
 
@@ -180,6 +180,8 @@ export interface RunState {
   /** The engine broke one of its own rules: what it found. The run moves no further. */
   faulted?: string;
   ended?: { result: string; notice: string; by?: string; why?: string };
+  /** The engine's last reading of the run's checkout: a `work` effect's result, or the one a person's commit made (`WorkCommitted`). */
+  work?: WorkReading;
   /** The run this one restarts, if any (F6). */
   restartOf?: string;
   /** The run this one goes on from (F6): its steps in `carry` are recorded as carried, not run. */
@@ -506,6 +508,7 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       if (!ef) break;
       ef.result = b.result;
       expire(s, b.id);
+      if (b.result.kind === 'work') s.work = b.result;
       const st = ef.inst !== undefined ? waiter(s, e, ef) : undefined;
       if (!st) break;
       delete st.effect;
@@ -736,6 +739,11 @@ export function apply(s: RunState, e: EngineEvent): RunState {
     case 'RunFaulted':
       s.faulted = b.why;
       break;
+    case 'WorkCommitted':
+      // a fact about the run's branch, never a move of the run: it stays as it ended (QA P11-1)
+      if (!s.ended) broken(s, e, 'commits the work of a run that has not ended');
+      s.work = b.work;
+      break;
   }
   return s;
 }
@@ -856,4 +864,17 @@ function waiter(s: RunState, e: EngineEvent, ef: EffectState): InstState {
 /** Effects asked for and not answered yet (what the runtime must have a worker doing). */
 export function inFlight(s: RunState): EffectState[] {
   return [...s.effects.values()].filter((e) => !e.result && !e.error && !e.abandoned);
+}
+
+/**
+ * The run's status, worked out in one place (QA P11-1): the engine API's run list and the run view
+ * both read it. What came after the end (a person's commit) never changes it.
+ */
+export function statusOf(r: { faulted: boolean; ended: boolean; stopped: boolean; halted: boolean }): RunStatus {
+  return r.faulted ? 'faulted' : r.ended ? 'ended' : r.stopped ? 'stopped' : r.halted ? 'halted' : 'running';
+}
+
+/** `statusOf` a run's folded state. */
+export function runStatus(s: RunState): RunStatus {
+  return statusOf({ faulted: s.faulted !== undefined, ended: s.ended !== undefined, stopped: s.stopped, halted: [...s.insts.values()].some((st) => st.status === 'halted') });
 }

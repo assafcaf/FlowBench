@@ -654,3 +654,6 @@ body.is-resizing { cursor: col-resize; user-select: none; }
 .fb-commit .x-row { display: flex; align-items: flex-end; flex-wrap: wrap; gap: var(--sp-2); }
 .fb-commit .x-msg { display: flex; flex-direction: column; gap: var(--sp-1); flex: 1 1 20rem; min-width: 0; font: var(--text-caption); }
 .fb-commit .x-err { margin: 0; color: var(--failed-fg); }
+.fb-commit .x-why { flex: 1 0 100%; font: var(--text-caption); }
+.fb-commit .x-as { margin: 0; font: var(--text-caption); }
+.fb-committed { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-1); margin: 0 0 var(--sp-4); font: var(--text-caption); color: var(--fg-2); }

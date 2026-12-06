@@ -321,22 +321,43 @@ export class Run {
 
   /**
    * The person commits what the run left uncommitted (ADR-0048 item 6): only after the run ended,
-   * and only when the engine's last reading of the checkout found something uncommitted. It is an
-   * effect like any git move (the workspace worker commits, then reads the checkout again), so the
-   * log says what was committed and what is left.
+   * and only when the engine's last reading of the checkout found something uncommitted. It is a
+   * fact about the run's branch, never an effect of the run (QA P11-1): a worker commits and reads
+   * the checkout again now, and the log gets one `WorkCommitted` with that reading, so the run stays
+   * as it ended. A commit that fails writes nothing and answers git's reason.
    */
   commitWork(cmd: CommitWork & { by?: string }): Promise<void> {
     return this.serial(async () => {
-      const c = proven(check(CommitWork, { message: cmd.message, ...(cmd.key !== undefined ? { key: cmd.key } : {}) }));
-      if (this.repeat(c.key, 'EffectRequested')) return;
+      const c = proven(check(CommitWork, { message: cmd.message, ...(cmd.author !== undefined ? { author: cmd.author } : {}), ...(cmd.key !== undefined ? { key: cmd.key } : {}) }));
+      if (this.repeat(c.key, 'WorkCommitted')) return;
       if (!this.state.runId) refuse('conflict', 'The run has not started.');
       if (!this.state.ended) refuse('conflict', 'The run has not ended. While it works, what it commits is up to its workflow.');
       if (inFlight(this.state).length) refuse('conflict', 'The engine is still reading what the run left. Try again in a moment.');
-      const last = [...this.state.effects.values()].reverse().find((e) => e.input.kind === 'work' && e.result !== undefined);
-      const left = last?.result?.kind === 'work' ? last.result.dirty : 0;
-      if (left === 0) refuse('conflict', "Nothing is left uncommitted in the run's checkout.");
-      await this.commit([{ type: 'EffectRequested', id: `fx${String(this.state.seq + 1)}`, input: { kind: 'work', commit: { message: c.message, ...(cmd.by !== undefined ? { by: cmd.by } : {}) } }, ...(c.key !== undefined ? { key: c.key } : {}) }]);
-      await this.pumpNow();
+      const last = this.state.work;
+      if (!last || last.dirty === 0) refuse('conflict', "Nothing is left uncommitted in the run's checkout.");
+      // the author is the person: as they give it, else as their repository's own git settings hold it; never made up
+      if (c.author === undefined && last.author === undefined) refuse('invalid', "Your repository's git settings name no author. Give your name and email address for the commit.");
+      const commit = { message: c.message, ...(cmd.by !== undefined ? { by: cmd.by } : {}), ...(c.author !== undefined ? { author: c.author } : {}) };
+      const ctl = new AbortController();
+      const ctx: WorkerCtx = {
+        runId: this.runId,
+        id: `commit${String(this.state.seq + 1)}`,
+        pinned: { harness: this.state.harness, place: must(this.state.place, this.runId, 'the place of a started run'), ...(this.state.layout !== undefined ? { layout: this.state.layout } : {}) },
+        signal: ctl.signal,
+        progress: () => undefined,
+        permission: () => Promise.resolve(undefined),
+        onMessage: () => undefined,
+      };
+      let done: EffectResult;
+      try {
+        done = await this.o.workers.perform({ kind: 'work', commit }, ctx);
+      } catch (e) {
+        refuse('refused', `The commit was not made: ${e instanceof Error && e.message ? e.message : String(e)}`);
+      }
+      const r = checkResult({ kind: 'work' }, done);
+      if (!r.ok || r.value.kind !== 'work') refuse('refused', `The commit was not made: the worker's answer broke its contract${r.ok ? '' : `: ${r.error.message}`}.`);
+      if (this.closed) refuse('unavailable', 'The engine let go of this run while it committed. Look at the run again.');
+      await this.commit([{ type: 'WorkCommitted', ...commit, work: r.value, ...(c.key !== undefined ? { key: c.key } : {}) }]);
     });
   }
 

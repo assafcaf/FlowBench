@@ -31,6 +31,16 @@ Fit); the list holds only the steps that ran or run.
   Build") and, when it runs once per item, a copy picker. The page opens on the nested workflow at
   work (`activePath`). `canvas/mode.ts` says how a canvas is shown, so a block looks the same in
   both places.
+  A click on a block also opens its panel over the graph's right side (`RunInspector.tsx`): the
+  editor's own block details (`inspector/StepDetails`) for the run's pinned version, view only
+  (`LockedCtx`), without the editor's findings, which are about its draft (`FindingsCtx`). × or
+  Escape closes it; the run state of the block stays in the columns below. Clicking a block keeps
+  the page where it is (`focusInPlace`).
+  The band's bottom edge is a separator that makes the graph taller or shorter, as the Talk panel's
+  left edge widens it (`bandHeight.ts`): drag it, or ↑ ↓ (⇧ for bigger steps), Home, End; a double
+  click gives back the usual height. The height is a per-browser convenience kept with the other
+  layout keys (`storage.ts`, `flowbench.runGraph.height`), clamped to leave 240 px for the rest of
+  the run. After a resize the graph fits its new room unless you panned or zoomed it yourself.
 - **Steps** (left, `StepTree`): the steps of the level that ran or run, in run order, of all seven
   kinds (`listedSteps`); what has not started is on the graph only. The selected step stays listed. Under an
   agent step, its agents; under an agent, the agents it started, at any depth (`laneTree`). With

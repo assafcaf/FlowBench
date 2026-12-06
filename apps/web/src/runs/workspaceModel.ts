@@ -319,6 +319,14 @@ export function nameOf(l: Lane, lanes: Lane[] | undefined): string {
  * workflows and into the copy that holds it, so an Inbox link or "Open" lands on its card.
  */
 export function placeOf(doc: WorkflowFile, root: Workflow, run: RunView, id: string): { path: Level[]; step: Slug; lane?: string } | undefined {
+  // A request on a nested workflow's own block (it ended unsuccessfully) is answered inside it, at
+  // the step that halted there: a nested workflow is never itself a selection on the page.
+  const inside = (s: Scope, hit: { path: Level[]; step: Slug; lane?: string }): { path: Level[]; step: Slug; lane?: string } => {
+    if (s.wf.steps.find((x) => x.id === hit.step)?.kind !== 'workflow') return hit;
+    const path = settlePath(doc, root, run, [...hit.path, { block: hit.step }]);
+    const st = defaultStep(scopeAt(doc, root, run, path), true);
+    return st !== undefined ? { path, step: st, ...(hit.lane !== undefined ? { lane: hit.lane } : {}) } : hit;
+  };
   const here = (s: Scope) => {
     const it = s.run.items.find((i) => i.id === id);
     if (!it) return undefined;
@@ -330,7 +338,7 @@ export function placeOf(doc: WorkflowFile, root: Workflow, run: RunView, id: str
   const walk = (path: Level[], depth: number): ReturnType<typeof placeOf> => {
     const s = scopeAt(doc, root, run, path);
     const hit = here(s);
-    if (hit || depth > 5) return hit;
+    if (hit || depth > 5) return hit && inside(s, hit);
     for (const b of s.wf.steps) {
       if (b.kind !== 'workflow') continue;
       const set = copySetOf(s.run, `${s.wf.id}.${b.id}`);

@@ -192,3 +192,30 @@ describe('a request names its step by ids (ADR-0051 item 4, authoring #24)', () 
     expect(atIn({ workflow: 'build', step: 'x', copy: '3' }, '2')).toBeUndefined();
   });
 });
+
+describe('every needs-you row opens where it is answered (QA P5-5, ADR-0051 item 4)', () => {
+  it('lands each open request on a step the page can select: its level, its copy, its step, never a nested workflow block', async () => {
+    const { placeOf, scopeAt } = await import('../../src/runs/workspaceModel');
+    const { workflowOf } = await import('../../src/runs/graph');
+    const ship = workflowOf(doc, 'ship')!;
+    const base = { answers: [{ id: 'retry', label: 'Retry' }], show: [], since: '2026-12-06T11:30:00Z' };
+    const items = [
+      { ...base, id: 'halt1', kind: 'halt', halt: 'step', at: { workflow: 'build', step: 'implement', copy: '2', attempt: 2 }, step: 'Implement', question: 'Tests failed' },
+      { ...base, id: 'halt2', kind: 'halt', halt: 'step', at: { workflow: 'ship', step: 'build' }, step: 'Build', question: 'Build ended unsuccessfully' },
+      { ...base, id: 'g1', kind: 'gate', at: { workflow: 'ship', step: 'approve-spec' }, step: 'Approve spec', question: 'Build this?' },
+      { ...base, id: 'q1', kind: 'question', lane: 'a-i2', at: { workflow: 'build', step: 'implement', copy: '2' }, step: 'Implement', question: 'Which file?' },
+    ];
+    const v = { ...run, items } as unknown as RunView;
+    for (const i of items) {
+      const to = placeOf(doc, ship, v, i.id);
+      expect(to, i.id).toBeDefined();
+      const s = scopeAt(doc, ship, v, to!.path);
+      // the Workspace keeps a selection only when it names a step of its level that is not a nested workflow
+      expect(s.wf.steps.find((x) => x.id === to!.step)?.kind, i.id).not.toBe('workflow');
+      expect(s.wf.steps.some((x) => x.id === to!.step), i.id).toBe(true);
+    }
+    expect(placeOf(doc, ship, v, 'halt1')).toEqual({ path: [{ block: 'build', copy: '2' }], step: 'implement' });
+    expect(placeOf(doc, ship, v, 'q1')).toEqual({ path: [{ block: 'build', copy: '2' }], step: 'implement', lane: 'a-i2' });
+    expect(placeOf(doc, ship, v, 'halt2')?.path[0]?.block).toBe('build');
+  });
+});

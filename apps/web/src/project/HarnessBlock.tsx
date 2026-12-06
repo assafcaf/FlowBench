@@ -6,11 +6,11 @@
  * it is never a control. Hints only while editing, where a user can't see the fact.
  */
 import type { WorkflowFile } from '@flowbench/schema';
-import { useEffect, useState } from 'react';
 import { editor, useEditor } from '../store/editor';
-import { renameProject, useProjectName, type RenameRefusal } from '../store/projects';
+import { renameProject, useProjectName } from '../store/projects';
+import { NameField } from '../ui/NameField';
 import { slugify } from '../store/ops';
-import { Button, Segmented, TextInput } from '../ui/controls';
+import { Segmented, TextInput } from '../ui/controls';
 import { Icon } from '../ui/Icon';
 import { TARGET_NAME, aliasesInUse, setTargetModel, targetsOf } from '../targets/targets';
 import { TargetToggles } from '../targets/TargetToggles';
@@ -32,57 +32,7 @@ export function HarnessIdentityBlock({ doc }: { doc: WorkflowFile }) {
  *  of the draft). A name another project uses is refused with a free one to use instead. */
 function ProjectName() {
   const name = useProjectName();
-  const [v, setV] = useState(name);
-  // A refused name stays in the field, with why under it (QA phase 6); typing again clears the why.
-  const [refused, setRefused] = useState<RenameRefusal | undefined>(undefined);
-  useEffect(() => setV(name), [name]);
-  const changed = v.trim() !== '' && v.trim() !== name;
-  const rename = (to: string) =>
-    void renameProject(to).then((r) => {
-      setRefused(r);
-      if (!r) setV(to);
-    });
-  return (
-    <form
-      className="x-sec x-projname"
-      aria-label="Project name"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (changed) rename(v.trim());
-      }}
-    >
-      <label>
-        <span className="x-l">Project name</span>
-        <input
-          className="fb-input"
-          value={v}
-          aria-label="Project name"
-          aria-invalid={refused ? true : undefined}
-          aria-describedby={refused ? 'fb-projname-why' : undefined}
-          onChange={(e) => {
-            setV(e.target.value);
-            setRefused(undefined);
-          }}
-        />
-      </label>
-      <Button small type="submit" disabled={!changed}>
-        Rename
-      </Button>
-      {refused ? (
-        <p id="fb-projname-why" className="x-why" role="alert">
-          {refused.message}
-          {refused.suggestion ? (
-            <>
-              {' '}
-              <button type="button" className="fb-link" onClick={() => rename(refused.suggestion ?? '')}>
-                Use “{refused.suggestion}”
-              </button>
-            </>
-          ) : null}
-        </p>
-      ) : null}
-    </form>
-  );
+  return <NameField className="x-sec x-projname" ariaLabel="Project name" label="Project name" initial={name} action="Rename" whyId="fb-projname-why" onSubmit={renameProject} />;
 }
 
 /** Locked: the same rows as plain text; empty values are left out. */

@@ -1,6 +1,7 @@
 /**
- * Renaming a project to a name another project uses (QA phase 6): the field keeps what was typed,
- * says why under it, and offers the free name; taking it renames the project.
+ * A project name another project uses, in the one name field that makes and renames projects
+ * (QA phase 6, P8-3): the field keeps what was typed, says why under it, offers the free name, and
+ * its button stays off until the name changes; taking the free name does it.
  */
 import { describe, expect, it } from 'vitest';
 import { newProject } from './support/app.js';
@@ -31,6 +32,34 @@ describe.skipIf(skip !== undefined)('a project name in use', () => {
     await page.goto(`${ui.base}#/projects`);
     await expect.poll(() => page.locator('.fb-pgrid .x-name').allInnerTexts()).toEqual(expect.arrayContaining(['Alpha', 'alpha 2']));
     expect(await page.locator('.fb-shared-name').count()).toBe(0);
+    expect(unexpected(ui.errors)).toEqual([]);
+  });
+
+  it('making one: the field keeps the taken name with why under it, and New project waits for another name', async () => {
+    const ui = await s.person();
+    const page = ui.page;
+    await newProject(ui, 'Gamma');
+    await page.goto(`${ui.base}#/projects`);
+    const field = page.locator('form[aria-label="New project name"] input');
+    const make = page.locator('form[aria-label="New project name"] button').filter({ hasText: /New project/ });
+    await field.fill('gamma');
+    await make.click();
+    const why = page.locator('#fb-newproj-why');
+    await expect.poll(() => why.innerText()).toMatch(/^The project was not made\. .*"gamma".*Use “gamma 2”$/s);
+    expect(await field.inputValue()).toBe('gamma');
+    expect(await make.isDisabled()).toBe(true);
+    await ui.shot('create-refused');
+
+    await field.fill('gamma two');
+    expect(await why.count()).toBe(0);
+    expect(await make.isDisabled()).toBe(false);
+    await field.fill('gamma');
+    await page.locator('form[aria-label="New project name"] input').press('Enter');
+    await expect.poll(() => why.innerText()).toContain('Use “gamma 2”');
+    await why.locator('button').filter({ hasText: 'Use “gamma 2”' }).click();
+    await page.waitForFunction(() => /#\/p\/[^/]+$/.test(location.hash), undefined, { timeout: 15_000 });
+    await page.goto(`${ui.base}#/projects`);
+    await expect.poll(() => page.locator('.fb-pgrid .x-name').allInnerTexts()).toEqual(expect.arrayContaining(['Gamma', 'gamma 2']));
     expect(unexpected(ui.errors)).toEqual([]);
   });
 });

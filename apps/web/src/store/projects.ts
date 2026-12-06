@@ -140,15 +140,15 @@ export function suggestedName(e: unknown): string | undefined {
   return typeof s === 'string' ? s : undefined;
 }
 
-/** Why a rename was refused, said under the name field (it keeps what was typed), with the Registry's free name when it has one. */
-export interface RenameRefusal {
+/** Why a name was refused (create or rename), said under the name field (it keeps what was typed), with the Registry's free name when it has one. */
+export interface NameRefusal {
   message: string;
   suggestion?: string;
 }
 
 /** Renames the open project (ADR-0052: free text). A name another project uses is refused: the
  *  refusal comes back, with the Registry's suggestion, for the field to say under what was typed. */
-export async function renameProject(name: string): Promise<RenameRefusal | undefined> {
+export async function renameProject(name: string): Promise<NameRefusal | undefined> {
   const p = open;
   const st = editor().getState();
   if (!p) return { message: 'No project is open.' };
@@ -424,6 +424,14 @@ export async function openProject(id: string, route: Route = { screen: 'home' })
 }
 
 
+/** Make a project with the name the person typed and open it; answers why when it was not made (the name field says it). */
+export async function createTyped(name: string): Promise<NameRefusal | undefined> {
+  let why: NameRefusal | undefined;
+  const id = await createProject(name, blankProject(name), { onRefused: (w) => (why = w) });
+  // Made but not opened (that is said on its own): nothing to say under the field.
+  return id === undefined ? why : undefined;
+}
+
 /** How many names one free-name create tries before it gives up and says so (every loop bounded). */
 export const FREE_NAME_TRIES = 10;
 
@@ -432,8 +440,11 @@ export const FREE_NAME_TRIES = 10;
  * use (G17) is said, with the Registry's free one offered; with `freeName` (a name nobody typed:
  * the example, a file's name) that free one is taken at once. The open draft is kept (`keepDraft`).
  */
-export async function createProject(name: string, doc: WorkflowFile = blankProject(name), o: { freeName?: boolean; tried?: number } = {}): Promise<string | undefined> {
-  if (!(await keepDraft())) return undefined;
+export async function createProject(name: string, doc: WorkflowFile = blankProject(name), o: { freeName?: boolean; tried?: number; onRefused?: (why: NameRefusal) => void } = {}): Promise<string | undefined> {
+  if (!(await keepDraft())) {
+    o.onRefused?.({ message: 'The project was not made: the open draft could not be saved. Try again in a moment.' });
+    return undefined;
+  }
   let id: string;
   try {
     id = await makeProject(o.freeName ? freeName(name) : name, doc);
@@ -446,6 +457,11 @@ export async function createProject(name: string, doc: WorkflowFile = blankProje
     if (other && o.freeName && tried < FREE_NAME_TRIES) return createProject(other, doc, { ...o, tried });
     if (other && o.freeName) {
       editor().getState().toast(`The project was not made: ${String(FREE_NAME_TRIES)} free names in a row were taken by others meanwhile. Try again.`);
+      return undefined;
+    }
+    // A typed name that was refused: said where it was typed (the name field), with the free one (QA P8-3).
+    if (o.onRefused) {
+      o.onRefused({ message: `The project was not made. ${said(e)}`, ...(other ? { suggestion: other } : {}) });
       return undefined;
     }
     // A name in use: say so, and offer the free one the Registry suggests (G17).

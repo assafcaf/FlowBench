@@ -5,11 +5,12 @@
  */
 import { useState } from 'react';
 import { useEditor } from '../store/editor';
-import { createProject, deleteProject, openProject, projectDoc, projectStats, sharedNames, useProjects, type ProjectMeta } from '../store/projects';
+import { createTyped, deleteProject, openProject, projectDoc, projectStats, sharedNames, useProjects, type ProjectMeta } from '../store/projects';
 import { href } from '../store/route';
 import { useRuns } from '../runs/store';
 import { tellApart } from './sameName';
 import { Button } from '../ui/controls';
+import { NameField } from '../ui/NameField';
 import { Icon } from '../ui/Icon';
 import { HarnessIdentityBlock } from './HarnessBlock';
 import './project.css';
@@ -62,26 +63,13 @@ export function ProjectsPage({ create }: { create?: boolean } = {}) {
   const current = useProjects((r) => r.current);
   useEditor((s) => s.doc); // the open project's card follows edits
   const runs = useRuns((s) => s.runs);
-  const [name, setName] = useState('');
   // Names two projects share: their cards say so, with what differs; the notice marks them on hover.
   const groups = sharedNames(items);
   const [pointed, setPointed] = useState<string | undefined>(undefined);
   const [confirm, setConfirm] = useState<string | null>(null);
   return (
     <div className="fb-page fb-projects">
-      <form
-        className="fb-addrow"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (name.trim()) void createProject(name.trim());
-          setName('');
-        }}
-      >
-        <input className="fb-input" autoFocus={create} value={name} placeholder="New project name" aria-label="New project name" onChange={(e) => setName(e.target.value)} />
-        <Button kind="primary" small type="submit" disabled={!name.trim()}>
-          + New project
-        </Button>
-      </form>
+      <NameField className="fb-addrow" ariaLabel="New project name" placeholder="New project name" initial="" action="+ New project" primary autoFocus={create} whyId="fb-newproj-why" clearOnDone onSubmit={createTyped} />
       <SharedNames items={items} current={current} onPoint={setPointed} />
       <ul className="fb-pgrid">
         {items.map((p) => {

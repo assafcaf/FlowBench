@@ -27,7 +27,7 @@ FROM base AS app
 COPY --chown=node:node . .
 RUN --mount=type=cache,target=/root/.npm \
     --mount=type=secret,id=ca,required=false \
-    if [ -f /run/secrets/ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/ca npm_config_cafile=/run/secrets/ca; fi; \
+    if [ -s /run/secrets/ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/ca npm_config_cafile=/run/secrets/ca; fi; \
     npm ci && chown -R node:node node_modules
 
 # ── what agents and scripts need on the machine (engine workers, the Assistant, the web app's
@@ -58,7 +58,7 @@ WORKDIR /opt/flowbench-agents
 COPY docker/agents/package.json docker/agents/package-lock.json docker/agents/pi-approved ./
 RUN --mount=type=cache,target=/root/.npm \
     --mount=type=secret,id=ca,required=false \
-    if [ -f /run/secrets/ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/ca npm_config_cafile=/run/secrets/ca; fi; \
+    if [ -s /run/secrets/ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/ca npm_config_cafile=/run/secrets/ca; fi; \
     npm ci --ignore-scripts --omit=dev --no-audit --no-fund && chmod 755 pi-approved
 
 # ── the Gateway: the only service people reach (ADR-0024). No git, no agents' tools.

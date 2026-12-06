@@ -40,11 +40,11 @@ export interface ApiOptions {
   hub: StreamHub;
   idempotent: Idempotent;
   /** The folder of a run's own files (ADR-0022). */
-  filesOf: (runId: string) => string;
+  filesOf: (runId: string) => Promise<string>;
   /** The service token the Gateway presents (ADR-0024). */
   token: string;
-  /** ES28: what the engine's agent needs of a workflow (`GET /v1/agent`), from its configuration. */
-  agent: EngineAgent;
+  /** ES28: what the engine's agent needs of a workflow (`GET /v1/agent`), from its configuration, and (1.6) whether each is signed in. */
+  agent: () => Promise<EngineAgent>;
   /** Readiness checks besides the host's own (the agent runner). */
   probes: () => Promise<Probe[]>;
   report: (what: string, error: unknown) => void;
@@ -107,7 +107,7 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
 
   if (path === '/v1/agent') {
     if (method !== 'GET') return wrongMethod(res, 'GET');
-    return send(res, 200, o.agent);
+    return send(res, 200, await o.agent());
   }
 
   if (path === '/v1/runs') {
@@ -161,7 +161,7 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
       const q = check(RunFilesQuery, query(url));
       if (!q.ok) return error(res, q.error);
       if ((await o.host.lookup([run.value])).length === 0) return error(res, fail('not_found', `There is no run ${run.value}.`).error);
-      const r = await runFiles(o.filesOf(run.value), q.value.path, q.value.after);
+      const r = await runFiles(await o.filesOf(run.value), q.value.path, q.value.after);
       return r.ok ? send(res, 200, r.value) : error(res, r.error);
     }
     if (what === 'events') {

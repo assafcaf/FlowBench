@@ -160,7 +160,7 @@ export const restartRun = async (rid: string, _f: Fetch = fetch): Promise<string
 export async function planDelete(rid: string, _f: Fetch = fetch): Promise<DeletePlan> {
   const { run } = await runsSource().get(rid);
   // an imported run is a record: it deletes whatever its old end, and its branches are never touched (GW12)
-  const ended = run.imported !== undefined || run.state === 'done' || run.state === 'failed' || run.state === 'abandoned';
+  const ended = run.imported !== undefined || run.state === 'done' || run.state === 'failed' || run.state === 'cancelled' || run.state === 'abandoned';
   return {
     rid,
     runId: run.runId,

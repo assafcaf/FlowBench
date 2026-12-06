@@ -1,0 +1,158 @@
+{
+  "format": "flowbench.workflow/v1",
+  "root": "split",
+  "harness": {
+    "name": "split",
+    "version": "0.1.0",
+    "description": "A ticket split into tasks, one agent step per task"
+  },
+  "params": [],
+  "library": {
+    "skills": [],
+    "rules": [],
+    "scripts": [],
+    "agents": [
+      {
+        "name": "worker",
+        "description": "Splits and does tasks",
+        "model": "sonnet",
+        "system": "You split tickets and do tasks.",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      }
+    ],
+    "artifacts": [
+      {
+        "name": "ticket",
+        "format": "markdown",
+        "description": "The request"
+      },
+      {
+        "name": "tasks",
+        "format": "markdown",
+        "description": "One task per line",
+        "path": ".work/runs/{run}/tasks-{copy}.md",
+        "items": "^- "
+      },
+      {
+        "name": "result",
+        "format": "markdown",
+        "description": "What one task did",
+        "path": ".work/runs/{run}/result-{item}.md"
+      }
+    ]
+  },
+  "workflows": [
+    {
+      "id": "split",
+      "name": "Split a ticket",
+      "description": "",
+      "steps": [
+        {
+          "id": "start",
+          "kind": "trigger",
+          "name": "Split",
+          "on": "manual",
+          "outputs": [
+            {
+              "name": "ticket",
+              "artifact": "ticket"
+            }
+          ]
+        },
+        {
+          "id": "list",
+          "kind": "agent",
+          "name": "List tasks",
+          "agent": "worker",
+          "task": "List the tasks of the ticket.",
+          "inputs": [
+            {
+              "name": "ticket",
+              "artifact": "ticket"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "tasks",
+              "artifact": "tasks"
+            }
+          ]
+        },
+        {
+          "id": "do",
+          "kind": "agent",
+          "name": "Do a task",
+          "agent": "worker",
+          "task": "Do your one task.",
+          "inputs": [
+            {
+              "name": "tasks",
+              "artifact": "tasks"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "result",
+              "artifact": "result"
+            }
+          ]
+        },
+        {
+          "id": "done",
+          "kind": "end",
+          "name": "Done",
+          "result": "success",
+          "inputs": [
+            {
+              "name": "result",
+              "artifact": "result"
+            }
+          ]
+        }
+      ],
+      "connections": [
+        {
+          "id": "c1",
+          "kind": "handoff",
+          "from": {
+            "step": "start",
+            "port": "ticket"
+          },
+          "to": {
+            "step": "list",
+            "port": "ticket"
+          }
+        },
+        {
+          "id": "c2",
+          "kind": "dispatch",
+          "from": {
+            "step": "list",
+            "port": "tasks"
+          },
+          "to": {
+            "step": "do",
+            "port": "tasks"
+          },
+          "forEach": "tasks",
+          "fanOut": 2
+        },
+        {
+          "id": "c3",
+          "kind": "handoff",
+          "from": {
+            "step": "do",
+            "port": "result"
+          },
+          "to": {
+            "step": "done",
+            "port": "result"
+          }
+        }
+      ]
+    }
+  ]
+}

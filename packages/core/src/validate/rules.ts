@@ -42,7 +42,7 @@ export const RULES: Readonly<Record<RuleId, RuleInfo>> = Object.fromEntries(
     r('C24', 'A script step writes only its output ports'),
     r('F12', 'doneWhen.judgedBy is a check or gate downstream of the step'),
     r('C4', 'Every {{name}} is a param; compile params have a value; script bodies do not use target params'),
-    r('F13', 'Artifact paths are repo-relative, outside .claude/, and runs paths contain {run}'),
+    r('F13', 'Artifact paths are repo-relative, outside .claude/, runs paths contain {run}, and name no variable but {run}, {step}, {item} and {attempt}'),
     r('F14', 'Agent model is an alias or a claude- model id'),
     r('F15', 'Tool names and hook events are known to Claude Code', 'warning'),
     r('F16', 'schedule/event triggers compile as slash commands people start', 'warning'),
@@ -65,6 +65,7 @@ export const RULES: Readonly<Record<RuleId, RuleInfo>> = Object.fromEntries(
     r('F25', 'A step that needs a kind of tool does not name one vendor of it in its task, agent or skills', 'warning'),
     r('F26', 'Text an agent reads names none of the platform\'s plumbing (fb.sh, .flowbench/bin, SCRIPT OK): the engine runs checks, fills settings and gives run files'),
     r('F27', 'An agent can do what it is told: a command its text gives needs Bash, an output its step writes needs Write or Edit, a need or plugin needs its server\'s tools not denied'),
+    r('F28', 'A workflow that passes every other rule makes a run plan the engine accepts, so a valid workflow can always run'),
   ].map((x) => [x.id, x]),
 );
 

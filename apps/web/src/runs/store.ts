@@ -274,7 +274,7 @@ export const LIST_EVERY_MS = 4000;
 /** The longest wait between two reads of the list while nothing moves. */
 export const LIST_QUIET_MAX_MS = 60_000;
 /** Runs in these states never move again by themselves. */
-const SETTLED = new Set(['done', 'failed', 'abandoned']);
+const SETTLED = new Set(['done', 'failed', 'cancelled', 'abandoned']);
 
 /**
  * The wait before the next read of the list: every LIST_EVERY_MS while a read just changed

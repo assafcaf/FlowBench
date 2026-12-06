@@ -9,7 +9,8 @@
  */
 import { createServer, type Server } from 'node:http';
 import { join } from 'node:path';
-import { fail, ok, planHarnesses, type Probe, type RunPlace as RunPin } from '@flowbench/contracts';
+import { mkdir } from 'node:fs/promises';
+import { checkEvent, fail, ok, planHarnesses, type EngineAgent, type HarnessSignIn, type Probe, type RunLayout, type RunPlace as RunPin } from '@flowbench/contracts';
 import { agentsByHarness, bindingGaps, harnessOf } from '@flowbench/agent-acp';
 import { repoFolder, urlOf } from '@flowbench/service-node';
 import type { Workers } from '@flowbench/engine';
@@ -30,6 +31,8 @@ export interface EngineDeps {
   runner: (calls: CallSecrets) => TurnRunner;
   /** Whether the runner can start an agent now (the `runner` readiness check). */
   runnerReady: () => Promise<Probe>;
+  /** Whether each harness's agent is signed in, as it says itself (ES28, engine-api/1.6), started in the empty folder `cwd`. Left out: not asked. */
+  signIn?: (cwd: string) => Promise<HarnessSignIn[]>;
   /** The service token the Gateway presents, already read from its file. */
   token: string;
   tools: MachineTools;
@@ -55,6 +58,8 @@ export interface RunningEngine {
 }
 
 const HOUR = 60 * 60 * 1000;
+/** ES28: an answer where every agent is signed in is kept this long; any other is asked again next time, so a sign-in shows at once. */
+export const SIGNED_IN_KEEP_MS = 5 * 60 * 1000;
 
 export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<RunningEngine> {
   // a run's own folder (ADR-0022): its files, its checkout and its worktrees
@@ -72,18 +77,18 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
   /** The workers of one run: its own folder is made (or found again) before its first effect, in the place the run is pinned to. */
   const workersFor = (runId: string): Workers => {
     let ready: Promise<Workers> | undefined;
-    const get = (pin: RunPin): Promise<Workers> =>
+    const get = (pin: RunPin, layout: RunLayout | undefined): Promise<Workers> =>
       (ready ??= (async () => {
         const clone = repoOf(pin.repo);
         if (clone === undefined) throw new Error(`This engine has no clone of the repository "${pin.repo}". ${ADD_IT}`);
-        const place = await makeRunPlace(clone, runDir(runId), runId, { base: pin.base, branch: pin.branch });
+        const place = await makeRunPlace(clone, runDir(runId), runId, { base: pin.base, branch: pin.branch, layout });
         return guarded(nodeWorkers({ place, runner, tools: d.tools }), { turnDeadlineMs: cfg.turnDeadlineMs, effectDeadlineMs: cfg.effectDeadlineMs, secrets, calls });
       })());
     return {
       perform: async (e, ctx) => {
         let w: Workers;
         try {
-          w = await get(ctx.pinned.place);
+          w = await get(ctx.pinned.place, ctx.pinned.layout);
         } catch (err) {
           // a place that could not be made is tried again by the next effect, never kept as a failure
           ready = undefined;
@@ -92,6 +97,12 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
         return w.perform(e, ctx);
       },
     };
+  };
+
+  /** The layout a run's folder was made in, as its RunStarted records it (ADR-0049). */
+  const layoutOf = async (runId: string): Promise<RunLayout | undefined> => {
+    const first = checkEvent((await store.page(runId, 0, 1))[0]);
+    return first.ok && first.value.type === 'RunStarted' ? first.value.layout : undefined;
   };
 
   const hub = new StreamHub((id, after, limit) => store.page(id, after, limit), d.report);
@@ -122,7 +133,8 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
   commands.forget(d.clock.ms() - KEY_DAYS * 24 * HOUR);
   await host.sweep();
 
-  const server: Server = createServer(engineApi({ host, hub, idempotent, filesOf: (runId) => runPlaceIn(runDir(runId), runId, '').files, agent: { target: harnessOf(cfg.agent), harnesses }, token: d.token, probes: async () => [await d.runnerReady()], report: d.report }));
+  const agent = engineAgent({ target: harnessOf(cfg.agent), harnesses }, d.signIn === undefined ? undefined : signInFolder(join(cfg.dataDir, 'sign-in'), d.signIn), () => d.clock.ms());
+  const server: Server = createServer(engineApi({ host, hub, idempotent, filesOf: async (runId) => runPlaceIn(runDir(runId), runId, '', await layoutOf(runId)).files, agent, token: d.token, probes: async () => [await d.runnerReady()], report: d.report }));
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(cfg.port, cfg.host, () => {
@@ -164,5 +176,33 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
         commands.close();
         store.close();
       })()),
+  };
+}
+
+/** The sign-in check, started in its own empty folder (made when first asked). */
+function signInFolder(cwd: string, check: (cwd: string) => Promise<HarnessSignIn[]>): () => Promise<HarnessSignIn[]> {
+  return async () => {
+    await mkdir(cwd, { recursive: true });
+    return check(cwd);
+  };
+}
+
+/**
+ * `GET /v1/agent` (ES28): the engine's agents from its configuration, plus whether each is signed
+ * in when the engine can ask. Asks running at once share one check; an all-signed-in answer is
+ * kept `SIGNED_IN_KEEP_MS`, any other is asked afresh.
+ */
+export function engineAgent(base: EngineAgent, signIn: (() => Promise<HarnessSignIn[]>) | undefined, now: () => number): () => Promise<EngineAgent> {
+  if (signIn === undefined) return () => Promise.resolve(base);
+  let kept: { at: number; value: HarnessSignIn[] } | undefined;
+  let asking: Promise<HarnessSignIn[]> | undefined;
+  return async () => {
+    if (kept !== undefined && now() - kept.at < SIGNED_IN_KEEP_MS) return { ...base, signIn: kept.value };
+    asking ??= signIn().finally(() => {
+      asking = undefined;
+    });
+    const value = await asking;
+    kept = value.every((s) => s.state === 'signed-in') ? { at: now(), value } : undefined;
+    return { ...base, signIn: value };
   };
 }

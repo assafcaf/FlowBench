@@ -14,10 +14,11 @@ describe('fixtures', () => {
     expect(hasErrors(diags)).toBe(!warning);
   });
 
-  // C26 has two: a called main Trigger, and two Triggers in one workflow.
-  const EXTRA: Record<string, number> = { C26: 2 };
+  // C26 has two: a called main Trigger, and two Triggers in one workflow. F13 has two: an absolute
+  // path, and a path naming a variable the engine never fills ({copy}).
+  const EXTRA: Record<string, number> = { C26: 2, F13: 2 };
 
-  it('every rule in the catalogue has its fixtures (one, C26 two), at its level', () => {
+  it('every rule in the catalogue has its fixtures (one, C26 and F13 two), at its level', () => {
     const fixtures = invalidFixtures();
     for (const r of Object.values(RULES)) {
       const mine = fixtures.filter((f) => f.rule === r.id);

@@ -7,37 +7,14 @@
  * `.flowbench/bin/fb.sh` (path, config, default-branch, put) and the run's `run.env`, as dressed
  * harnesses do. The run must pass Build and end in success.
  */
-import { spawn } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { envValue, runBindings } from '@flowbench/core';
 import type { WorkflowFile } from '@flowbench/schema';
 import { mockScript, MOCK_AGENT } from '@flowbench/testkit';
+import { app } from './app-process.js';
 import { ROOT, commit, fb, git, sh, tmp } from './helpers.js';
-
-/** `npm run app` as its own process; resolves with the web app's address once it says it is running. */
-function app(env: Record<string, string>): Promise<{ web: string; stop: () => Promise<void> }> {
-  const child = spawn(process.execPath, ['--import', 'tsx', join(ROOT, 'packages/stack/src/main.ts')], { cwd: ROOT, env: { PATH: process.env['PATH'] ?? '', HOME: process.env['HOME'] ?? '', ...(process.env['SystemRoot'] !== undefined ? { SystemRoot: process.env['SystemRoot'] } : {}), ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
-  const ended = new Promise<void>((r) => child.on('exit', () => r()));
-  const stop = async (): Promise<void> => {
-    if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
-    await ended;
-  };
-  let out = '';
-  let err = '';
-  child.stderr.on('data', (d: Buffer) => (err += d.toString('utf8')));
-  return new Promise((resolve, reject) => {
-    child.stdout.on('data', (d: Buffer) => {
-      out += d.toString('utf8');
-      const m = /FlowBench is running at (\S+) /.exec(out);
-      if (m?.[1] !== undefined) resolve({ web: m[1].replace(/\/$/, ''), stop });
-    });
-    child.on('exit', (code) => {
-      reject(new Error(`the app ended (exit ${String(code)}) before it was running:\n${out}\n${err}`));
-    });
-  });
-}
 
 const WF = join(ROOT, 'tests/e2e/workflows/build-run.json');
 const REQUEST = 'Add a feature flag.';
@@ -177,7 +154,7 @@ describe('a dressed harness runs end to end on the engine', { timeout: 180_000 }
     expect((prepare?.['input'] as { args: string[] }).args).toEqual([`.work/runs/${runId}/spec.md`, `.work/runs/${runId}/build.md`]);
 
     // what the run wrote is in its own files: the start input, the script's report, what fb.sh put
-    const files = join(data, 'engine', 'runs', runId, 'files');
+    const files = join(data, 'engine', 'runs', runId, 'checkout', '.work', 'runs', runId);
     expect(readFileSync(join(files, 'request.md'), 'utf8')).toBe(REQUEST);
     expect(readFileSync(join(files, 'build.md'), 'utf8')).toBe(`# Build\ntest_command: ${TEST_COMMAND}\nbranch: flowbench/run-e2e\nspec: # Spec: a feature flag\n`);
     expect(readFileSync(join(files, 'rounds', '1.md'), 'utf8')).toBe('round 1\n');

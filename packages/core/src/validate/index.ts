@@ -14,6 +14,9 @@ import { checkStructure } from './structure.js';
 import { checkTargets } from './targets.js';
 import { checkNeeds, checkPlugins } from './plugins.js';
 import { checkCapabilities } from './capabilities.js';
+import { checkRunPlan } from '@flowbench/contracts';
+import { Model } from '../compile/model.js';
+import { runPlanOf } from '../compile/plan.js';
 
 export { RULES, KNOWN_TOOLS, type RuleInfo } from './rules.js';
 export { MAX_ATTEMPTS, MAX_DEPTH, MAX_FANOUT } from './connections.js';
@@ -46,10 +49,24 @@ export function validateWorkflow(file: WorkflowFile, opts: ValidateOptions = {})
   checkPlugins(ctx);
   checkNeeds(ctx);
   checkCapabilities(ctx);
+  checkPlan(ctx, opts);
   return sortDiagnostics(ctx, ctx.diags);
 }
 
 export const hasErrors = (diags: Diagnostic[]): boolean => diags.some((d) => d.level === 'error');
+
+/**
+ * F28: a workflow no other rule refuses makes a run plan the engine accepts (`checkRunPlan`, the
+ * engine's own proof), so "valid" always means "can run": a gap between the rules and the plan is
+ * named here, before publish, never found by the Registry or mid-run.
+ */
+function checkPlan(ctx: Ctx, opts: ValidateOptions): void {
+  if (hasErrors(ctx.diags)) return;
+  const proven = checkRunPlan(runPlanOf(new Model(ctx.file), opts.targets), ctx.file.root);
+  if (proven.ok) return;
+  const root = ctx.file.workflows.findIndex((w) => w.id === ctx.file.root);
+  ctx.report('F28', { workflow: ctx.file.root, pointer: `/workflows/${String(Math.max(root, 0))}` }, `This workflow cannot run as written: ${proven.error.message.replace(/^The run plan is not valid: /, '')} Change the artifact paths or texts it names so every {…} is one the engine fills there.`);
+}
 
 function sortDiagnostics(ctx: Ctx, diags: Diagnostic[]): Diagnostic[] {
   const key = (d: Diagnostic): [number, number, number] => {

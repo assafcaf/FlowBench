@@ -11,7 +11,8 @@ import { z } from 'zod';
 import { Actor, type ErrorCode } from './envelope.js';
 import { EngineCommands } from './engine.js';
 
-export const ENGINE_API_CONTRACT = 'engine-api/1.5';
+// 1.7: RunStarted carries the run folder's layout (ADR-0049)
+export const ENGINE_API_CONTRACT = 'engine-api/1.7';
 export const ENGINE_API_SERVICE = 'engine-api';
 
 /** The header every request names its contract in, and the one that carries the service token. */
@@ -107,8 +108,20 @@ export type RunLookupAnswer = z.infer<typeof RunLookupAnswer>;
  * configuration: `target`, the compile target whose harness files its default agent reads (a plan
  * step that names no harness runs on it), and (1.5, ADR-0043) `harnesses`, every harness it runs
  * an agent for, that one first. The Run dialog checks a version's plan names only those.
+ *
+ * (1.6) `signIn`: for each harness, whether its agent is signed in, as the agent itself says over
+ * ACP `auth/status` (`signed-out` only when it says so; `unknown` when it does not answer). The Run
+ * dialog refuses a run whose agents are signed out before anything is written.
  */
-export const EngineAgent = z.strictObject({ target: z.string().min(1).max(40), harnesses: z.array(z.string().min(1).max(40)).min(1).max(20).optional() });
+export const SignInState = z.enum(['signed-in', 'signed-out', 'unknown']);
+export type SignInState = z.infer<typeof SignInState>;
+export const HarnessSignIn = z.strictObject({ harness: z.string().min(1).max(40), state: SignInState });
+export type HarnessSignIn = z.infer<typeof HarnessSignIn>;
+export const EngineAgent = z.strictObject({
+  target: z.string().min(1).max(40),
+  harnesses: z.array(z.string().min(1).max(40)).min(1).max(20).optional(),
+  signIn: z.array(HarnessSignIn).max(20).optional(),
+});
 export type EngineAgent = z.infer<typeof EngineAgent>;
 
 /** `GET /v1/runs/<id>/events`: events with seq above `after`, at most `limit`. */

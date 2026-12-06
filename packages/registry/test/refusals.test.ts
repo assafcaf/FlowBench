@@ -278,7 +278,9 @@ describe('failures that are not the caller\'s', () => {
     const throws = rig({ definitions: { compiler: 'down', calls: 0, compile: () => Promise.reject(new Error('compiler crashed')) } });
     const e = await refused(throws.send('project.create', { project: 'x', name: 'X', doc: doc(), note: '' }));
     expect(e.code).toBe('unavailable');
-    expect(throws.errors.map((x) => x.message)).toEqual(['compiler crashed']);
+    // the compiler's own failure, named as the compiler's: never "the Registry could not reach its database"
+    expect(e.message).toBe('The compiler could not judge this workflow: The compiler down failed on this workflow: compiler crashed Nothing was changed.');
+    expect(throws.errors.map((x) => x.message)).toEqual(['The compiler down failed on this workflow: compiler crashed']);
   });
 
   it('keeps at most its bound of problems, saying how many were left out (G6)', async () => {

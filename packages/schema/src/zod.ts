@@ -24,6 +24,8 @@ import type {
   HookDef,
   Layout,
   Library,
+  LibraryBase,
+  LibraryProvenance,
   McpServerDef,
   ModelRef,
   Param,
@@ -157,6 +159,21 @@ export const PluginDefSchema = z.strictObject({
   provides: z.array(slug()).exactOptional(),
 }) satisfies z.ZodType<PluginDef>;
 
+export const LibraryBaseSchema = z.strictObject({
+  version: z.number().int().min(1),
+  hash: z.string().regex(/^sha256:[0-9a-f]{64}$/),
+}) satisfies z.ZodType<LibraryBase>;
+
+const baseMap = () => z.record(slug(), LibraryBaseSchema).exactOptional();
+export const LibraryProvenanceSchema = z.strictObject({
+  agents: baseMap(),
+  skills: baseMap(),
+  rules: baseMap(),
+  artifacts: baseMap(),
+  scripts: baseMap(),
+  plugins: baseMap(),
+}) satisfies z.ZodType<LibraryProvenance>;
+
 export const LibrarySchema = z.strictObject({
   agents: z.array(AgentDefSchema),
   skills: z.array(SkillDefSchema),
@@ -164,6 +181,7 @@ export const LibrarySchema = z.strictObject({
   artifacts: z.array(ArtifactTypeSchema),
   scripts: z.array(ScriptDefSchema),
   plugins: z.array(PluginDefSchema).exactOptional(),
+  from: LibraryProvenanceSchema.exactOptional(),
 }) satisfies z.ZodType<Library>;
 
 export const LayoutSchema = z.strictObject({

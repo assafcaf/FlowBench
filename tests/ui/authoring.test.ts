@@ -8,7 +8,7 @@
  * steps broken or out of reach; this keeps them working.
  */
 import { describe, expect, it } from 'vitest';
-import { Editor, SELECTORS, type App } from './support/app.js';
+import { Editor, SELECTORS, newEntity, newProject } from './support/app.js';
 import { skipReason, unexpected, useSuite } from './support/suite.js';
 import type { Page } from './support/pw.js';
 
@@ -21,27 +21,6 @@ const s = useSuite('authoring', {
     default: [{ write: 'outputs', text: 'Done.\n', usage: { inputTokens: 100, outputTokens: 20 } }],
   },
 });
-
-/** Projects › New project: answers the new project's id. */
-async function newProject(ui: App, name: string): Promise<string> {
-  const page = ui.page;
-  await page.goto(`${ui.base}#/projects`);
-  await page.locator('input[placeholder="New project name"]').fill(name);
-  await page.locator('button').filter({ hasText: /New project/ }).first().click();
-  await page.waitForFunction(() => /#\/p\/[^/]+$/.test(location.hash), undefined, { timeout: 15_000 });
-  const id = /#\/p\/([^/]+)/.exec(page.url())?.[1];
-  if (id === undefined) throw new Error(`New project opened ${page.url()}, not a project.`);
-  return id;
-}
-
-/** Library › <tab> › New … › its name › Create; answers once the entity's page is open. */
-async function newEntity(page: Page, base: string, project: string, tab: string, name: string): Promise<void> {
-  await page.goto(`${base}#/p/${project}/library/${tab}`);
-  await page.locator('main button').filter({ hasText: /^\s*(\+\s*)?New / }).first().click();
-  await page.locator('input[placeholder$="name"]').first().fill(name);
-  await page.locator('button').filter({ hasText: /^Create$/ }).click();
-  await page.locator('input[aria-label="Name"]').waitFor();
-}
 
 /** Types the output `port` of the selected block from its ⋯ menu › Pick a type…. */
 async function typeOutput(page: Page, port: string, artifact: string): Promise<void> {

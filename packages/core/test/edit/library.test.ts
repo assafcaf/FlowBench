@@ -1,8 +1,8 @@
 /** Characterization of the Library edits the app and the MCP tools had as copies (renameEntity,
  *  removeEntity, who uses an entity). Fixture: fixtures/pad-like. */
 import { describe, expect, it } from 'vitest';
-import type { WorkflowFile } from '@flowbench/schema';
-import { COLLECTION, ENTITY_KINDS, entitiesOf, findEntity, libraryUsersOf, removeEntity, renameEntity, usagesOf, validate } from '../../src/index.js';
+import { parseWorkflow, type WorkflowFile } from '@flowbench/schema';
+import { baseOf, COLLECTION, ENTITY_KINDS, entitiesOf, findEntity, libraryUsersOf, removeEntity, renameEntity, setBase, usagesOf, validate } from '../../src/index.js';
 import { padLike } from '../validate/helpers.js';
 import { must } from '../../src/fault.js';
 
@@ -118,5 +118,40 @@ describe('libraryUsersOf', () => {
     ]);
     expect(libraryUsersOf(d, 'script', 'spec-lint')).toEqual([{ kind: 'artifact', name: 'spec' }]);
     expect(libraryUsersOf(d, 'rule', 'no-main-push')).toEqual([]);
+  });
+});
+
+describe('where a copy came from (library.from)', () => {
+  const H1 = `sha256:${'1'.repeat(64)}`;
+  const H2 = `sha256:${'2'.repeat(64)}`;
+
+  it('is recorded per collection, follows a rename, goes with a delete, and leaves no empty keys', () => {
+    const d = padLike();
+    expect(d.library.from).toBeUndefined();
+    setBase(d, 'agent', 'planner', { version: 1, hash: H1 });
+    setBase(d, 'skill', 'write-plan', { version: 3, hash: H2 });
+    expect(baseOf(d, 'agent', 'planner')).toEqual({ version: 1, hash: H1 });
+    renameEntity(d, 'agent', 'planner', 'architect');
+    expect(baseOf(d, 'agent', 'planner')).toBeUndefined();
+    expect(baseOf(d, 'agent', 'architect')).toEqual({ version: 1, hash: H1 });
+    removeEntity(d, 'agent', 'architect');
+    expect(d.library.from).toEqual({ skills: { 'write-plan': { version: 3, hash: H2 } } });
+    setBase(d, 'skill', 'write-plan', undefined);
+    expect(d.library.from).toBeUndefined();
+  });
+
+  it('the file with it still parses, validates and is not a change to any entity', () => {
+    const d = padLike();
+    const before = structuredClone(d.library.agents);
+    setBase(d, 'agent', 'planner', { version: 2, hash: H1 });
+    expect(parseWorkflow(d).ok).toBe(true);
+    expect(errors(d)).toEqual([]);
+    expect(d.library.agents).toEqual(before);
+  });
+
+  it('a hash that is not a content hash is refused by the schema', () => {
+    const d = padLike();
+    d.library.from = { agents: { planner: { version: 1, hash: 'v1' } } };
+    expect(parseWorkflow(d).ok).toBe(false);
   });
 });

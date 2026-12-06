@@ -19,6 +19,7 @@ export interface Locator {
   innerText(): Promise<string>;
   textContent(): Promise<string | null>;
   getAttribute(name: string): Promise<string | null>;
+  inputValue(): Promise<string>;
   isDisabled(): Promise<boolean>;
   isVisible(): Promise<boolean>;
   waitFor(o?: { state?: 'attached' | 'detached' | 'visible' | 'hidden'; timeout?: number }): Promise<void>;

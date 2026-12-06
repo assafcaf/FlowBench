@@ -120,6 +120,26 @@ describe('runs from the Gateway (source.ts)', () => {
     expect(s.foldOf('run-1')?.seq).toBe(2);
   });
 
+  it('a run held but not read yet has nothing to show now', async () => {
+    const f = fakeGateway({ 'run-1': { mine: {}, events: log } });
+    const events = f.gw.events.bind(f.gw);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => (release = r));
+    f.gw.events = async (id, after, limit) => {
+      await held;
+      return events(id, after, limit);
+    };
+    const s = new RunsSource(f.gw);
+    const reading = s.get('run-1');
+    await vi.waitFor(() => {
+      expect(s.foldOf('run-1')).toBeDefined();
+    });
+    expect(s.now('run-1')).toBeUndefined();
+    release();
+    await reading;
+    expect(s.now('run-1')).toBeDefined();
+  });
+
   it('a read of the log that was in flight while the stream folded the same events skips them, and catches up', async () => {
     const f = fakeGateway({ 'run-1': { mine: {}, events: log } }, 10);
     const s = new RunsSource(f.gw);

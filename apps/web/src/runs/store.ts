@@ -191,13 +191,28 @@ export async function loadItems(rid: string): Promise<NeedsItem[]> {
   return items;
 }
 
+/**
+ * The open items of the listed runs. The list caught each run's fold up, so they are drawn from it
+ * with nothing read again (every tab of a browser reads its list, and a read per open run per tab
+ * held the requests a page needs); only a run with no fold here (an imported one) is read.
+ */
+async function itemsOf(runs: RunSummary[]): Promise<void> {
+  const unread: string[] = [];
+  for (const r of runs) {
+    if (r.open === 0) continue;
+    if (runsSource().now(r.rid) !== undefined) draw(r.rid);
+    else unread.push(r.rid);
+  }
+  await Promise.all(unread.map((rid) => loadItems(rid).catch(() => [])));
+}
+
 export async function loadRuns(): Promise<void> {
   pollSoon();
   const st = runsStore();
   try {
     const runs = (await listRuns()).sort(newestFirst);
     st.setState({ runs, loaded: true, error: undefined, offline: false });
-    await Promise.all(runs.filter((r) => r.open > 0).map((r) => loadItems(r.rid).catch(() => [])));
+    await itemsOf(runs);
     watchLive(runs);
   } catch (e) {
     st.setState({ loaded: true, error: (e as Error).message, offline: true });
@@ -357,7 +372,7 @@ async function refreshList(): Promise<boolean> {
   // the first read, or the first since a read failed (under load a read can fail once): the list is taken whole, and the page is back
   if (!st.getState().loaded || st.getState().offline) {
     st.setState({ runs: runs.sort(newestFirst), loaded: true, error: undefined, offline: false, live: 'open' });
-    await Promise.all(runs.filter((r) => r.open > 0).map((r) => loadItems(r.rid).catch(() => [])));
+    await itemsOf(runs);
     watchLive(runs);
     return true;
   }

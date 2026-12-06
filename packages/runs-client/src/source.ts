@@ -219,6 +219,8 @@ export class RunsSource {
     const h = this.held.get(runId);
     if (h === undefined) return undefined;
     if (h.old) return h.old.page ? { summary: h.old.page.run, ...h.old.page } : undefined;
+    // a run held but not read yet has nothing to show
+    if (h.fold.seq === 0) return undefined;
     const as = this.continuedAs(runId);
     const summary = h.fold.summary();
     const v = h.fold.view();

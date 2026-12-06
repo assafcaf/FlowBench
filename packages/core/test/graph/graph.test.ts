@@ -72,15 +72,15 @@ describe('depth', () => {
 describe('ports', () => {
   it('types fixed check and gate ports', () => {
     const f = padLike();
-    const build = workflowPorts(must(f.workflows[1], 'f.workflows[1]'), f.library);
+    const build = workflowPorts(must(f.workflows[1], 'f.workflows[1]'), f);
     expect(build.get('run-tests')).toEqual({
-      inputs: [{ name: 'in', artifact: 'diff', required: true, fixed: true }],
+      inputs: [{ name: 'in', artifact: 'diff', required: true, fixed: true, derived: true }],
       outputs: [
         { name: 'pass', artifact: 'diff', required: false, fixed: true },
         { name: 'fail', artifact: 'report', required: false, fixed: true },
       ],
     });
-    const ship = workflowPorts(must(f.workflows[0], 'f.workflows[0]'), f.library);
+    const ship = workflowPorts(must(f.workflows[0], 'f.workflows[0]'), f);
     expect(must(ship.get('approve-spec'), 'ship.get(\'approve-spec\')').outputs.map((p) => [p.name, p.artifact])).toEqual([['approve', 'spec'], ['reject', 'spec']]);
     expect(must(build.get('implement'), 'build.get(\'implement\')').inputs.map((p) => [p.name, p.required])).toEqual([['tasks', true], ['notes', false]]);
   });

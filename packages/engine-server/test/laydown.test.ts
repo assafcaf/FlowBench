@@ -137,7 +137,7 @@ describe('a start lays the harness over the run checkout, never into history (AD
   });
 });
 
-describe('what the Run dialog asks the engine (engine-api/1.8)', () => {
+describe('what the Run dialog asks the engine (engine-api/1.9)', () => {
   it('reads a branch or a commit as the person\'s repository holds it now, never their working tree', async () => {
     const c = clone();
     const e = await engine({ clone: c });
@@ -174,13 +174,17 @@ describe('what the Run dialog asks the engine (engine-api/1.8)', () => {
     try {
       const ok = await e.post('/v1/check', { repo: 'demo', plan: startBody(c.base).plan, bindings: [] });
       expect(ok).toEqual({ status: 200, body: { problems: [] } });
-      const bad = await e.post('/v1/check', { repo: 'other', plan: startBody(c.base, [{ ...agent('write'), harness: 'pi' }]).plan, bindings: [{ capability: 'tracker', servers: ['jira'] }] });
+      // a repository the engine does not have is the one reason: nothing else can be checked there
+      const none = await e.post('/v1/check', { repo: 'other', plan: startBody(c.base).plan, bindings: [] });
+      expect((none.body as { problems: string[] }).problems).toEqual([expect.stringContaining('no clone of the repository "other"')]);
+      // on one it has, the machine's own readiness answers (ADR-0046): every error, the harness and the server
+      const bad = await e.post('/v1/check', { repo: 'demo', plan: startBody(c.base, [{ ...agent('write'), harness: 'pi' }]).plan, bindings: [{ capability: 'tracker', servers: ['jira'] }] });
       const problems = (bad.body as { problems: string[] }).problems;
-      expect(problems).toHaveLength(3);
-      expect(problems[0]).toContain('no clone of the repository "other"');
-      expect(problems[2]).toContain('runs agents on "pi"');
+      expect(problems.length).toBeGreaterThanOrEqual(2);
+      expect(problems.join(' ')).toContain('Pi');
+      expect(problems.join(' ')).toContain('jira');
       // the start refuses for the same reasons, in the same words
-      const start = await e.send(command('start', 'r1', startBody(c.base, [{ ...agent('write'), harness: 'pi' }], { place: { repo: 'other', base: c.base, branch: 'flowbench/r' }, bindings: [{ capability: 'tracker', servers: ['jira'] }] })));
+      const start = await e.send(command('start', 'r1', startBody(c.base, [{ ...agent('write'), harness: 'pi' }], { place: { repo: 'demo', base: c.base, branch: 'flowbench/r' }, bindings: [{ capability: 'tracker', servers: ['jira'] }] })));
       expect(start.body).toMatchObject({ code: 'refused', message: `${problems.join(' ')} Then start the run again.` });
     } finally {
       await e.close();

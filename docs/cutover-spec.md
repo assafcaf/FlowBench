@@ -15,7 +15,7 @@ MCP / CLI ──GatewayClient (own session)──▶ Gateway
 |---|---|---|
 | Projects, drafts, versions | localStorage (`store/persist.ts`, `projects.ts`, `versions.ts`) | Registry through the Gateway (`POST /v1/registry`), one-time `project.import` of what the browser held |
 | Catalog for Find and MCP | `PUT /__flowbench/claude/catalog`, `.flowbench/catalog.json` | Registry `catalog.list`; then the Library service's `find.*` |
-| Run list, run page, live updates | studio `GET /runs`, `/runs/<rid>`, `/runs/stream` from `.work/runs` and `log.md` | Gateway `GET /v1/runs`, `/v1/runs/<id>/events`, `/v1/runs/<id>/stream`, folded by `@flowbench/run-view` |
+| Run list, run page, live updates | studio `GET /runs`, `/runs/<rid>`, `/runs/stream` from `.work/runs` and `log.md` | Gateway `GET /v1/runs`, `/v1/runs/<id>/events`, and the run's topic on the browser's one live stream (`/v1/live`, ADR-0050), folded by `@flowbench/run-view` |
 | Answer, retry, message, stop, resume, abandon | studio routes | Gateway `POST /v1/runs/<id>/commands` |
 | Start, restart, continue | studio `POST /runs/launch` (it also drove the run) | studio prepares the repository (dress, commit, preflight) and answers `{repo, base, branch}`; the browser starts the run with Gateway `POST /v1/runs` naming the published version |
 | Ask (talks), Review | studio talks | Assistant service routes on the Gateway (`/v1/assistant`), when they land |
@@ -42,7 +42,8 @@ One client for the browser (through the door), MCP and the CLI (each with its ow
 | GC4 | A refusal travels as the Gateway gave it; an answer outside the contract, or no answer, is `unavailable`, naming the Gateway. | › GC4 |
 | GC5 | A run stream resumes from the last event received after a dropped link (`Last-Event-ID`): no gap, no repeat. | › GC5 |
 | GC6 | A refusal, a stream line that is not an event, or a gap ends the stream with why; stopping ends it quietly. | › GC6 |
-| SSE-1 | The stream is read as the HTML standard defines server-sent events, every line ending, chunks split anywhere; a line past 4 MiB is a broken stream. | `sse.test.ts` |
+| LIVE-1 | **One live stream per browser** (ADR-0050). The web app reads every live thing (a run, a talk, the Assistant panel, Find, the Run dialog's launch progress) as a topic of one `/v1/live` stream, through `apps/web/src/live`: a SharedWorker holds it for every tab; without one, the tabs elect a leader with Web Locks (`flowbench-live-host`) that relays over a BroadcastChannel, and every tab asks the new leader again from where each reader is; without either, a tab holds its own. A tab that goes is noticed through its lock (`flowbench-live-tab:<tab>`). `GatewayClient` and `AssistantClient` read through it when given `live`. The lint rule `flowbench/one-stream` refuses any other stream in `apps/web/src`. | `apps/web/test/live/live.test.ts`; `tests/ui/tabs.test.ts` |
+| SSE-1 | The stream is read as the HTML standard defines server-sent events, every line ending, chunks split anywhere; a line past 4 MiB is a broken stream. The one parser is `@flowbench/contracts` `SseParser`, shared by the Gateway and its clients (ADR-0050). | `contracts/test/sse.test.ts` |
 
 ## 4. The run view (`packages/run-view`)
 
@@ -98,7 +99,7 @@ What stays in the studio, and why:
 |---|---|
 | `runs/folders.ts`, `repos.ts`, `git.ts` and `/runs/folders…` | The Run dialog's repositories (list, add, create, init, remove, fix) until a Repos service exists (§5). |
 | `runs/launch.ts` and `/runs/launch/plan`, `/runs/launch` | The Run dialog's compile, check, dress, commit and preflight on this machine; the start goes only through `EngineStart` (the Gateway). Without it the plan's start stage says the engine service is not connected; a continue (`continues`) reads the old run through `EngineReader` (stack `engineRuns`) and plans what carries (docs/runs-update.md); a version that is not a project's published one cannot start. |
-| `/runs/stream` | Only the launch's progress (`launch` events), which the Run dialog draws live. |
+| `/runs/stream` | Only the launch's progress (`launch` events), which the Run dialog draws live. The browser never reads it itself: the Gateway reads it as the live stream's `launch` topic (GW17, ADR-0050). |
 | `runs/fb.ts` (`shellFb`), `engine.ts` | The harness's preflight runs this FlowBench's `fb.sh`. |
 
 `flowbench run <repo> <command>` no longer walks a run in the terminal: it says to start the run from the app or with MCP `start_run`. `flowbench run <repo>` still puts `fb.sh` in place.

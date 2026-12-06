@@ -3,7 +3,7 @@
   "harness": {
     "name": "ship",
     "version": "0.1.0",
-    "sourceHash": "2b2f7547351c9b9429e2471336f2e3f690734f1623d050f8530450160b8ccc99",
+    "sourceHash": "b482670f473ce0c4a43d550f07dd1ce07f33c0548d330beee46ac2086108fd93",
     "compilerVersion": "0.1.0",
     "kitVersion": "0.0.0-stub"
   },

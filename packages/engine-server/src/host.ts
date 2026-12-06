@@ -36,7 +36,7 @@ export interface HostOptions {
   /** Each batch a held run appends (the stream). */
   onEvents?: (runId: string, events: readonly EngineEvent[]) => void;
   /** Whether this engine can run a start as asked (its repository is one it knows): a refusal names why. */
-  admit: (start: z.infer<typeof StartBody>) => Result<undefined>;
+  admit: (start: z.infer<typeof StartBody>) => Promise<Result<undefined>>;
   /**
    * ADR-0048: make the run's checkout from the engine's clone and lay its harness over it, hidden
    * from git, before the run's log exists. Answers the dress laid (RunStarted records it), or why it
@@ -205,7 +205,7 @@ export class RunHost {
     // an imported run is a record: nothing acts on it (ES27)
     if (await this.o.store.imported(req.runId)) return fail('conflict', `Run ${req.runId} was imported: it is a record of a run and takes no commands.`);
     if (proven.value.type === 'start') {
-      const a = this.o.admit(proven.value.body);
+      const a = await this.o.admit(proven.value.body);
       if (!a.ok) return a;
     }
     // a run that closed itself between two commands (a failed write) is opened again once, here

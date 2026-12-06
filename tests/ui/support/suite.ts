@@ -33,7 +33,8 @@ export interface Suite {
   /** Repository name → absolute folder. */
   repos: Record<string, string>;
   /** A person in a fresh browser profile on this stack. */
-  person(width?: number): Promise<App>;
+  /** `script` runs in every page of the profile before the app's own (to take a browser feature away). */
+  person(width?: number, script?: string): Promise<App>;
 }
 
 /** Starts a stack for this file before its tests and stops it after them. */
@@ -56,8 +57,8 @@ export function useSuite(name: string, o: { repos: Readonly<Record<string, Reado
       browser,
       mock,
       repos,
-      person: async (width?: number) => {
-        const app = await App.open(browser, stack.url, shots, width);
+      person: async (width?: number, script?: string) => {
+        const app = await App.open(browser, stack.url, shots, width, script);
         s.apps.push(app);
         return app;
       },
@@ -85,7 +86,7 @@ export function useSuite(name: string, o: { repos: Readonly<Record<string, Reado
     get repos() {
       return need(s.repos, 'repositories');
     },
-    person: (width?: number) => need(s.person, 'browser')(width),
+    person: (width?: number, script?: string) => need(s.person, 'browser')(width, script),
   };
 }
 

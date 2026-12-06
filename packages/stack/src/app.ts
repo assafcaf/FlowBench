@@ -21,7 +21,7 @@ import { acpRunner, findProgram } from '@flowbench/agent-acp';
 import { acpCheck, acpTurns, assistantConfig, checkFolder, startAssistant } from '@flowbench/assistant';
 import { checkRuntime } from '@flowbench/contracts';
 import { findPython } from '@flowbench/engine-node';
-import { engineConfig, startEngine, type RunningEngine } from '@flowbench/engine-server';
+import { engineConfig, machineOf, startEngine, type RunningEngine } from '@flowbench/engine-server';
 import { gatewayConfig, issueToken, startGateway, type RunningGateway } from '@flowbench/gateway';
 import type { Definitions } from '@flowbench/registry';
 import { openFront, type Env } from './front.js';
@@ -178,8 +178,14 @@ export async function startApp(env: Env, deps: AppDeps = {}): Promise<RunningApp
     const ec = engineConfig({ ...env, FLOWBENCH_ENGINE_PORT: env['FLOWBENCH_ENGINE_PORT'] ?? '0', FLOWBENCH_ENGINE_TOKEN_FILE: engineTokenFile }, process.pid, randomBytes(4).toString('hex'), process.platform);
     if (!ec.ok) throw new Error(ec.error.message);
     const cfg = ec.value;
+    // ADR-0046: what this machine runs, seeded from the environment; the runner reads it every turn
+    const machine = machineOf(cfg, process.env, process.platform);
+    closers.push(() => {
+      machine.close();
+      return Promise.resolve();
+    });
     const make = (secretsOf: (call: string) => ReadonlyMap<string, string>) =>
-      acpRunner({ agent: cfg.agent, agents: cfg.agents, servers: cfg.servers, secretsOf, env: process.env, installed: async (a) => (await findProgram(a.command, process.env, process.platform)) !== undefined });
+      acpRunner({ setup: machine, servers: cfg.servers, secretsOf, env: process.env, installed: async (a) => (await findProgram(a.command, process.env, process.platform)) !== undefined });
     const every = (ms: number, f: () => void): (() => void) => {
       const t = setInterval(f, ms);
       t.unref();
@@ -190,14 +196,13 @@ export async function startApp(env: Env, deps: AppDeps = {}): Promise<RunningApp
     const engine: RunningEngine = await startEngine(cfg, {
       runner: (calls) => make((id) => calls.of(id)).run,
       runnerReady: () => make(() => new Map()).ready(),
-      signIn: (cwd) => make(() => new Map()).signIn(cwd),
+      machine,
       token: engineToken,
       tools: { platform: process.platform, bash: cfg.bash, python: cfg.python ?? findPython() },
       clock: { ms: () => Date.now(), iso: now },
       every,
       posix: process.platform !== 'win32',
       report,
-      env: process.env,
     });
     closers.push(() => engine.close());
 

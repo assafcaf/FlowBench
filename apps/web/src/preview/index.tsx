@@ -5,6 +5,7 @@
  * Under it the file tree (a keyboard tree: one Tab stop, arrows move) and the file with a per-line
  * origin gutter that names the source only where it changes.
  */
+import { nameOf as stepNameOf } from '../store/names';
 import type { Diagnostic, FileEntry, FileTree, Slug, WorkflowFile } from '@flowbench/schema';
 import { TARGET_IDS, TARGET_NAME, degrades, targetIds, type TargetId } from '../targets/targets';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
@@ -206,7 +207,7 @@ function BlockPick({ doc, sel, setSel }: { doc: WorkflowFile; sel: Sel; setSel: 
         <optgroup key={w.id} label={w.name}>
           {w.steps.map((s) => (
             <option key={s.id} value={`${w.id}/${s.id}`}>
-              {s.name}
+              {stepNameOf(doc, w.id, s.id)}
             </option>
           ))}
         </optgroup>

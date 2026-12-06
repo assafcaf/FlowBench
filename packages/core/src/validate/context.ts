@@ -13,7 +13,7 @@ import type {
   Workflow,
   WorkflowFile,
 } from '@flowbench/schema';
-import { fileGraph, workflowPorts, type FileGraph, type StepPorts, type WorkflowGraph } from '../graph/index.js';
+import { filePorts, fileGraph, withStepNames, type FileGraph, type StepPorts, type WorkflowGraph } from '../graph/index.js';
 import { RULES } from './rules.js';
 
 const firstBy = <T extends { name: string }>(xs: T[]) => {
@@ -36,7 +36,7 @@ export class Ctx {
   readonly plugins: Map<string, PluginDef>;
   readonly params: Map<string, Param>;
   readonly fg: FileGraph;
-  readonly ports = new Map<string, Map<string, StepPorts>>();
+  readonly ports: Map<string, Map<string, StepPorts>>;
   readonly wfIndex = new Map<string, number>();
   readonly ns: string;
 
@@ -45,10 +45,13 @@ export class Ctx {
   /** How many of `targetIds` were listed (`opts.targets` or the file's); the rest are agents' harnesses (ADR-0043). */
   readonly listedTargets: number;
 
-  constructor(
-    readonly file: WorkflowFile,
-    opts: { targets?: readonly string[] } = {},
-  ) {
+  /** The file being checked, every block named (`withStepNames`), so messages name blocks as the
+   *  canvas shows them. Pointers are unchanged: naming adds no step and moves none. */
+  readonly file: WorkflowFile;
+
+  constructor(input: WorkflowFile, opts: { targets?: readonly string[] } = {}) {
+    const file = withStepNames(input);
+    this.file = file;
     this.targetIds = targetConfigs(file, opts.targets).map((t) => t.id);
     this.listedTargets = opts.targets?.length ? opts.targets.length : Math.max(1, file.harness.targets?.length ?? 0);
     const lib = file.library;
@@ -61,9 +64,9 @@ export class Ctx {
     this.params = firstBy(file.params ?? []);
     this.fg = fileGraph(file);
     this.ns = file.harness.namespace ?? '';
+    this.ports = filePorts(file);
     file.workflows.forEach((w, i) => {
       if (!this.wfIndex.has(w.id)) this.wfIndex.set(w.id, i);
-      if (!this.ports.has(w.id)) this.ports.set(w.id, workflowPorts(w, lib));
     });
   }
 

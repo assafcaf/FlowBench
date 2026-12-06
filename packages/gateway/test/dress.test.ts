@@ -68,7 +68,7 @@ function started(w: World, runId: string): { place: { base: string }; dress?: { 
   return ev as unknown as { place: { base: string }; dress?: { hash: string; effects: number } };
 }
 
-describe('the dress of a run (ADR-0056, GW17)', () => {
+describe('the dress of a run (ADR-0056, GW19)', () => {
   it('preflight plans it from the base through the engine and writes nothing; the start lays it over the run checkout, out of every history, and mirrors the branch', async () => {
     const repo = clone();
     writeFileSync(join(repo.dir, 'mine.txt'), 'not committed\n');

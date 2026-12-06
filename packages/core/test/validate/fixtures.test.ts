@@ -18,13 +18,16 @@ describe('fixtures', () => {
   // path, and a path naming a variable the engine never fills ({copy}).
   const EXTRA: Record<string, number> = { C26: 2, F13: 2 };
 
-  it('every rule in the catalogue has its fixtures (one, C26 and F13 two), at its level', () => {
+  // M1–M6 judge a version against a machine's readiness, an input no file carries: test/validate/machine.test.ts
+  const FILE_RULES = Object.values(RULES).filter((r) => !r.id.startsWith('M'));
+
+  it('every rule in the catalogue a file alone can break has its fixtures (one, C26 and F13 two), at its level', () => {
     const fixtures = invalidFixtures();
-    for (const r of Object.values(RULES)) {
+    for (const r of FILE_RULES) {
       const mine = fixtures.filter((f) => f.rule === r.id);
       expect(mine, r.id).toHaveLength(EXTRA[r.id] ?? 1);
       for (const m of mine) expect(m.warning, r.id).toBe(r.level === 'warning');
     }
-    expect(fixtures).toHaveLength(Object.keys(RULES).length + Object.values(EXTRA).reduce((n, k) => n + k - 1, 0));
+    expect(fixtures).toHaveLength(FILE_RULES.length + Object.values(EXTRA).reduce((n, k) => n + k - 1, 0));
   });
 });

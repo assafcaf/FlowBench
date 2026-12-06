@@ -16,7 +16,7 @@ What is written here is what the code does today (`packages/engine`, PR #81, and
 | Late | Not applicable: a run has no plan until `start`, and every other command before it is refused (`conflict`, "The run has not started."). | `commands.test.ts` |
 | Changed by the caller after `start` | Has no effect: the run keeps its own parsed copy (E12). | `boundary.test.ts` |
 
-### The dress (in `start`, engine-api/1.8, ADR-0056)
+### The dress (in `start`, engine-api/1.9, ADR-0056)
 
 | Case | What happens | Proven by |
 |---|---|---|

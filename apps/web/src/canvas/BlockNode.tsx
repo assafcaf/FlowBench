@@ -24,10 +24,12 @@ import { CARD, estimateSize, hasRefLine, isPill } from './layout';
 import { refHref } from './RefChip';
 import { useCanvasUi } from './ui';
 import { useCanvasMode } from './mode';
+import { asShown } from '../store/names';
+import { shownName } from '@flowbench/core';
 
 /** The blocks a sub-workflow holds, in reading order (rows, then left to right). */
 function insideOf(doc: WorkflowFile, id: Slug) {
-  const wf = doc.workflows.find((w) => w.id === id);
+  const wf = asShown(doc).workflows.find((w) => w.id === id);
   if (!wf) return [];
   const pos = positionsOf(wf);
   return [...wf.steps].sort((a, b) => {
@@ -53,7 +55,7 @@ function Peek({ id, name }: { id: Slug; name: string }) {
         {steps.map((s) => (
           <li key={s.id}>
             <TypeIcon kind={{ step: s.kind }} size={14} />
-            <span>{s.name}</span>
+            <span>{shownName(s)}</span>
           </li>
         ))}
       </ol>
@@ -79,7 +81,7 @@ function BlockNodeView({ id, data, selected }: NodeProps<BlockNodeT>) {
   const mark = mode.run?.get(step.id);
   const inside = step.kind === 'workflow' ? doc.workflows.find((w) => w.id === step.workflow)?.steps.length : undefined;
   // A sub-workflow named like its workflow: the peek says what it runs; no echo of the name.
-  const main = step.kind === 'workflow' && data.main?.name === step.name && !data.main.missing ? undefined : data.main;
+  const main = step.kind === 'workflow' && data.main?.name === shownName(step) && !data.main.missing ? undefined : data.main;
   const { width: w, height: h } = estimateSize(step);
   const pill = isPill(step);
   const refLine = hasRefLine(step);
@@ -108,7 +110,7 @@ function BlockNodeView({ id, data, selected }: NodeProps<BlockNodeT>) {
         <span className="x-kind" title={k.word}>
           <TypeIcon kind={{ step: step.kind }} size={16} />
         </span>
-        <span className="x-name">{step.name}</span>
+        <span className="x-name">{shownName(step)}</span>
         {mark && mark.state !== 'idle' ? (
           <span className={`x-rs is-${mark.tone}`} title={mark.badge ? `${mark.word} · ${mark.badge}` : mark.word}>
             <Icon name={mark.icon} size={14} />
@@ -142,7 +144,7 @@ function BlockNodeView({ id, data, selected }: NodeProps<BlockNodeT>) {
               type="button"
               className="x-inside nodrag"
               {...(mode.readOnly ? {} : { 'aria-expanded': peek })}
-              aria-label={mode.readOnly ? `Open ${step.name}: ${inside} block${inside === 1 ? '' : 's'}` : `${inside} block${inside === 1 ? '' : 's'} inside: peek`}
+              aria-label={mode.readOnly ? `Open ${shownName(step)}: ${inside} block${inside === 1 ? '' : 's'}` : `${inside} block${inside === 1 ? '' : 's'} inside: peek`}
               onClick={(e) => {
                 e.stopPropagation();
                 if (mode.readOnly) mode.open?.(id);
@@ -174,7 +176,7 @@ function BlockNodeView({ id, data, selected }: NodeProps<BlockNodeT>) {
           <span className="x-pl">{pi.name}</span>
         </span>
       ))}
-      {peek && step.kind === 'workflow' ? <Peek id={step.workflow} name={data.main?.name ?? step.name} /> : null}
+      {peek && step.kind === 'workflow' ? <Peek id={step.workflow} name={data.main?.name ?? shownName(step)} /> : null}
     </div>
   );
 }

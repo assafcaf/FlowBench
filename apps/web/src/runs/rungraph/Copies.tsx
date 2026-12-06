@@ -1,3 +1,4 @@
+import { shownName } from '@flowbench/core';
 /** A block that runs a nested workflow once per item (docs/runs-copies.md). */
 import type { Workflow } from '@flowbench/schema';
 import { useMemo, useState } from 'react';
@@ -130,7 +131,7 @@ function ByStep({ wf, pass, run }: { wf: Workflow; pass: CopyPass; run: RunView 
         const started = marks.filter((m) => m.r?.status);
         return (
           <li key={s.id}>
-            <span className="x-n">{s.name}</span>
+            <span className="x-n">{shownName(s)}</span>
             <span className="x-marks">
               {started.length
                 ? started.map(({ c, r }) => {

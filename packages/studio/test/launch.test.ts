@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import type { WorkflowFile } from '@flowbench/schema';
+import type { HarnessReadiness, MachineReadiness, ReadinessAsk } from '@flowbench/contracts';
 import { afterAll, describe, expect, it } from 'vitest';
 import {
   claudeMiddleware,
@@ -154,41 +155,37 @@ describe('POST /runs/launch/plan', { timeout: 60_000 }, () => { // real compiles
     expect(status(d)).toBe(before);
   });
 
-  it('checks the engine runs an agent for every harness the version\'s agents run on, as the engine says (ES28, ADR-0043)', async () => {
-    const d = repo();
-    const { runs } = setup([d]);
-    type Agent = { target: string; harnesses?: string[] };
-    const reader = (agent: () => Promise<Agent>): EngineReader => ({ run: () => Promise.reject(new Error('unused')), version: () => Promise.reject(new Error('unused')), agent });
-    const asked = (agent: () => Promise<Agent>) => createLauncher(runs, { start: fakeStart().start, engine: reader(agent) }).plan(body(d));
-    // MINI's agents run on Claude Code
-    expect(stage(await asked(() => Promise.resolve({ target: 'claude' })), 'compile').state).toBe('done');
-    expect(stage(await asked(() => Promise.resolve({ target: 'codex', harnesses: ['codex', 'claude'] })), 'compile').state).toBe('done');
-    const codex = await asked(() => Promise.resolve({ target: 'codex' }));
-    expect(codex.ok).toBe(false);
-    expect(stage(codex, 'compile')).toMatchObject({ state: 'failed', text: 'v4 runs agents on Claude Code, and FlowBench runs no Claude Code agent here (it runs Codex).', fix: 'Set it up in FLOWBENCH_ENGINE_AGENTS (see docs/docker.md), or run those agents on another harness.' });
-    expect(stage(await asked(() => Promise.resolve({ target: 'later', harnesses: ['later', 'pi'] })), 'compile').text).toBe('v4 runs agents on Claude Code, and FlowBench runs no Claude Code agent here (it runs later, Pi).');
-    const down = await asked(() => Promise.reject(new Error('The Gateway does not answer.')));
-    expect(stage(down, 'compile')).toMatchObject({ state: 'failed', text: 'The engine could not say which agent runs: The Gateway does not answer.' });
-  });
-
-  it('refuses a run whose agents say they are not signed in, before anything is written (engine-api/1.6)', async () => {
+  it('checks the version against the machine\'s readiness, by the compiler\'s rules, before anything is written (ADR-0046)', async () => {
     const d = repo();
     const { runs } = setup([d]);
     const before = status(d);
-    type Agent = { target: string; harnesses?: string[]; signIn?: Array<{ harness: string; state: 'signed-in' | 'signed-out' | 'unknown' }> };
-    const reader = (agent: Agent): EngineReader => ({ run: () => Promise.reject(new Error('unused')), version: () => Promise.reject(new Error('unused')), agent: () => Promise.resolve(agent) });
-    const asked = (agent: Agent) => createLauncher(runs, { start: fakeStart().start, engine: reader(agent) }).plan(body(d));
-    const out = await asked({ target: 'claude', harnesses: ['claude', 'codex'], signIn: [{ harness: 'claude', state: 'signed-out' }, { harness: 'codex', state: 'signed-in' }] });
-    expect(out.ok).toBe(false);
-    expect(stage(out, 'compile')).toMatchObject({
-      state: 'failed',
-      text: 'Claude Code is not signed in where FlowBench runs it, so this run could not start its agents.',
-      fix: 'Sign it in, then Look again. With Docker: put the agent\'s token or key in .env and run docker compose up -d (docs/docker.md, "Sign in").',
+    const at = '2026-12-06T10:00:00.000Z';
+    const h = (harness: string, o: Partial<HarnessReadiness> = {}): HarnessReadiness => ({ harness, command: `${harness}-acp`, found: true, started: true, transports: { http: true, sse: true }, authMethods: [], signIn: 'signed-in', signInBy: 'agent', from: 'environment', checkedAt: at, ...o });
+    const asks: ReadinessAsk[] = [];
+    const reader = (answer: () => Promise<MachineReadiness>): EngineReader => ({
+      run: () => Promise.reject(new Error('unused')),
+      version: () => Promise.reject(new Error('unused')),
+      readiness: (ask) => {
+        asks.push(ask);
+        return answer();
+      },
     });
+    const asked = (harnesses: HarnessReadiness[]) => createLauncher(runs, { start: fakeStart().start, engine: reader(() => Promise.resolve({ harnesses, secrets: [], programs: [], servers: [], checkedAt: at })) }).plan(body(d));
+    // MINI's agents run on Claude Code
+    expect(stage(await asked([h('claude')]), 'compile').state).toBe('done');
+    expect(asks[0]).toEqual({ secrets: [], programs: [], harnesses: ['claude'], fresh: false });
+    const none = await asked([h('codex')]);
+    expect(none.ok).toBe(false);
+    expect(stage(none, 'compile')).toMatchObject({ state: 'failed', text: 'v4 cannot run on this machine yet', fix: 'Fix it in Settings › Runs, then Look again.', output: 'This workflow runs agents on Claude Code, and this machine runs no Claude Code agent. Add it in Settings › Runs (or FLOWBENCH_ENGINE_AGENTS).' });
+    const out = await asked([h('claude', { signIn: 'signed-out' }), h('codex')]);
+    expect(stage(out, 'compile')).toMatchObject({ state: 'failed', output: 'Claude Code is not signed in where FlowBench runs it. Sign it in (docs/docker.md, "Sign in"), then check again in Settings › Runs.' });
     expect(out.files).toEqual([]);
     expect(status(d)).toBe(before);
-    // a harness this version does not use, or an agent that cannot say, stops nothing
-    expect(stage(await asked({ target: 'claude', harnesses: ['claude', 'codex'], signIn: [{ harness: 'claude', state: 'unknown' }, { harness: 'codex', state: 'signed-out' }] }), 'compile').state).toBe('done');
+    // an agent that cannot say is a note, never "ready"; a harness this version does not use stops nothing
+    const unknown = await asked([h('claude', { signIn: 'unknown', signInBy: 'none' }), h('codex', { signIn: 'signed-out' })]);
+    expect(stage(unknown, 'compile')).toMatchObject({ state: 'done', note: "FlowBench can't tell if Claude Code is signed in. If it is not, its first step stops. Give it a readiness command in Settings › Runs to check." });
+    const down = await createLauncher(runs, { start: fakeStart().start, engine: reader(() => Promise.reject(new Error('The Gateway does not answer.'))) }).plan(body(d));
+    expect(stage(down, 'compile')).toMatchObject({ state: 'failed', text: 'FlowBench could not check the machine it runs on: The Gateway does not answer.' });
   });
 
   it('fails the stage that cannot pass, with its fix, and writes nothing', async () => {

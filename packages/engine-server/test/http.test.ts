@@ -41,9 +41,9 @@ describe('the engine over HTTP', () => {
     const plain = await engine({ clone: c });
     try {
       const r = await plain.send(command('start', 'r1', startBody(c.base, [{ ...agent('write'), harness: 'pi' }])));
-      expect(r.body).toMatchObject({ code: 'refused', message: 'This run\'s workflow runs agents on "pi", and this engine runs none for it (it runs "claude"). Add it to FLOWBENCH_ENGINE_AGENTS. Then start the run again.' });
+      expect(r.body).toMatchObject({ code: 'refused', message: 'This workflow runs agents on Pi, and this machine runs no Pi agent. Add it in Settings › Runs (or FLOWBENCH_ENGINE_AGENTS). Then start the run again.' });
       const two = await plain.send(command('start', 'r3', startBody(c.base, [{ ...agent('write'), harness: 'pi' }, { ...agent('polish'), harness: 'codex' }])));
-      expect(two.body).toMatchObject({ code: 'refused', message: 'This run\'s workflow runs agents on "pi", "codex", and this engine runs none for them (it runs "claude"). Add them to FLOWBENCH_ENGINE_AGENTS. Then start the run again.' });
+      expect(two.body).toMatchObject({ code: 'refused', message: 'This workflow runs agents on Pi, and this machine runs no Pi agent. Add it in Settings › Runs (or FLOWBENCH_ENGINE_AGENTS). This workflow runs agents on Codex, and this machine runs no Codex agent. Add it in Settings › Runs (or FLOWBENCH_ENGINE_AGENTS). Then start the run again.' });
     } finally {
       await plain.close();
     }
@@ -56,23 +56,81 @@ describe('the engine over HTTP', () => {
     }
   });
 
-  it('says whether each harness\'s agent is signed in, asked in an empty folder of its own (engine-api/1.6)', async () => {
+  it('answers one readiness for the machine: each harness checked in an empty folder of its own, the secrets and programs asked (ADR-0046)', async () => {
     const asked: string[] = [];
     const e = await engine({
       cfg: { agents: { codex: { command: 'codex-acp', args: [], env: {} } } },
-      signIn: (cwd) => {
+      env: { JIRA_TOKEN: 'from-env' },
+      missing: ['gh-mcp'],
+      probe: (harness, cmd, cwd) => {
         asked.push(cwd);
-        return Promise.resolve([
-          { harness: 'claude', state: 'signed-out' },
-          { harness: 'codex', state: 'unknown' },
-        ]);
+        return Promise.resolve({ harness, command: cmd.command, found: true, started: true, transports: { http: harness === 'claude', sse: false }, authMethods: [], signIn: harness === 'claude' ? 'signed-out' : 'unknown', signInBy: harness === 'claude' ? 'agent' : 'none' });
       },
     });
     try {
-      expect(await e.get('/v1/agent')).toEqual({ status: 200, body: { target: 'claude', harnesses: ['claude', 'codex'], signIn: [{ harness: 'claude', state: 'signed-out' }, { harness: 'codex', state: 'unknown' }] } });
-      expect(asked).toHaveLength(1);
-      expect(asked[0]).toMatch(/[\\/]sign-in$/u);
+      const r = await e.post('/v1/readiness', { secrets: ['JIRA_TOKEN', 'GH_TOKEN'], programs: ['gh-mcp', 'node'] });
+      expect(r).toMatchObject({
+        status: 200,
+        body: {
+          harnesses: [
+            { harness: 'claude', command: 'my-agent', signIn: 'signed-out', signInBy: 'agent', from: 'environment' },
+            { harness: 'codex', command: 'codex-acp', signIn: 'unknown', signInBy: 'none', from: 'environment' },
+          ],
+          secrets: [{ name: 'JIRA_TOKEN', present: true, from: 'environment' }, { name: 'GH_TOKEN', present: false }],
+          programs: [{ command: 'gh-mcp', found: false }, { command: 'node', found: true }],
+          servers: [],
+        },
+      });
+      expect(asked.length).toBeGreaterThan(0);
+      for (const cwd of asked) expect(cwd).toMatch(/[\\/]readiness$/u);
       expect(existsSync(asked[0] ?? '')).toBe(true);
+      expect((await e.post('/v1/readiness', { fresh: 'yes' })).status).toBe(400);
+    } finally {
+      await e.close();
+    }
+  });
+
+  it('keeps the machine\'s agents and secrets in its own setup, never answers a secret\'s value, and falls back to the environment when one is removed (ADR-0046)', async () => {
+    const e = await engine({ env: { GH_TOKEN: 'from-env' } });
+    try {
+      expect((await e.put('/v1/setup/harnesses/codex', { command: 'codex-acp', args: ['--x'], env: {} })).body).toMatchObject({ harnesses: [{ harness: 'claude' }, { harness: 'codex', from: 'setup' }] });
+      const view = await e.put('/v1/setup/secrets/GH_TOKEN', { value: 's3cret' });
+      expect(view).toEqual({
+        status: 200,
+        body: {
+          harnesses: [
+            { harness: 'claude', command: 'my-agent', args: [], from: 'environment' },
+            { harness: 'codex', command: 'codex-acp', args: ['--x'], from: 'setup' },
+          ],
+          secrets: [{ name: 'GH_TOKEN', from: 'setup' }],
+        },
+      });
+      expect(await e.get('/v1/setup')).toEqual(view);
+      expect(JSON.stringify(view)).not.toContain('s3cret');
+      expect(await e.get('/v1/agent')).toEqual({ status: 200, body: { target: 'claude', harnesses: ['claude', 'codex'] } });
+      expect((await e.del('/v1/setup/secrets/GH_TOKEN')).body).toMatchObject({ secrets: [] });
+      expect((await e.post('/v1/readiness', { secrets: ['GH_TOKEN'] })).body).toMatchObject({ secrets: [{ name: 'GH_TOKEN', present: true, from: 'environment' }] });
+      expect((await e.del('/v1/setup/harnesses/codex')).body).toMatchObject({ harnesses: [{ harness: 'claude' }] });
+      expect(await e.get('/v1/agent')).toEqual({ status: 200, body: { target: 'claude', harnesses: ['claude'] } });
+      expect((await e.put('/v1/setup/secrets/bad-name', { value: 'x' })).status).toBe(400);
+      expect((await e.put('/v1/setup/harnesses/Codex', { command: 'x', args: [], env: {} })).status).toBe(400);
+      expect((await e.get('/v1/setup/secrets/GH_TOKEN')).status).toBe(405);
+      expect((await e.put('/v1/setup/harnesses/codex', { command: '' })).status).toBe(400);
+      expect((await e.put('/v1/setup/secrets/X', { value: '' })).status).toBe(400);
+      expect((await e.get('/v1/readiness')).status).toBe(405);
+      expect((await e.post('/v1/setup', {})).status).toBe(405);
+    } finally {
+      await e.close();
+    }
+  });
+
+  it('refuses a start whose agent is signed out or whose program is missing, saying what to do, before any step runs (ADR-0046)', async () => {
+    const c = clone();
+    const e = await engine({ clone: c, probe: (harness, cmd) => Promise.resolve({ harness, command: cmd.command, found: true, started: true, transports: { http: true, sse: true }, authMethods: [], signIn: 'signed-out', signInBy: 'agent' }) });
+    try {
+      const r = await e.send(command('start', 'r1', startBody(c.base)));
+      expect(r.body).toMatchObject({ code: 'refused', message: 'Claude Code is not signed in where FlowBench runs it. Sign it in (docs/docker.md, "Sign in"), then check again in Settings › Runs. Then start the run again.' });
+      expect((await e.get('/v1/runs')).body).toEqual({ runs: [] });
     } finally {
       await e.close();
     }
@@ -88,7 +146,7 @@ describe('the engine over HTTP', () => {
       const none = await e.send(command('start', 'r1', bound(['linear-mcp'])));
       expect(none.body).toMatchObject({ code: 'refused', message: 'The tracker this run binds is the tool server "linear-mcp", and this engine has none by that name. Add it to FLOWBENCH_ENGINE_SERVERS. Then start the run again.' });
       const unset = await e.send(command('start', 'r2', bound(['jira-mcp'])));
-      expect(unset.body).toMatchObject({ code: 'refused', message: 'The tool server "jira-mcp" (the run\'s tracker) needs JIRA_TOKEN, and the engine\'s environment has none. Set it where the engine starts (in Docker: FLOWBENCH_TOOLS_ENV). Then start the run again.' });
+      expect(unset.body).toMatchObject({ code: 'refused', message: 'The tool server "jira-mcp" (the run\'s tracker) needs JIRA_TOKEN, and this machine has no value for it. Set JIRA_TOKEN in Settings › Runs. Then start the run again.' });
       // an empty value is no value: the server would start without its host
       const empty = await e.send(command('start', 'r3', bound(['gh-mcp'])));
       expect(empty.body).toMatchObject({ code: 'refused', message: expect.stringContaining('"gh-mcp" (the run\'s tracker) needs GH_HOST,') as unknown });

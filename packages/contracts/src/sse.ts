@@ -2,7 +2,8 @@
  * Server-sent events, read as the HTML standard defines them (§9.2.6): lines end in LF, CR or
  * CRLF; a blank line ends an event; `id:` sets the last event id, `event:` the type, `data:` lines
  * join with LF; a line starting with `:` is a comment (the engine's keep-alive). Pure: text in,
- * events out, so the parser is proven without a socket.
+ * events out, so the parser is proven without a socket. Shared by every side that reads a stream:
+ * the Gateway reading its sources (ADR-0050) and the clients reading the Gateway.
  */
 
 /** One event as the stream sent it. */

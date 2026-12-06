@@ -5,6 +5,7 @@
  * and the block kinds, with the same SVG icons as the canvas. A kind that runs something (Script,
  * pass/fail, Sub-workflow, Agent step) asks which one as a second step of the same list.
  */
+import { nameOf as stepNameOf } from '../store/names';
 import type { Port, Slug, StepKind, WorkflowFile } from '@flowbench/schema';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { currentWorkflow, editor, useEditor } from '../store/editor';
@@ -169,7 +170,7 @@ function QuickPopover({ req }: { req: QuickReq }) {
   }, [doc, wfId, req, q, then]);
 
   const wf = wfOf(doc, wfId);
-  const nameOf = (id: Slug) => wf?.steps.find((s) => s.id === id)?.name ?? id;
+  const nameOf = (id: Slug) => stepNameOf(doc, wfId, id);
   const conn = req.splice ? wf?.connections.find((c) => c.id === req.splice) : undefined;
   const title = then
     ? NEXT[then]!.title

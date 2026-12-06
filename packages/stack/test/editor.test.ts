@@ -67,7 +67,7 @@ describe('the editor Assistant in the containers (compose.yaml)', () => {
     const ours = editorProfile({ root: '/app', gatewayUrl: 'http://gateway:7430', readDirs: ['/repos'] }, '/data/assistant/editor.md');
     expect(r.value.profiles['editor']).toMatchObject(ours);
     const tools = r.value.servers[TOOLS_SERVER];
-    const local = editorServers({ root: '/app', gatewayUrl: 'http://gateway:7430', readDirs: [] })[TOOLS_SERVER] as { args: string[]; env: Record<string, string> };
+    const local = editorServers({ root: '/app', gatewayUrl: 'http://gateway:7430', readDirs: [], built: true })[TOOLS_SERVER] as { args: string[]; env: Record<string, string> };
     expect(tools?.type === 'stdio' ? { args: tools.args, env: tools.env } : undefined).toEqual({ args: local.args.map((x) => x.replaceAll('\\', '/')), env: local.env }); // the containers are Linux; on Windows join() gives backslashes
   });
 });

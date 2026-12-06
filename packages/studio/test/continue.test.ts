@@ -138,7 +138,7 @@ function setup(d: string, read: Partial<{ events: EngineEvent[]; dir?: string; c
   const engine: EngineReader = {
     run: () => (read.fail !== undefined ? Promise.reject(new Error(read.fail)) : Promise.resolve({ events: read.events ?? [], ...('dir' in read ? (read.dir !== undefined ? { dir: read.dir } : {}) : { dir: d }), ...(read.continuedAs !== undefined ? { continuedAs: read.continuedAs } : {}) })),
     version: () => Promise.resolve(read.doc ?? MINI),
-    agent: () => Promise.resolve({ target: 'claude' }),
+    readiness: () => Promise.resolve({ harnesses: [{ harness: 'claude', command: 'claude-acp', found: true, started: true, transports: { http: true, sse: true }, authMethods: [], signIn: 'signed-in', signInBy: 'agent', from: 'environment', checkedAt: '2026-12-06T10:00:00.000Z' }], secrets: [], programs: [], servers: [], checkedAt: '2026-12-06T10:00:00.000Z' }),
   };
   return { runs, launcher: createLauncher(runs, { start, engine }), started };
 }

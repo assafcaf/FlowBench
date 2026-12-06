@@ -1,6 +1,7 @@
 /** The compile side of the preview, without React: compile cached on the source hash, the
  *  "last compile" baseline for +/~/- markers, the display tree, origin labels and a line diff.
  *  The kit comes from one import (switch it here only). */
+import { nameOf as stepNameOf } from '../store/names';
 import { KEYS, readJson, writeJson } from '../storage';
 import { compile, COMPILER_VERSION, diffTrees, originKey, ownerOf, sourceHash, type TreeDiff, type TreeDiffEntry } from '@flowbench/core';
 import { KIT } from '@flowbench/kit';
@@ -91,7 +92,16 @@ export interface OwnerGroup {
   dir: TreeDir;
 }
 
-export function displayTree(tree: FileTree, diff: TreeDiff, before?: FileTree): { repo: TreeDir; harness: TreeDir; files: TreeFile[]; groups: OwnerGroup[] } {
+export function displayTree(
+  tree: FileTree,
+  diff: TreeDiff,
+  before?: FileTree,
+): {
+  repo: TreeDir;
+  harness: TreeDir;
+  files: TreeFile[];
+  groups: OwnerGroup[];
+} {
   const marks = new Map<string, TreeDiffEntry>(diff.entries.map((e) => [e.path, e]));
   const files: TreeFile[] = tree.files.map((f) => {
     const shown = shownOf(f);
@@ -222,13 +232,13 @@ export function viewOrigin(o: Origin, doc: WorkflowFile): OriginView {
   let hue = m.hue;
   if (o.kind === 'step') {
     const s = wf?.steps.find((x) => x.id === o.id);
-    label = s?.name ?? o.id;
+    label = s && wf ? stepNameOf(doc, wf.id, s.id) : o.id;
     glyph = STEP_GLYPH[s?.kind ?? ''] ?? m.glyph;
     if (s) icon = { step: s.kind };
     if (s?.kind === 'agent') hue = 'var(--t-agent)';
   } else if (o.kind === 'connection') {
     const c = wf?.connections.find((x) => x.id === o.id);
-    const nm = (id?: Slug) => wf?.steps.find((x) => x.id === id)?.name ?? id ?? '?';
+    const nm = (id?: Slug) => (wf && id ? stepNameOf(doc, wf.id, id) : (id ?? '?'));
     if (c) label = c.kind === 'loop' ? `back to ${nm(c.to.step)}` : `${nm(c.from.step)} → ${nm(c.to.step)}`;
     if (c?.kind === 'loop') {
       glyph = '↺';

@@ -71,11 +71,16 @@ Runs and the Assistant start Claude Code by default, which signs in with one of:
   where Claude Code is installed and paste the token it prints.
 - `ANTHROPIC_API_KEY`: a key from the Anthropic Console.
 
-Put it in `.env` and run `npm run docker:up` again. To check: Assistant settings (⚙ in the editor's
-Assistant) says **Works** and lists the models; with no sign-in it says the agent is not signed in.
-The Run dialog asks the engine's agents the same before it writes anything, and refuses a run whose
-agents say they are not signed in, naming them (ADR-0045). Codex and Pi sign in as "Codex and Pi"
-says.
+Put it in `.env` and run `npm run docker:up` again. To check: **Settings › Runs** (⚙ in the editor's
+Assistant) lists every agent that runs workflow steps and says, for each, **Signed in**, **Not
+signed in** or **Can't tell** (ADR-0046). The Run dialog and the engine judge a run by the same
+answer, before anything is written. "Can't tell" is a warning: that agent does not say whether it
+is signed in, so give it a readiness command there (one that exits 0 when signed in), or check its
+sign-in yourself. Codex and Pi sign in as "Codex and Pi" says.
+
+The secrets tool servers read as `${NAME}` (a tracker's token) can be set on the same page: the
+engine keeps them in its data volume and never shows them again. A value in the engine's
+environment (`FLOWBENCH_TOOLS_ENV`) still counts, and one set on the page wins over it.
 
 ## The Run dialog
 
@@ -166,7 +171,10 @@ npm run docker:dev
 ```
 
 (`docker compose -f compose.yaml -f compose.dev.yaml up --watch`, plus removing the old images each
-rebuild leaves: see "Old images"). Same services, images and volumes, but:
+rebuild leaves: see "Old images"). Same services, images and volumes, but the services run from
+their sources instead of the built JavaScript the images carry (`docker/build.mjs` bundles each
+service at image build; the web image serves the built app, so no tsx, esbuild or Vite runs in a
+plain `up`):
 
 - `docker compose watch` copies every file you change under `packages/`, `apps/`, `skills/` and
   `examples/` into the running containers. It watches on your machine, so it works on Windows,

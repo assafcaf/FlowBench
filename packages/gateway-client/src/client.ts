@@ -7,6 +7,8 @@
  * It decides nothing: who acts, which runs are yours and what a run does are the Gateway's and the
  * engine's. The client only carries the request and proves the answer.
  */
+import type {
+  ReadinessAsk} from '@flowbench/contracts';
 import {
   CLIENT_HEADER,
   CONTRACT_HEADER,
@@ -19,6 +21,8 @@ import {
   RunDeleted,
   RunFilesAnswer,
   EngineAgent,
+  MachineReadiness,
+  SetupView,
   Me,
   MyRun,
   MyRunPage,
@@ -42,9 +46,11 @@ import {
   type StartRequestInput,
   PreflightAnswer,
   type PreflightRequestInput,
+  type SetupHarness,
 } from '@flowbench/contracts';
 import type { z } from 'zod';
-import { SseParser } from './sse.js';
+import { SseParser, runTopic } from '@flowbench/contracts';
+import { liveFrames, type Subscribe } from './live.js';
 
 /** The `fetch` the client uses: the platform's, or one a test or a door passes in. */
 export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
@@ -57,6 +63,11 @@ export interface ClientOptions {
   /** The session to send as a bearer token; none when a door in front adds it. */
   session?: () => string | undefined;
   fetch?: Fetch;
+  /**
+   * The shared live stream (ADR-0050): when given, `stream` reads its topic there instead of
+   * opening a connection of its own. The browser passes it; a tool that follows one run needs none.
+   */
+  live?: Subscribe;
 }
 
 export type RegistryType = RegistryRequestType;
@@ -82,6 +93,35 @@ export class GatewayClient {
     return this.call('GET', '/v1/engine/agent', EngineAgent);
   }
 
+  /** GW18 (ADR-0046): the machine's readiness; `ask` names secrets and programs to answer for, or asks a fresh check. */
+  engineReadiness(ask: z.input<typeof ReadinessAsk> = {}): Promise<Result<MachineReadiness>> {
+    return this.call('POST', '/v1/engine/readiness', MachineReadiness, ask);
+  }
+
+  /** GW18: what the machine is set up with (secret names only, never values). */
+  engineSetup(): Promise<Result<SetupView>> {
+    return this.call('GET', '/v1/engine/setup', SetupView);
+  }
+
+  /** GW18: run this harness's agent with `def` on this machine. */
+  putHarness(harness: string, def: SetupHarness): Promise<Result<SetupView>> {
+    return this.call('PUT', `/v1/engine/setup/harnesses/${encodeURIComponent(harness)}`, SetupView, def);
+  }
+
+  /** GW18: back to what the environment says for this harness. */
+  removeHarness(harness: string): Promise<Result<SetupView>> {
+    return this.call('DELETE', `/v1/engine/setup/harnesses/${encodeURIComponent(harness)}`, SetupView);
+  }
+
+  /** GW18: a secret's value, written and never read back. */
+  putSecret(name: string, value: string): Promise<Result<SetupView>> {
+    return this.call('PUT', `/v1/engine/setup/secrets/${encodeURIComponent(name)}`, SetupView, { value });
+  }
+
+  removeSecret(name: string): Promise<Result<SetupView>> {
+    return this.call('DELETE', `/v1/engine/setup/secrets/${encodeURIComponent(name)}`, SetupView);
+  }
+
   /** The person's runs, newest first; `before` is the page before's `next`. */
   runs(before?: string, limit?: number): Promise<Result<MyRunPage>> {
     const q = new URLSearchParams();
@@ -100,7 +140,7 @@ export class GatewayClient {
     return this.call('POST', '/v1/runs', CommandAnswer, request, key);
   }
 
-  /** gateway/1.5 (ADR-0048 item 3): everything a start would check, with nothing written. */
+  /** gateway/1.7 (ADR-0048 item 3): everything a start would check, with nothing written. */
   preflight(request: PreflightRequestInput): Promise<Result<PreflightAnswer>> {
     return this.call('POST', '/v1/runs/preflight', PreflightAnswer, request);
   }
@@ -227,6 +267,7 @@ export class GatewayClient {
    * repeated; `onLink` hears each change of the link. A refusal (not the owner, no such run) ends it.
    */
   async *stream(runId: string, after: number, signal: AbortSignal, onLink: (state: 'open' | 'lost') => void = () => undefined, retryMs: (attempt: number) => Promise<void> = () => Promise.resolve()): AsyncGenerator<EngineEvent, Result<null>> {
+    if (this.o.live !== undefined) return yield* this.liveStream(this.o.live, runId, after, signal, onLink);
     let last = after;
     let attempt = 0;
     const stopped = (): boolean => signal.aborted;
@@ -287,6 +328,27 @@ export class GatewayClient {
     return ok(null);
   }
 
+  /** GW17: the run's topic on the shared live stream, proven as the run stream is. */
+  private async *liveStream(live: Subscribe, runId: string, after: number, signal: AbortSignal, onLink: (state: 'open' | 'lost') => void): AsyncGenerator<EngineEvent, Result<null>> {
+    const it = liveFrames(live, runTopic(runId), after, signal);
+    let last = after;
+    for (;;) {
+      const n = await it.next();
+      if (n.done === true) return n.value === undefined ? ok(null) : { ok: false, error: n.value };
+      const f = n.value;
+      if (f.kind === 'link') {
+        onLink(f.state);
+        continue;
+      }
+      if (f.kind !== 'event') continue;
+      const e = checkEvent(f.event);
+      if (!e.ok) return this.broken(`an event of ${runId}: ${e.error.message}`);
+      if (e.value.seq !== last + 1 || f.seq !== e.value.seq) return this.broken(`the stream of ${runId} sent event ${String(e.value.seq)} after ${String(last)}`);
+      last = e.value.seq;
+      yield e.value;
+    }
+  }
+
   private headers(key?: string): Record<string, string> {
     const h: Record<string, string> = { [CONTRACT_HEADER]: GATEWAY_CONTRACT, [CLIENT_HEADER]: this.o.client };
     const s = this.o.session?.();
@@ -295,7 +357,7 @@ export class GatewayClient {
     return h;
   }
 
-  private async call<S extends z.ZodType>(method: 'GET' | 'POST' | 'DELETE', path: string, schema: S, body?: unknown, key?: string): Promise<Result<z.infer<S>>> {
+  private async call<S extends z.ZodType>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, schema: S, body?: unknown, key?: string): Promise<Result<z.infer<S>>> {
     const headers = this.headers(key);
     if (body !== undefined) headers['content-type'] = 'application/json';
     let res: Response;

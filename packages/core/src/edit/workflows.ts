@@ -46,19 +46,18 @@ export function newWorkflow(doc: WorkflowFile, o: NewWorkflowOpts): Workflow {
     ? {
         id: 'start',
         kind: 'trigger',
-        name: 'Start',
         on: 'manual',
         command: o.command ?? uniqueName(o.id, startedCommands(doc)),
         ...(o.argumentHint ? { argumentHint: o.argumentHint } : {}),
         outputs: input ? [{ ...input }] : [],
       }
-    : { id: 'start', kind: 'trigger', name: 'Start', on: 'called', outputs: input ? [{ ...input }] : [] };
+    : { id: 'start', kind: 'trigger', on: 'called', outputs: input ? [{ ...input }] : [] };
   const joined = o.started || o.through ? input : undefined;
   return {
     id: o.id,
     name: o.name,
     description: o.description ?? '',
-    steps: [trigger, { id: 'done', kind: 'end', name: 'Done', inputs: joined ? [{ ...joined }] : [] }],
+    steps: [trigger, { id: 'done', kind: 'end', inputs: joined ? [{ ...joined }] : [] }],
     connections: [
       joined
         ? { id: 'start-done', kind: 'handoff', from: { step: 'start', port: joined.name }, to: { step: 'done', port: joined.name } }

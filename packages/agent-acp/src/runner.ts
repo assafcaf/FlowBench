@@ -180,7 +180,7 @@ export async function probeHarness(o: Pick<AcpRunnerOptions, 'env' | 'servers' |
     }
     if (cmd.readiness === undefined) return { ...seen, signIn: 'unknown', signInBy: 'none', reason: 'its agent does not say, and it has no readiness command' };
     const code = await exec({ command: cmd.readiness.command, args: cmd.readiness.args, cwd, env: env() }, deadlineMs);
-    return code === 0 ? { ...seen, signIn: 'signed-in', signInBy: 'command' } : { ...seen, signIn: code === undefined ? 'unknown' : 'signed-out', signInBy: 'command', ...(code === undefined ? { reason: `its readiness command "${cmd.readiness.command}" could not run` } : {}) };
+    return code === 0 ? { ...seen, signIn: 'signed-in', signInBy: 'command' } : { ...seen, signIn: code === undefined ? 'unknown' : 'signed-out', signInBy: 'command', ...(code === undefined ? { reason: `its readiness command "${cmd.readiness.command}" could not run or did not end in time` } : {}) };
   } catch (e) {
     return { ...base, found: true, started: false, signIn: 'unknown', signInBy: 'none', reason: `it did not start: ${message(e)}` };
   } finally {

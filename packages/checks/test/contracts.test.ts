@@ -25,7 +25,7 @@ describe('compareContract (ADR-0055): what an older reader accepts', () => {
     expect(kinds(before, after)).toEqual(['additive: Agent.signIn is a new optional field', 'additive: Event has a new option type="C", which older readers skip', 'additive: Fresh is new']);
   });
 
-  it('a removed, newly required, no longer required or retyped field, a new closed option or enum value, a new bound and a removed shape are breaking', () => {
+  it('an answer: a removed, no longer required or retyped field, a new closed option or enum value, a new bound and a removed shape are breaking', () => {
     const before = contract('x/1.0', { Agent, Opt: z.strictObject({ o: z.string().optional(), r: z.string() }), Closed: z.union([z.strictObject({ k: z.literal('a') })]), E: z.enum(['a']), S: z.string(), Gone: z.string() });
     const after = contract('x/1.0', {
       Agent: z.strictObject({ target: z.number(), extra: z.string() }),
@@ -35,26 +35,61 @@ describe('compareContract (ADR-0055): what an older reader accepts', () => {
       S: z.string().max(3),
     });
     const found = kinds(before, after);
-    expect(found).toEqual(
+    expect(found.filter((f) => f.startsWith('breaking'))).toEqual(
       expect.arrayContaining([
         'breaking: Agent.harnesses was removed',
         'breaking: Agent.target changed its type',
-        'breaking: Agent.extra is a new required field',
-        'breaking: Opt.o became required',
         'breaking: Opt.r is no longer required',
         'breaking: Closed has a new option k="b", which older readers refuse',
-        'breaking: E changed its enum',
+        'breaking: E may be "b", which older readers refuse',
         'breaking: S changed its maxLength',
         'breaking: Gone was removed',
       ]),
     );
-    expect(found.every((f) => f.startsWith('breaking'))).toBe(true);
+    // what a tolerant reader takes in its stride: a new field (it drops it), a field now always sent
+    expect(found.filter((f) => f.startsWith('additive')).sort()).toEqual(['additive: Agent.extra is a new field, which older readers drop', 'additive: Opt.o is always sent']);
   });
 
-  it('a new option of a union that is not marked open is breaking, and so is a lost option of an open one', () => {
+  it('a new option of a union that is not marked open is breaking for an answer', () => {
     const closed = (n: number) => contract('x/1.0', { U: z.discriminatedUnion('type', [z.strictObject({ type: z.literal('A') }), ...(n > 1 ? [z.strictObject({ type: z.literal('B') })] : [])]) });
     expect(kinds(closed(1), closed(2))).toEqual(['breaking: U has a new option type="B", which older readers refuse']);
-    expect(kinds(contract('x/1.0', { E: Event() }), contract('x/1.0', { E: z.discriminatedUnion('type', [z.strictObject({ type: z.literal('A') })]).meta({ open: true }) }))).toEqual(['breaking: E lost its option type="B"']);
+  });
+
+  it('an answer that sends less (an enum value, a union option, even of an open union) is additive', () => {
+    expect(kinds(contract('x/1.0', { E: Event() }), contract('x/1.0', { E: z.discriminatedUnion('type', [z.strictObject({ type: z.literal('A') })]).meta({ open: true }) }))).toEqual(['additive: E no longer sends type="B"']);
+    expect(kinds(contract('x/1.0', { E: z.enum(['a', 'b']) }), contract('x/1.0', { E: z.enum(['a']) }))).toEqual(['additive: E is no longer "b"']);
+  });
+
+  it('a command (marked so) may accept more: a field it no longer requires, a new optional field, a new value or option', () => {
+    const cmd = <S extends z.ZodType>(x: S) => x.meta({ direction: 'command' });
+    const before = contract('registry/1.1', { Create: cmd(z.strictObject({ project: z.string(), name: z.string(), how: z.enum(['a']) })), Call: cmd(z.discriminatedUnion('op', [z.strictObject({ op: z.literal('a') })])) });
+    const after = contract('registry/1.1', {
+      Create: cmd(z.strictObject({ project: z.string().optional(), name: z.string(), how: z.enum(['a', 'b']), note: z.string().optional() })),
+      Call: cmd(z.discriminatedUnion('op', [z.strictObject({ op: z.literal('a') }), z.strictObject({ op: z.literal('b') })])),
+    });
+    expect(kinds(before, after).sort()).toEqual(['additive: Call accepts a new option op="b"', 'additive: Create.how accepts "b" too', 'additive: Create.note is a new optional field', 'additive: Create.project may be left out']);
+  });
+
+  it('a command may not ask for more or accept less: a new or newly required field, a removed field, a value or option it no longer accepts', () => {
+    const cmd = <S extends z.ZodType>(x: S) => x.meta({ direction: 'command' });
+    const before = contract('x/1.0', { C: cmd(z.strictObject({ a: z.string(), o: z.string().optional(), how: z.enum(['a', 'b']) })), U: cmd(z.discriminatedUnion('op', [z.strictObject({ op: z.literal('a') }), z.strictObject({ op: z.literal('b') })])) });
+    const after = contract('x/1.0', { C: cmd(z.strictObject({ o: z.string(), how: z.enum(['a']), r: z.string() })), U: cmd(z.discriminatedUnion('op', [z.strictObject({ op: z.literal('a') })])) });
+    expect(kinds(before, after).sort()).toEqual(['breaking: C.a was removed', 'breaking: C.how no longer accepts "b"', 'breaking: C.o became required', 'breaking: C.r is a new required field', 'breaking: U no longer accepts op="b"']);
+  });
+
+  it('a version constant opened to a pattern its old value matches (sameMajor) is additive; another pattern is breaking', () => {
+    const before = contract('import/0', { Run: z.strictObject({ type: z.literal('RunImported'), contract: z.literal('import/0') }) });
+    const open = contract('import/0.1', { Run: z.strictObject({ type: z.literal('RunImported'), contract: z.string().regex(/^import\/0(?:\.\d+)?$/) }) });
+    const other = contract('import/0.1', { Run: z.strictObject({ type: z.literal('RunImported'), contract: z.string().regex(/^import\/1(?:\.\d+)?$/) }) });
+    expect(kinds(before, open)).toEqual([String.raw`additive: Run.contract accepts more than "import/0" (^import\/0(?:\.\d+)?$)`]);
+    expect(checkVersionRule('imported.ts', before, open)).toEqual([]);
+    expect(kinds(before, other)).toEqual(['breaking: Run.contract changed its value']);
+  });
+
+  it('an answer made optional says how to mark a command, so a command that loosens is not taken for a break', () => {
+    const f = checkVersionRule('registry.ts', contract('registry/1.1', { C: z.strictObject({ p: z.string() }) }), contract('registry/1.2', { C: z.strictObject({ p: z.string().optional() }) }));
+    expect(f).toHaveLength(1);
+    expect(f[0]?.message).toContain(".meta({ direction: 'command' })");
   });
 
   it('a description is not a change; the same shapes are no change', () => {

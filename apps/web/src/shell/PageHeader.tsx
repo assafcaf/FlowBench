@@ -9,7 +9,8 @@
 import { StatusPill } from '../validate/StatusPill';
 import type { Slug } from '@flowbench/schema';
 import type { ReactNode } from 'react';
-import { currentWorkflow, useEditor } from '../store/editor';
+import { currentWorkflow, editor, useEditor } from '../store/editor';
+import { layoutStore } from './layout';
 import { wfOf } from '../store/ops';
 import { href, inProject, isEditable, workflowHref, type Route } from '../store/route';
 import { SaveVersion, VersionControls } from '../claude/draft';
@@ -73,11 +74,20 @@ function useTitle(route: Route): { crumbs: Crumb[]; title: ReactNode } {
           ),
           href: workflowHref(id, trail.slice(0, i)),
         })),
+        // The title opens the workflow's own details (its name and description) beside the canvas.
         title: (
-          <>
+          <button
+            type="button"
+            className="x-tbtn"
+            title="Name and description"
+            onClick={() => {
+              editor().getState().select(null);
+              layoutStore.getState().setDetails(!layoutStore.getState().details);
+            }}
+          >
             <TypeIcon kind={started ? { entity: 'workflow' } : { step: 'workflow' }} className="x-eg" />
             {nameOf(wfId)}
-          </>
+          </button>
         ),
       };
     }

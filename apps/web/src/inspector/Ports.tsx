@@ -7,7 +7,7 @@ import { workflowPorts, type EffectivePort } from '@flowbench/core';
 import type { Connection, Port, Slug, Step, WorkflowFile } from '@flowbench/schema';
 import { useState } from 'react';
 import { editor } from '../store/editor';
-import { portify, uniqueName, wfOf } from '../store/ops';
+import { portify, typeOnward, uniqueName, wfOf } from '../store/ops';
 import { StepChip } from '../ui/Chip';
 import { Button, CommitInput } from '../ui/controls';
 import { Menu, type MenuItem } from '../ui/Menu';
@@ -65,11 +65,17 @@ function PortRow({ doc, wf, step, p, dir, editable, flow }: { doc: WorkflowFile;
           kind: 'artifact',
           title: `What does ${p.name} carry?`,
           allowNew: true,
-          onPick: (name) =>
-            editStep(wf, step.id, (s) => {
+          onPick: (name) => {
+            let onward: string[] = [];
+            editStep(wf, step.id, (s, d) => {
               const port = s[key]?.find((x) => x.name === p.name);
-              if (port) port.artifact = name;
-            }),
+              if (!port) return;
+              port.artifact = name;
+              // an output's new type goes on to the inputs it alone feeds that have none yet
+              if (dir === 'out') onward = typeOnward(d, wf, step.id, p.name, name);
+            });
+            if (onward.length) editor().getState().toast(`${onward.map((n) => `"${n}"`).join(', ')} ${onward.length > 1 ? 'take' : 'takes'} ${name} too.`, true);
+          },
         }),
     });
     items.push({ label: 'Rename', run: () => setRenaming(true) });

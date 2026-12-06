@@ -8,6 +8,7 @@ import {
   addConnectedStep,
   addStep,
   inputFor,
+  nestedPorts,
   outputFor,
   canGive,
   canTake,
@@ -17,7 +18,7 @@ import {
   pasteSteps,
   setPosition,
   removeConnection,
-  removeStep,
+  removeStepJoining,
   setConnectionKind,
   spliceStep,
   stepOf,
@@ -96,7 +97,7 @@ function land(wfId: Slug, id: Slug): void {
 
 /** Adds a block as the quick-add asked: on a wire, after an output, before an input, or at a
  *  place. The new block arrives connected and typed. */
-export function placeBlock(kind: StepKind, opts: NewStepOpts, req: Omit<QuickReq, 'screen'>): void {
+export function placeBlock(kind: StepKind, opts: NewStepOpts, req: Omit<QuickReq, 'screen'>, make?: (d: WorkflowFile) => NewStepOpts): void {
   const st = editor().getState();
   const wfId = currentWorkflow(st);
   let id = '';
@@ -106,14 +107,19 @@ export function placeBlock(kind: StepKind, opts: NewStepOpts, req: Omit<QuickReq
   const wfNow = wfOf(st.doc, wfId);
   const art = req.from?.artifact ?? req.to?.artifact ?? (conn && wfNow ? connectionArtifact(st.doc, wfNow, conn) : undefined);
   if (kind === 'gate' && art && !opts.name) opts = { ...opts, name: `Approve ${art.replace(/-/g, ' ')}` };
+  let refused = '';
   st.edit((d) => {
     const wf = wfOf(d, wfId);
     if (!wf) return;
+    // What the block runs, made in this same edit (a new Library entity or sub-workflow).
+    if (make) opts = { ...opts, ...make(d) };
     keepPositions(wf, shown());
     if (req.splice) {
       const c = wf.connections.find((x) => x.id === req.splice);
       if (!c) return;
       const at = shown()[c.to.step];
+      refused = kind === 'workflow' ? cannotCarry(d, c, opts.workflow) : '';
+      if (refused) return;
       const r = kind === 'gate' || kind === 'check' ? spliceStep(d, wfId, c.id, kind, opts) : spliceOwn(d, wfId, c, kind, opts);
       if (!r) return;
       ({ id, loopTo } = r);
@@ -137,11 +143,27 @@ export function placeBlock(kind: StepKind, opts: NewStepOpts, req: Omit<QuickReq
       ...(req.to && canGive(kind) ? { to: req.to } : {}),
     }));
   });
+  if (refused) return st.toast(refused);
   if (!id) return;
   land(wfId, id);
   const s = stepOf(editor().getState().doc, wfId, id);
   const back = loopTo && stepOf(editor().getState().doc, wfId, loopTo);
   if (back && s) st.toast(`Added "${s.name}". ${kind === 'gate' ? 'Reject' : 'Fail'} goes back to "${back.name}", at most 3 tries.`, true);
+}
+
+/**
+ * Why a sub-workflow block can't go on wire `c`, or '' when it can: it must take something (its
+ * Trigger hands it on) unless the wire only orders, and give something unless the wire only
+ * orders. Refused before anything changes, so the wire stays as it was.
+ */
+export function cannotCarry(d: WorkflowFile, c: Connection, nested: Slug | undefined): string {
+  if (c.kind === 'after' || !c.from.port || !c.to.port) return '';
+  const ports = nested ? nestedPorts(d, nested) : undefined;
+  if (!nested || !ports) return '';
+  const name = wfOf(d, nested)?.name ?? nested;
+  if (!ports.inputs.length) return `"${name}" takes nothing, so it can't go on a wire that carries ${c.from.port}. Give its Start an output first, or connect it by hand.`;
+  if (!ports.outputs.length) return `"${name}" gives nothing back, so it can't go on a wire that carries ${c.from.port}. Give its End an input first, or connect it by hand.`;
+  return '';
 }
 
 /**
@@ -244,9 +266,12 @@ export function deleteStep(id: Slug): void {
   const wfId = currentWorkflow(st);
   const s = stepOf(st.doc, wfId, id);
   if (!s) return;
-  st.edit((d) => removeStep(d, wfId, id));
+  let joined: { from: string; to: string } | undefined;
+  st.edit((d) => {
+    joined = removeStepJoining(d, wfId, id);
+  });
   if (st.ui.selection?.id === id) st.select(null);
-  st.toast(`Deleted ${STEP[s.kind].word.toLowerCase()} "${s.name}"`, true);
+  st.toast(`Deleted ${STEP[s.kind].word.toLowerCase()} "${s.name}"${joined ? `; "${joined.from}" now goes to "${joined.to}"` : ''}`, true);
 }
 
 /** Deletes one connection, with an Undo toast. */

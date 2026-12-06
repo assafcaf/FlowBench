@@ -13,6 +13,9 @@
 .fb-ph .x-proj { color: var(--fg) !important; }
 .fb-ph h1 { display: inline-flex; align-items: center; gap: var(--sp-2); font: var(--text-heading); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fb-ph h1 .x-eg { color: var(--fg-2); }
+.fb-ph h1 .x-tbtn { all: unset; display: inline-flex; align-items: center; gap: var(--sp-2); min-width: 0; margin: 0 calc(-1 * var(--sp-1)); padding: 0 var(--sp-1); border-radius: var(--r-sm); cursor: pointer; overflow: hidden; text-overflow: ellipsis; }
+.fb-ph h1 .x-tbtn:hover { background: var(--bg-hover); }
+.fb-ph h1 .x-tbtn:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .fb-ph.is-plain .x-crumbs { flex: 1; }
 /* the title keeps its room; crumbs shrink first and keep their words, cut with an ellipsis */
 .fb-ph h1 { flex: 0 1 auto; }

@@ -108,11 +108,11 @@ function PickerDialog({ req }: { req: PickerRequest }) {
     if (isEntityKind(req.kind)) {
       const k = req.kind;
       st.edit((d) => {
-        made = newEntity(d, k);
+        made = newEntity(d, k, q);
       });
     } else if (req.kind === 'workflow') {
       st.edit((d) => {
-        made = addWorkflow(d, 'New workflow');
+        made = addWorkflow(d, q.trim() || 'New workflow');
       });
     }
     if (made) choose(made);
@@ -208,6 +208,7 @@ function PickerDialog({ req }: { req: PickerRequest }) {
           <footer>
             <Button kind="quiet" onClick={createNew}>
               <Icon name="add" size={14} /> New {kindWord}
+              {q.trim() ? ` "${q.trim()}"` : ''}
             </Button>
           </footer>
         ) : null}

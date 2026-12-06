@@ -33,7 +33,9 @@ setProjectScope(() => projects.getState().current);
  *  write the canonical hash in place (an old unscoped hash becomes `#/p/<project>/…`). */
 function followLocation() {
   // This listener runs first (registered at load), so location.hash is still what was asked for.
-  const { project, route } = parseLocation(location.hash);
+  // Kept: navigating below rewrites location.hash to the route alone (no selection in it).
+  const asked = location.hash;
+  const { project, route } = parseLocation(asked);
   const st = editor().getState();
   // An old unscoped `#/runs/<rid>` opens in the run's own project (its summary says which).
   if (!project && route.screen === 'run') void openRunProject(route.rid);
@@ -42,7 +44,7 @@ function followLocation() {
     else void openProjectAt(project, route);
   } else if (href(route) !== href(st.route)) st.navigate(route);
   // A block or connection in the hash (`…/step/<id>`, `…/wire/<id>`) opens selected.
-  selectFromHash(editor(), location.hash);
+  selectFromHash(editor(), asked);
   const h = locationOf(editor().getState());
   if (location.hash !== h) history.replaceState(null, '', h);
 }

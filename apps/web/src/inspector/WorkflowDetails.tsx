@@ -1,7 +1,7 @@
 /** Nothing selected: the open workflow's name (the panel title) and description. The harness
  *  settings live on the Project page. */
 import type { Slug, WorkflowFile } from '@flowbench/schema';
-import { wfOf } from '../store/ops';
+import { renameWorkflow, wfOf } from '../store/ops';
 import { Field, Fold, TextArea, TextInput } from '../ui/controls';
 import { editDoc, Row, Text, useLocked } from './common';
 
@@ -16,7 +16,7 @@ export function WorkflowDetails({ doc, wf }: { doc: WorkflowFile; wf: Slug }) {
       ) : (
         <>
           <Field label="Name">
-            <TextInput value={w.name} onChange={(v) => editDoc((d) => (wfOf(d, wf)!.name = v), `wf/${wf}/name`)} />
+            <TextInput value={w.name} onChange={(v) => editDoc((d) => renameWorkflow(d, wf, v), `wf/${wf}/name`)} />
           </Field>
           <Field label="Description">
             <TextArea rows={2} value={w.description} onChange={(v) => editDoc((d) => (wfOf(d, wf)!.description = v), `wf/${wf}/desc`)} />

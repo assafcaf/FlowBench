@@ -17,6 +17,7 @@ import type {
 import {
   addWorkflow as addCoreWorkflow,
   blankStep,
+  decisionsOf,
   entitiesOf,
   nestedPorts,
   findEntity,
@@ -62,31 +63,36 @@ export function entityBlurb(e: AnyEntity): string {
   return 'description' in e ? e.description : (e as RuleDef).text;
 }
 
-/** Workflow ids from the root down to `target`, following Workflow blocks (breadcrumb). */
+/**
+ * Workflow ids from a top workflow down to `target`, following Workflow blocks (breadcrumb). The
+ * top workflows are the root and every other workflow people start (a Trigger not "called"):
+ * each is a page of its own, never a child of the root. A workflow no top workflow reaches is
+ * its own trail.
+ */
 export function trailTo(doc: WorkflowFile, target: Slug): Slug[] {
-  const root = doc.root;
-  if (target === root) return [root];
-  const prev = new Map<Slug, Slug>();
-  const queue = [root];
-  const seen = new Set([root]);
-  while (queue.length) {
-    const id = queue.shift()!;
-    for (const s of wfOf(doc, id)?.steps ?? []) {
-      if (s.kind !== 'workflow' || seen.has(s.workflow)) continue;
-      seen.add(s.workflow);
-      prev.set(s.workflow, id);
-      if (s.workflow === target) {
-        const trail = [target];
-        for (let v = id; v !== undefined; v = prev.get(v)!) {
-          trail.unshift(v);
-          if (v === root) break;
+  const started = (id: Slug) => !!wfOf(doc, id)?.steps.some((s) => s.kind === 'trigger' && s.on !== 'called');
+  const tops = [doc.root, ...doc.workflows.map((w) => w.id).filter((id) => id !== doc.root && started(id))];
+  if (tops.includes(target)) return [target];
+  for (const top of tops) {
+    const prev = new Map<Slug, Slug>();
+    const queue = [top];
+    const seen = new Set([top]);
+    while (queue.length) {
+      const id = queue.shift()!;
+      for (const s of wfOf(doc, id)?.steps ?? []) {
+        if (s.kind !== 'workflow' || seen.has(s.workflow)) continue;
+        seen.add(s.workflow);
+        prev.set(s.workflow, id);
+        if (s.workflow === target) {
+          const trail = [target];
+          for (let v: Slug | undefined = id; v !== undefined; v = v === top ? undefined : prev.get(v)) trail.unshift(v);
+          return trail;
         }
-        return trail;
+        queue.push(s.workflow);
       }
-      queue.push(s.workflow);
     }
   }
-  return wfOf(doc, target) ? [root, target] : [root];
+  return [target];
 }
 
 /* ───────── steps ───────── */
@@ -145,7 +151,7 @@ export function addStep(doc: WorkflowFile, wfId: Slug, kind: StepKind, opts: New
   if (!wf) throw new Error(`no workflow ${wfId}`);
   const name =
     opts.name ??
-    (kind === 'agent' && opts.agent ? titleCase(opts.agent) : kind === 'workflow' && opts.workflow ? wfOf(doc, opts.workflow)?.name : undefined) ??
+    (kind === 'agent' && opts.agent ? titleCase(opts.agent) : (kind === 'script' || kind === 'check') && opts.script ? titleCase(opts.script) : kind === 'workflow' && opts.workflow ? wfOf(doc, opts.workflow)?.name : undefined) ??
     DEFAULT_NAME[kind];
   const id = uniqueName(slugify(name, kind), wf.steps.map((s) => s.id));
   const step = blankStep(kind, id, name, { root: wfId === doc.root, ...(opts.agent ? { agent: opts.agent } : {}), ...(opts.script ? { script: opts.script } : {}), ...(opts.workflow ? { workflow: opts.workflow } : {}) });
@@ -181,11 +187,22 @@ export function syncWorkflowPorts(doc: WorkflowFile, wfId: Slug, id: Slug): void
 /** The layout a new workflow opens with: Trigger left, End to its right. */
 export const newLayout = (): NonNullable<Workflow['layout']> => ({ positions: { start: { x: 0, y: 0 }, done: { x: 320, y: 0 } } });
 
+/** Renames a workflow; the blocks that run it and still carry its old name take the new one
+ *  (a block someone named on purpose keeps its name). */
+export function renameWorkflow(doc: WorkflowFile, id: Slug, name: string): void {
+  const w = wfOf(doc, id);
+  if (!w) return;
+  const old = w.name;
+  w.name = name;
+  for (const x of doc.workflows) for (const s of x.steps) if (s.kind === 'workflow' && s.workflow === id && s.name === old) s.name = name;
+}
+
 /** Creates a workflow (core's one new-workflow shape) and returns its id. A sub-workflow (the
  *  default) starts at a "called" Trigger and runs as a block; a started one gets a slash command
- *  and hands the request to its End, so a block put on that wire is wired at once. */
-export function addWorkflow(doc: WorkflowFile, name: string, started = false): Slug {
-  const id = addCoreWorkflow(doc, { name, started });
+ *  and hands the request to its End, so a block put on that wire is wired at once. `through`: a
+ *  sub-workflow made on a wire takes that wire's port and gives it back (wired at once too). */
+export function addWorkflow(doc: WorkflowFile, name: string, started = false, through?: Port): Slug {
+  const id = addCoreWorkflow(doc, { name, started, ...(through && !started ? { input: through, through: true } : {}) });
   wfOf(doc, id)!.layout = newLayout();
   return id;
 }
@@ -439,8 +456,9 @@ export function pasteSteps(doc: WorkflowFile, wfId: Slug, clip: Clip, at: { x: n
 
 /* ───────── Library ───────── */
 
-export function newEntity(doc: WorkflowFile, kind: EntityKind): Slug {
-  const name = uniqueName(`new-${kind}`, entitiesOf(doc, kind).map((e) => e.name));
+export function newEntity(doc: WorkflowFile, kind: EntityKind, wanted = ''): Slug {
+  // the name the person typed when there is one (made a slug, unique), else a placeholder
+  const name = uniqueName(wanted.trim() ? slugify(wanted, kind) : `new-${kind}`, entitiesOf(doc, kind).map((e) => e.name));
   switch (kind) {
     case 'agent':
       doc.library.agents.push({ name, description: '', system: '', model: 'sonnet' });
@@ -537,4 +555,87 @@ export function moveWorkflow(doc: WorkflowFile, id: Slug, by: -1 | 1): void {
   if (i < 0 || j < 0 || j >= doc.workflows.length) return;
   const [w] = doc.workflows.splice(i, 1);
   doc.workflows.splice(j, 0, w!);
+}
+
+/**
+ * After output `port` of `stepId` was typed `artifact`: every input it alone feeds (a hand-off,
+ * dispatch or message; loops and After wires don't count) that has no type yet takes the same
+ * type, so what the author picked is what the wire carries onward. A Gate's decisions and a
+ * check's pass carry their input on, so typing goes on through them; an agent, a script, an End
+ * and a sub-workflow make or define their own ports, so it stops there. Answers the names of
+ * the blocks whose input was typed.
+ */
+export function typeOnward(doc: WorkflowFile, wfId: Slug, stepId: Slug, port: PortName, artifact: Slug): string[] {
+  const wf = wfOf(doc, wfId);
+  if (!wf) return [];
+  const typed: string[] = [];
+  const queue: Array<{ step: Slug; port: PortName }> = [{ step: stepId, port }];
+  const seen = new Set<string>();
+  const carries = (c: Connection) => c.kind === 'handoff' || c.kind === 'dispatch' || c.kind === 'message';
+  while (queue.length) {
+    const at = queue.shift()!;
+    const k = `${at.step}\u0000${at.port}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    for (const c of wf.connections.filter((x) => carries(x) && x.from.step === at.step && x.from.port === at.port && x.to.port)) {
+      const r = wf.steps.find((s) => s.id === c.to.step);
+      if (!r) continue;
+      const feeds = wf.connections.filter((x) => carries(x) && x.to.step === r.id && x.to.port === c.to.port);
+      if (feeds.length !== 1) continue;
+      if (r.kind === 'check') {
+        // a check's ports follow its feed by themselves: its pass carries the type on
+        queue.push({ step: r.id, port: 'pass' });
+        continue;
+      }
+      if (r.kind !== 'gate' && r.kind !== 'agent' && r.kind !== 'script') continue;
+      const input = r.inputs?.find((p) => p.name === c.to.port);
+      if (!input || input.artifact) continue;
+      input.artifact = artifact;
+      typed.push(r.name);
+      if (r.kind === 'gate') for (const d of decisionsOf(r)) queue.push({ step: r.id, port: d });
+    }
+  }
+  return typed;
+}
+
+/**
+ * Removes a block that sits on one line of the flow and joins its neighbours, the inverse of
+ * putting a block on a wire: when exactly one wire comes in and exactly one goes out (loops
+ * aside), both carry something or both only order, and the types agree, the sender is wired to
+ * the receiver with the incoming wire's kind. Anything else is removed as it is (nothing is
+ * guessed). Answers the names joined, or undefined when nothing was joined.
+ */
+export function removeStepJoining(doc: WorkflowFile, wfId: Slug, id: Slug): { from: string; to: string } | undefined {
+  const wf = wfOf(doc, wfId);
+  if (!wf) return undefined;
+  const ins = wf.connections.filter((c) => c.to.step === id && c.kind !== 'loop' && c.from.step !== id);
+  const outs = wf.connections.filter((c) => c.from.step === id && c.kind !== 'loop' && c.to.step !== id);
+  const a = ins.length === 1 ? ins[0] : undefined;
+  const b = outs.length === 1 ? outs[0] : undefined;
+  let join: Omit<Connection, 'id'> | undefined;
+  if (a && b && a.from.step !== b.to.step) {
+    const ordersOnly = (c: Connection) => c.kind === 'after' || !c.from.port || !c.to.port;
+    const ports = workflowPorts(wf, doc.library);
+    const sent = a.from.port ? ports.get(a.from.step)?.outputs.find((p) => p.name === a.from.port)?.artifact : undefined;
+    const taken = b.to.port ? ports.get(b.to.step)?.inputs.find((p) => p.name === b.to.port)?.artifact : undefined;
+    const already = wf.connections.some((c) => c.from.step === a.from.step && c.to.step === b.to.step && c.kind !== 'loop');
+    if (ordersOnly(a) && ordersOnly(b)) join = { kind: 'after', from: { step: a.from.step }, to: { step: b.to.step } };
+    else if (!ordersOnly(a) && !ordersOnly(b) && (!sent || !taken || sent === taken) && a.kind !== 'dispatch')
+      join = { kind: a.kind, from: { step: a.from.step, port: a.from.port! }, to: { step: b.to.step, port: b.to.port! } };
+    if (already) join = undefined;
+  }
+  removeBlock(wf, id);
+  if (!join) return undefined;
+  addConnection(wf, join);
+  const nameOf = (x: Slug) => wf.steps.find((s) => s.id === x)?.name ?? x;
+  return { from: nameOf(join.from.step), to: nameOf(join.to.step) };
+}
+
+/** Sets a Gate's decisions; the wires of a decision that is gone go with it (a wire may not
+ *  start at a port the block no longer has). */
+export function setDecisions(doc: WorkflowFile, wfId: Slug, gate: Extract<Step, { kind: 'gate' }>, decisions: Slug[]): void {
+  const gone = decisionsOf(gate).filter((x) => !decisions.includes(x));
+  gate.decisions = decisions;
+  const wf = wfOf(doc, wfId);
+  if (wf && gone.length) wf.connections = wf.connections.filter((c) => !(c.from.step === gate.id && c.from.port !== undefined && gone.includes(c.from.port)));
 }

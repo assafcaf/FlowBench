@@ -1,5 +1,5 @@
 /**
- * The engine as the Gateway reaches it (`engine-api/1.6`, ADR-0024): every request with the service
+ * The engine as the Gateway reaches it (`engine-api/1.7`, ADR-0024): every request with the service
  * token and the contract header, every answer proven before it is used (R4). A refusal the engine
  * gives travels on as it is; an engine that does not answer is `unavailable`, naming its URL.
  */
@@ -12,6 +12,8 @@ import {
   EventPage,
   HEALTH_PATHS,
   ImportAnswer,
+  MachineReadiness,
+  SetupView,
   RunDeleted,
   RunFilesAnswer,
   RunLookupAnswer,
@@ -25,12 +27,15 @@ import {
   type RunFilesQuery,
   type EngineImport,
   type RunSummary,
+  type ReadinessAsk,
+  type SecretWrite,
+  type SetupHarness,
 } from '@flowbench/contracts';
 import { z } from 'zod';
 
 /** What the client sends: a method, maybe a body, headers and a stop signal. */
 interface Req {
-  method: 'GET' | 'POST' | 'DELETE';
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE';
   body?: string;
   headers?: Record<string, string>;
   signal?: AbortSignal;
@@ -74,6 +79,31 @@ export class EngineClient {
     if (!r.ok) return r;
     const a = check(EngineAgent, r.value);
     return a.ok ? a : this.broken('its agent', a.error.message);
+  }
+
+  /** ADR-0046: the machine's readiness, with the secrets and programs asked answered too. */
+  async readiness(ask: ReadinessAsk): Promise<Result<MachineReadiness>> {
+    const r = await this.call('/v1/readiness', { method: 'POST', body: JSON.stringify(ask) });
+    if (!r.ok) return r;
+    const a = check(MachineReadiness, r.value);
+    return a.ok ? a : this.broken('its readiness', a.error.message);
+  }
+
+  /** ADR-0046: what the machine is set up with (never a secret's value). */
+  async setup(): Promise<Result<SetupView>> {
+    return this.setupAnswer(await this.call('/v1/setup', { method: 'GET' }));
+  }
+
+  /** ADR-0046: one harness's agent or one secret written (`body`) or removed (no body); the setup after it. */
+  async setupWrite(kind: 'harnesses' | 'secrets', name: string, body: SetupHarness | SecretWrite | undefined): Promise<Result<SetupView>> {
+    const path = `/v1/setup/${kind}/${encodeURIComponent(name)}`;
+    return this.setupAnswer(await this.call(path, body === undefined ? { method: 'DELETE' } : { method: 'PUT', body: JSON.stringify(body) }));
+  }
+
+  private setupAnswer(r: Result<unknown>): Result<SetupView> {
+    if (!r.ok) return r;
+    const a = check(SetupView, r.value);
+    return a.ok ? a : this.broken('its setup', a.error.message);
   }
 
   /** The summaries of the runs named that the engine has a log of. */
@@ -172,7 +202,7 @@ export class EngineClient {
   }
 
   private broken(what: string, why: string): Result<never> {
-    return fail('unavailable', `The engine at ${this.url} answered ${what} with something engine-api/1.6 does not allow: ${why}.`);
+    return fail('unavailable', `The engine at ${this.url} answered ${what} with something engine-api/1.7 does not allow: ${why}.`);
   }
 }
 

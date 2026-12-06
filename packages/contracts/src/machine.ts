@@ -11,9 +11,12 @@ import { z } from 'zod';
 import { SignInState } from './engine-api.js';
 
 const name = z.string().min(1).max(200);
-const harnessId = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/, 'a harness is a lowercase word such as "claude" or "codex"');
+/** A harness id (a compile target such as "claude", "codex", "pi"); also a path segment of the setup API. */
+export const HarnessId = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/, 'a harness is a lowercase word such as "claude" or "codex"');
+export type HarnessId = z.infer<typeof HarnessId>;
 
 /** A secret's name, as a tool server writes it in `${NAME}`: also how the engine stores it. */
+
 export const SecretName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/, 'a secret name is letters, digits and "_", starting with a letter or "_"');
 export type SecretName = z.infer<typeof SecretName>;
 
@@ -27,7 +30,7 @@ export type SetupSource = z.infer<typeof SetupSource>;
 
 /** One harness's agent on this machine, as last checked. */
 export const HarnessReadiness = z.strictObject({
-  harness: harnessId,
+  harness: HarnessId,
   /** The program the engine starts for it. */
   command: name,
   /** The program is on this machine. */
@@ -70,7 +73,7 @@ export type MachineReadiness = z.infer<typeof MachineReadiness>;
 export const ReadinessAsk = z.strictObject({
   secrets: z.array(SecretName).max(500).default([]),
   programs: z.array(name).max(500).default([]),
-  harnesses: z.array(harnessId).max(20).optional(),
+  harnesses: z.array(HarnessId).max(20).optional(),
   fresh: z.boolean().default(false),
 });
 export type ReadinessAsk = z.infer<typeof ReadinessAsk>;
@@ -87,13 +90,14 @@ export type SetupHarness = z.infer<typeof SetupHarness>;
 
 /** `GET /v1/setup`: what the machine is set up with. Secret values are never read back. */
 export const SetupView = z.strictObject({
-  harnesses: z.array(z.strictObject({ harness: harnessId, command: name, args: z.array(z.string()), readiness: z.strictObject({ command: name, args: z.array(z.string()) }).optional(), from: SetupSource })).max(20),
+  harnesses: z.array(z.strictObject({ harness: HarnessId, command: name, args: z.array(z.string()), readiness: z.strictObject({ command: name, args: z.array(z.string()) }).optional(), from: SetupSource })).max(20),
   secrets: z.array(z.strictObject({ name: SecretName, from: SetupSource })).max(500),
 });
 export type SetupView = z.infer<typeof SetupView>;
 
 /** `PUT /v1/setup/secrets/<name>`: a secret's value, written and never read back (ADR-0023). */
 export const SecretWrite = z.strictObject({ value: z.string().min(1).max(16 * 1024) });
+export type SecretWrite = z.infer<typeof SecretWrite>;
 
 /** What a version or a run's plan needs of the machine it runs on. */
 export interface MachineDemand {

@@ -12,7 +12,7 @@ import { z } from 'zod';
 import { Binding, EngineCommands, RunPlace, StartRun } from './engine.js';
 import { RunId, RunSummary, type EngineCommandType } from './engine-api.js';
 
-export const GATEWAY_CONTRACT = 'gateway/1.4';
+export const GATEWAY_CONTRACT = 'gateway/1.5';
 export const GATEWAY_SERVICE = 'gateway';
 
 /** The header a request names its idempotency key in (every POST but sign-in, GW6). */

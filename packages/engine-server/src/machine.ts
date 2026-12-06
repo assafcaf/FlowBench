@@ -13,7 +13,6 @@
 import { chmodSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import Database from 'better-sqlite3';
-import { z } from 'zod';
 import { SetupHarness, type HarnessReadiness, type MachineReadiness, type ProgramReadiness, type ReadinessAsk, type SecretReadiness, type SetupView } from '@flowbench/contracts';
 import { join } from 'node:path';
 import { AgentCommand, agentsByHarness, findProgram, harnessOf, probeHarness, spawnAgent, type AgentCommands, type MachineSetup, type Probed } from '@flowbench/agent-acp';
@@ -225,8 +224,5 @@ export function machineOf(cfg: Pick<EngineConfig, 'dataDir' | 'agent' | 'agents'
     now: () => new Date().toISOString(),
   });
 }
-
-/** A harness id, as a path segment of the setup API. */
-export const HarnessParam = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/, 'a harness is a lowercase word such as "claude" or "codex"');
 
 export { harnessOf };

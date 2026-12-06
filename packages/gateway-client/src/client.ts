@@ -19,6 +19,9 @@ import {
   RunDeleted,
   RunFilesAnswer,
   EngineAgent,
+  MachineReadiness,
+  ReadinessAsk,
+  SetupView,
   Me,
   MyRun,
   MyRunPage,
@@ -40,6 +43,7 @@ import {
   type ServiceError,
   type RunCommandType,
   type StartRequestInput,
+  type SetupHarness,
 } from '@flowbench/contracts';
 import type { z } from 'zod';
 import { SseParser } from './sse.js';
@@ -78,6 +82,35 @@ export class GatewayClient {
   /** What the engine's agent needs of a workflow (gateway/1.3, GW15): the harness target it reads. */
   engineAgent(): Promise<Result<EngineAgent>> {
     return this.call('GET', '/v1/engine/agent', EngineAgent);
+  }
+
+  /** GW17 (ADR-0046): the machine's readiness; `ask` names secrets and programs to answer for, or asks a fresh check. */
+  engineReadiness(ask: z.input<typeof ReadinessAsk> = {}): Promise<Result<MachineReadiness>> {
+    return this.call('POST', '/v1/engine/readiness', MachineReadiness, ask);
+  }
+
+  /** GW17: what the machine is set up with (secret names only, never values). */
+  engineSetup(): Promise<Result<SetupView>> {
+    return this.call('GET', '/v1/engine/setup', SetupView);
+  }
+
+  /** GW17: run this harness's agent with `def` on this machine. */
+  putHarness(harness: string, def: SetupHarness): Promise<Result<SetupView>> {
+    return this.call('PUT', `/v1/engine/setup/harnesses/${encodeURIComponent(harness)}`, SetupView, def);
+  }
+
+  /** GW17: back to what the environment says for this harness. */
+  removeHarness(harness: string): Promise<Result<SetupView>> {
+    return this.call('DELETE', `/v1/engine/setup/harnesses/${encodeURIComponent(harness)}`, SetupView);
+  }
+
+  /** GW17: a secret's value, written and never read back. */
+  putSecret(name: string, value: string): Promise<Result<SetupView>> {
+    return this.call('PUT', `/v1/engine/setup/secrets/${encodeURIComponent(name)}`, SetupView, { value });
+  }
+
+  removeSecret(name: string): Promise<Result<SetupView>> {
+    return this.call('DELETE', `/v1/engine/setup/secrets/${encodeURIComponent(name)}`, SetupView);
   }
 
   /** The person's runs, newest first; `before` is the page before's `next`. */
@@ -288,7 +321,7 @@ export class GatewayClient {
     return h;
   }
 
-  private async call<S extends z.ZodType>(method: 'GET' | 'POST' | 'DELETE', path: string, schema: S, body?: unknown, key?: string): Promise<Result<z.infer<S>>> {
+  private async call<S extends z.ZodType>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, schema: S, body?: unknown, key?: string): Promise<Result<z.infer<S>>> {
     const headers = this.headers(key);
     if (body !== undefined) headers['content-type'] = 'application/json';
     let res: Response;

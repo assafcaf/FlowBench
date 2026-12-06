@@ -20,6 +20,7 @@ import {
   RunLookup,
   RunPageQuery,
   ReadinessAsk,
+  HarnessId,
   SecretName,
   SecretWrite,
   SetupHarness,
@@ -35,7 +36,7 @@ import { ANSWERED, bearer, digest, error, header, query, readBody, sameSecret, s
 import type { CommandResult, Idempotent } from './commands.js';
 import { runFiles } from './files.js';
 import type { RunHost } from './host.js';
-import { HarnessParam, type Machine } from './machine.js';
+import type { Machine } from './machine.js';
 import type { StreamHub } from './stream.js';
 
 export const ENGINE_VERSION = '0.1.0';
@@ -136,11 +137,12 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
   if (setup?.['kind'] !== undefined && setup['name'] !== undefined) {
     if (method !== 'PUT' && method !== 'DELETE') return wrongMethod(res, 'PUT, DELETE');
     const harness = setup['kind'] === 'harnesses';
-    const n = check(harness ? HarnessParam : SecretName, decodeURIComponent(setup['name']));
+    const n = check(harness ? HarnessId : SecretName, decodeURIComponent(setup['name']));
     if (!n.ok) return error(res, n.error);
     if (method === 'DELETE') {
-      const removed = harness ? o.machine.removeHarness(n.value) : o.machine.removeSecret(n.value);
-      return send(res, 200, { removed });
+      if (harness) o.machine.removeHarness(n.value);
+      else o.machine.removeSecret(n.value);
+      return send(res, 200, o.machine.view());
     }
     const body = await readBody(req, res, ENGINE_API_LIMITS.bodyBytes);
     if (body === ANSWERED) return body;
@@ -148,13 +150,13 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
       const def = check(SetupHarness, body.json);
       if (!def.ok) return error(res, def.error);
       o.machine.putHarness(n.value, def.value);
-      return send(res, 200, { harness: n.value, saved: true });
+      return send(res, 200, o.machine.view());
     }
     const v = check(SecretWrite, body.json);
     if (!v.ok) return error(res, v.error);
-    // written, never read back (ADR-0023): the answer says only that it is there
+    // written, never read back (ADR-0023): the answer is the setup, which names secrets only
     o.machine.putSecret(n.value, v.value.value);
-    return send(res, 200, { name: n.value, present: true });
+    return send(res, 200, o.machine.view());
   }
 
   if (path === '/v1/runs') {

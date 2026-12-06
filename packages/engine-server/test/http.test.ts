@@ -93,9 +93,8 @@ describe('the engine over HTTP', () => {
   it('keeps the machine\'s agents and secrets in its own setup, never answers a secret\'s value, and falls back to the environment when one is removed (ADR-0046)', async () => {
     const e = await engine({ env: { GH_TOKEN: 'from-env' } });
     try {
-      expect(await e.put('/v1/setup/harnesses/codex', { command: 'codex-acp', args: ['--x'], env: {} })).toEqual({ status: 200, body: { harness: 'codex', saved: true } });
-      expect(await e.put('/v1/setup/secrets/GH_TOKEN', { value: 's3cret' })).toEqual({ status: 200, body: { name: 'GH_TOKEN', present: true } });
-      const view = await e.get('/v1/setup');
+      expect((await e.put('/v1/setup/harnesses/codex', { command: 'codex-acp', args: ['--x'], env: {} })).body).toMatchObject({ harnesses: [{ harness: 'claude' }, { harness: 'codex', from: 'setup' }] });
+      const view = await e.put('/v1/setup/secrets/GH_TOKEN', { value: 's3cret' });
       expect(view).toEqual({
         status: 200,
         body: {
@@ -106,11 +105,12 @@ describe('the engine over HTTP', () => {
           secrets: [{ name: 'GH_TOKEN', from: 'setup' }],
         },
       });
+      expect(await e.get('/v1/setup')).toEqual(view);
       expect(JSON.stringify(view)).not.toContain('s3cret');
       expect(await e.get('/v1/agent')).toEqual({ status: 200, body: { target: 'claude', harnesses: ['claude', 'codex'] } });
-      expect(await e.del('/v1/setup/secrets/GH_TOKEN')).toEqual({ status: 200, body: { removed: true } });
+      expect((await e.del('/v1/setup/secrets/GH_TOKEN')).body).toMatchObject({ secrets: [] });
       expect((await e.post('/v1/readiness', { secrets: ['GH_TOKEN'] })).body).toMatchObject({ secrets: [{ name: 'GH_TOKEN', present: true, from: 'environment' }] });
-      expect(await e.del('/v1/setup/harnesses/codex')).toEqual({ status: 200, body: { removed: true } });
+      expect((await e.del('/v1/setup/harnesses/codex')).body).toMatchObject({ harnesses: [{ harness: 'claude' }] });
       expect(await e.get('/v1/agent')).toEqual({ status: 200, body: { target: 'claude', harnesses: ['claude'] } });
       expect((await e.put('/v1/setup/secrets/bad-name', { value: 'x' })).status).toBe(400);
       expect((await e.put('/v1/setup/harnesses/Codex', { command: 'x', args: [], env: {} })).status).toBe(400);

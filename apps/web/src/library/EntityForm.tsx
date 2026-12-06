@@ -20,7 +20,7 @@ import { Markdown } from '../ui/Markdown';
 import { AddButton, ChipRow, RemovableChip } from '../inspector/common';
 import { COLLECTION, ENTITY, type EntityKind } from '../ui/types';
 import { PluginBody } from './plugins';
-import { CLAUDE_TOOLS, CodeView, CompiledBody, DelegatedCallout, DocPanel, FilesEditor, FilesView, ImportButton, runtimeOf, scriptTarget, skeletonOf, useCompiled } from './content';
+import { CLAUDE_TOOLS, DEFAULT_MODEL, CodeView, CompiledBody, DelegatedCallout, DocPanel, FilesEditor, FilesView, ImportButton, runtimeOf, scriptTarget, skeletonOf, useCompiled } from './content';
 
 const TOOLS = CLAUDE_TOOLS;
 const HOOK_EVENTS = ['PreToolUse', 'PostToolUse', 'Stop', 'SubagentStop', 'UserPromptSubmit', 'SessionStart', 'Notification'];
@@ -150,7 +150,6 @@ function setAgentModel(e: AgentDef, id: TargetId, v: string) {
 }
 
 /** What an agent with no model of its own runs on (authoring #23): never a pinned model. */
-const DEFAULT_MODEL = "Default (the harness's)";
 
 const WORKSPACE = { shared: 'Shared', worktree: 'Own worktree', readonly: 'Read-only' } as const;
 
@@ -203,7 +202,7 @@ function AgentDefs({ a, edit, more, showMore }: { a: AgentDef; edit: boolean; mo
             {!alias ? <TextInput mono value={model} ariaLabel="Model id" onChange={(v) => ed((e) => (e.model = v), 'model')} /> : null}
           </span>
         ) : (
-          a.model === undefined ? <span>{DEFAULT_MODEL}</span> : <code>{model}</code>
+          a.model === undefined || a.model === 'inherit' ? <span>{DEFAULT_MODEL}</span> : <code>{model}</code>
         )}
         {multi
           ? targets.map((t) => {
@@ -212,7 +211,7 @@ function AgentDefs({ a, edit, more, showMore }: { a: AgentDef; edit: boolean; mo
                 <TextInput key={t.id} mono value={a.models?.[t.id] ?? ''} ariaLabel={`Model on ${TARGET_NAME[t.id]}`} hint={`On ${TARGET_NAME[t.id]}. Empty: ${t.id === 'claude' ? 'the model above' : 'the model above, through its model map'}.`} onChange={(v) => ed((e) => setAgentModel(e, t.id, v), `models/${t.id}`)} />
               ) : (
                 <span key={t.id} className="x-sub" title={`From ${FROM_WORDS[r.from]}`}>
-                  {TARGET_NAME[t.id]}: {r.model ?? (r.from === 'session' ? 'inherit' : 'default')}
+                  {TARGET_NAME[t.id]}: {r.model === undefined || r.model === 'inherit' ? (r.from === 'session' ? DEFAULT_MODEL : 'default') : r.model}
                 </span>
               );
             })

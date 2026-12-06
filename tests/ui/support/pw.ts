@@ -10,6 +10,7 @@ export interface Locator {
   fill(value: string): Promise<void>;
   count(): Promise<number>;
   first(): Locator;
+  last(): Locator;
   nth(i: number): Locator;
   locator(selector: string): Locator;
   filter(o: { hasText?: string | RegExp; has?: Locator }): Locator;

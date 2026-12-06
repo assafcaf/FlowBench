@@ -347,7 +347,7 @@ describe('RV17 a lane per try of a step that runs an agent or a script', () => {
 });
 
 describe('RV19 the ways on from a halt (ADR-0051)', () => {
-  it('a turn that halted in its session offers Retry from its brief (a note optional) and Continue in its session (a note needed); Continue answers it', async () => {
+  it('RV21: a turn that halted in its session offers Retry from its brief (a note optional) and Continue in its session (a note needed); Continue answers it', async () => {
     let lazy = true;
     const d = await drive(planOf([agent('design')], [['design']]), {
       answer: (i) => (i.kind === 'turn' && lazy ? { kind: 'turn', stopReason: 'end_turn', last: 'Done.', session: 's-design', hashes: Object.fromEntries(i.outputs.map((p) => [p, null])) } : undefined),

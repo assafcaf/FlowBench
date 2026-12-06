@@ -39,7 +39,7 @@ async function play(h: Held, o: { gate?: (inst: string, n: number) => { answer: 
     if (op.halted.length && o.retry) {
       // a note where a step that works next takes one (an agent); a script takes none
       const inst = nth(op.halted, 0, 'one');
-      await h.resume(inst, 'Try again.').catch((e: unknown) => (e instanceof Error && 'code' in e && e.code === 'invalid' ? h.resume(inst) : Promise.reject(e)));
+      await h.resume(inst, 'Try again.').catch((e: unknown) => (e instanceof Error && 'code' in e && e.code === 'invalid' ? h.resume(inst) : Promise.reject(e instanceof Error ? e : new Error(String(e)))));
       await h.settle();
       continue;
     }

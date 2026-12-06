@@ -37,7 +37,12 @@ describe.skipIf(harness === undefined || command === undefined)('record a real a
     const tap: Connect = (app, l) =>
       spawnAgent(
         Object.assign(Object.create(app) as ClientApp, {
-          connect: (s: Stream) => app.connect({ writable: s.writable, readable: s.readable.pipeThrough(new TransformStream<AnyMessage, AnyMessage>({ transform: (m, c) => (heard.push(m), c.enqueue(m)) })) }),
+          connect: (s: Stream) => app.connect({ writable: s.writable, readable: s.readable.pipeThrough(new TransformStream<AnyMessage, AnyMessage>({
+                transform: (m, c) => {
+                  heard.push(m);
+                  c.enqueue(m);
+                },
+              })) }),
         }),
         l,
       );
@@ -64,7 +69,7 @@ describe.skipIf(harness === undefined || command === undefined)('record a real a
     const option = Array.isArray(opened?.['configOptions']) ? opened['configOptions'] : undefined;
     const t: Transcript = {
       harness: harness ?? '',
-      agent: `${String(info['name'] ?? command)} ${String(info['version'] ?? '')}`.trim(),
+      agent: `${typeof info['name'] === 'string' ? info['name'] : String(command)} ${typeof info['version'] === 'string' ? info['version'] : ''}`.trim(),
       recordedAt: new Date().toISOString(),
       ...(option !== undefined ? { option } : {}),
       chosen: false,

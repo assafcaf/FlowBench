@@ -585,10 +585,13 @@ export class RunFold {
         const ok = p.ok ?? (p.status === 'completed' ? true : p.status === 'failed' ? false : undefined);
         const line: TranscriptLine = open ?? { at: e.at, kind: 'tool', text: p.name, ...by };
         line.text = p.name;
-        for (const [k, v] of [['tool', p.tool], ['act', p.act], ['error', p.error]] as const) {
-          if (v !== undefined) line[k] = v;
-          else delete line[k];
-        }
+        // what the latest report shows, and nothing an earlier report showed that this one does not
+        if (p.tool !== undefined) line.tool = p.tool;
+        else delete line.tool;
+        if (p.act !== undefined) line.act = p.act;
+        else delete line.act;
+        if (p.error !== undefined) line.error = p.error;
+        else delete line.error;
         if (p.paths !== undefined) line.paths = [...p.paths];
         else delete line.paths;
         if (ok !== undefined) line.ok = ok;

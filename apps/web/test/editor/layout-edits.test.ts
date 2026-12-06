@@ -22,7 +22,7 @@ function wire(kind: Connection['kind'], from: string, to: string, fromPort?: str
 }
 
 function flow(steps: Array<[Parameters<typeof blankStep>[0], string]>, connections: Connection[]): Workflow {
-  return { id: 'main', name: 'Main', steps: steps.map(([k, id]) => blankStep(k, id, id)), connections };
+  return { id: 'main', name: 'Main', description: '', steps: steps.map(([k, id]) => blankStep(k, id, id)), connections };
 }
 
 const sizes = (wf: Workflow) => new Map<Slug, Size>(wf.steps.map((s) => [s.id, SIZE]));

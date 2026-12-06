@@ -4,7 +4,7 @@
  * secrets tool servers read as `${NAME}`. The engine keeps all of it; a secret's value is sent
  * once and never read back. `harnessRow` is the pure part the page draws.
  */
-import { harnessName, type HarnessReadiness, type MachineReadiness, type ServerFacts, type SetupHarness, type SetupView } from '@flowbench/contracts';
+import { harnessName, type HarnessReadiness, type MachineReadiness, type PlanServer, type ServerFacts, type SetupHarness, type SetupView } from '@flowbench/contracts';
 import { GatewayClient } from '@flowbench/gateway-client';
 import { DOOR } from '../runs/api';
 import { value } from '../runs/talks';
@@ -16,9 +16,15 @@ export type MachinePort = Pick<GatewayClient, 'engineReadiness' | 'engineSetup' 
 let client: GatewayClient | undefined;
 const gateway = (): MachinePort => (client ??= new GatewayClient({ url: DOOR, client: 'web' }));
 
-/** The machine's readiness, also answering for the secrets and programs of the servers given (the open project's Library plugins). */
-export const readReadiness = (fresh: boolean, servers: readonly ServerFacts[] = [], port: MachinePort = gateway()): Promise<MachineReadiness> =>
-  value(port.engineReadiness({ fresh, secrets: [...new Set(servers.flatMap((x) => x.secrets))], programs: [...new Set(servers.flatMap((x) => (x.program === undefined ? [] : [x.program])))] }));
+/**
+ * The machine's readiness, also answering for the secrets and programs of the servers given (the
+ * open project's Library plugins) and their last checks (P7-3): a page load reads the kept ones,
+ * Check checks them now.
+ */
+export const readReadiness = (fresh: boolean, servers: ReadonlyArray<ServerFacts & { def?: PlanServer }> = [], port: MachinePort = gateway()): Promise<MachineReadiness> => {
+  const tools = servers.flatMap((x) => (x.def === undefined ? [] : [{ server: x.name, def: x.def }]));
+  return value(port.engineReadiness({ fresh, secrets: [...new Set(servers.flatMap((x) => x.secrets))], programs: [...new Set(servers.flatMap((x) => (x.program === undefined ? [] : [x.program])))], ...(tools.length > 0 ? { tools: { servers: tools, check: fresh ? ('now' as const) : ('kept' as const) } } : {}) }));
+};
 export const readSetup = (port: MachinePort = gateway()): Promise<SetupView> => value(port.engineSetup());
 export const saveHarness = (harness: string, def: SetupHarness, port: MachinePort = gateway()): Promise<SetupView> => value(port.putHarness(harness, def));
 export const resetHarness = (harness: string, port: MachinePort = gateway()): Promise<SetupView> => value(port.removeHarness(harness));
@@ -59,6 +65,8 @@ export interface ServerRow {
   program?: { command: string; found: boolean };
   /** This machine's own definition replaces the Library's (FLOWBENCH_ENGINE_SERVERS). */
   overridden: boolean;
+  /** What its last check found, or how to check it. */
+  note?: string;
   state: string;
   tone: BadgeTone;
 }
@@ -74,5 +82,16 @@ export function serverRow(lib: ServerFacts & { plugin: string }, r: MachineReadi
   const secrets = x.secrets.map((name) => ({ name, set: present.get(name) === true }));
   const program = x.program === undefined ? undefined : { command: x.program, found: found.get(x.program) === true };
   const missing = secrets.filter((s) => !s.set).length + (program !== undefined && !program.found ? 1 : 0);
-  return { server: x.name, plugin: lib.plugin, transport: TRANSPORT[x.transport], secrets, ...(program !== undefined ? { program } : {}), overridden: own !== undefined, state: missing === 0 ? 'Ready' : 'Missing something', tone: missing === 0 ? 'done' : 'failed' };
+  const base = { server: x.name, plugin: lib.plugin, transport: TRANSPORT[x.transport], secrets, ...(program !== undefined ? { program } : {}), overridden: own !== undefined };
+  if (missing > 0) return { ...base, state: 'Missing something', tone: 'failed' };
+  // P7-3: "Ready" only once a client listed its tools; defined and set up is not yet working
+  const c = r.toolChecks?.find((t) => t.server === x.name);
+  if (c?.state === 'reachable') return { ...base, state: 'Ready', tone: 'done', note: `Lists ${String(c.tools ?? 0)} tool${c.tools === 1 ? '' : 's'}.` };
+  if (c?.state === 'needs-sign-in') return { ...base, state: 'Needs sign-in', tone: 'failed', note: `${capital(c.reason ?? 'it refused FlowBench')}. Set its token, then check again.` };
+  if (c?.state === 'unreachable') return { ...base, state: "Can't reach", tone: 'failed', note: `${capital(c.reason ?? 'it did not answer')}. Check that it runs and its address, then check again.` };
+  return { ...base, state: 'Not checked', tone: 'neutral', note: c?.reason !== undefined && c.reason !== 'not checked yet: press Check' ? capital(c.reason) : 'Press Check again to connect to it and list its tools.' };
+}
+
+function capital(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1);
 }

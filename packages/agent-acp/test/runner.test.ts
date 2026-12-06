@@ -540,6 +540,18 @@ describe('one harness\'s agent checked now (ADR-0046)', () => {
     await expect(acpRunner(options(none)).run(call(ctx()))).rejects.toThrow('Set OPENAI_API_KEY for the engine (.env, or a secret in Settings › Runs), or sign in with "Login with ChatGPT" (docs/docker.md, "Sign in"), then Retry.');
   });
 
+  it('a step whose tool server cannot serve stops before its turn, naming it; one that can is given it (P7-3)', async () => {
+    const asked: unknown[] = [];
+    const f = fake({ caps: { http: true } });
+    const run = (state: 'reachable' | 'needs-sign-in') => acpRunner(options(f, { toolCheck: (spec) => (asked.push(spec), Promise.resolve({ state, ...(state === 'reachable' ? { tools: 1 } : { reason: 'it answers HTTP 401' }), at: 0 })) })).run(call(ctx(), { bindings: [{ capability: 'tracker', servers: ['web'] }] }));
+    await expect(run('needs-sign-in')).rejects.toThrow('The tool server "tracker" isn\'t usable: it needs a sign-in (it answers HTTP 401). Set its token in Settings › Runs, then Retry.');
+    expect(f.log.news).toEqual([]);
+    // the server checked is the one the agent would be given, values filled
+    expect(asked).toEqual([{ type: 'http', name: 'tracker', url: 'https://tools.example/mcp', headers: [{ name: 'authorization', value: 'Bearer s3cr3t' }] }]);
+    await expect(run('reachable')).resolves.toMatchObject({ stopReason: 'end_turn' });
+    expect(f.log.news).toHaveLength(1);
+  });
+
   it('a turn the agent refuses for want of a sign-in says so, and where to give it', async () => {
     const f = fake({
       prompt: () => {

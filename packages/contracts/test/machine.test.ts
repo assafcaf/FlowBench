@@ -71,4 +71,14 @@ describe('a pinned server definition as facts (ADR-0047)', () => {
     const gaps = machineGaps({ harnesses: ['claude'], servers: [tracker()] }, ready({ harnesses: [harness('claude', { toolServers: 'stdio' })] }));
     expect(gaps.map((g) => g.kind)).toEqual(['transport']);
   });
+
+  it('a server checked and found needing a sign-in or unreachable is an error; reachable or unchecked is none (P7-3)', () => {
+    const check = (state: 'reachable' | 'needs-sign-in' | 'unreachable' | 'unchecked', reason?: string) => ready({ toolChecks: [{ server: 'jira-mcp', state, ...(reason !== undefined ? { reason } : {}), checkedAt: at }] });
+    expect(machineGaps({ harnesses: ['claude'], servers: [tracker()] }, check('needs-sign-in', 'it answers HTTP 401'))).toEqual([{ level: 'error', kind: 'server-check', server: 'jira-mcp', message: 'The tool server "jira-mcp" (the run\'s tracker) needs a sign-in: it answers HTTP 401. Set its token in Settings › Runs, then check again.' }]);
+    expect(machineGaps({ harnesses: ['claude'], servers: [tracker()] }, check('unreachable'))).toEqual([{ level: 'error', kind: 'server-check', server: 'jira-mcp', message: 'The tool server "jira-mcp" (the run\'s tracker) cannot be reached. Check that it runs and its address, then check again.' }]);
+    expect(machineGaps({ harnesses: ['claude'], servers: [tracker()] }, check('reachable'))).toEqual([]);
+    expect(machineGaps({ harnesses: ['claude'], servers: [tracker()] }, check('unchecked'))).toEqual([]);
+    expect(ReadinessAsk.safeParse({ tools: { servers: [{ server: 'jira-mcp', def: { transport: 'http', url: 'https://j/mcp', headers: {} } }], check: 'due' } }).success).toBe(true);
+    expect(ReadinessAsk.safeParse({ tools: { servers: [], check: 'sometimes' } }).success).toBe(false);
+  });
 });

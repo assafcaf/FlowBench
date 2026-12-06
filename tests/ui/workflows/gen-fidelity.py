@@ -59,10 +59,11 @@ REPORT = art("report", "Why a check failed", ".work/runs/{run}/reports/{step}-{a
 #        a plain script, and a gate with three decisions, one of them a loop that jumps to the drop End when out of tries.
 HAS_OK = script(
     "has-ok",
-    "Passes when the change says OK",
+    "Passes when the change ends with a line OK",
     'set -euo pipefail\nin="${1:?usage: has-ok <change> <report>}"\nout="${2:?usage: has-ok <change> <report>}"\n'
-    'if grep -q "OK" "$in"; then exit 0; fi\nmkdir -p "$(dirname "$out")"\n'
-    'echo "missing-ok-marker: $(basename "$in") has no OK line" >"$out"\nexit 1\n',
+    # the task asks the note to end with a line OK: only that line passes, never "NOT OK" or "TOKEN"
+    'if [ "$(tail -n 1 "$in" | tr -d \'\\r\')" = "OK" ]; then exit 0; fi\nmkdir -p "$(dirname "$out")"\n'
+    'echo "missing-ok-marker: $(basename "$in") does not end with a line OK" >"$out"\nexit 1\n',
 )
 BUILD = script(
     "package",
@@ -180,10 +181,11 @@ write("fidelity-split", split)
 #        tries, and a final gate.
 FIXED = script(
     "fixed",
-    "Passes when the fix note says FIXED",
+    "Passes when the fix note has a line FIXED",
     'set -euo pipefail\nin="${1:?usage: fixed <fix> <report>}"\nout="${2:?usage: fixed <fix> <report>}"\n'
-    'if grep -q "FIXED" "$in"; then exit 0; fi\nmkdir -p "$(dirname "$out")"\n'
-    'echo "not-fixed: $(basename "$in") does not say FIXED" >"$out"\nexit 1\n',
+    # the task asks for a line FIXED: only that whole line passes, never "NOT FIXED"
+    'if grep -qx "FIXED" "$in"; then exit 0; fi\nmkdir -p "$(dirname "$out")"\n'
+    'echo "not-fixed: $(basename "$in") has no line FIXED" >"$out"\nexit 1\n',
 )
 triage = doc(
     "incident-triage",
@@ -193,7 +195,7 @@ triage = doc(
             agent("logs", "Reads the logs", "You read logs and name what you see.", ["Read", "Write"]),
             agent("metrics", "Reads the metrics", "You read metrics and name what you see.", ["Read", "Write"]),
             agent("lead", "Leads the incident", "You list the suspects to fix, one per line.", ["Read", "Write"]),
-            agent("fixer", "Fixes one suspect", "You fix one suspect and say FIXED when it is.", ["Read", "Write", "Edit"]),
+            agent("fixer", "Fixes one suspect", "You fix one suspect. When it is fixed, your fix note has a line that says only FIXED.", ["Read", "Write", "Edit"]),
         ],
         "artifacts": [
             art("request", "The incident", ".work/runs/{run}/request.md"),
@@ -236,7 +238,7 @@ triage = doc(
             "description": "",
             "steps": [
                 {"id": "in", "name": "Suspect", "kind": "trigger", "on": "called", "outputs": [port("suspects")]},
-                {"id": "fix", "name": "Fix it", "kind": "agent", "agent": "fixer", "task": "TRIAGE-FIX: fix your suspect: {line}", "inputs": [port("suspects")], "outputs": [port("fix")]},
+                {"id": "fix", "name": "Fix it", "kind": "agent", "agent": "fixer", "task": "TRIAGE-FIX: fix your suspect: {line}. Once it is fixed, write a line FIXED in the fix note.", "inputs": [port("suspects")], "outputs": [port("fix")]},
                 {"id": "verify", "name": "Fixed?", "kind": "check", "script": "fixed", "args": ["{{in.in}}", "{{out.fail}}"]},
                 {"id": "ok", "name": "Fixed", "kind": "end", "result": "success", "inputs": [port("fix")]},
             ],

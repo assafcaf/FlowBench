@@ -20,7 +20,8 @@ import { RunPlanSchema } from './runplan.js';
 // 1.11: /v1/repos/read, /v1/check and a start's dress (ADR-0048, ADR-0056)
 // 1.12: a run's folder on the engine's disk (`RunSummary.folder`, ADR-0049 amendment 1).
 // 1.13: the engine's store names itself (`EngineStore`: on /readyz, a start's answer and `GET /v1/runs/<id>`),
-//       and `GET /v1/runs/<id>` answers one run, or refuses with reason `no-such-run` (QA P6-4).
+//       and `GET /v1/runs/<id>` answers one run, or refuses with reason `no-such-run` (QA P6-4);
+//       a plan's agent brief may carry `again` (engine/1.6, QA P9).
 export const ENGINE_API_CONTRACT = 'engine-api/1.13';
 export const ENGINE_API_SERVICE = 'engine-api';
 

@@ -41,7 +41,7 @@ mcp ─┘   sign-in, Registry   │   ▲ SSE        │ leases          │ tu
 
 ## 3. The HTTP API (`engine-api/1.13`, `packages/contracts/src/engine-api.ts`)
 
-`engine-api/1.13` names the engine's store (`EngineStore`, ES33) and answers one run at `GET /v1/runs/<id>`. `engine-api/1.12` adds the run's `folder` to its summary (ADR-0049 amendment 1). `engine-api/1.9` (ADR-0051): every halt goes on through `resumeHalt {halt, action, note?}`. `retry {inst, note?}` stays as its deprecated alias: the engine takes it as `resumeHalt {action: retry}` on the step's open halt, on the same path, so a client that has not updated keeps working (ADR-0055). It goes in a later major that collects several breaks.
+`engine-api/1.13` names the engine's store (`EngineStore`, ES33) and answers one run at `GET /v1/runs/<id>`. A plan's agent brief may carry `again` (engine/1.6, QA P9). `engine-api/1.12` adds the run's `folder` to its summary (ADR-0049 amendment 1). `engine-api/1.9` (ADR-0051): every halt goes on through `resumeHalt {halt, action, note?}`. `retry {inst, note?}` stays as its deprecated alias: the engine takes it as `resumeHalt {action: retry}` on the step's open halt, on the same path, so a client that has not updated keeps working (ADR-0055). It goes in a later major that collects several breaks.
 
 Every request except the probes carries `Authorization: Bearer <service token>` and `FlowBench-Contract: engine-api/1.<n>`. A wrong token is 401 with no detail; a contract of another major is 400 `incompatible`, naming what the engine speaks (`welcome`). Bodies are JSON, at most 1 MiB (P4); larger is 413.
 

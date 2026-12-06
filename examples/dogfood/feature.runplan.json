@@ -88,7 +88,10 @@
               ".work/runs/{run}/tasks.md"
             ],
             "checks": [],
-            "params": []
+            "params": [],
+            "again": {
+              "main.c6": "This is try {attempt}: Approve design sent this step back with the person's words below.\n\nYour outputs so far:\n- design (design: the design: what changes, where, how it is tested, and its UI in words): `.work/runs/{run}/design.md`, written by your try {wrote:0}\n- tasks (task-list: independent build tasks, one per line, each owning its own files): `.work/runs/{run}/tasks.md`, written by your try {wrote:1}"
+            }
           },
           "talksTo": []
         },
@@ -153,7 +156,12 @@
               ".work/runs/{run}/change-{item}.md"
             ],
             "checks": [],
-            "params": []
+            "params": [],
+            "again": {
+              "main.c8": "This is try {attempt}: Quality gate sent this step back.\nSent back with:\n- fail (report: why a check failed: the failing lines): `.work/runs/{run}/quality-report.md`, from its try {back}\n\nYour outputs so far:\n- change (change: what one task changed and how it was tested): `.work/runs/{run}/change-{item}.md`, written by your try {wrote:0}",
+              "main.c11": "This is try {attempt}: Review passed? sent this step back; what it printed is below.\n\nYour outputs so far:\n- change (change: what one task changed and how it was tested): `.work/runs/{run}/change-{item}.md`, written by your try {wrote:0}",
+              "main.c13": "This is try {attempt}: Approve change sent this step back with the person's words below.\n\nYour outputs so far:\n- change (change: what one task changed and how it was tested): `.work/runs/{run}/change-{item}.md`, written by your try {wrote:0}"
+            }
           },
           "talksTo": []
         },

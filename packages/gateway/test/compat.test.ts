@@ -74,7 +74,7 @@ describe('readiness compares contracts on every check (ADR-0055)', () => {
   };
 
   it('is ready when the engine speaks the same majors at a minor at least the Gateway\'s', async () => {
-    const s = await at(readyz(['engine-api/1.99', 'engine/1.5']));
+    const s = await at(readyz(['engine-api/1.99', 'engine/1.6']));
     try {
       expect(await s.probe([ENGINE_API_CONTRACT, ENGINE_CONTRACT])).toEqual({ name: 'engine', ok: true });
     } finally {

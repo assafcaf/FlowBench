@@ -14,7 +14,8 @@ import { RunPlanSchema } from './runplan.js';
 
 /** The contract this file defines (ADR-0003: a minor only adds, a major breaks). */
 // 1.1: a compiled plan pins its tool servers (`plan.servers`) and agent steps name theirs (ADR-0047)
-export const COMPILER_CONTRACT = 'compiler/1.1';
+// 1.2: an agent brief's `again`, what a try a loop sent back is told (engine/1.6, QA P9)
+export const COMPILER_CONTRACT = 'compiler/1.2';
 /** The service name in a hello. */
 export const COMPILER_SERVICE = 'compiler';
 

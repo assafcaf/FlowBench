@@ -73,7 +73,8 @@ describe.skipIf(skip !== undefined)('release review: routes, loops, order, as de
     expect(checkLoops.map((l) => l['count'])).toEqual([1, 1]);
 
     // what the agents were sent: the planner's second session has note one word for word; the
-    // coder's second session has the check's own report
+    // coder's second session names the check's report by its path for the try that failed, and its
+    // own change by the try that wrote it, and never pastes the report (engine/1.6, QA P9)
     const prompts = s.mock.prompts();
     const plans = prompts.filter((p) => p.prompt.includes('RELEASE-PLAN'));
     expect(plans).toHaveLength(2);
@@ -81,8 +82,12 @@ describe.skipIf(skip !== undefined)('release review: routes, loops, order, as de
     expect(plans[1]?.prompt).toContain(NOTE_1);
     const codes = prompts.filter((p) => p.prompt.includes('RELEASE-CODE'));
     expect(codes.length).toBe(4);
-    expect(codes[1]?.prompt).toContain('missing-ok-marker');
-    expect(codes[3]?.prompt).toContain('missing-ok-marker');
+    const told = (n: number, code: number) =>
+      `This is try ${String(code)}: Change says OK? sent this step back.\nSent back with:\n- fail (report: why a check failed): \`.work/runs/${run.id}/reports/tests-${String(n)}.md\`, from its try ${String(n)}\n\nYour outputs so far:\n- change (change: what changed in the code): \`.work/runs/${run.id}/change.md\`, written by your try ${String(code - 1)}`;
+    expect(codes[1]?.prompt).toContain(told(1, 2));
+    expect(codes[3]?.prompt).toContain(told(3, 4));
+    for (const c of codes) expect(c.prompt).not.toContain('missing-ok-marker');
+    expect(checkLoops.map((l) => l['feedback'])).toEqual([undefined, undefined]);
 
     // order: code and docs were both asked for before either finished; news waited for pack (after)
     for (const pass of [0, 1]) {

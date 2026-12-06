@@ -172,6 +172,13 @@ export interface RunState {
   forced: Set<InstanceId>;
   /** Instances a loop sent back: a try that finds nothing to change keeps what it wrote before. */
   rerun: Set<InstanceId>;
+  /**
+   * engine/1.6 (QA P9): the step a loop sent back, the loop (its plan key) and the try of the step
+   * that sent it, for the brief's `again`. Dropped when the step is reset any other way.
+   */
+  sentBack: Map<InstanceId, { loop: string; back: number }>;
+  /** engine/1.6: the try that last wrote each file an agent's turn watched (by its filled path), for `{wrote:<i>}`. A file kept as it was keeps its try. */
+  wrote: Map<string, number>;
   /** Instances by the scope they are in (an index of `insts`, kept by putInst/dropInst). */
   inScope: Map<ScopeId, Set<InstanceId>>;
   /** Scopes by the scope their opener is in (an index of `scopes`, kept by putScope/dropScope). */
@@ -218,6 +225,8 @@ export function emptyState(): RunState {
     feedback: new Map(),
     forced: new Set(),
     rerun: new Set(),
+    sentBack: new Map(),
+    wrote: new Map(),
     inScope: new Map(),
     kids: new Map(),
     stopped: false,
@@ -343,6 +352,7 @@ function forget(s: RunState, id: InstanceId): void {
   for (const k of [...s.scopes.keys()]) if (gone(k)) dropScope(s, k);
   for (const it of s.items.values()) if (!it.answered && gone(it.inst)) it.answered = { answer: 'expired', by: 'engine' };
   s.slots.delete(id);
+  for (const k of [...s.sentBack.keys()]) if (gone(k)) s.sentBack.delete(k);
   // the loops inside what is run again start their count again
   for (const k of [...s.loops.keys()]) {
     const at = k.lastIndexOf('|');
@@ -522,6 +532,8 @@ export function apply(s: RunState, e: EngineEvent): RunState {
         if (r.session) st.session = r.session;
         else delete st.session;
         st.turn = r;
+        // what this try changed against what was there before it began
+        for (const [path, hash] of Object.entries(r.hashes)) if (hash !== null && hash !== (st.baseline?.[path] ?? null)) s.wrote.set(path, st.attempt);
       }
       if (r.kind === 'list') st.lines = r.lines;
       if (r.kind === 'save') {
@@ -629,7 +641,10 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       break;
     }
     case 'LoopWentBack': {
+      // the try that sent it back, read before the reset starts it again
+      const back = s.insts.get(b.from)?.attempt;
       for (const r of b.resets) forget(s, r);
+      if (back !== undefined) s.sentBack.set(b.to, { loop: b.loop.slice(b.loop.lastIndexOf('|') + 1), back });
       s.loops.set(b.loop, b.count);
       s.loopFrom.set(b.loop, b.from);
       for (const r of b.resets) s.rerun.add(r);

@@ -171,6 +171,31 @@ describe('engine', () => {
     expect(d.run.state.ended?.result).toBe('success');
   });
 
+  it('a try a check\'s loop sent back is told what the plan says: the report by its path for the try that failed, and its own outputs by the try that wrote them; the report is not pasted (engine/1.6, QA P9)', async () => {
+    const check = (again: boolean): RunPlan =>
+      planOf(
+        [
+          agent('a', { brief: { text: 'Do a.', outputs: ['out/a.md'], checks: [], params: [], ...(again ? { again: { 'main.back': 'Try {attempt}, sent back by c.\n- report: `.work/runs/{run}/reports/c-{back}.md` (try {back})\n- a: `out/a.md`, written by try {wrote:0}' } } : {}) } }),
+          { id: 'c', key: 'main.c', name: 'c', kind: 'check', script: 'c.sh', args: [], tries: [], pass: { go: { skip: [] } }, fail: { loop: { key: 'main.back', max: 1, resets: ['main.a', 'main.c'], to: 'a', exhausted: 'halt' } }, failReport: 'reports/c-{attempt}.md' },
+        ],
+        [['a'], ['c']],
+      );
+    const failOnce = () => {
+      let n = 0;
+      return (i: EffectInput): EffectResult | undefined => (i.kind === 'script' ? { kind: 'script', passed: (n += 1) > 1, output: 'c failed', report: 'NOT FIXED: a.md says nothing.' } : undefined);
+    };
+    const prompts = (d: Awaited<ReturnType<typeof drive>>) => d.seen.filter((i): i is Extract<EffectInput, { kind: 'turn' }> => i.kind === 'turn').map((t) => t.prompt);
+    const told = await drive(check(true), failOnce());
+    expect(told.run.state.ended?.result).toBe('success');
+    expect(prompts(told)).toEqual(['Do a.', 'Do a.\n\nTry 2, sent back by c.\n- report: `.work/runs/r1/reports/c-1.md` (try 1)\n- a: `out/a.md`, written by try 1']);
+    expect(told.run.events.find((e) => e.type === 'LoopWentBack')).not.toHaveProperty('feedback');
+    // the same replayed from the log alone
+    expect([...fold(told.log.of('r1')).wrote]).toEqual([['out/a.md', 2]]);
+    // a plan from before engine/1.6 has no `again`: the report goes back as its words, as it did
+    const before = await drive(check(false), failOnce());
+    expect(prompts(before)).toEqual(['Do a.', 'Do a.\n\nNOT FIXED: a.md says nothing.']);
+  });
+
   it('Stop gives up what is in flight; Resume asks for it again from the brief', async () => {
     let block = true;
     const d = await drive(planOf([agent('a')], [['a']]), (i) => (i.kind === 'turn' && block ? ({ kind: 'turn', stopReason: 'end_turn', last: '', hashes: {} } satisfies EffectResult) : undefined));

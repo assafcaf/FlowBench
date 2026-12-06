@@ -17,7 +17,8 @@ import { RunId } from './engine-api.js';
 import { RunPlanSchema } from './runplan.js';
 
 // 0.1: the run plan an import carries may pin tool servers (ADR-0047). A part written at import/0 stays readable.
-export const IMPORT_CONTRACT = 'import/0.1';
+// 0.2: the run plan may carry an agent brief's `again` (engine/1.6, QA P9).
+export const IMPORT_CONTRACT = 'import/0.2';
 
 /** Bounds of an imported run (rule R5). Each is an assumption in docs/assumptions.md (IM rows). */
 export const IMPORT_LIMITS = {

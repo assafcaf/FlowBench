@@ -23,6 +23,10 @@
 - A new halt kind is a new id and its allowed actions; its retry needs no new path.
 - The run page can never show less than the agent did.
 
+## Notes
+
+- **Loop re-entry is plan-driven (2026-12-06, QA P9).** A step a loop sends back is not a halt and has no resume. It is told what its brief's `again` says for that loop: what the loop's edge carries, by its path for the try that sent it back, and its own outputs, each with the try that last wrote it. The compiler writes that text from the plan, and the engine fills only those numbers (engine/1.6, assumption E24). Whether the session goes on or starts fresh on re-entry is the step's own setting. Until the model has that field, it starts fresh, and the engine never decides it.
+
 ## Alternatives considered
 
 - **Fix the conflict path to pass the note**: fixes (h), leaves the next halt kind to forget it again.

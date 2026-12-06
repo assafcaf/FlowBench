@@ -78,7 +78,7 @@ describe('faults', () => {
     const broken = new Compiler({ kit: { version: k.version, files: { ...k.files, 'bad//path': { content: 'x', executable: false } } }, onError: (e) => seen.push(e), version: '0.1.0' });
     expect(refused(broken.handle(req('harness.compile', { doc: doc('mini') })), 'unavailable')).toMatch(/fault in the compiler/);
     expect(seen.map((e) => e.name)).toEqual(['CompilerFault']);
-    expect(seen[0]?.message).toMatch(/breaks compiler\/1\.1/);
+    expect(seen[0]?.message).toContain(`breaks ${COMPILER_CONTRACT}`);
     expect(proven.errors).toEqual([]);
   });
 

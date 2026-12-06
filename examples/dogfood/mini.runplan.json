@@ -48,7 +48,10 @@
               ".work/runs/{run}/note.md"
             ],
             "checks": [],
-            "params": []
+            "params": [],
+            "again": {
+              "main.c4": "This is try {attempt}: Approve note sent this step back with the person's words below.\n\nYour outputs so far:\n- note (note: the note): `.work/runs/{run}/note.md`, written by your try {wrote:0}"
+            }
           },
           "talksTo": []
         },

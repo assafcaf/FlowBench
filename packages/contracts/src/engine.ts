@@ -19,9 +19,10 @@ import { PLAN_LIMITS, PlanServer, RunPlanSchema } from './runplan.js';
 // 1.3: a run's plan pins its tool servers, and a turn effect names the ones it gets (ADR-0047). A log started at 1.0, 1.1 or 1.2 stays readable.
 // 1.4: RunStarted carries the run's dress, its harness overlay (ADR-0048, ADR-0056).
 // 1.5: RunStarted.layout 3, an opaque run folder; `layout` is must-understand (ADR-0049 amendment 1, ADR-0055). Logs started at 1.0 to 1.4 stay readable.
-export const ENGINE_CONTRACT = 'engine/1.5';
+// 1.6: a brief's `again`, what a try a loop sent back is told, compiled from the plan (QA P9). A plan without it runs as before.
+export const ENGINE_CONTRACT = 'engine/1.6';
 /** Every event contract a run's log may name in its RunStarted: a minor only adds. */
-export const ENGINE_CONTRACTS = ['engine/1.0', 'engine/1.1', 'engine/1.2', 'engine/1.3', 'engine/1.4', ENGINE_CONTRACT] as const;
+export const ENGINE_CONTRACTS = ['engine/1.0', 'engine/1.1', 'engine/1.2', 'engine/1.3', 'engine/1.4', 'engine/1.5', ENGINE_CONTRACT] as const;
 
 export type ScopeId = string;
 export type InstanceId = string;

@@ -79,8 +79,6 @@ async function command(web: string, runId: string, type: string, body: Record<st
   expect(r.status, await r.clone().text()).toBe(200);
 }
 
-const turnOf = (evs: readonly Ev[], inst: string): Ev | undefined => evs.find((e) => e.type === 'EffectRequested' && e['inst'] === inst && (e['input'] as { kind: string }).kind === 'turn');
-
 describe('the app crashes while two turns are at work', { timeout: 240_000 }, () => {
   it('nothing started is redone on its own: both steps halt, Retry runs each from its brief, and the run ends as its workflow says', async () => {
     const repo = tmp('crash-repo');

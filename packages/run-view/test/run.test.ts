@@ -99,7 +99,7 @@ describe('RV6 the run state is worked out from its events', () => {
     expect(viewOf(d).run.state).toBe('failed');
   });
 
-  it('RV6: cancelled, never failed, when the root ended at a cancelled End (the author\'s own stop)', async () => {
+  it('RV6: cancelled, never failed, when the root ended at a cancelled End (a stop the author chose)', async () => {
     const p = planOf([agent('design')], [['design']]);
     const main = present(p.workflows['main'], 'main');
     const cancelled: PlanWf = { ...main, steps: { ...main.steps, end: { id: 'end', key: 'main.end', name: 'End', kind: 'end', result: 'cancelled' } } };

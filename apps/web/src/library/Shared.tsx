@@ -9,7 +9,7 @@
  * Quiet by design: nothing shows when the Library has nothing to say.
  */
 import type { Definition } from '@flowbench/contracts';
-import type { LibraryBase, PluginDef, WorkflowFile } from '@flowbench/schema';
+import type { LibraryBase, McpServerDef, PluginDef, WorkflowFile } from '@flowbench/schema';
 import { useEffect, useState } from 'react';
 import { editor, useEditor } from '../store/editor';
 import { setBase } from '@flowbench/core';
@@ -20,7 +20,7 @@ import { Button } from '../ui/controls';
 import { editThen } from '../ui/editGate';
 import { Icon, TypeIcon } from '../ui/Icon';
 import { COLLECTION, ENTITY, type EntityKind } from '../ui/types';
-import { library, saveToLibrary, standingFor, type Shared, type Standing } from './service';
+import { library, saveToLibrary, standingFor, type LibraryClient, type Shared, type Standing } from './service';
 
 const said = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
@@ -65,6 +65,32 @@ async function addShared(kind: EntityKind, name: string): Promise<void> {
     });
   } catch (e) {
     st.toast(`Not added. ${said(e)}`);
+  }
+}
+
+/**
+ * P13-2: "Define it in the Library" for a server only the engine defines (Settings › Runs). The
+ * person creates a plugin in the Library, as any create of theirs, holding that one server under
+ * the engine's name (so the engine's entry replaces it by name when a step runs, ADR-0047); the
+ * project takes a copy of it, as "From the Library" does, and its page opens to fill in the
+ * `${NAME}` slots and what it provides. A refusal (a name the Library has) is said, nothing added.
+ */
+export async function defineInLibrary(server: McpServerDef, c: Pick<LibraryClient, 'create'> = library()): Promise<void> {
+  const st = editor().getState();
+  const name = uniqueName(server.name, entitiesOf(st.doc, 'plugin').map((e) => e.name));
+  const definition = { name, description: `The engine's own tool server "${server.name}". The engine's definition (FLOWBENCH_ENGINE_SERVERS) replaces this one by name when a step runs.`, servers: [structuredClone(server)] };
+  try {
+    const made = await c.create('plugin', definition, `Defined from the engine's own tool server "${server.name}" in Settings › Runs.`);
+    editThen(() => {
+      let as = '';
+      editor().getState().edit((d) => {
+        as = copyIntoDoc(d, 'plugin', definition);
+        if (as === definition.name) setBase(d, 'plugin', as, { version: made.latest, hash: made.hash });
+      });
+      location.hash = entityHref('plugin', as);
+    });
+  } catch (e) {
+    st.toast(`Not defined in the Library. ${said(e)}`);
   }
 }
 

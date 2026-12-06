@@ -125,23 +125,6 @@ export function addFromCatalog(c: CatalogPlugin): void {
   });
 }
 
-/**
- * P13-2: a plugin for a server only the engine defined (Settings › Runs), with that server's
- * definition as `libraryDefOf` made it; the server keeps the engine's name, so the engine's entry
- * replaces it by name when a step runs. Opens the plugin, to say what it provides.
- */
-export function defineInLibrary(server: McpServerDef): void {
-  editThen(() => {
-    const st = editor().getState();
-    let name = '';
-    st.edit((d) => {
-      name = uniqueName(server.name, entitiesOf(d, 'plugin').map((e) => e.name));
-      (d.library.plugins ??= []).push({ name, description: `The engine's own tool server "${server.name}". The engine's definition (FLOWBENCH_ENGINE_SERVERS) replaces this one when a step runs.`, servers: [structuredClone(server)] });
-    });
-    location.hash = entityHref('plugin', name);
-  });
-}
-
 /** Adds an empty remote plugin called `wanted`. */
 function addCustom(wanted: string): void {
   editThen(() => {

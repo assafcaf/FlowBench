@@ -4,7 +4,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { createEditor, editor, installEditor } from '../../src/store/editor';
 import { exampleDoc } from '../../src/store/persist';
 import { entityHref } from '../../src/store/route';
-import { defineInLibrary } from '../../src/library/plugins';
+import { defineInLibrary } from '../../src/library/Shared';
+import { RegistryError } from '../../src/registry/client';
+import type { LibraryClient } from '../../src/library/service';
 import { NO_SIGN_IN, elsewhereLine, harnessRow, libraryDefOf, serverRow, unlistedRows, readElsewhere, readReadiness, removeSecret, resetHarness, saveHarness, saveSecret, type MachinePort } from '../../src/settings/machine';
 
 const at = '2026-12-06T10:00:00.000Z';
@@ -171,21 +173,39 @@ describe('a server only the engine defines (P13-2, ADR-0047)', () => {
 });
 
 describe('Define it in the Library (P13-2)', () => {
-  it('adds a plugin holding the server under the engine\'s name, in a draft, and opens it', () => {
+  const server = { name: 'mock-tracker', transport: 'stdio' as const, command: 'node', env: { T: '${T}' } };
+  it('creates the plugin in the Library as the person, takes a copy into the draft and opens it', async () => {
     vi.stubGlobal('location', { hash: '' });
     try {
       const doc = exampleDoc();
       doc.library.plugins = [{ name: 'mock-tracker', description: '', servers: [] }];
       installEditor(createEditor(doc, { requireDraft: true }));
-      defineInLibrary({ name: 'mock-tracker', transport: 'stdio', command: 'node', env: { T: '${T}' } });
+      const made: unknown[] = [];
+      const c: Pick<LibraryClient, 'create'> = {
+        create: (kind, definition, note) => {
+          made.push({ kind, definition, note });
+          return Promise.resolve({ kind: 'plugin', name: 'mock-tracker-2', description: '', revision: 1, latest: 1, hash: `sha256:${'a'.repeat(64)}`, createdAt: at, updatedAt: at });
+        },
+      };
+      await defineInLibrary(server, c);
+      // the plugin name is free; the server keeps the engine's, so the engine's entry replaces it by name
+      expect(made).toEqual([{ kind: 'plugin', definition: expect.objectContaining({ name: 'mock-tracker-2', servers: [server] }), note: 'Defined from the engine\'s own tool server "mock-tracker" in Settings › Runs.' }]);
       const st = editor().getState();
       expect(st.draft).not.toBeNull();
-      const p = st.doc.library.plugins?.at(-1);
-      // the plugin name is free; the server keeps the engine's, so the engine's entry replaces it by name
-      expect(p).toMatchObject({ name: 'mock-tracker-2', servers: [{ name: 'mock-tracker', transport: 'stdio', command: 'node', env: { T: '${T}' } }] });
+      expect(st.doc.library.plugins?.at(-1)).toMatchObject({ name: 'mock-tracker-2', servers: [server] });
+      expect(st.doc.library.from?.plugins?.['mock-tracker-2']).toEqual({ version: 1, hash: `sha256:${'a'.repeat(64)}` });
       expect(location.hash).toBe(entityHref('plugin', 'mock-tracker-2'));
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it('says a refusal and adds nothing', async () => {
+    installEditor(createEditor(exampleDoc(), { requireDraft: true }));
+    const before = editor().getState().doc;
+    const c: Pick<LibraryClient, 'create'> = { create: () => Promise.reject(new RegistryError({ code: 'refused', message: 'A plugin called mock-tracker is in the Library.', retryable: false })) };
+    await defineInLibrary(server, c);
+    expect(editor().getState().doc).toBe(before);
+    expect(editor().getState().ui.toast?.text).toBe('Not defined in the Library. A plugin called mock-tracker is in the Library.');
   });
 });

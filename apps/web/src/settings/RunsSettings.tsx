@@ -14,7 +14,7 @@ import { Icon } from '../ui/Icon';
 import { errorText } from '../server/http';
 import { when } from '../home/bits';
 import { runHref } from '../store/route';
-import { defineInLibrary } from '../library/plugins';
+import { defineInLibrary } from '../library/Shared';
 import { elsewhereLine, harnessRow, serverRow, unlistedRows, readElsewhere, readReadiness, readSetup, removeSecret, resetHarness, saveHarness, saveSecret, type ElsewhereRun } from './machine';
 
 const UNREACHABLE = 'The engine does not answer. Check that FlowBench is running, then reload this page.';
@@ -260,7 +260,7 @@ export function RunsSettings() {
               <Badge tone="failed">Not in the Library</Badge>
               <span className="x-h">{u.message}</span>
               {def ? (
-                <Button small onClick={() => defineInLibrary(def)}>
+                <Button small onClick={() => void defineInLibrary(def)}>
                   Define it in the Library
                 </Button>
               ) : (

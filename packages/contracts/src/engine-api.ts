@@ -15,7 +15,8 @@ import { EngineCommands } from './engine.js';
 // 1.8: readiness and the machine's setup (ADR-0046)
 // 1.9: `resumeHalt`, one way on from every halt (ADR-0051); `retry` stays as its deprecated alias.
 // 1.10: a harness's readiness says what tool servers it takes and its folder slots; plans pin tool servers (ADR-0047)
-export const ENGINE_API_CONTRACT = 'engine-api/1.10';
+// 1.11: a harness's readiness names the variables the engine signed it in with to check it (`signedInWith`, AC21)
+export const ENGINE_API_CONTRACT = 'engine-api/1.11';
 export const ENGINE_API_SERVICE = 'engine-api';
 
 /** The header every request names its contract in, and the one that carries the service token. */

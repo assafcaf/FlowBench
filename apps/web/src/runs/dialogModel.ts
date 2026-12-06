@@ -42,6 +42,8 @@ export const openNote = (f: Pick<RunFolder, 'open'>): string | undefined => (f.o
 export const onRunBranch = (f: Pick<RunFolder, 'git'>): boolean => !!f.git?.branch?.startsWith('flowbench/');
 
 export function folderState(f: RunFolder, harness: { name: string; hash?: string }): FolderState {
+  // a worktree or submodule whose repository is elsewhere: making it a repository would be wrong
+  if (f.git && !f.git.repo && f.git.outside !== undefined) return { icon: 'error', text: 'Can\'t run here · a worktree or submodule, its repository is outside this folder', ok: false };
   if (f.git && !f.git.repo) return { icon: 'error', text: 'Not a git repository yet', ok: false, fix: { label: 'Make it a git repository', action: 'init' } };
   if (onRunBranch(f))
     return f.git.dirty

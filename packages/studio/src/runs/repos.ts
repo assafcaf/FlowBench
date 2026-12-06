@@ -14,7 +14,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, parse } from 'node:path';
 import { repoNameProblem } from '@flowbench/contracts';
 import { inside, realPath } from '../paths.js';
-import { git, gitInfo } from './git.js';
+import { git, gitInfo, gitPointer } from './git.js';
 import { RunError } from './common.js';
 import type { RunManager } from './manager.js';
 
@@ -90,11 +90,17 @@ export function identity(dir: string): string | undefined {
   return r.code === 0 ? undefined : 'Git does not know who you are. Run `git config --global user.name "Your Name"` and `git config --global user.email you@example.com`, then try again.';
 }
 
+/** Why a folder whose `.git` points outside it is not offered for runs, and never made a repository. */
+export const cantRunHere = (to: string): string =>
+  `Can't run here: its .git points to ${to}, outside the folder (a worktree or a submodule), and FlowBench can't follow it. Put a full clone of the repository in this folder instead.`;
+
 /** `git init` on main (git 2.23 has no `init -b`), the repository settings `config` names, then a first commit of what is there. */
 export function initRepo(dir: string, first: { readme?: string; config?: Readonly<Record<string, string>> }): void {
   const fail = (what: string, r: { stderr: string; stdout: string }) => {
     throw Object.assign(new RunError(409, `${what} failed.`), { output: (r.stderr || r.stdout).trim() });
   };
+  const outside = gitPointer(dir);
+  if (outside !== undefined) throw new RunError(409, cantRunHere(outside));
   let r = git(dir, ['init', '-q']);
   if (r.code !== 0) fail('git init', r);
   r = git(dir, ['symbolic-ref', 'HEAD', 'refs/heads/main']);

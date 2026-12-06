@@ -432,6 +432,8 @@ describe('Run dialog', () => {
     expect(folderState(f({ git: { repo: true, branch: 'flowbench/feature-1', dirty: 0, base: 'main' } }), h)).toMatchObject({ ok: false, text: 'On the run branch flowbench/feature-1 · a new run starts from your own branch', fix: { label: 'Switch to main', action: 'switch' } });
     expect(folderState(f({ git: { repo: true, branch: 'flowbench/feature-1', dirty: 2 } }), h).fix).toEqual({ label: 'Set them aside', action: 'stash' });
     expect(folderState(f({ git: { repo: false, dirty: 0 } }), h)).toMatchObject({ ok: false, text: 'Not a git repository yet', fix: { label: 'Make it a git repository', action: 'init' } });
+    // a .git pointing outside (a worktree or submodule): can't run here, and no "make it a repository"
+    expect(folderState(f({ git: { repo: false, dirty: 0, outside: 'C:/src/app/.git/worktrees/a' } }), h)).toEqual({ icon: 'error', text: 'Can\'t run here · a worktree or submodule, its repository is outside this folder', ok: false });
     expect(folderState(f({ harness: { name: 'x', version: '1' } }), h)).toMatchObject({ ok: false, text: 'Dressed with another harness “x”', fix: { label: 'Remove “x”', action: 'undress' } });
     // dirty files are not a row state (Check names them)
     expect(folderState(f({ git: { repo: true, branch: 'main', dirty: 3 } }), h).ok).toBe(true);

@@ -12,7 +12,10 @@ import { z } from 'zod';
 import { check, fail, ok, type Result } from './envelope.js';
 import { PLAN_LIMITS, RunPlanSchema } from './runplan.js';
 
-export const ENGINE_CONTRACT = 'engine/1.0';
+// 1.1: RunStarted carries the run folder's layout (ADR-0049). A log started at 1.0 stays readable.
+export const ENGINE_CONTRACT = 'engine/1.1';
+/** Every event contract a run's log may name in its RunStarted: a minor only adds. */
+export const ENGINE_CONTRACTS = ['engine/1.0', ENGINE_CONTRACT] as const;
 
 export type ScopeId = string;
 export type InstanceId = string;
@@ -258,7 +261,7 @@ export const EngineEventBody = z.discriminatedUnion('type', [
   /** Everything the run is pinned to (finding F3), and the contract that wrote the log (F17). */
   z.strictObject({
     type: z.literal('RunStarted'),
-    contract: z.literal(ENGINE_CONTRACT),
+    contract: z.enum(ENGINE_CONTRACTS),
     runId: nonEmpty,
     plan: RunPlanSchema,
     project: nonEmpty,

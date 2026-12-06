@@ -345,9 +345,10 @@ describe('a run is pinned to what runs it (F3, F7, F22)', () => {
     await run.start({ plan: needing(false), ...PIN, bindings: tracker, workflow: 'main', params: { token: 't' } });
     await run.settled();
     // a new run records the run folder's layout (ADR-0049), and its workers get it with the pins
-    expect(log.of('pin1')[0]).toMatchObject({ type: 'RunStarted', contract: 'engine/1.0', project: 'p1', harness: PIN.harness, place: PIN.place, layout: RUN_LAYOUT, bindings: tracker });
+    expect(log.of('pin1')[0]).toMatchObject({ type: 'RunStarted', contract: 'engine/1.1', project: 'p1', harness: PIN.harness, place: PIN.place, layout: RUN_LAYOUT, bindings: tracker });
     expect(seen[0]?.pinned).toEqual({ harness: PIN.harness, place: PIN.place, layout: RUN_LAYOUT });
-    // a run started before names no layout, and keeps reading its old folder
+    // a run started at engine/1.0 names no layout: its log still reads, and it keeps its old folder
+    expect(started).toMatchObject({ contract: 'engine/1.0' });
     expect(fold(logOf(started)).layout).toBeUndefined();
     const turn = present(seen.find((x) => x.input.kind === 'turn'), 'a turn').input;
     expect(turn).toMatchObject({ bindings: tracker, prompt: 'Use t on the tracker.' });

@@ -11,7 +11,8 @@ import { z } from 'zod';
 import { Actor, type ErrorCode } from './envelope.js';
 import { EngineCommands } from './engine.js';
 
-export const ENGINE_API_CONTRACT = 'engine-api/1.5';
+// 1.6: RunStarted carries the run folder's layout (ADR-0049)
+export const ENGINE_API_CONTRACT = 'engine-api/1.6';
 export const ENGINE_API_SERVICE = 'engine-api';
 
 /** The header every request names its contract in, and the one that carries the service token. */

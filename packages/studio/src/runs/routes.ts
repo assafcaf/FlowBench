@@ -88,8 +88,10 @@ export async function runsRoute(
       const place = o.remote ? undefined : repos?.suggestedPlace(project);
       // how a repo is added where this page cannot add one: this server's own words (its configuration says where repositories come from)
       // ADR-0044: with a repositories folder, the page adds repositories there from anywhere the Gateway lets it
-      const into = o.root ? { into: o.root.root, clones: o.root.clones() } : {};
-      json(res, 200, { ok: true, folders: await runs.folders(project), ...(repos && !o.remote ? { canAdd: true } : {}), ...(place ? { place } : {}), ...into, ...(o.addHow !== undefined && !o.root ? { addHow: o.addHow } : {}) });
+      const into = o.root ? { into: o.root.shown, clones: o.root.clones() } : {};
+      const root = o.root;
+      const folders = (await runs.folders(project)).map((f) => (root && root.shownPath(f.path) !== f.path ? { ...f, shown: root.shownPath(f.path) } : f));
+      json(res, 200, { ok: true, folders, ...(repos && !o.remote ? { canAdd: true } : {}), ...(place ? { place } : {}), ...into, ...(o.addHow !== undefined && !o.root ? { addHow: o.addHow } : {}) });
       return true;
     }
     if (o.root && rest === '/folders/create' && method === 'POST') {

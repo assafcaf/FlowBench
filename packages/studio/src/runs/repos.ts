@@ -12,14 +12,13 @@ import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, parse } from 'node:path';
+import { repoNameProblem } from '@flowbench/contracts';
 import { inside, realPath } from '../paths.js';
-import { git, gitInfo } from './git.js';
+import { git, gitInfo, gitPointer } from './git.js';
 import { RunError } from './common.js';
 import type { RunManager } from './manager.js';
 
 /** A new repo's name: a folder name that is the same on every OS. */
-export const REPO_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
-const RESERVED = /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i;
 
 /** Opens the computer's folder picker; resolves the chosen folder, or undefined when cancelled. */
 export type PickFolder = (o: { title: string; start?: string }) => Promise<string | undefined>;
@@ -91,11 +90,17 @@ export function identity(dir: string): string | undefined {
   return r.code === 0 ? undefined : 'Git does not know who you are. Run `git config --global user.name "Your Name"` and `git config --global user.email you@example.com`, then try again.';
 }
 
+/** Why a folder whose `.git` points outside it is not offered for runs, and never made a repository. */
+export const cantRunHere = (to: string): string =>
+  `Can't run here: its .git points to ${to}, outside the folder (a worktree or a submodule), and FlowBench can't follow it. Put a full clone of the repository in this folder instead.`;
+
 /** `git init` on main (git 2.23 has no `init -b`), the repository settings `config` names, then a first commit of what is there. */
 export function initRepo(dir: string, first: { readme?: string; config?: Readonly<Record<string, string>> }): void {
   const fail = (what: string, r: { stderr: string; stdout: string }) => {
     throw Object.assign(new RunError(409, `${what} failed.`), { output: (r.stderr || r.stdout).trim() });
   };
+  const outside = gitPointer(dir);
+  if (outside !== undefined) throw new RunError(409, cantRunHere(outside));
   let r = git(dir, ['init', '-q']);
   if (r.code !== 0) fail('git init', r);
   r = git(dir, ['symbolic-ref', 'HEAD', 'refs/heads/main']);
@@ -171,7 +176,8 @@ export function createRepos(runs: RunManager, o: { pick?: PickFolder } = {}) {
     create(b: Record<string, unknown>): { ok: true; path: string; text: string } {
       const name = typeof b.name === 'string' ? b.name.trim() : '';
       const place = typeof b.place === 'string' ? b.place : '';
-      if (!REPO_NAME.test(name) || RESERVED.test(name) || /\.$/.test(name)) throw new RunError(400, 'Name it with letters, digits, dots, dashes or underscores, starting with a letter or digit.');
+      const bad = repoNameProblem(name);
+      if (bad !== undefined) throw new RunError(400, bad);
       if (!place || !isAbsolute(place) || !existsSync(place)) throw new RunError(400, 'Choose where to create it.');
       if (!placeOk(place)) throw new RunError(403, 'Choose that folder on your computer first (Change…).');
       if (!runs.repos) throw new RunError(501, 'Adding repos is not available here.');

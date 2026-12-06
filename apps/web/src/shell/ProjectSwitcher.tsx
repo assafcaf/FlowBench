@@ -134,9 +134,15 @@ export function ProjectSwitcher({ rail }: { rail: boolean }) {
             </li>
           ))}
           <li>
-            <a role="menuitem" href={href({ screen: 'projects' })} onClick={() => setOpen(false)}>
+            <a role="menuitem" href={href({ screen: 'projects', create: true })} onClick={() => setOpen(false)}>
               <Icon name="add" className="x-mg" />
-              All projects · New project
+              New project
+            </a>
+          </li>
+          <li>
+            <a role="menuitem" href={href({ screen: 'projects' })} onClick={() => setOpen(false)}>
+              <Icon name="project" className="x-mg" />
+              All projects
             </a>
           </li>
           <li className="x-sep x-mh">File</li>

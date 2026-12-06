@@ -14,3 +14,4 @@ export * from './import-api.js';
 export * from './assistant-api.js';
 export * from './sse.js';
 export * from './live.js';
+export * from './repo-name.js';

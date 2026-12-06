@@ -4,10 +4,12 @@
  * secrets tool servers read as `${NAME}`. The engine keeps all of it; a secret's value is sent
  * once and never read back. `harnessRow` is the pure part the page draws.
  */
-import { harnessName, type HarnessReadiness, type MachineReadiness, type PlanServer, type ServerFacts, type SetupHarness, type SetupView } from '@flowbench/contracts';
+import { harnessName, unlistedServers, type HarnessReadiness, type MachineReadiness, type PlanServer, type ServerFacts, type SetupHarness, type SetupView } from '@flowbench/contracts';
 import { GatewayClient } from '@flowbench/gateway-client';
 import { DOOR } from '../runs/api';
 import { value } from '../runs/talks';
+import type { McpServerDef } from '@flowbench/schema';
+import { SLUG_RE } from '@flowbench/schema';
 import type { BadgeTone } from '../ui/Chip';
 
 /** What the page calls (the app's Gateway client; tests hand in a fake). */
@@ -122,4 +124,43 @@ export function serverRow(lib: ServerFacts & { plugin: string }, r: MachineReadi
 
 function capital(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+/** A server the engine defines and the Library does not (P13-2), as the page shows it: what is wrong, and the Library definition it offers, when its name can be one. */
+export interface UnlistedRow {
+  server: string;
+  transport: string;
+  message: string;
+  /** The plugin server to define in the Library; absent when the engine's name is not a Library name. */
+  def?: McpServerDef;
+  /** Why it can't be offered, when it can't. */
+  todo?: string;
+}
+
+/** A variable or header name as a `${NAME}` slot: letters, digits and `_`, not starting with a digit. */
+const slotName = (k: string): string => {
+  const n = k.toUpperCase().replace(/[^A-Z0-9_]+/gu, '_');
+  return /^[0-9]/u.test(n) ? `_${n}` : n;
+};
+
+/**
+ * The Library server made from a machine's own (P13-2): its name, its program or bare address,
+ * and each variable or header read as a `${NAME}` slot, never a value. The engine's entry replaces
+ * it by name when a step runs (ADR-0047), so the values and arguments stay where they are.
+ */
+export function libraryDefOf(f: ServerFacts): McpServerDef {
+  const slots = Object.fromEntries((f.keys ?? []).map((k) => [k, `\${${slotName(k)}}`]));
+  if (f.transport === 'stdio') return { name: f.name, transport: 'stdio', command: f.program ?? f.name, ...(Object.keys(slots).length > 0 ? { env: slots } : {}) };
+  return { name: f.name, transport: f.transport, url: f.url ?? '', ...(Object.keys(slots).length > 0 ? { headers: slots } : {}) };
+}
+
+/** Every server the engine defines that no Library server of the open project does (`library`: their names). */
+export function unlistedRows(r: MachineReadiness, library: readonly string[]): UnlistedRow[] {
+  return unlistedServers(r, library).flatMap((g): UnlistedRow[] => {
+    const f = r.servers.find((x) => x.name === g.server);
+    if (f === undefined) return [];
+    const base = { server: f.name, transport: TRANSPORT[f.transport], message: g.message };
+    if (!SLUG_RE.test(f.name)) return [{ ...base, todo: `A Library name is lower-case letters, digits and dashes, starting with a letter (at most 48). Rename "${f.name}" on the engine first, so the two names match.` }];
+    return [{ ...base, def: libraryDefOf(f) }];
+  });
 }

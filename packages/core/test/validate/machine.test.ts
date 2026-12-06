@@ -48,6 +48,11 @@ describe('a version checked against the machine it runs on (M1–M6, ADR-0046)',
     expect(validate(file(), { machine: { readiness: ready(), bindings: [{ capability: 'tracker', servers: ['linear'] }] } }).map((d) => d.message)).toEqual(['The tracker this run binds is the tool server "linear", and neither this machine nor the Library defines it. Pick a plugin that provides tracker for this repository.']);
   });
 
+  it('warns of a server only the machine defines: no step can be given it (M9, P13-2)', () => {
+    const r = ready({ servers: [{ name: 'mock-tracker', transport: 'stdio', secrets: [], program: 'node' }, { name: 'atlassian', transport: 'http', secrets: [] }] });
+    expect(validate(file(), { machine: { readiness: r } })).toEqual([{ rule: 'M9', level: 'warning', at: { workflow: 'ship' }, message: '"mock-tracker" is set on the engine but no Library plugin defines it, so no step can use it. Define it in the Library (Settings › Runs offers it), and the engine\'s entry replaces that definition when a step runs.' }]);
+  });
+
   it('asks the machine for exactly the harnesses, secrets and programs a run would use', () => {
     expect(machineDemand(file(), { servers: [] }, tracker)).toEqual({
       demand: { harnesses: ['claude'], servers: [{ server: 'atlassian', usedBy: "the run's tracker", transport: 'http', harnesses: ['claude'], secrets: ['JIRA_TOKEN'] }] },

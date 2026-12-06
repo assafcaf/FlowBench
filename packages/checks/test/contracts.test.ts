@@ -86,6 +86,16 @@ describe('compareContract (ADR-0055): what an older reader accepts', () => {
     expect(kinds(before, other)).toEqual(['breaking: Run.contract changed its value']);
   });
 
+  it('a union option whose version constant was opened to its major is the same option, compared field by field', () => {
+    const run = (contract: z.ZodType) => z.discriminatedUnion('type', [z.strictObject({ type: z.literal('RunImported'), contract }), z.strictObject({ type: z.literal('ImportedEnd') })]);
+    const before = contract('import/0', { Body: run(z.literal('import/0')) });
+    const after = contract('import/0.1', { Body: run(z.string().regex(/^import\/0(?:\.\d+)?$/)) });
+    expect(kinds(before, after)).toEqual([String.raw`additive: Body(contract="import/0",type="RunImported").contract accepts more than "import/0" (^import\/0(?:\.\d+)?$)`]);
+    expect(checkVersionRule('imported.ts', before, after)).toEqual([]);
+    // a constant changed to another constant is not the same option
+    expect(kinds(before, contract('import/0', { Body: run(z.literal('import/9')) }))).toEqual(['additive: Body no longer sends contract="import/0",type="RunImported"', 'breaking: Body has a new option contract="import/9",type="RunImported", which older readers refuse']);
+  });
+
   it('an answer made optional says how to mark a command, so a command that loosens is not taken for a break', () => {
     const f = checkVersionRule('registry.ts', contract('registry/1.1', { C: z.strictObject({ p: z.string() }) }), contract('registry/1.2', { C: z.strictObject({ p: z.string().optional() }) }));
     expect(f).toHaveLength(1);

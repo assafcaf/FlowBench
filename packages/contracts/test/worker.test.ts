@@ -6,7 +6,7 @@ const pinned = { harness: `sha256:${'0'.repeat(64)}`, place: { repo: 'demo', bas
 
 describe('worker/1 (F16)', () => {
   it('names itself as a service contract the handshake can read', () => {
-    expect(parseVersion(WORKER_CONTRACT)).toEqual({ service: WORKER_SERVICE, major: 1, minor: 7 });
+    expect(parseVersion(WORKER_CONTRACT)).toEqual({ service: WORKER_SERVICE, major: 1, minor: 8 });
     expect(WorkerHello.safeParse({ type: 'hello', service: 'worker', contract: WORKER_CONTRACT, client: 'node', capabilities: ['turn'] }).success).toBe(true);
     expect(WorkerHello.safeParse({ type: 'hello', service: 'engine', contract: WORKER_CONTRACT, client: 'node', capabilities: [] }).success).toBe(false);
   });
@@ -49,5 +49,16 @@ describe('worker/1 (F16)', () => {
     expect(asProgress.success ? '' : asProgress.error.issues[0]?.message).toBe('a permission is asked with its own message');
     const bad: unknown[] = [{ type: 'permission', call: 'e1', ask: 1, title: 'Write?', options: [] }, { type: 'failed', call: 'e1', error: '' }, { type: 'done', call: 'e1', result: { kind: 'x' } }];
     for (const m of bad) expect(FromWorker.safeParse(m).success).toBe(false);
+  });
+
+  it('worker/1.8 carries a per-call login env, a limited failure and per-call message numbers', () => {
+    const pin = pinned;
+    const perform = { type: 'perform', call: 'e1', runId: 'r1', effect: { kind: 'commit', message: 'm' }, pinned: pin, env: { CLAUDE_CODE_OAUTH_TOKEN: 'tok' } };
+    expect(ToWorker.safeParse(perform).success).toBe(true);
+    expect(FromWorker.safeParse({ type: 'failed', call: 'e1', error: 'limit', limited: { resetsAt: '2026-12-06T15:00:00.000Z' } }).success).toBe(true);
+    expect(FromWorker.safeParse({ type: 'failed', call: 'e1', error: 'limit', limited: {} }).success).toBe(true);
+    expect(FromWorker.safeParse({ type: 'failed', call: 'e1', error: 'limit', limited: { resetsAt: 'soon' } }).success).toBe(false);
+    expect(FromWorker.safeParse({ type: 'done', call: 'e1', n: 4, result: { kind: 'commit' } }).success).toBe(true);
+    expect(FromWorker.safeParse({ type: 'done', call: 'e1', n: 0, result: { kind: 'commit' } }).success).toBe(false);
   });
 });

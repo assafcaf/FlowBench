@@ -15,6 +15,13 @@ const conn = (f: WorkflowFile, id: string, wi = 0) => must(f.workflows[wi], 'f.w
 describe('rule edges beyond the fixtures', () => {
   it('the base is valid', () => { expect(validate(base())).toEqual([]); });
 
+  it('C27, F5: a loop reaches its onExhausted step when its tries run out, so an End only it leads to is valid', () => {
+    const f = base();
+    must(f.workflows[0], 'f.workflows[0]').steps.push({ id: 'gave-up', kind: 'end', name: 'Gave up' });
+    conn(f, 'c4').onExhausted = 'gave-up';
+    expect(validate(f)).toEqual([]);
+  });
+
   it('F27: a command for an agent with no Bash, wherever it is written; a prohibition or a shell agent is fine', () => {
     const f = padLike();
     const lib = f.library;

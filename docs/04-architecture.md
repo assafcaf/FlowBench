@@ -93,7 +93,7 @@ Messages name steps by name in quotes; the table shows the template.
 | C12 | Every required input has an incoming handoff, dispatch or loop | `Input "plan" of "Review" is not connected. Connect it, or mark it optional.` |
 | C13 | Both ends carry the same artifact type; `after` has no ports, others need both | `"Plan" sends a plan into "tests" of "Write tests", which takes a test-list. Connect matching types.` |
 | C14 W | An output nobody reads (no outgoing connection, not an End input) | `Output "notes" of "Plan" goes nowhere. Connect it or remove it.` |
-| C27 | Every step reachable from a Trigger over starting connections (handoff, dispatch, after, loop) | `"Review" can never start: nothing hands off to it. Connect it from an earlier step.` |
+| C27 | Every step reachable from a Trigger over starting connections (handoff, dispatch, after, loop; a loop also reaches its `onExhausted` step) | `"Review" can never start: nothing hands off to it. Connect it from an earlier step.` |
 | F5 W | Every step reaches an End | `Nothing after "Notify" leads to an End; the run would stop there.` |
 | F6 | No cycle of non-loop connections | `Plan → Review → Plan form a cycle that is not a loop. Make the connection back a loop with a number of tries.` |
 | C2 | A loop has `maxAttempts` 1–20 | `The loop from "Approve plan" back to "Plan" has no limit on tries. Set how many tries are allowed.` |

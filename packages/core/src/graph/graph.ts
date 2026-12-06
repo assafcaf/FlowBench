@@ -172,34 +172,46 @@ export function cyclesOf(g: WorkflowGraph): Cycle[] {
   return cycles.sort((a, b) => must(g.order.get(must(a.path[0], 'a.path[0]')), 'g.order.get(a.path[0])') - must(g.order.get(must(b.path[0], 'b.path[0]')), 'g.order.get(b.path[0])'));
 }
 
-/** Steps reachable from `from` (inclusive) over connections of the given kinds. */
+/** The step-to-step moves that connections of the given kinds make. A loop moves twice: back to its
+ *  target while tries remain, and from its source to `onExhausted` when they run out. */
+function movesOf(g: WorkflowGraph, kinds: readonly ConnectionKind[]): { from: Slug; to: Slug }[] {
+  const moves: { from: Slug; to: Slug }[] = [];
+  for (const c of g.wf.connections) {
+    if (!kinds.includes(c.kind) || !g.byId.has(c.from.step)) continue;
+    if (g.byId.has(c.to.step)) moves.push({ from: c.from.step, to: c.to.step });
+    if (c.kind === 'loop' && c.onExhausted !== undefined && g.byId.has(c.onExhausted)) moves.push({ from: c.from.step, to: c.onExhausted });
+  }
+  return moves;
+}
+
+/** Steps reachable from `from` (inclusive) over connections of the given kinds (a loop includes its `onExhausted`). */
 export function reachable(g: WorkflowGraph, from: Slug[], kinds: readonly ConnectionKind[]): Set<Slug> {
   const seen = new Set<Slug>(from.filter((id) => g.byId.has(id)));
   const queue = [...seen];
-  const edges = g.wf.connections.filter((c) => kinds.includes(c.kind) && g.byId.has(c.from.step) && g.byId.has(c.to.step));
+  const moves = movesOf(g, kinds);
   while (queue.length) {
     const v = must(queue.shift(), 'queue.shift()');
-    for (const c of edges) {
-      if (c.from.step === v && !seen.has(c.to.step)) {
-        seen.add(c.to.step);
-        queue.push(c.to.step);
+    for (const m of moves) {
+      if (m.from === v && !seen.has(m.to)) {
+        seen.add(m.to);
+        queue.push(m.to);
       }
     }
   }
   return seen;
 }
 
-/** Steps that can reach any of `to` (inclusive) over connections of the given kinds. */
+/** Steps that can reach any of `to` (inclusive) over connections of the given kinds (a loop includes its `onExhausted`). */
 export function reaching(g: WorkflowGraph, to: Slug[], kinds: readonly ConnectionKind[]): Set<Slug> {
   const seen = new Set<Slug>(to.filter((id) => g.byId.has(id)));
   const queue = [...seen];
-  const edges = g.wf.connections.filter((c) => kinds.includes(c.kind) && g.byId.has(c.from.step) && g.byId.has(c.to.step));
+  const moves = movesOf(g, kinds);
   while (queue.length) {
     const v = must(queue.shift(), 'queue.shift()');
-    for (const c of edges) {
-      if (c.to.step === v && !seen.has(c.from.step)) {
-        seen.add(c.from.step);
-        queue.push(c.from.step);
+    for (const m of moves) {
+      if (m.to === v && !seen.has(m.from)) {
+        seen.add(m.from);
+        queue.push(m.from);
       }
     }
   }

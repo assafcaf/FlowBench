@@ -121,7 +121,7 @@ These stay empty or are filled by convention. The UI owner decides each (they ar
 | `RunSummary.dir`, `folder` as an absolute path | `folder` and `folderName` are the repository's name (`place.repo`); `dir` is not set. | The engine names the repository as the Repos service does, not a path on a machine. |
 | `RunView.files` | Always `[]`. | No event lists the run's files; a Gateway or Repos query must. |
 | `StepRow.made` | Not set. | A turn's result has the outputs' hashes, but by the worker's paths; matching them to the row's paths is not specified. |
-| `NeedsItem.answered.by` for a halt's Retry or Continue | Always `elsewhere`. | HaltResumed (and RetryPressed) has no `by` (only an idempotency `key`, which names no person). |
+| `NeedsItem.answered.by` for a halt's Retry or Continue in a log before `engine/1.3` | `elsewhere`. | A 1.0 `RetryPressed` or a 1.2 `HaltResumed` names nobody; from 1.3 `HaltResumed` carries `by`, so the person who resumed it reads "you". |
 | The model a turn ran on (`turn` result `model`) | Not shown. | `Lane` has no field for it. |
 | A carried step's earlier times and outputs | The row's times are when it was carried. | InstanceCarried names the run and commit, not when that run did the step. |
 | Which copy a cancelled step was told apart from | Its row reads `skip` like a branch not taken. | `StepStatus` has no `cancelled`; the milestone keeps the why. |

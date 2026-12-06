@@ -488,9 +488,9 @@ function apply(run: Run, c: Proven, by: string, key: string): Promise<void> {
     case 'answer':
       return run.answer({ ...c.body, by, key });
     case 'resumeHalt':
-      return run.resumeHalt({ ...c.body, key });
+      return run.resumeHalt({ ...c.body, by, key });
     case 'retry':
-      return run.retry({ ...c.body, key });
+      return run.retry({ ...c.body, by, key });
     case 'message':
       return run.message({ ...c.body, by, key });
     case 'abandon':

@@ -601,9 +601,10 @@ describe('every halt goes on through one command (ADR-0051)', () => {
     const halt = haltOf(d.run.state, 'main:a');
     await expect(d.run.retry({ inst: 'main:nope' })).rejects.toThrow(/No step main:nope/);
     fail = false;
-    await d.run.retry({ inst: 'main:a', note: 'Write out/a.md this time.', key: 'k1' });
+    await d.run.retry({ inst: 'main:a', note: 'Write out/a.md this time.', by: 'ana', key: 'k1' });
     await d.settle();
-    expect(d.log.of('r1').filter((e) => e.type === 'HaltResumed')).toEqual([expect.objectContaining({ halt, inst: 'main:a', action: 'retry', note: 'Write out/a.md this time.', key: 'k1' })]);
+    // who resumed it is kept, as for an answer, so their own page reads it as theirs
+    expect(d.log.of('r1').filter((e) => e.type === 'HaltResumed')).toEqual([expect.objectContaining({ halt, inst: 'main:a', action: 'retry', note: 'Write out/a.md this time.', by: 'ana', key: 'k1' })]);
     expect(turns(d).at(-1)).toMatchObject({ fresh: true, prompt: 'Do a.\n\nWrite out/a.md this time.' });
     // the same key again is answered as the first time, writing nothing
     await d.run.retry({ inst: 'main:a', key: 'k1' });

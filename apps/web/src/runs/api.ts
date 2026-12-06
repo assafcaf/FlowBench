@@ -177,8 +177,6 @@ export async function deleteRun(rid: string, branches: boolean, _f: Fetch = fetc
   return { removed: [...(r.removed.files ? ['its files'] : []), ...r.removed.branches], kept: [], errors: [] };
 }
 export const abandonRun = (rid: string, reason: string, _f: Fetch = fetch): Promise<void> => runsSource().command(rid, 'abandon', { why: reason });
-/** The person commits what an ended run left uncommitted, on the run's branch, in their words (ADR-0048 item 6). */
-export const commitRunWork = (rid: string, message: string, _f: Fetch = fetch): Promise<void> => runsSource().command(rid, 'commitWork', { message });
 
 /** A run file as text, or a folder (the server lists its files as JSON). */
 export type RunFile = { dir: false; text: string } | { dir: true; files: Array<{ path: string; size: number; mtime: string }> };

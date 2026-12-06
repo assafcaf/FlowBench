@@ -269,9 +269,31 @@ describe('the workspace', () => {
     await commitAll(p.dir, 'x');
     writeFileSync(join(p.dir, 'dirty.md'), 'd\n');
     ws.write('.work/runs/r1/ignored.md', 'i');
-    expect(await ws.perform({ kind: 'work' })).toEqual({ kind: 'work', branch: 'run-1', dirty: 1, commits: 1, files: ['dirty.md'] });
+    const author = { name: 't', email: 't@t' };
+    expect(await ws.perform({ kind: 'work' })).toEqual({ kind: 'work', branch: 'run-1', dirty: 1, commits: 1, files: ['dirty.md'], author });
     sh(p.dir, 'checkout', '-q', '--detach');
+    expect(await ws.perform({ kind: 'work' })).toEqual({ kind: 'work', dirty: 1, files: ['dirty.md'], author });
+    // a repository that names no author, or only half of one, gives none
+    sh(p.dir, 'config', '--unset', 'user.email');
     expect(await ws.perform({ kind: 'work' })).toEqual({ kind: 'work', dirty: 1, files: ['dirty.md'] });
+  });
+
+  it('a person\'s commit: the author they give, else the repository\'s; the committer FlowBench; nothing staged commits nothing', async () => {
+    const p = repo();
+    const ws = new Workspace(p);
+    writeFileSync(join(p.dir, 'left.md'), 'l\n');
+    const r = await ws.perform({ kind: 'work', commit: { message: 'Keep it', by: 'dana' } });
+    expect(r).toMatchObject({ kind: 'work', dirty: 0, commit: sh(p.dir, 'rev-parse', 'HEAD').trim() });
+    expect(sh(p.dir, 'log', '-1', '--format=%an <%ae>|%cn <%ce>|%s').trim()).toBe('t <t@t>|FlowBench <>|Keep it');
+    writeFileSync(join(p.dir, 'more.md'), 'm\n');
+    await ws.perform({ kind: 'work', commit: { message: 'More', author: { name: 'Dana Q', email: 'dana@example.com' } } });
+    expect(sh(p.dir, 'log', '-1', '--format=%an <%ae>|%cn <%ce>').trim()).toBe('Dana Q <dana@example.com>|FlowBench <>');
+    // nothing left to stage: no commit, and the reading says so
+    expect(await ws.perform({ kind: 'work', commit: { message: 'Empty', author: { name: 'Dana Q', email: 'dana@example.com' } } })).not.toHaveProperty('commit');
+    // no author given and none in the repository: refused, never made up
+    sh(p.dir, 'config', '--unset', 'user.name');
+    writeFileSync(join(p.dir, 'x.md'), 'x\n');
+    await expect(ws.perform({ kind: 'work', commit: { message: 'Nobody' } })).rejects.toThrow(/name no author/);
   });
 
   it('names every kind of uncommitted change once, a rename by its new path, and at most the limit of them', async () => {

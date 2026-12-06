@@ -51,3 +51,31 @@ export const lastLines = (t: string, n = 3): string =>
     .slice(0, 400);
 
 export const times = (n: number): string => (n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`);
+
+/** A span in plain words: "4 s", "2 min 5 s", "1 h 3 min". */
+export function span(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${String(s)} s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return s % 60 ? `${String(m)} min ${String(s % 60)} s` : `${String(m)} min`;
+  return m % 60 ? `${String(Math.floor(m / 60))} h ${String(m % 60)} min` : `${String(Math.floor(m / 60))} h`;
+}
+
+/** "no tool calls", "1 tool call", "5 tool calls". */
+export const calls = (n: number): string => (n === 0 ? 'no tool calls' : n === 1 ? '1 tool call' : `${String(n)} tool calls`);
+
+/** A reply short enough to quote inline (one line); a longer one follows as its own block. */
+const INLINE_REPLY = 200;
+
+/**
+ * Why a turn that answered halts without its outputs (QA P12-1): the facts its log holds, and only
+ * those. How long the turn took and how many tools it called, what it did not write, and its reply
+ * as written. No guess at a cause and no harness named: the agent's words and its stderr speak.
+ */
+export function endedWithout(who: string, missing: string, facts: { ms?: number; tools: number } | undefined, reply: string): string {
+  const did = facts ? ` its turn${facts.ms !== undefined ? ` after ${span(facts.ms)}` : ''} with ${calls(facts.tools)} and` : '';
+  const head = `${who} ended${did} without writing ${missing}.`;
+  if (!reply) return `${head} It wrote no reply.`;
+  if (!reply.includes('\n') && reply.length <= INLINE_REPLY) return `${head} Its reply: “${reply}”`;
+  return `${head}\n\n${reply}`;
+}

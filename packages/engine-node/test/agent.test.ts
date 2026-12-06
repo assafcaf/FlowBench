@@ -135,7 +135,7 @@ describe('an agent turn', () => {
       ws,
       (c) => {
         got = c;
-        return Promise.resolve({ stopReason: 'end_turn', last: 'Done.', tokens, model: 'm-1' });
+        return Promise.resolve({ stopReason: 'end_turn', last: 'Done.', tokens, model: 'm-1', stderr: 'a warning' });
       },
       { ...turn, prompt: 'Use {param:token}.', bindings: [{ capability: 'tracker', servers: ['jira'] }], secrets: [{ param: 'token', secret: 'jira-token' }] },
       ctx(),
@@ -144,7 +144,7 @@ describe('an agent turn', () => {
     expect(got?.secrets).toEqual([{ param: 'token', secret: 'jira-token' }]);
     // the secret stays a name: the runner fills it, the brief never holds its value
     expect(got?.text).toBe('Use {param:token}.');
-    expect(r).toMatchObject({ tokens, model: 'm-1' });
+    expect(r).toMatchObject({ tokens, model: 'm-1', stderr: 'a warning' });
   });
 
   it('goes on in a session only with its id and words to say', async () => {

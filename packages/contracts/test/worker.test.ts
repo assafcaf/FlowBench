@@ -6,7 +6,7 @@ const pinned = { harness: `sha256:${'0'.repeat(64)}`, place: { repo: 'demo', bas
 
 describe('worker/1 (F16)', () => {
   it('names itself as a service contract the handshake can read', () => {
-    expect(parseVersion(WORKER_CONTRACT)).toEqual({ service: WORKER_SERVICE, major: 1, minor: 6 });
+    expect(parseVersion(WORKER_CONTRACT)).toEqual({ service: WORKER_SERVICE, major: 1, minor: 8 });
     expect(WorkerHello.safeParse({ type: 'hello', service: 'worker', contract: WORKER_CONTRACT, client: 'node', capabilities: ['turn'] }).success).toBe(true);
     expect(WorkerHello.safeParse({ type: 'hello', service: 'engine', contract: WORKER_CONTRACT, client: 'node', capabilities: [] }).success).toBe(false);
   });

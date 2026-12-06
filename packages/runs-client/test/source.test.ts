@@ -210,6 +210,53 @@ describe('runs from the Gateway (source.ts)', () => {
     expect(s.foldOf('run-9')).toBeUndefined();
   });
 
+  it('a person\'s commit of a finished run is drawn from its own event: over the stream, else from the log (QA P10-1)', async () => {
+    const ended = [...log.map(({ seq: _s, at: _a, ...b }) => b), { type: 'RunEnded', result: 'success', notice: 'Done.' } as EngineEventBody];
+    const fact: EngineEventBody = { type: 'WorkCommitted', message: 'Keep it', by: 'ana', work: { kind: 'work', dirty: 0, commit: 'a'.repeat(40) } };
+    const f = fakeGateway({ 'run-1': { mine: {}, events: logOf(ended) } }, 10);
+    const s = new RunsSource(f.gw);
+    await s.get('run-1');
+    f.grow('run-1', logOf([...ended, fact]));
+    f.gw.command = (runId) => Promise.resolve(ok({ runId, seq: 4 }));
+    const seq = await s.commandAt('run-1', 'commitWork', { message: 'Keep it' });
+    let drawn = 0;
+    await s.followTo('run-1', seq, () => drawn++);
+    expect(drawn).toBe(1);
+    expect(s.foldOf('run-1')?.summary()).toMatchObject({ state: 'done', engineStatus: 'ended', committed: { by: 'ana', message: 'Keep it' } });
+    // caught up already: nothing to read
+    await s.followTo('run-1', seq, () => drawn++);
+    expect(drawn).toBe(1);
+
+    // an engine that no longer holds the run refuses the stream: the fact is read from the log
+    const g = fakeGateway({ 'run-2': { mine: {}, events: logOf(ended) } }, 10);
+    const t = new RunsSource(g.gw);
+    await t.get('run-2');
+    g.grow('run-2', logOf([...ended, fact]));
+    g.gw.stream = async function* (_id, _after, _signal, _link, wait): AsyncGenerator<EngineEvent, Result<null>> {
+      yield* [];
+      await wait?.(1);
+      return Promise.resolve(ok(null));
+    };
+    let again = 0;
+    await t.followTo('run-2', 4, () => again++);
+    expect(again).toBe(1);
+    expect(t.foldOf('run-2')?.seq).toBe(4);
+
+    // a run not read yet is found first; a line of a type a newer engine added keeps its place and draws nothing
+    const h = fakeGateway({ 'run-3': { mine: {}, events: logOf([...ended, fact]) } }, 10);
+    h.gw.stream = async function* (_id, after, _signal, link): AsyncGenerator<EngineEvent, Result<null>> {
+      link?.('open');
+      for (const e of logOf([...ended, fact])) if (e.seq > after) yield e.seq === 3 ? ({ unknownType: 'Future', seq: 3, at: e.at } as unknown as EngineEvent) : e;
+      return Promise.resolve(ok(null));
+    };
+    const u = new RunsSource(h.gw);
+    let drawn3 = 0;
+    await u.followTo('run-3', 4, () => drawn3++);
+    expect(u.foldOf('run-3')?.seq).toBe(4);
+    // the run's start, its first step and the commit are drawn; the newer line is not
+    expect(drawn3).toBe(3);
+  });
+
   it('a long run opens whole the first time, even from an engine whose last named only its page', async () => {
     const bodies: EngineEventBody[] = [started(plan, { request: 'Add CSV export' }), { type: 'InstanceReady', inst: 'main:design', attempt: 1 }];
     for (let i = 0; i < 1100; i++) bodies.push(i % 2 ? { type: 'Resumed' } : { type: 'Stopped' });

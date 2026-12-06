@@ -86,6 +86,7 @@ export interface NeedsItem {
   key?: string;                // step key (gate, halt): for showing; links use `at`
   at?: StepRef;                // the step it waits on, by ids
   halt?: 'step' | 'conflict' | 'loop' | 'crash' | 'worker';   // a halt's kind (ADR-0051)
+  stderr?: string;             // a halt after a turn: the end of what the agent's process wrote to stderr in it, as written (ADR-0051)
   step?: string;               // step name
   asks?: string;               // gate: wait.ask; others: "the orchestrator" / the tool's agent
   question: string;            // one line (question: the agent's last message, which may be long; shown in full)
@@ -108,6 +109,8 @@ export interface RunSummary {
   workflow: string;            // manifest workflow name: "Feature"
   branch?: string;
   state: RunState;
+  /** The engine's own status of the run, as its API gives it (one derivation, `runStatus`; QA P11-1). Absent for a run the app reads from elsewhere. */
+  engineStatus?: 'running' | 'halted' | 'stopped' | 'ended' | 'faulted';
   current?: string;            // name of the step with status start (first of them)
   note?: string;               // halt reason · "Interrupted when the server stopped" · abandon reason · last error
   startedAt: string;
@@ -129,10 +132,13 @@ export interface RunSummary {
   continuedAs?: string;        // the rid that continues this one on a newer version
   /**
    * What an ended run left uncommitted in its checkout (ADR-0048 item 6), as the engine last read
-   * it: the count, the first files, and the name of the last step that worked, for the commit
-   * message. `committing`: a person's commit of it is under way. Absent: nothing is left.
+   * it: the count, the first files, the author the repository's own git settings give (absent: the
+   * person is asked), and `committing` while a commit asked as an effect (logs before engine/1.9) is
+   * under way. Absent: nothing is left.
    */
-  uncommitted?: { n: number; files: string[]; step?: string; committing?: true };
+  uncommitted?: { n: number; files: string[]; author?: { name: string; email: string }; committing?: true };
+  /** The last commit a person made of what the run left: the commit, who, their words. */
+  committed?: { commit?: string; by?: string; message: string; at: string };
   engineFolder?: string;       // where the engine keeps the run on its own disk (ADR-0049), for an operator; never shown to an agent
   match?: { where: string; text: string };   // on a search: where a word matched, when not on the row
   driver?: 'engine';           // the app walks the run itself (docs/engine.md): each agent step is its own session, no orchestrator

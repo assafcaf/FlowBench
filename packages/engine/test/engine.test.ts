@@ -2,7 +2,7 @@
 import { PLAN_LIMITS, type EffectInput, type EffectResult, type EngineEvent } from '@flowbench/contracts';
 import type { PlanWf, RunPlanContract as RunPlan } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
-import { fold, haltActions, type Run } from '../src/index.js';
+import { fold, haltActions, runStatus, type Run } from '../src/index.js';
 import { MemLog, haltOf, plainResult, present, runWith, PIN } from './support.js';
 import { agent, asking, planOf } from './plans.js';
 
@@ -123,7 +123,7 @@ describe('engine', () => {
     });
     expect(d.run.state.items.size).toBe(0);
     expect(n).toBe(1);
-    expect(d.run.state.insts.get('main:a')?.halt?.why).toBe('a-a ended without writing a.md.\n\nI could not write it. Which file did you mean?');
+    expect(d.run.state.insts.get('main:a')?.halt?.why).toBe('a-a ended its turn after 2 s with no tool calls and without writing a.md. Its reply: “I could not write it. Which file did you mean?”');
     // Continue tells the same session the note
     await d.run.resumeHalt({ halt: haltOf(d.run.state, 'main:a'), action: 'continue', note: 'The one in out/.' });
     await d.settle();
@@ -188,6 +188,29 @@ describe('engine', () => {
     const again = fold(d.log.of('r1'));
     expect(again.ended).toEqual(d.run.state.ended);
     expect([...again.insts.values()].map((i) => [i.id, i.status])).toEqual([...d.run.state.insts.values()].map((i) => [i.id, i.status]));
+  });
+
+  it('a turn that ends without its outputs halts on the facts its log holds: how long, its tool calls, what it did not write, its reply as written (QA P12-1)', async () => {
+    const run = runWith('p1', {
+      log: new MemLog(),
+      workers: {
+        perform: (i, ctx) => {
+          if (i.kind !== 'turn') return Promise.resolve(i.kind === 'snapshot' ? { kind: 'snapshot', hashes: {} } : plainResult(i));
+          // one call reported as it starts and as it ends, another, and a 1.0 report without a call id
+          ctx.progress({ kind: 'tool', name: 'Read', call: 'c1', status: 'running' });
+          ctx.progress({ kind: 'tool', name: 'Read', call: 'c1', status: 'completed' });
+          ctx.progress({ kind: 'tool', name: 'Grep', call: 'c2', status: 'completed' });
+          ctx.progress({ kind: 'tool', name: 'Bash', ok: false });
+          ctx.progress({ kind: 'text', text: 'thinking' });
+          return Promise.resolve({ kind: 'turn', stopReason: 'end_turn', last: 'I looked.\n\nNothing to write.', session: 's1', hashes: { 'out/a.md': null } });
+        },
+      },
+    });
+    await run.open();
+    await run.start({ plan: planOf([agent('a')], [['a']]), ...PIN, workflow: 'main' });
+    await settle(run);
+    const why = run.state.insts.get('main:a')?.halt?.why ?? '';
+    expect(why).toMatch(/^a-a ended its turn after \d+ s with 3 tool calls and without writing a\.md\.\n\nI looked\.\n\nNothing to write\.$/);
   });
 
   it('a permission inside a turn is an item for the person; the answer goes back into the turn; Stop expires it', async () => {
@@ -334,6 +357,56 @@ const script = (id: string, extra: Partial<Extract<PlanWf['steps'][string], { ki
 });
 const noOutputs = { text: 'Do it.', outputs: [], checks: [], params: [] };
 const why = (d: { run: Run }, inst: string) => d.run.state.insts.get(inst)?.halt?.why;
+
+describe('a person commits what an ended run left (ADR-0048 item 6, QA P11-1)', () => {
+  const SHA = 'b'.repeat(40);
+  const author = { name: 'Dana Q', email: 'dana@example.com' };
+  const run = async (commit: (i: Extract<EffectInput, { kind: 'work' }>) => EffectResult, reading: Partial<Extract<EffectResult, { kind: 'work' }>> = {}) =>
+    drive(planOf([], []), (i) => (i.kind !== 'work' ? undefined : i.commit ? commit(i) : { kind: 'work', branch: 'run/1', dirty: 2, files: ['a.md', 'b.md'], author, ...reading }));
+
+  it('records one fact after the end, never an effect, and the run stays ended', async () => {
+    const asked: unknown[] = [];
+    const d = await run((i) => (asked.push(i.commit), { kind: 'work', branch: 'run/1', dirty: 0, commit: SHA }));
+    const before = d.run.state.seq;
+    await d.run.commitWork({ message: 'Keep it', by: 'dana', key: 'k1' });
+    expect(asked).toEqual([{ message: 'Keep it', by: 'dana' }]);
+    expect(d.run.state.seq).toBe(before + 1);
+    expect(d.run.state.work).toMatchObject({ dirty: 0, commit: SHA });
+    expect(runStatus(d.run.state)).toBe('ended');
+    // the same key again writes nothing; nothing left, a new one is refused
+    await d.run.commitWork({ message: 'Keep it', by: 'dana', key: 'k1' });
+    expect(d.run.state.seq).toBe(before + 1);
+    await expect(d.run.commitWork({ message: 'Again' })).rejects.toMatchObject({ code: 'conflict' });
+  });
+
+  it('takes the author the person gives; refuses when neither they nor the repository name one', async () => {
+    const asked: unknown[] = [];
+    const d = await run((i) => (asked.push(i.commit), { kind: 'work', dirty: 0, commit: SHA }), { author: undefined });
+    await expect(d.run.commitWork({ message: 'Keep it' })).rejects.toMatchObject({ code: 'invalid', message: expect.stringContaining('name no author') as string });
+    await d.run.commitWork({ message: 'Keep it', author });
+    expect(asked).toEqual([{ message: 'Keep it', author }]);
+  });
+
+  it('a commit that fails, or an answer that breaks the contract, writes nothing and says why', async () => {
+    const failing = await run(() => {
+      throw new Error('git said no');
+    });
+    const seq = failing.run.state.seq;
+    await expect(failing.run.commitWork({ message: 'Keep it' })).rejects.toMatchObject({ code: 'refused', message: 'The commit was not made: git said no' });
+    expect(failing.run.state.seq).toBe(seq);
+    const odd = await run(() => ({ kind: 'files' }));
+    await expect(odd.run.commitWork({ message: 'Keep it' })).rejects.toMatchObject({ code: 'refused', message: expect.stringContaining("broke its contract") as string });
+  });
+
+  it('a run that has not started or not ended takes no commit of its work', async () => {
+    const fresh = runWith('rx', { log: new MemLog(), workers: { perform: (i) => Promise.resolve(plainResult(i)) } });
+    await fresh.open();
+    await expect(fresh.commitWork({ message: 'Keep it' })).rejects.toMatchObject({ code: 'conflict', message: 'The run has not started.' });
+    const halted = await drive(planOf([script('s', { fail: { halt: true } })], [['s']]), (i) => (i.kind === 'script' ? { kind: 'script', passed: false, output: 'no' } : undefined));
+    expect(runStatus(halted.run.state)).toBe('halted');
+    await expect(halted.run.commitWork({ message: 'Keep it' })).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('has not ended') as string });
+  });
+});
 
 describe('how a run ends, said from what the repository holds', () => {
   const ending = async (work: EffectResult) => {

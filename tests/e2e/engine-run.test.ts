@@ -11,6 +11,7 @@ import { chmodSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from '
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { envValue, runBindings } from '@flowbench/core';
+import { RunFold } from '@flowbench/run-view';
 import type { WorkflowFile } from '@flowbench/schema';
 import { mockScript, MOCK_AGENT } from '@flowbench/testkit';
 import { app } from './app-process.js';
@@ -98,7 +99,8 @@ describe('a dressed harness runs end to end on the engine', { timeout: 180_000 }
         },
         {
           match: 'Write the code',
-          turns: [{ run: ['test -s "$(bash .flowbench/bin/fb.sh path "$FLOWBENCH_RUN" build.md)"', 'test "$(git rev-parse --abbrev-ref HEAD)" != main'], write: 'outputs', text: 'export const flag = true;\n' }],
+          // it also leaves a note it never commits: the person commits it from the run page (ADR-0048 item 6)
+          turns: [{ run: ['test -s "$(bash .flowbench/bin/fb.sh path "$FLOWBENCH_RUN" build.md)"', 'test "$(git rev-parse --abbrev-ref HEAD)" != main', 'echo left > "$FLOWBENCH_ROOT/left-note.md"'], write: 'outputs', text: 'export const flag = true;\n' }],
         },
       ],
       default: [{ say: 'No rule for this step.', write: false }],
@@ -191,6 +193,28 @@ describe('a dressed harness runs end to end on the engine', { timeout: 180_000 }
     // ADR-0048: the run never wrote the person's repository: main where it was, nothing staged or changed
     expect(git(repo, 'rev-parse', 'main').trim()).toBe(base);
     expect(git(repo, 'status', '--porcelain=v1', '--untracked-files=all')).toBe('');
+
+    // the note the run left is the person's to commit: one fact after the end, and the run stays ended (QA P10-1, P11-1)
+    const reading = evs.filter((e) => e.type === 'EffectDone' && (e['result'] as { kind: string }).kind === 'work').map((e) => e['result'] as { files?: string[]; author?: unknown }).at(-1);
+    expect(reading?.files).toEqual(['left-note.md']);
+    expect(reading?.author).toEqual({ name: 'e2e', email: 'e2e@example.invalid' });
+    const committed = await fetch(`${web}/__flowbench/gateway/v1/runs/${runId}/commands`, { method: 'POST', headers: { ...headers, 'idempotency-key': 'k-commit' }, body: JSON.stringify({ type: 'commitWork', body: { message: REQUEST } }) });
+    expect(committed.status, await committed.clone().text()).toBe(200);
+    // the author is the person, as their repository names them; the committer is FlowBench, with no address made up
+    expect(git(repo, 'log', '-1', '--format=%an <%ae>|%cn <%ce>|%s', 'flowbench/run-e2e').trim()).toBe(`e2e <e2e@example.invalid>|FlowBench <>|${REQUEST}`);
+    expect(git(repo, 'show', '--name-only', '--format=', 'flowbench/run-e2e').trim()).toBe('left-note.md');
+    // one status, from the engine's API and from the page's fold of the same log
+    const after = (await (await fetch(`${web}/__flowbench/gateway/v1/runs/${runId}`, { headers })).json()) as { engine: { status: string } | null };
+    expect(after.engine?.status).toBe('ended');
+    const log = (await (await fetch(`${web}/__flowbench/gateway/v1/runs/${runId}/events?after=0&limit=1000`, { headers })).json()) as { events: unknown[] };
+    const fold = new RunFold();
+    for (const line of log.events) fold.apply(line);
+    const run = fold.summary();
+    expect(run.engineStatus).toBe(after.engine?.status);
+    expect(run.state).toBe('done');
+    expect(run.uncommitted).toBeUndefined();
+    expect(run.committed).toMatchObject({ message: REQUEST });
+    expect(log.events.at(-1)).toMatchObject({ type: 'WorkCommitted', message: REQUEST });
   });
 
   it('a Library plugin\'s server needs no engine configuration: the plan names its missing secret, and once it is set the turn gets the server (ADR-0047, QA P5-6)', async () => {

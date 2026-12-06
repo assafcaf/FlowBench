@@ -153,6 +153,8 @@ Each number is cited in the code and tests, so it never changes. They are groupe
 | AC10 | In Docker, Codex runs with `mode: full-access` (its own sandbox off); its `.codex/rules` still apply. | The container is the sandbox, and Codex's `auto` mode needs bubblewrap, which the image does not carry (a command fails there). | Proposed |
 | AC11 | Pi is started with `-a` (`docker/agents/pi-approved`), trusting the checkout's extensions. | Without it Pi does not load the compiled guard extension, so the agent's tools and role would not apply; it is the trust Claude Code gives `.claude/settings.json`. | Proposed |
 | AC12 | A step with needs (tool servers) cannot run on Pi: compile error T9. | `pi-acp` 0.0.35 drops the session's MCP servers, so the step would start without its tracker. | Proposed |
+| AC13 | **A sign-in check waits 20 s** (`SIGN_IN_DEADLINE_MS`) for an agent to start, initialize and answer `auth/status`; no answer is `unknown`, which stops nothing (ADR-0045). | An agent starts in a second or two; a slow machine must not turn into a false "signed out". | Proposed |
+| AC14 | **The engine keeps an all-signed-in answer 5 minutes** (`SIGNED_IN_KEEP_MS`) and asks again whenever any agent was not known signed in. | The Run dialog asks on every plan; a signed-in agent rarely signs out, and one that is fixed must show at the next Look again. | Proposed |
 
 ## The Gateway (`packages/gateway`)
 
@@ -331,6 +333,8 @@ These are choices the tests make where no contract decides yet. A service that a
 | RR3 | **An address is https only, at most 2,000 characters, with no name or password in it** (`cloneSource`). | https is what every host offers for public repositories and passes the network policy; other schemes (`ssh`, `file`, `ext::`) reach places the operator did not choose; a token in an address would be kept in the repository's own config. | Proposed |
 | RR4 | **The Run dialog reads the list again every 2 seconds while a clone is under way** (`CLONE_POLL_MS`), and stops when none is. | The clone runs in the background; a read is cheap and bounded to the time a clone takes. | Proposed |
 | RR5 | **A repository in the folder is named by its folder** (`[A-Za-z0-9_][A-Za-z0-9._-]{0,99}`, no Windows device names, no trailing dot); other folders there are left out, and `FLOWBENCH_ENGINE_REPOS` names win. | The name must mean the same folder on every OS and inside every container, and never climb out of the folder. | Proposed |
+| RR6 | **Adding a repository first checks FlowBench may write in the folder** (`unwritable`), and says how to give it access (its uid, `chmod`/`chown`) instead of the system's `EACCES`. | On Linux, Docker makes a missing bind-mount folder as root; the containers run as uid 1000. | Proposed |
+| RR7 | **A repository added to the folder gets `core.filemode=false` and `core.autocrlf=false`** (`FOLDER_REPO_CONFIG`, new and cloned). | The folder is a bind mount shared with the host (often Windows), where files are edited too: modes do not cross it, so without this every host edit shows as a mode change and the Run dialog asks to commit it. Executable bits of new files are then not recorded from the disk; harness scripts run through `bash`. | Proposed |
 
 ## Imported runs (`packages/run-import`, `packages/contracts/src/imported.ts`, docs/cutover-spec.md §6)
 

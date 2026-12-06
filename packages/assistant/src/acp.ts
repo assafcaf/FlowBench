@@ -355,6 +355,8 @@ export function acpCheck(o: AcpTurnOptions & { cwd: () => Promise<string>; deadl
       });
       const race = <T>(p: Promise<T>): Promise<T> => Promise.race([p, c.exited, late]);
       const init = await race(c.agent.request(methods.agent.initialize, { protocolVersion: PROTOCOL_VERSION, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: 'flowbench-assistant', version: '0.1.0' } }));
+      // the agent's own word on its sign-in (ACP `auth/status`), where it gives one: opening a session does not prove it
+      if (await race(signedOut(c.agent, init))) return { ok: false, error: 'The agent is not signed in where the Assistant runs it. Sign it in, then Check again. With Docker: put its token or key in .env and run docker compose up -d (docs/docker.md, "Sign in").' };
       const meta = o.agent.meta === undefined ? undefined : Object.fromEntries(Object.entries(o.agent.meta).map(([k, v]) => [k, fillJson(v, vars)]));
       const r = await race(c.agent.request(methods.agent.session.new, { cwd, mcpServers: [], ...(meta !== undefined ? { _meta: meta } : {}) }));
       const models = modelChoices(r.configOptions);
@@ -376,6 +378,22 @@ export function acpCheck(o: AcpTurnOptions & { cwd: () => Promise<string>; deadl
       conn?.close();
     }
   };
+}
+
+/** Whether the agent says it is signed out (ACP `auth/status`, when it advertises `auth.status`); any other answer, or none, is not a no. */
+async function signedOut(agent: { request(method: string, params: object): Promise<unknown> }, init: InitializeResponse): Promise<boolean> {
+  const auth: unknown = init.agentCapabilities?.auth;
+  if (!isObject(auth) || !isObject(auth['status'])) return false;
+  try {
+    const r = await agent.request('auth/status', {});
+    return isObject(r) && r['state'] === 'unauthenticated';
+  } catch {
+    return false;
+  }
+}
+
+function isObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
 function definedOf(env: Readonly<Record<string, string | undefined>>): Record<string, string> {

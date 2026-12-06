@@ -43,8 +43,8 @@ export interface ApiOptions {
   filesOf: (runId: string) => Promise<string>;
   /** The service token the Gateway presents (ADR-0024). */
   token: string;
-  /** ES28: what the engine's agent needs of a workflow (`GET /v1/agent`), from its configuration. */
-  agent: EngineAgent;
+  /** ES28: what the engine's agent needs of a workflow (`GET /v1/agent`), from its configuration, and (1.6) whether each is signed in. */
+  agent: () => Promise<EngineAgent>;
   /** Readiness checks besides the host's own (the agent runner). */
   probes: () => Promise<Probe[]>;
   report: (what: string, error: unknown) => void;
@@ -107,7 +107,7 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
 
   if (path === '/v1/agent') {
     if (method !== 'GET') return wrongMethod(res, 'GET');
-    return send(res, 200, o.agent);
+    return send(res, 200, await o.agent());
   }
 
   if (path === '/v1/runs') {

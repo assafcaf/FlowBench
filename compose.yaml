@@ -14,6 +14,9 @@ name: flowbench
 x-image: &build
   context: .
   dockerfile: Dockerfile
+  # A TLS-inspecting proxy's CA (FLOWBENCH_PROXY_CA in .env, docs/docker.md "Behind a company
+  # proxy"), trusted while npm installs; the default is an empty file, which the build skips.
+  secrets: [ca]
 
 # The ACP agent the engine and the Assistant start (ADR-0026) is Claude Code's ACP adapter unless
 # .env names another; it is installed in the images from the lockfile. It signs in with
@@ -40,6 +43,8 @@ services:
     depends_on:
       keys: { condition: service_completed_successfully }
     environment:
+      # a TLS-inspecting proxy's CA (FLOWBENCH_PROXY_CA), trusted besides the usual ones by the agents and Node; empty by default
+      NODE_EXTRA_CA_CERTS: /etc/flowbench/proxy-ca.pem
       FLOWBENCH_ENGINE_TOKEN_FILE: /data/keys/engine.token
       FLOWBENCH_ENGINE_REPOS: ${FLOWBENCH_ENGINE_REPOS:-{}}
       # ADR-0044: every git repository in /repos is a repository by its folder's name, found when a run names it
@@ -64,6 +69,7 @@ services:
       - path: ${FLOWBENCH_TOOLS_ENV:-./docker/tools.env}
         required: false
     volumes:
+      - ${FLOWBENCH_PROXY_CA:-./docker/no-ca.pem}:/etc/flowbench/proxy-ca.pem:ro
       - engine:/data/engine
       - keys:/data/keys:ro
       # Codex's and Pi's own sign-ins and sessions, kept across restarts
@@ -81,6 +87,8 @@ services:
     depends_on:
       keys: { condition: service_completed_successfully }
     environment:
+      # a TLS-inspecting proxy's CA (FLOWBENCH_PROXY_CA), trusted besides the usual ones by the agents and Node; empty by default
+      NODE_EXTRA_CA_CERTS: /etc/flowbench/proxy-ca.pem
       FLOWBENCH_ASSISTANT_TOKEN_FILE: /data/keys/assistant.token
       FLOWBENCH_ASSISTANT_AGENT: ${FLOWBENCH_ASSISTANT_AGENT:-{"command":"claude-agent-acp","args":[],"env":{"ENABLE_CLAUDEAI_MCP_SERVERS":"false"},"meta":{"claudeCode":{"options":{"settingSources":["project"],"agent":"{agent}"}}}}}
       FLOWBENCH_ASSISTANT_PROFILES: ${FLOWBENCH_ASSISTANT_PROFILES:-{"run-ask":{"description":"Questions about a run, beside it","needsRef":true},"run-review":{"description":"A look back at a run, with the person","needsRef":true,"instructions":"/app/packages/stack/profiles/run-review.md"},"find":{"description":"Picks the workflows that fit a use case, from the ones Find sends","needsRef":false,"instructions":"/app/packages/stack/profiles/find.md"},"editor":{"description":"The editor's Assistant, about a project","needsRef":true,"instructions":"/data/assistant/editor.md","servers":["flowbench"],"allow":["flowbench"],"gate":{"server":"flowbench","reads":["compile_preview","describe","explain_rule","get_example","get_schema","list_examples","list_library","validate"]},"reads":{"folders":["/repos"],"ask":true}}}}
@@ -91,6 +99,7 @@ services:
     # the editor's instructions (from the authoring skill) are written before the Assistant starts
     command: ["sh", "-c", "node --import tsx packages/stack/src/editor-main.ts /data/assistant/editor.md /repos && exec node --import tsx packages/assistant/src/main.ts"]
     volumes:
+      - ${FLOWBENCH_PROXY_CA:-./docker/no-ca.pem}:/etc/flowbench/proxy-ca.pem:ro
       - assistant:/data/assistant
       - keys:/data/keys:ro
       # the repositories, read-only: the editor reads them without asking
@@ -134,6 +143,8 @@ services:
       keys: { condition: service_completed_successfully }
       gateway: { condition: service_healthy }
     environment:
+      # a TLS-inspecting proxy's CA (FLOWBENCH_PROXY_CA), trusted besides the usual ones by the agents and Node; empty by default
+      NODE_EXTRA_CA_CERTS: /etc/flowbench/proxy-ca.pem
       FLOWBENCH_GATEWAY_URL: http://gateway:7430
       FLOWBENCH_WEB_TOKEN_FILE: /data/web-token/web.token
       FLOWBENCH_ENGINE_REPOS: ${FLOWBENCH_ENGINE_REPOS:-{}}
@@ -147,6 +158,7 @@ services:
       ANTHROPIC_API_KEY:
       CLAUDE_CODE_OAUTH_TOKEN:
     volumes:
+      - ${FLOWBENCH_PROXY_CA:-./docker/no-ca.pem}:/etc/flowbench/proxy-ca.pem:ro
       - web:/data/web
       - web-token:/data/web-token:ro
       - keys:/data/keys:ro
@@ -165,3 +177,7 @@ volumes:
   web:
   codex-home:
   pi-home:
+
+secrets:
+  ca:
+    file: ${FLOWBENCH_PROXY_CA:-./docker/no-ca.pem}

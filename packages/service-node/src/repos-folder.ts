@@ -6,16 +6,10 @@
  */
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { repoFolderName } from '@flowbench/contracts';
 
-/** A repository's name in the folder: its folder's name, the same on every OS. Never starts with a dot, so `.` and `..` never match. */
-export const REPO_FOLDER_NAME = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/;
-/** Windows device names, which no folder may take. */
-const RESERVED = /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i;
-
-/** Whether `name` may name a repository in the folder: a plain folder name, no device name, no trailing dot. */
-export function repoFolderName(name: string): boolean {
-  return REPO_FOLDER_NAME.test(name) && !RESERVED.test(name) && !name.endsWith('.');
-}
+// The name rule lives in contracts, shared with the web app (one rule, checked as you type).
+export { REPO_FOLDER_NAME, repoFolderName } from '@flowbench/contracts';
 
 /** Whether `dir` is a git repository's working folder (`.git` is a folder, or a file in a worktree). */
 const isRepo = (dir: string): boolean => existsSync(join(dir, '.git'));

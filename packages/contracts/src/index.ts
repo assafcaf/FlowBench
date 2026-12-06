@@ -14,3 +14,4 @@ export * from './import-api.js';
 export * from './assistant-api.js';
 export * from './readers.js';
 export * from './shapes.js';
+export * from './repo-name.js';

@@ -4,10 +4,13 @@
  * 78 (`EX_CONFIG`) no absolute folder, 70 (`EX_SOFTWARE`) the folder cannot be written.
  */
 import { isAbsolute } from 'node:path';
+import { dropFirst } from '@flowbench/service-node';
 import { ensureKeys } from './keys.js';
 
 const dir = process.env['FLOWBENCH_KEYS_DIR'];
-if (dir === undefined || !isAbsolute(dir)) {
+if (!dropFirst('keys job')) {
+  // could not become the user it was named (FLOWBENCH_RUN_AS): said, exit 78
+} else if (dir === undefined || !isAbsolute(dir)) {
   process.stderr.write('Set FLOWBENCH_KEYS_DIR to the folder for the service tokens (an absolute path).\n');
   process.exitCode = 78;
 } else {

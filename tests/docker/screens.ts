@@ -22,7 +22,7 @@
  * Every wait is bounded and waits on what the page shows, never on a guessed time.
  */
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -122,9 +122,8 @@ writeFileSync(
     default: [{ say: 'Done.', write: 'outputs', usage: { inputTokens: 1200, outputTokens: 300 } }],
   }),
 );
-// the containers run as uid 1000; the host's user may be another (a CI runner is 1001)
-execFileSync('chmod', ['-R', 'a+rwX', reposDir]);
-chmodSync(reposDir, 0o777);
+// no chmod: the containers become the folder's owner (ADR-0054); only a test run as root needs one
+if (process.getuid?.() === 0) execFileSync('chmod', ['-R', 'a+rwX', reposDir]);
 
 const agent = JSON.stringify({ command: 'node', args: ['/app/packages/testkit/src/acp/mock-agent.mjs'], env: { FB_MOCK_SCRIPT: '/repos/.mock/script.json' } });
 const env: NodeJS.ProcessEnv = {

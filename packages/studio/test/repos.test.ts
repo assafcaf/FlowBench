@@ -87,7 +87,7 @@ describe('add a repo from the Run dialog', { timeout: 60_000 }, () => {
     // never over something that is there
     expect(() => repos.create({ name: 'todo-app', place: parent })).toThrow(/already exists/);
     expect(() => repos.create({ name: '../x', place: parent })).toThrow(/letters, digits/);
-    expect(() => repos.create({ name: 'con', place: parent })).toThrow(/letters, digits/);
+    expect(() => repos.create({ name: 'con', place: parent })).toThrow(/Windows keeps/);
     // a place the browser names that nobody picked on the computer
     const other = dir('other');
     expect(() => repos.create({ name: 'b', place: other })).toThrow(/Choose that folder on your computer/);

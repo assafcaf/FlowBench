@@ -160,7 +160,7 @@ export function Routes() {
       screen = <ProjectPage />;
       break;
     case 'projects':
-      screen = <ProjectsPage />;
+      screen = <ProjectsPage {...(route.create ? { create: true } : {})} />;
       break;
     case 'runs':
       screen = <RunsPage />;

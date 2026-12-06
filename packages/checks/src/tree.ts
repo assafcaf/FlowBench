@@ -105,6 +105,28 @@ export function sourceFiles(root: string, dir: string, limits: WalkLimits = WALK
   return out;
 }
 
+/** Every style sheet and code file under a UI folder, with its text (for D7, overlays.ts). Paths
+ *  are from the repository root. A folder that is not in this tree gives none. Bounded (R5). */
+export function uiFiles(root: string, dir: string, limits: WalkLimits = WALK_LIMITS): { path: string; text: string }[] {
+  const base = join(root, dir);
+  if (!existsSync(base)) return [];
+  const out: { path: string; text: string }[] = [];
+  const walk = (at: string, depth: number): void => {
+    if (depth > limits.depth) throw new CheckFault(`${relative(root, at)} is nested deeper than ${String(limits.depth)} folders (bound R5).`);
+    for (const e of readdirSync(at, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      if (SKIP.has(e.name) || e.name.startsWith('.')) continue;
+      const full = join(at, e.name);
+      if (e.isDirectory()) walk(full, depth + 1);
+      else if (e.isFile() && (CODE.test(e.name) || e.name.endsWith('.css'))) {
+        if (out.length >= limits.files) throw new CheckFault(`${dir} holds more than ${String(limits.files)} files (bound R5).`);
+        out.push({ path: relative(root, full).split(sep).join('/'), text: readFileSync(full, 'utf8') });
+      }
+    }
+  };
+  walk(base, 0);
+  return out;
+}
+
 /** The ADR files of docs/decisions, without the README. */
 export function decisionFiles(root: string): { file: string; text: string }[] {
   const dir = join(root, 'docs', 'decisions');

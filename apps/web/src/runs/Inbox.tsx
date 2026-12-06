@@ -6,12 +6,13 @@
  * its run's page (`…/runs/<rid>/item/<id>`). It lists only what needs you: no step news, no
  * finished runs (research.md B: a run's Done or Failed is a passive toast, never an inbox item).
  */
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { useEditor } from '../store/editor';
 import { projects, useProjects } from '../store/projects';
 import { runsHref } from '../store/route';
 import { Icon } from '../ui/Icon';
+import { Popover } from '../ui/layer';
 import { askPermission, notificationPermission, openHref } from './notify';
 import { inboxGroups, type InboxGroup } from './inboxModel';
 import { useNow } from './useNow';
@@ -72,7 +73,7 @@ function Group({ g, now, folded, onFold }: { g: InboxGroup; now: number; folded:
   );
 }
 
-function Panel({ at, onClose }: { at: CSSProperties; onClose: () => void }) {
+function Panel({ at, anchor, onClose }: { at: CSSProperties; anchor: RefObject<HTMLButtonElement | null>; onClose: () => void }) {
   const runs = useRuns((s) => s.runs);
   const items = useRuns((s) => s.items);
   const live = useRuns((s) => s.live);
@@ -82,7 +83,7 @@ function Panel({ at, onClose }: { at: CSSProperties; onClose: () => void }) {
   const groups = useMemo(() => inboxGroups(runs, items, (p) => list.find((x) => x.id === p)?.name), [runs, items, list]);
   const [folded, setFolded] = useState<Set<string>>(() => new Set());
   const [perm, setPerm] = useState(notificationPermission);
-  const box = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLElement>(null);
   const total = openCount(runs);
 
   useEffect(() => {
@@ -100,11 +101,12 @@ function Panel({ at, onClose }: { at: CSSProperties; onClose: () => void }) {
   };
 
   return (
-    <div className="fb-inbox" role="dialog" aria-label="Inbox" ref={box} style={at} onKeyDown={keys}>
+    // A flyout in the top layer, full height beside the sidebar: CSS places it, the row anchors it.
+    <Popover anchor={anchor} place="css" className="fb-inbox" role="dialog" aria-label="Inbox" ref={box} style={at} onKeyDown={keys} onDismiss={onClose}>
       <header className="x-top">
         <h2>Inbox</h2>
         <span className="x-sum">{live === 'lost' ? 'Reconnecting…' : total ? needWord(total) : null}</span>
-        <button type="button" className="x-close" aria-label="Close the inbox" onClick={onClose}>
+        <button type="button" className="x-close" aria-label="Close the inbox" onClick={() => (onClose(), anchor.current?.focus())}>
           <Icon name="close" size={16} />
         </button>
       </header>
@@ -146,7 +148,7 @@ function Panel({ at, onClose }: { at: CSSProperties; onClose: () => void }) {
           </button>
         </footer>
       ) : null}
-    </div>
+    </Popover>
   );
 }
 
@@ -159,25 +161,6 @@ export function InboxRow({ rail, tip }: { rail: boolean; tip: (label: string) =>
   const wrap = useRef<HTMLDivElement>(null);
   const open = at !== null;
   useEffect(() => setAt(null), [route]);
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: Event) => {
-      const t = e.target as Element;
-      if (wrap.current?.contains(t) || t.closest?.('.fb-inbox')) return;
-      setAt(null);
-    };
-    const esc = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      setAt(null);
-      btn.current?.focus();
-    };
-    document.addEventListener('pointerdown', away);
-    document.addEventListener('keydown', esc);
-    return () => {
-      document.removeEventListener('pointerdown', away);
-      document.removeEventListener('keydown', esc);
-    };
-  }, [open]);
   const toggle = () => {
     if (open) return setAt(null);
     const side = btn.current?.closest('nav')?.getBoundingClientRect();
@@ -196,7 +179,7 @@ export function InboxRow({ rail, tip }: { rail: boolean; tip: (label: string) =>
         ) : null}
       </button>
       {/* Drawn on the body: the sidebar's own rules (.fb-side .x-…, the rail's) never reach it. */}
-      {at ? createPortal(<Panel at={at} onClose={() => (setAt(null), btn.current?.focus())} />, document.body) : null}
+      {at ? createPortal(<Panel at={at} anchor={btn} onClose={() => setAt(null)} />, document.body) : null}
     </div>
   );
 }

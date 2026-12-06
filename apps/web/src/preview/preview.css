@@ -10,11 +10,9 @@
 .fb-cp .x-since .is-chg { color: var(--running-fg); }
 .fb-cp .x-since .is-rem { color: var(--failed-fg); }
 .fb-cp .x-bpick { width: 160px; height: 26px; font-size: var(--fs-sm); }
-.fb-cp .x-degrades { position: relative; }
-.fb-cp .x-degrades > summary { cursor: pointer; list-style: none; white-space: nowrap; }
-.fb-cp .x-degrades > summary::-webkit-details-marker { display: none; }
+.fb-cp .x-dsum { border: 0; padding: 0; background: none; color: inherit; font: inherit; cursor: pointer; white-space: nowrap; }
 .fb-cp .x-degrades .x-dn { color: var(--needs-fg); margin-left: var(--sp-1); }
-.fb-cp .x-dpanel { position: absolute; z-index: 5; top: calc(100% + var(--sp-2)); left: 0; width: 560px; max-width: 80vw; max-height: 60vh; overflow: auto; padding: var(--sp-3) var(--sp-4); background: var(--bg-raised); border-radius: var(--r-lg); box-shadow: var(--shadow-float); }
+.fb-cp .x-dpanel { width: 560px; max-width: 80vw; max-height: 60vh; overflow: auto; padding: var(--sp-3) var(--sp-4); background: var(--bg-raised); border-radius: var(--r-lg); box-shadow: var(--shadow-float); }
 .fb-cp .x-dpanel h4 { margin: 0 0 var(--sp-1); font: var(--text-label); color: var(--fg-2); }
 
 /* harness identity: name · vN · #hash (Compile only) */
@@ -98,7 +96,6 @@
   .fb-cp > .x-main { grid-template-columns: 220px 1fr; }
   .fb-cp .x-ln { grid-template-columns: 112px 36px 14px 1fr; }
 }
-/* round 4: the Degrades panel opens toward the side with room; the code pane is a focusable region */
-.fb-cp .x-degrades.is-right .x-dpanel { left: auto; right: 0; }
+/* round 4: the code pane is a focusable region (the Degrades panel keeps to the window by place()) */
 .fb-cp .x-dpanel { max-width: min(560px, calc(100vw - var(--sp-8))); }
 .fb-cp .x-code:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }

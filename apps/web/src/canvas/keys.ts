@@ -58,8 +58,10 @@ export function useCanvasKeys(): void {
       }
     };
     const onKey = (e: KeyboardEvent) => {
+      // a key an overlay already took (Escape closing a menu) is not the canvas's too
+      if (e.defaultPrevented) return;
       const t = e.target as HTMLElement;
-      if (t.closest('input, textarea, select, [contenteditable="true"], .fb-qa, .fb-cmenu, [role="dialog"]')) return;
+      if (t.closest('input, textarea, select, [contenteditable="true"], dialog, [popover], [role="dialog"]')) return;
       const st = editor().getState();
       if (st.ui.picker || useCanvasUi.getState().quick || useCanvasUi.getState().menu) return;
       if (e.key === 'Escape') {

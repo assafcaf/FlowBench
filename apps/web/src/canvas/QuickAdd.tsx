@@ -11,6 +11,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { currentWorkflow, editor, useEditor } from '../store/editor';
 import { addWorkflow, canGive, canTake, connectionArtifact, newEntity, wfOf, type NewStepOpts } from '../store/ops';
 import { Icon, TypeIcon, type TypeIconKind } from '../ui/Icon';
+import { Modal } from '../ui/layer';
 import { pickOptions } from '../ui/Picker';
 import { STEP } from '../ui/types';
 import { placeBlock } from './actions';
@@ -118,7 +119,6 @@ function QuickPopover({ req }: { req: QuickReq }) {
   const [i, setI] = useState(0);
   const [then, setThen] = useState<StepKind | null>(null);
   const input = useRef<HTMLInputElement>(null);
-  const box = useRef<HTMLDivElement>(null);
   useEffect(() => input.current?.focus(), [then]);
   useEffect(() => setI(0), [q, then]);
   const close = () => useCanvasUi.getState().openQuick(null);
@@ -182,19 +182,10 @@ function QuickPopover({ req }: { req: QuickReq }) {
           ? `Before "${nameOf(req.to.step)}"`
           : 'Add a block';
 
-  // Keep the popover on screen.
-  const [pos, setPos] = useState(req.screen);
-  useEffect(() => {
-    const el = box.current;
-    if (!el) return;
-    const r = el.getBoundingClientRect();
-    setPos({ x: Math.max(8, Math.min(req.screen.x, innerWidth - r.width - 8)), y: Math.max(8, Math.min(req.screen.y, innerHeight - r.height - 8)) });
-  }, [req.screen]);
-
   const groups = [...new Set(rows.map((o) => o.group))];
   return (
-    <div className="fb-qa-scrim" onMouseDown={(e) => e.target === e.currentTarget && close()}>
-      <div className="fb-qa" ref={box} role="dialog" aria-label={title} style={{ left: pos.x, top: pos.y }}>
+    // Modal beside the pointer: a press outside closes it and reaches nothing under it.
+    <Modal at={req.screen} onClose={close} className="fb-qa" aria-label={title}>
         <header>
           <div className="x-title">
             {then ? (
@@ -215,7 +206,9 @@ function QuickPopover({ req }: { req: QuickReq }) {
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Escape') {
+                // Escape goes back a level first; only at the top does it close (ours, not the browser's)
                 e.stopPropagation();
+                e.preventDefault();
                 if (then) {
                   setThen(null);
                   setQ('');
@@ -265,8 +258,7 @@ function QuickPopover({ req }: { req: QuickReq }) {
           ))}
           {!rows.length ? <div className="fb-empty">Nothing matches "{q}".</div> : null}
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }
 

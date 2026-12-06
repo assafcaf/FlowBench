@@ -1,6 +1,6 @@
 /**
- * The command line of the checks: `npm run check:standard [architecture|decisions|stack]`: runs the named checks (all three when
- * none is named) from the repository root, prints every finding, and exits 1 when there is one.
+ * The command line of the checks: `npm run check:standard [architecture|decisions|stack|overlays]`: runs the named checks (all of
+ * them when none is named) from the repository root, prints every finding, and exits 1 when there is one.
  * A fault in the checker exits 2 (it is thrown as a CheckFault and caught in cli.ts), so a broken checker is never read as a clean tree.
  */
 import { formatFindings } from './findings.js';

@@ -10,6 +10,7 @@ import { exampleDoc, readFile, saveFile } from '../store/persist';
 import { createProject, openProject, useProjects } from '../store/projects';
 import { href } from '../store/route';
 import { Icon } from '../ui/Icon';
+import { Popover } from '../ui/layer';
 import { needWord, openByProject, useRuns } from '../runs/store';
 import type { IconName } from '../ui/icons';
 
@@ -40,20 +41,9 @@ export function ProjectSwitcher({ rail }: { rail: boolean }) {
   const runs = useRuns((s) => s.runs);
   const need = useMemo(() => openByProject(runs), [runs]);
   const route = useEditor((s) => s.route);
-  const box = useRef<HTMLDivElement>(null);
+  const btn = useRef<HTMLButtonElement>(null);
   const file = useRef<HTMLInputElement>(null);
   useEffect(() => setOpen(false), [route]);
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: Event) => box.current && !box.current.contains(e.target as Node) && setOpen(false);
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
-    document.addEventListener('pointerdown', away);
-    document.addEventListener('keydown', esc);
-    return () => {
-      document.removeEventListener('pointerdown', away);
-      document.removeEventListener('keydown', esc);
-    };
-  }, [open]);
   const item = (icon: IconName, label: string, run: () => void, title?: string) => (
     <li>
       <button
@@ -71,7 +61,7 @@ export function ProjectSwitcher({ rail }: { rail: boolean }) {
     </li>
   );
   return (
-    <div className="fb-pswitch fb-psw" ref={box}>
+    <div className="fb-pswitch fb-psw">
       <input
         ref={file}
         type="file"
@@ -92,6 +82,7 @@ export function ProjectSwitcher({ rail }: { rail: boolean }) {
         }}
       />
       <button
+        ref={btn}
         type="button"
         className="x-cur"
         aria-expanded={open}
@@ -114,7 +105,7 @@ export function ProjectSwitcher({ rail }: { rail: boolean }) {
         )}
       </button>
       {open ? (
-        <ul className="x-menu" role="menu" aria-label="Projects">
+        <Popover as="ul" anchor={btn} onDismiss={() => setOpen(false)} className="x-menu" role="menu" aria-label="Projects">
           <li className="x-mh">Projects</li>
           {items.map((p) => (
             <li key={p.id}>
@@ -150,7 +141,7 @@ export function ProjectSwitcher({ rail }: { rail: boolean }) {
           {item('download', 'Download .json', () => saveFile(editor().getState().doc), 'Download the open project as a .json file (what the CLI reads)')}
           {item('import', 'Import .json…', () => file.current?.click(), 'Open a FlowBench .json file as a new project')}
           {item('example', 'Load example', loadExample, 'Open the PAD-like example as a new project')}
-        </ul>
+        </Popover>
       ) : null}
     </div>
   );

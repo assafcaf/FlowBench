@@ -32,7 +32,7 @@
 .fb-vmenu .x-vbtn:hover { background: var(--bg-hover); }
 .fb-vmenu .x-vbtn .x-caret { color: var(--fg-3); font-size: var(--fs-xs); }
 .fb-vmenu.is-draft .x-vbtn { background: var(--mode-edit-bg); color: var(--mode-edit-fg); border-color: transparent; }
-.fb-vmenu .x-pop { position: absolute; right: 0; top: calc(100% + var(--sp-1)); z-index: 40; width: 360px; max-height: 420px; overflow: auto; padding: var(--sp-1); background: var(--bg-raised); border: 1px solid var(--line-strong); border-radius: var(--r-lg); box-shadow: var(--shadow-float); }
+.fb-vmenu .x-pop { width: 360px; max-height: 420px; overflow: auto; padding: var(--sp-1); background: var(--bg-raised); border: 1px solid var(--line-strong); border-radius: var(--r-lg); box-shadow: var(--shadow-float); }
 .fb-vmenu .x-pop ul { list-style: none; margin: 0; padding: 0; }
 .fb-vmenu .x-dsec { padding-top: var(--sp-1); margin-top: var(--sp-1); border-top: 1px solid var(--line); }
 /* the draft's changes, each a link to it; a removed thing is a plain row */
@@ -71,7 +71,7 @@
 .fb-sb.is-rail .fb-psw .x-cur { border-color: transparent; background: none; }
 
 .fb-smenu { position: relative; }
-.fb-smenu .x-pop { position: fixed; z-index: 60; width: max-content; min-width: 220px; padding: var(--sp-2); background: var(--bg-raised); border: 1px solid var(--line-strong); border-radius: var(--r-lg); box-shadow: var(--shadow-float); display: grid; gap: var(--sp-1); }
+.fb-smenu .x-pop { width: max-content; min-width: 220px; padding: var(--sp-2); background: var(--bg-raised); border: 1px solid var(--line-strong); border-radius: var(--r-lg); box-shadow: var(--shadow-float); display: grid; gap: var(--sp-1); }
 .fb-smenu .x-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); padding: var(--sp-1) var(--sp-1) var(--sp-1) var(--sp-2); }
 .fb-smenu .x-l { color: var(--fg-2); font-size: var(--fs-sm); white-space: nowrap; }
 .fb-smenu .x-seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }

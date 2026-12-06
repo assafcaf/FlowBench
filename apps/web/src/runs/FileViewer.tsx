@@ -5,32 +5,20 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Button } from '../ui/controls';
 import { Icon } from '../ui/Icon';
 import { Markdown } from '../ui/Markdown';
+import { Modal } from '../ui/layer';
 import { readRunFile, type RunFile } from './api';
 import { size } from './words';
 
-/** A modal dialog: title, body, actions; Escape and a click outside close it. */
+/** A modal dialog (a `Modal`, ui/layer.tsx): title, body, actions; Escape and a click outside
+ *  close it, and focus goes back where it was. */
 export function Dialog({ title, onClose, children, actions, wide, className }: { title: ReactNode; onClose: () => void; children: ReactNode; actions?: ReactNode; wide?: boolean; className?: string }) {
   const id = useId();
-  const box = useRef<HTMLDivElement>(null);
-  const close = useRef(onClose);
-  close.current = onClose;
+  const box = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    const back = document.activeElement as HTMLElement | null;
     box.current?.querySelector<HTMLElement>('[data-autofocus], textarea, input:not([type="radio"]), button:not([data-close])')?.focus();
-    const esc = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      e.preventDefault();
-      close.current();
-    };
-    document.addEventListener('keydown', esc);
-    return () => {
-      document.removeEventListener('keydown', esc);
-      back?.focus?.();
-    };
   }, []);
   return (
-    <div className="fb-overlay fb-rdlg-wrap" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div ref={box} className={['fb-rdlg', wide ? 'is-wide' : '', className ?? ''].filter(Boolean).join(' ')} role="dialog" aria-modal="true" aria-labelledby={`${id}-t`}>
+    <Modal ref={box} onClose={onClose} className={['fb-rdlg', wide ? 'is-wide' : '', className ?? ''].filter(Boolean).join(' ')} aria-labelledby={`${id}-t`}>
         <header>
           <h2 id={`${id}-t`}>{title}</h2>
           <Button kind="quiet" icon aria-label="Close" data-close onClick={onClose}>
@@ -39,8 +27,7 @@ export function Dialog({ title, onClose, children, actions, wide, className }: {
         </header>
         <div className="x-body">{children}</div>
         {actions ? <footer>{actions}</footer> : null}
-      </div>
-    </div>
+    </Modal>
   );
 }
 

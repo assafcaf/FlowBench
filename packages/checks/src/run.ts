@@ -1,6 +1,6 @@
 /**
  * The checks of the engineering standard that read the whole tree: architecture (A1–A3), stack
- * (TS1–TS3) and joining (R1, R2, R9). Each returns findings; the command line prints them.
+ * (TS1–TS3), joining (R1, R2, R9) and the UI's overlays (D7). Each returns findings; the command line prints them.
  */
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -9,12 +9,13 @@ import { checkCycles, checkPackage, workspaceGraph } from './architecture.js';
 import { checkDecisions, waitingFor, type Waiting } from './decisions.js';
 import type { Finding } from './findings.js';
 import { checkJoined } from './joined.js';
+import { checkOverlays } from './overlays.js';
 import type { StandardPackage } from './policy.js';
 import { checkNpmrc, checkPins, checkRegister, checkRuntimeFacts, ciNodeMatrix, parseRegister } from './stack.js';
 import { checkTrace } from './trace.js';
-import { asManifest, decisionFiles, readManifest, readPolicy, readText, sourceFiles, workspaceDirs } from './tree.js';
+import { asManifest, decisionFiles, readManifest, readPolicy, readText, sourceFiles, uiFiles, workspaceDirs } from './tree.js';
 
-export const CHECKS = ['architecture', 'decisions', 'stack'] as const;
+export const CHECKS = ['architecture', 'decisions', 'stack', 'overlays'] as const;
 export type CheckName = (typeof CHECKS)[number];
 
 /** Register rows that are not npm packages: the runtime itself. */
@@ -97,6 +98,13 @@ export function stack(root: string): Finding[] {
   return out;
 }
 
+/** The folders that hold UI code and style sheets (D7). */
+export const UI_ROOTS = ['apps/web/src'] as const;
+
+export function overlays(root: string): Finding[] {
+  return checkOverlays(UI_ROOTS.flatMap((d) => uiFiles(root, d)));
+}
+
 export function runCheck(name: CheckName, root: string): Finding[] {
   switch (name) {
     case 'architecture':
@@ -105,6 +113,8 @@ export function runCheck(name: CheckName, root: string): Finding[] {
       return decisions(root);
     case 'stack':
       return stack(root);
+    case 'overlays':
+      return overlays(root);
   }
 }
 

@@ -6,7 +6,10 @@
 import { createRequire } from 'node:module';
 
 export interface Locator {
-  click(o?: { timeout?: number }): Promise<void>;
+  click(o?: { timeout?: number; button?: 'left' | 'right'; position?: { x: number; y: number } }): Promise<void>;
+  boundingBox(): Promise<{ x: number; y: number; width: number; height: number } | null>;
+  hover(): Promise<void>;
+  evaluate<R, A>(fn: (el: Element, arg: A) => R, arg: A): Promise<R>;
   fill(value: string): Promise<void>;
   count(): Promise<number>;
   first(): Locator;
@@ -39,6 +42,7 @@ export interface Page {
   on(event: 'response', fn: (r: { status(): number; url(): string; request(): { method(): string }; text(): Promise<string> }) => void): void;
   on(event: 'request', fn: (r: { url(): string; method(): string }) => void): void;
   keyboard: { press(key: string): Promise<void>; type(text: string): Promise<void> };
+  mouse: { click(x: number, y: number, o?: { button?: 'left' | 'right' }): Promise<void> };
   evaluate<R>(fn: () => R): Promise<R>;
   waitForResponse(pred: (r: { url(): string; status(): number; request(): { method(): string } }) => boolean, o?: { timeout?: number }): Promise<{ status(): number }>;
   /** HTTP in the page's own session (its cookies): only support/log.ts uses it, to read facts. */

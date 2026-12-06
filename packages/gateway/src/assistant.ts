@@ -26,6 +26,7 @@ import {
   TurnAnswer,
   check,
   readAnswer,
+  unreadable,
   readAssistantEventPage,
   type Result,
   fail,
@@ -124,7 +125,8 @@ export class AssistantLink {
       return send(res, up.status, e.value);
     }
     const a = typeof schema === 'function' ? schema(json) : readAnswer(schema, json);
-    if (!a.ok) return error(res, this.broken(`${method} ${rest}`, a.error.message));
+    // ADR-0055: an Assistant of another version is said in plain words, never as a parse error
+    if (!a.ok) return error(res, unreadable('gateway', ASSISTANT_CONTRACT, 'assistant', up.headers.get(CONTRACT_HEADER), { ok: false, error: this.broken(`${method} ${rest}`, a.error.message) }).error);
     return send(res, 200, a.value);
   }
 

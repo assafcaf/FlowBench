@@ -65,6 +65,8 @@ export interface ApiOptions {
 export function assistantApi(o: ApiOptions): (req: IncomingMessage, res: ServerResponse) => void {
   const want = digest(o.token);
   return (req, res) => {
+    // ADR-0055: every answer names the contract it is in, so a reader that cannot read it says why
+    res.setHeader(CONTRACT_HEADER, ASSISTANT_CONTRACT);
     handle(o, want, req, res).catch((e: unknown) => {
       o.report(`${req.method ?? '?'} ${req.url ?? '?'}`, e);
       if (!res.headersSent) send(res, 500, { code: 'unavailable', message: 'The Assistant failed while answering. It is in the Assistant log; try again.', retryable: true });

@@ -28,6 +28,7 @@ import {
   checkImportedLine,
   readAnswer,
   readEngineEvent,
+  unreadable,
   type ImportedEvent,
   fail,
   ok,
@@ -61,9 +62,16 @@ export type RegistryType = RegistryRequestType;
 
 export class GatewayClient {
   private readonly fetchFn: Fetch;
+  /** The contract the Gateway last named on an answer (ADR-0055): why an answer could not be read, when it is another version. */
+  private speaks: string | null = null;
 
   constructor(private readonly o: ClientOptions) {
-    this.fetchFn = o.fetch ?? ((url, init) => fetch(url, init));
+    const base = o.fetch ?? ((url, init) => fetch(url, init));
+    this.fetchFn = async (url, init) => {
+      const res = await base(url, init);
+      this.speaks = res.headers.get(CONTRACT_HEADER);
+      return res;
+    };
   }
 
   /** GW2: a session for an access token issued to the person. */
@@ -325,7 +333,8 @@ export class GatewayClient {
     return fail(res.status >= 500 ? 'unavailable' : 'invalid', `The Gateway answered ${String(res.status)} with no error in ${GATEWAY_CONTRACT}'s shape.`);
   }
 
+  /** An answer this client cannot read: another version of the Gateway, said in plain words, or the Gateway's fault. */
   private broken(what: string): { ok: false; error: ServiceError } {
-    return fail('unavailable', `The Gateway at ${this.o.url} broke ${GATEWAY_CONTRACT}: ${what}.`);
+    return unreadable(this.o.client, GATEWAY_CONTRACT, 'gateway', this.speaks, fail('unavailable', `The Gateway at ${this.o.url} broke ${GATEWAY_CONTRACT}: ${what}.`));
   }
 }

@@ -147,7 +147,8 @@ export function gatewayDoor(o: DoorOptions & { keeper?: SessionKeeper }): (req: 
       await up.body?.cancel();
       up = await ask(true);
     }
-    res.writeHead(up.status, { 'content-type': up.headers.get('content-type') ?? 'application/json; charset=utf-8', 'cache-control': 'no-store', ...(up.headers.get('content-type')?.startsWith('text/event-stream') === true ? { 'x-accel-buffering': 'no' } : {}) });
+    const speaks = up.headers.get(CONTRACT_HEADER);
+    res.writeHead(up.status, { 'content-type': up.headers.get('content-type') ?? 'application/json; charset=utf-8', 'cache-control': 'no-store', ...(speaks !== null ? { [CONTRACT_HEADER]: speaks } : {}), ...(up.headers.get('content-type')?.startsWith('text/event-stream') === true ? { 'x-accel-buffering': 'no' } : {}) });
     if (up.body === null) {
       res.end();
       return;

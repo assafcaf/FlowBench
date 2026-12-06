@@ -25,6 +25,7 @@ import {
   ServiceErrorSchema,
   TurnAnswer,
   readAnswer,
+  unreadable,
   readAssistantEvent,
   readAssistantEventPage,
   fail,
@@ -50,9 +51,16 @@ export type AssistantItem = { kind: 'event'; event: AssistantEvent } | { kind: '
 
 export class AssistantClient {
   private readonly fetchFn: Fetch;
+  /** The contract the Gateway last named on an answer (ADR-0055): why an answer could not be read, when it is another version. */
+  private speaks: string | null = null;
 
   constructor(private readonly o: ClientOptions) {
-    this.fetchFn = o.fetch ?? ((url, init) => fetch(url, init));
+    const base = o.fetch ?? ((url, init) => fetch(url, init));
+    this.fetchFn = async (url, init) => {
+      const res = await base(url, init);
+      this.speaks = res.headers.get(CONTRACT_HEADER);
+      return res;
+    };
   }
 
   /** The kinds of conversation the service is configured with. */
@@ -235,7 +243,8 @@ export class AssistantClient {
     return fail(res.status >= 500 ? 'unavailable' : 'invalid', `The Assistant answered ${String(res.status)} with no error in its contract's shape.`);
   }
 
+  /** An answer this client cannot read: another version of the Gateway it comes through, said in plain words, or the Assistant's fault. */
   private broken(what: string): { ok: false; error: ServiceError } {
-    return fail('unavailable', `The Assistant at ${this.o.url} broke ${ASSISTANT_CONTRACT}: ${what}.`);
+    return unreadable(this.o.client, GATEWAY_CONTRACT, 'gateway', this.speaks, fail('unavailable', `The Assistant at ${this.o.url} broke ${ASSISTANT_CONTRACT}: ${what}.`));
   }
 }

@@ -191,6 +191,17 @@ describe('GatewayClient (GC1–GC6)', () => {
     expect(r).toEqual({ ok: true, value: { events: [{ type: 'Stopped', seq: 1, at: AT }, { unknownType: 'Nope', seq: 2, at: AT }], last: 2 } });
   });
 
+  it('ADR-0055: an answer it cannot read from a Gateway of another major is said in plain words, never as a parse error', async () => {
+    const named = (contract: string) => fake(() => new Response(JSON.stringify({ harnesses: ['claude-code'] }), { status: 200, headers: { 'content-type': 'application/json', 'flowbench-contract': contract } })).f;
+    expect(await new GatewayClient({ url: 'http://g', client: 'web', fetch: named('gateway/2.0') }).engineAgent()).toEqual({
+      ok: false,
+      error: { code: 'incompatible', message: 'The web app speaks gateway 1, the Gateway speaks 2: restart the web app so both run the same FlowBench version.', retryable: false, details: { wants: GATEWAY_CONTRACT, speaks: ['gateway/2.0'] } },
+    });
+    // the same major: the Gateway broke its own contract, and that is what is said
+    const same = await new GatewayClient({ url: 'http://g', client: 'web', fetch: named(GATEWAY_CONTRACT) }).engineAgent();
+    expect(!same.ok && same.error).toMatchObject({ code: 'unavailable', message: expect.stringMatching(/broke gateway\/1\.\d+: its answer to GET \/v1\/engine\/agent breaks/) as string });
+  });
+
   it('ADR-0055: an answer with a field a newer Gateway added is read (the Run dialog\'s engine agent with signIn)', async () => {
     const { f } = fake(() => json(200, { target: 'claude-code', harnesses: ['claude-code'], signIn: [{ harness: 'claude-code', state: 'signed-in' }], newer: { anything: true } }));
     const r = await new GatewayClient({ url: 'http://g', client: 'web', fetch: f }).engineAgent();

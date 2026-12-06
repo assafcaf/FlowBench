@@ -13,7 +13,7 @@
  * two readers can never drift apart.
  */
 import { z } from 'zod';
-import { check, fail, issuesText, ok, type Result } from './envelope.js';
+import { check, compatibility, fail, issuesText, ok, type Result, type ServiceError } from './envelope.js';
 
 /** Any schema, as zod's core names it (a child of a schema is one). */
 type Schema = z.core.$ZodType;
@@ -91,6 +91,18 @@ export function readAnswer<S extends z.ZodType>(schema: S, answer: unknown): Res
   const r = tolerant(schema).safeParse(answer);
   if (r.success) return ok(r.data);
   return fail('invalid', `${issuesText(r.error.issues, 'the answer')}.`, { issues: r.error.issues.map((x) => ({ path: x.path.map(String), message: x.message })) });
+}
+
+/**
+ * Why `client`, which speaks `wants`, could not read an answer (ADR-0055). When the answer names
+ * its contract (`flowbench-contract`) and that is another major, or an older minor than the
+ * client's, the reason is the mismatch, in `compatibility()`'s plain words with what to restart.
+ * Otherwise the answer broke its own contract, and `broken` says so.
+ */
+export function unreadable(client: string, wants: string, service: string, speaks: string | null | undefined, broken: { ok: false; error: ServiceError }): { ok: false; error: ServiceError } {
+  if (speaks === null || speaks === undefined) return broken;
+  const c = compatibility(client, wants, service, [speaks]);
+  return c.ok ? broken : c;
 }
 
 /** An event of a type this reader does not know: a newer minor added it, and this reader skips it. */

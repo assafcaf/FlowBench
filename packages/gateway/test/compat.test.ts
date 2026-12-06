@@ -46,6 +46,25 @@ describe('the Gateway reads answers tolerantly (ADR-0055)', () => {
   });
 });
 
+describe('an engine answer the Gateway cannot read (ADR-0055)', () => {
+  it('from an engine of another major is said in plain words; from the same major it is the engine\'s fault', async () => {
+    for (const [speaks, want] of [
+      ['engine-api/2.0', { code: 'incompatible', message: 'The Gateway speaks engine-api 1, the engine speaks 2: restart the Gateway so both run the same FlowBench version.' }],
+      [ENGINE_API_CONTRACT, { code: 'unavailable', message: expect.stringMatching(/answered its agent with something engine-api\/1\.\d+ does not allow: target:/) as string }],
+    ] as const) {
+      const e = await serve((_req, res) => {
+        res.writeHead(200, { 'content-type': 'application/json', 'flowbench-contract': speaks }).end(JSON.stringify({ harnesses: ['claude-code'] }));
+      });
+      try {
+        const r = await new EngineClient(e.url, 'token').agent();
+        expect(r.ok ? undefined : r.error).toMatchObject(want);
+      } finally {
+        await e.close();
+      }
+    }
+  });
+});
+
 describe('readiness compares contracts on every check (ADR-0055)', () => {
   const at = async (body: unknown, status = 200): Promise<{ probe: (wants: string[]) => ReturnType<typeof probeService>; close: () => Promise<void> }> => {
     const s = await serve((_req, res) => {

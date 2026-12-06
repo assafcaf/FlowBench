@@ -17,6 +17,7 @@ import {
   RunLookupAnswer,
   ServiceErrorSchema,
   readAnswer,
+  unreadable,
   fail,
   ok,
   type CommandRequest,
@@ -41,6 +42,9 @@ const Welcome = z.object({ ok: z.literal(true), contract: z.string() });
 const Unwelcome = z.object({ ok: z.literal(false), error: ServiceErrorSchema });
 
 export class EngineClient {
+  /** The contract the engine last named on an answer (ADR-0055). */
+  private speaks: string | null = null;
+
   constructor(
     private readonly url: string,
     private readonly token: string,
@@ -149,7 +153,9 @@ export class EngineClient {
 
   private async fetch(path: string, init: Req): Promise<Result<Response>> {
     try {
-      return ok(await fetch(`${this.url}${path}`, { ...init, headers: { ...init.headers, authorization: `Bearer ${this.token}`, [CONTRACT_HEADER]: ENGINE_API_CONTRACT } }));
+      const res = await fetch(`${this.url}${path}`, { ...init, headers: { ...init.headers, authorization: `Bearer ${this.token}`, [CONTRACT_HEADER]: ENGINE_API_CONTRACT } });
+      this.speaks = res.headers.get(CONTRACT_HEADER);
+      return ok(res);
     } catch (e) {
       return fail('unavailable', `The engine at ${this.url} does not answer: ${message(e)}. Try again.`);
     }
@@ -171,8 +177,9 @@ export class EngineClient {
     return { ok: false, error: details === undefined ? rest : { ...rest, details } };
   }
 
+  /** An answer the Gateway cannot read: another version of the engine, said in plain words (ADR-0055), or the engine's fault. */
   private broken(what: string, why: string): Result<never> {
-    return fail('unavailable', `The engine at ${this.url} answered ${what} with something ${ENGINE_API_CONTRACT} does not allow: ${why}.`);
+    return unreadable('gateway', ENGINE_API_CONTRACT, 'engine', this.speaks, fail('unavailable', `The engine at ${this.url} answered ${what} with something ${ENGINE_API_CONTRACT} does not allow: ${why}.`));
   }
 }
 

@@ -127,6 +127,8 @@ describe('the engine over HTTP', () => {
       expect(await fetch(`${e.url}/livez`).then((r) => r.status)).toBe(200);
       const r = await fetch(`${e.url}/readyz`);
       expect(r.status).toBe(503);
+      // ADR-0055: every answer names the contract it is in
+      expect(r.headers.get('flowbench-contract')).toBe(ENGINE_API_CONTRACT);
       expect(await r.json()).toEqual({ service: 'engine', version: '0.1.0', ready: false, checks: [{ name: 'store', ok: true }, { name: 'runs', ok: true }, { name: 'runner', ok: false, reason: 'No agent is installed.' }], contracts: [ENGINE_API_CONTRACT, ENGINE_CONTRACT] });
     } finally {
       await e.close();

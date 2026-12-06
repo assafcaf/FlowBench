@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { CONTRACT_FILES, NOT_CONTRACT_FILES, contractShapes, partTitle, readAnswer, readAssistantEvent, readAssistantEventPage, sameMajor, tolerant } from '../src/index.js';
+import { CONTRACT_FILES, NOT_CONTRACT_FILES, contractShapes, partTitle, readAnswer, readAssistantEvent, readAssistantEventPage, sameMajor, tolerant, unreadable } from '../src/index.js';
 
 const at = '2026-12-06T10:00:00.000Z';
 const head = { seq: 1, at, conversation: 'c-1', turn: 't-1' };
@@ -44,6 +44,17 @@ describe('the Assistant\'s readers', () => {
     expect(readAssistantEvent({ ...head, seq: 7, type: 'brand.new' })).toEqual({ ok: true, value: { unknownType: 'brand.new', seq: 7 } });
     expect(readAssistantEvent({ type: 'brand.new', seq: 'x' }).ok).toBe(false);
     expect(readAssistantEvent(5).ok).toBe(false);
+  });
+});
+
+describe('unreadable: why an answer could not be read', () => {
+  const broken = { ok: false as const, error: { code: 'unavailable' as const, message: 'The engine broke engine-api/1.6.', retryable: true } };
+  it('another major, or an older minor, is the mismatch in plain words; the same major, or no name, is the answer\'s own fault', () => {
+    expect(unreadable('gateway', 'engine-api/1.6', 'engine', 'engine-api/2.0', broken).error.message).toBe('The Gateway speaks engine-api 1, the engine speaks 2: restart the Gateway so both run the same FlowBench version.');
+    expect(unreadable('gateway', 'engine-api/1.6', 'engine', 'engine-api/1.2', broken).error.code).toBe('incompatible');
+    expect(unreadable('gateway', 'engine-api/1.6', 'engine', 'engine-api/1.9', broken)).toBe(broken);
+    expect(unreadable('gateway', 'engine-api/1.6', 'engine', null, broken)).toBe(broken);
+    expect(unreadable('gateway', 'engine-api/1.6', 'engine', undefined, broken)).toBe(broken);
   });
 });
 

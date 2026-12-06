@@ -61,7 +61,7 @@ Each is kept working through studio until its service lands, or is named here as
 | Runs the old engine made | restored: `npm run import -w @flowbench/run-import -- <app folder> --gateway <url> --token-file <file>` sends each one to `POST /v1/runs/import` (GW12) once; a run imported before is skipped. They list with the person's runs (one that named no project shows in every project), read only: their page and Delete, nothing else | — |
 | Talks beside a run, Review | Assistant service | Ask and Review say they are not connected yet |
 | Search runs by words | Insights | search over the runs the page holds |
-| Continue a run on a newer version | restored (docs/runs-update.md "On the engine service"): the studio's launch plans the carry with `planContinue` (@flowbench/run-view) from the old run's log and both versions, merges the old run's branch into the new dress, and starts through the Gateway with `continues`; the engine records `InstanceCarried` | — |
+| Continue a run on a newer version | restored (docs/runs-update.md "On the engine service"): the studio's launch plans the carry with `planContinue` (@flowbench/run-view) from the old run's log and both versions, and starts through the Gateway with `continues {run, commit, carry}` from that commit; the engine lays the new version's harness over it (ADR-0056); the engine records `InstanceCarried` | — |
 | Start from a dressed repository alone, or from a workflow file | the Registry (publish first) | runs start from a saved project version; the MCP `start_run` says so. The workflow the person picked goes as `StartRequest.workflow`, so a non-root workflow starts itself |
 
 ### One command: `startApp(env)` (packages/stack `app.ts`)

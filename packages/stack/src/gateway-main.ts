@@ -92,6 +92,7 @@ async function main(): Promise<void> {
     ...(launcherKey !== undefined ? { launcherKey } : {}),
     registry: front.registry.registry,
     library: front.library.library,
+    compiler: front.compiler,
     now: () => Date.now(),
     secret,
     uuid: randomUUID,

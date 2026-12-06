@@ -132,8 +132,8 @@ export type EngineStart = (o: {
   bindings: Array<{ capability: string; servers: string[] }>;
   /** The workflow the person ran (a root one). */
   workflow?: string;
-  /** A run that continues another: start from `base`, carrying `carry` (done in `run`, its work at `commit`). */
-  continues?: { run: string; commit: string; carry: string[]; base: string };
+  /** A run that continues another, carrying `carry` (done in `run`, its work at `commit`, merged by the engine). */
+  continues?: { run: string; commit: string; carry: string[] };
 }) => Promise<string>;
 
 /**
@@ -575,13 +575,8 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
       const project = kept.body.project;
       const version = kept.body.version;
       if (!start || project === undefined || version === undefined) return stop('start', NO_ENGINE);
-      // a continue starts from the new version's dress with the old run's work merged in
-      let continues: { run: string; commit: string; carry: string[]; base: string } | undefined;
-      if (a.cont) {
-        const base = mergeWork(dir, a.cont, `Continue ${a.cont.run} on v${String(version)}: its work`);
-        if ('error' in base) return stop('start', base.error, base.fix, base.output);
-        continues = { run: a.cont.run, commit: a.cont.commit, carry: a.cont.carry, base: base.commit };
-      }
+      // a continue carries the old run's work: the engine merges it onto the new run's branch (ADR-0048)
+      const continues = a.cont ? { run: a.cont.run, commit: a.cont.commit, carry: a.cont.carry } : undefined;
       // every need the version's steps have, bound to the plugin the repo picks (use_<need> in config.env)
       const cfgNow = join(dir, CONFIG_PATH);
       const cfgRead = existsSync(cfgNow) ? readFileSync(cfgNow, 'utf8') : '';
@@ -704,25 +699,3 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
 }
 
 export type Launcher = ReturnType<typeof createLauncher>;
-
-/**
- * The commit a continued run starts from: the repository's head (the new version's dress) with the
- * old run's branch merged in, made without touching the working tree (`git merge-tree`, then
- * `git commit-tree`). When the head holds the old work already it is the head itself. A conflict
- * is refused, naming the files.
- */
-export function mergeWork(dir: string, c: { commit: string }, message: string): { commit: string } | { error: string; fix: string; output?: string } {
-  const head = git(dir, ['rev-parse', 'HEAD']).stdout.trim();
-  if (git(dir, ['merge-base', '--is-ancestor', c.commit, head]).code === 0) return { commit: head };
-  const tree = git(dir, ['merge-tree', '--write-tree', '--name-only', '--no-messages', head, c.commit]);
-  if (tree.code !== 0) {
-    const files = tree.stdout.split('\n').slice(1).filter(Boolean);
-    return { error: tree.code === 1 ? `The run's work conflicts with the new version in ${listed(files)}` : "The run's work could not be merged", fix: 'Restart it from scratch instead, or merge its branch by hand.', output: (tree.stdout + tree.stderr).trim() };
-  }
-  const made = git(dir, ['commit-tree', tree.stdout.split('\n')[0]!.trim(), '-p', head, '-p', c.commit, '-m', message]);
-  if (made.code !== 0) {
-    const who = /user\.(name|email)|tell me who you are|identity/i.test(made.stderr);
-    return { error: 'git commit-tree failed', fix: who ? 'Set `git user.name` and `user.email`, then Run again.' : 'Fix what git says, then Run again.', output: made.stderr.trim() };
-  }
-  return { commit: made.stdout.trim() };
-}

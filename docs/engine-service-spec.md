@@ -128,7 +128,7 @@ The Gateway is how a person's client (web, CLI, MCP) reaches FlowBench: `contrac
 | `POST /v1/runs/import` | `ImportPart` with `idempotency-key`: one part of an old run imported as the person's (GW12, `import/0`). |
 | `POST /v1/registry` | A Registry request as the person: `{type, v: 1, body}` (`RegistryCall`); the answer is `RegistryAnswers[type]`. |
 | `POST /v1/runs/preflight` | `PreflightRequest` → `PreflightAnswer` (gateway/1.8, GW19): everything a start checks, with nothing written anywhere. |
-| `GET /v1/launch/folders`, `POST …/folders/fix`, `…/folders/remove`, `…/launch/plan`, `…/launch` | The Run dialog's repository work, passed to the launcher (GW14, gateway/1.2); the answers are the launcher's own. Its launch progress is the live stream's `launch` topic (GW17). |
+| `GET /v1/launch/folders`, `POST …/folders/fix`, `…/folders/remove`, `…/launch/plan`, `…/launch` | The Run dialog's repository work, passed to the launcher (GW14, gateway/1.2); the answers are the launcher's own. Since ADR-0048 the launcher writes nothing in a repository: `…/folders/fix` passes on and the launcher answers 404, and `…/launch` starts from the commit its plan checked through `POST /v1/runs/preflight`. Its launch progress is the live stream's `launch` topic (GW17). |
 | `GET /v1/live`, `POST /v1/live/<stream>` | The live stream (GW17, gateway/1.5, ADR-0050): one server-sent-event stream per client, split by topic; a `LiveChange` subscribes topics from a seq and unsubscribes them. |
 | `POST /v1/launch/folders/create`, `…/folders/clone`, `…/folders/clone/dismiss` | A new repository, or a clone of a public https address, in the launcher's repositories folder (GW16, gateway/1.4, ADR-0044). |
 

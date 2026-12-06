@@ -10,7 +10,7 @@
 import { createServer, type Server } from 'node:http';
 import { join } from 'node:path';
 import { mkdir } from 'node:fs/promises';
-import { fail, ok, planHarnesses, type EngineAgent, type HarnessSignIn, type Probe, type RunPlace as RunPin } from '@flowbench/contracts';
+import { checkEvent, fail, ok, planHarnesses, type EngineAgent, type HarnessSignIn, type Probe, type RunLayout, type RunPlace as RunPin } from '@flowbench/contracts';
 import { agentsByHarness, bindingGaps, harnessOf } from '@flowbench/agent-acp';
 import { repoFolder, urlOf } from '@flowbench/service-node';
 import type { Workers } from '@flowbench/engine';
@@ -77,18 +77,18 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
   /** The workers of one run: its own folder is made (or found again) before its first effect, in the place the run is pinned to. */
   const workersFor = (runId: string): Workers => {
     let ready: Promise<Workers> | undefined;
-    const get = (pin: RunPin): Promise<Workers> =>
+    const get = (pin: RunPin, layout: RunLayout | undefined): Promise<Workers> =>
       (ready ??= (async () => {
         const clone = repoOf(pin.repo);
         if (clone === undefined) throw new Error(`This engine has no clone of the repository "${pin.repo}". ${ADD_IT}`);
-        const place = await makeRunPlace(clone, runDir(runId), runId, { base: pin.base, branch: pin.branch });
+        const place = await makeRunPlace(clone, runDir(runId), runId, { base: pin.base, branch: pin.branch, layout });
         return guarded(nodeWorkers({ place, runner, tools: d.tools }), { turnDeadlineMs: cfg.turnDeadlineMs, effectDeadlineMs: cfg.effectDeadlineMs, secrets, calls });
       })());
     return {
       perform: async (e, ctx) => {
         let w: Workers;
         try {
-          w = await get(ctx.pinned.place);
+          w = await get(ctx.pinned.place, ctx.pinned.layout);
         } catch (err) {
           // a place that could not be made is tried again by the next effect, never kept as a failure
           ready = undefined;
@@ -97,6 +97,12 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
         return w.perform(e, ctx);
       },
     };
+  };
+
+  /** The layout a run's folder was made in, as its RunStarted records it (ADR-0049). */
+  const layoutOf = async (runId: string): Promise<RunLayout | undefined> => {
+    const first = checkEvent((await store.page(runId, 0, 1))[0]);
+    return first.ok && first.value.type === 'RunStarted' ? first.value.layout : undefined;
   };
 
   const hub = new StreamHub((id, after, limit) => store.page(id, after, limit), d.report);
@@ -128,7 +134,7 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
   await host.sweep();
 
   const agent = engineAgent({ target: harnessOf(cfg.agent), harnesses }, d.signIn === undefined ? undefined : signInFolder(join(cfg.dataDir, 'sign-in'), d.signIn), () => d.clock.ms());
-  const server: Server = createServer(engineApi({ host, hub, idempotent, filesOf: (runId) => runPlaceIn(runDir(runId), runId, '').files, agent, token: d.token, probes: async () => [await d.runnerReady()], report: d.report }));
+  const server: Server = createServer(engineApi({ host, hub, idempotent, filesOf: async (runId) => runPlaceIn(runDir(runId), runId, '', await layoutOf(runId)).files, agent, token: d.token, probes: async () => [await d.runnerReady()], report: d.report }));
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(cfg.port, cfg.host, () => {

@@ -171,7 +171,7 @@ export function serveWorkers(channel: Channel, workers: Workers, name: string, r
         const ctx: WorkerCtx = {
           runId: msg.runId,
           id: msg.call,
-          pinned: msg.pinned,
+          pinned: { harness: msg.pinned.harness, place: msg.pinned.place, ...(msg.pinned.layout !== undefined ? { layout: msg.pinned.layout } : {}) },
           signal: state.stop.signal,
           progress: (p) => {
             channel.send({ type: 'progress', call: msg.call, progress: p });

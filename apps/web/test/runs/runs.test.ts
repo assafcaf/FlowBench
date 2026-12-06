@@ -433,7 +433,7 @@ describe('Run dialog', () => {
     expect(folderState(f({ git: { repo: true, dirty: 0 } }))).toMatchObject({ text: 'Runs from its commit', ok: true });
     // unfinished runs here do not stop a new one: the row says how many
     expect(folderState(f({ open: { rid: 'x-r1', runId: 'r1', state: 'needs-you', count: 2 } }))).toEqual({ icon: 'check', text: 'Runs from main · 2 runs open here', ok: true });
-    expect(folderState(f({ git: { repo: false, dirty: 0 } }))).toEqual({ icon: 'error', text: 'Not a git repository', ok: false });
+    expect(folderState(f({ git: { repo: false, dirty: 0 } }))).toEqual({ icon: 'error', text: 'Not a git repository', ok: false, fix: { text: 'Make it a git repository yourself (git init in that folder), or add it from Repositories.', act: 'look' } });
     // a .git pointing outside (a worktree or submodule): can't run here, and no "make it a repository"
     expect(folderState(f({ git: { repo: false, dirty: 0, outside: 'C:/src/app/.git/worktrees/a' } }))).toEqual({ icon: 'error', text: 'Can\'t run here · a worktree or submodule, its repository is outside this folder', ok: false });
     const order = folderOrder([f({ name: 'c' }), f({ name: 'b', git: { repo: false, dirty: 0 } }), f({ name: 'a' }), f({ name: 'z', recent: true })], (x) => folderState(x).ok);

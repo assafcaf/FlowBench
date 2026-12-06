@@ -20,7 +20,7 @@ import { useDraftChanges } from '../claude/draft';
 import { compileDoc, KIT, shortHash } from '../preview/compile';
 import { wfOf } from '../store/ops';
 import { Dialog } from './FileViewer';
-import { commandsOf, primaryLabel, repoNameProblem, runBlocker, runTitle, settingsMissing } from './dialogModel';
+import { ACT_LABEL, commandsOf, primaryLabel, repoNameProblem, runBlocker, runTitle, settingsMissing } from './dialogModel';
 import { DialogNote, Said, StageRow } from './LaunchRows';
 import type { LaunchAct } from './api';
 import { useFolders } from './useFolders';
@@ -70,7 +70,7 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [cmd, setCmd] = useState(commands[0]?.command);
   const [inputs, setInputs] = useState<Record<string, string>>({});
-  const { folders, canAdd, addHow, place, creating, setCreating, adding, addNote, loadErr, path, setPath, fixing, fixNote, stateOf, fix, addExisting, changePlace, create, into, clones, adder, setAdder, addIn, dismiss } = useFolders({ project, ...(folder ? { folder } : {}) });
+  const { lookAgain, folders, canAdd, addHow, place, creating, setCreating, adding, addNote, loadErr, path, setPath, fixing, fixNote, stateOf, fix, addExisting, changePlace, create, into, clones, adder, setAdder, addIn, dismiss } = useFolders({ project, ...(folder ? { folder } : {}) });
   // the server's name rule for a new repository, checked as you type
   const taken = useMemo(() => (folders ?? []).map((f) => f.name), [folders]);
   const creatingTyped = creating?.name.trim() ? repoNameProblem(creating.name, taken) : undefined;
@@ -171,6 +171,14 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
                           <Icon name="close" size={14} />
                         </Button>
                       </div>
+                    ) : null}
+                    {st.fix ? (
+                      <p className="x-said x-quiet" data-act={st.fix.act}>
+                        {st.fix.text}{' '}
+                        <Button size="md" data-act={st.fix.act} disabled={phase === 'launching'} onClick={() => void lookAgain()}>
+                          {ACT_LABEL[st.fix.act]}
+                        </Button>
+                      </p>
                     ) : null}
                     {said ? (
                       <p className={`x-said ${said.error ? 'x-err' : 'x-quiet'}`} role={said.error ? 'alert' : 'status'}>

@@ -280,7 +280,7 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
     const commit = base ?? g.head;
     if (!g.repo) {
       // ADR-0048 item 4: the app does not make it one; the run needs a repository with a commit
-      fail('check', `${plan.folderName} is not a git repository`);
+      fail('check', `${plan.folderName} is not a git repository`, fixOf('Make it a git repository yourself (git init in that folder), or add it from Repositories, then look again.', 'look'));
       return finish();
     }
     if (commit === undefined) {

@@ -32,7 +32,12 @@ export interface FolderState {
   icon: IconName;
   text: string;
   ok: boolean;
+  /** What the person does about a row that cannot run, and the action that does it here (QA P5-4). */
+  fix?: { text: string; act: 'look' };
 }
+
+/** The fix of a folder that is not a repository: the person makes it one; the app never does (ADR-0048 item 4). */
+export const NOT_A_REPO = 'Make it a git repository yourself (git init in that folder), or add it from Repositories.';
 
 /** "2 runs open here" when unfinished runs are in the folder; each run has its own branch, so a new one still starts. */
 export const openNote = (f: Pick<RunFolder, 'open'>): string | undefined => (f.open ? `${f.open.count} run${f.open.count === 1 ? '' : 's'} open here` : undefined);
@@ -45,7 +50,7 @@ export const openNote = (f: Pick<RunFolder, 'open'>): string | undefined => (f.o
 export function folderState(f: RunFolder): FolderState {
   // a worktree or submodule whose repository is elsewhere: making it a repository would be wrong
   if (f.git && !f.git.repo && f.git.outside !== undefined) return { icon: 'error', text: 'Can\'t run here · a worktree or submodule, its repository is outside this folder', ok: false };
-  if (f.git && !f.git.repo) return { icon: 'error', text: 'Not a git repository', ok: false };
+  if (f.git && !f.git.repo) return { icon: 'error', text: 'Not a git repository', ok: false, fix: { text: NOT_A_REPO, act: 'look' } };
   const from = f.git?.branch ? `Runs from ${f.git.branch}` : 'Runs from its commit';
   const open = openNote(f);
   return { icon: 'check', text: open ? `${from} · ${open}` : from, ok: true };

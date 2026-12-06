@@ -743,6 +743,10 @@ describe.skipIf(!pw)('Runs screens', () => {
         expect(await dlg.locator('.x-folder', { hasText: 'notes' }).isDisabled()).toBe(true);
         // ADR-0048 item 4: the dialog does not make a folder a repository; the row says why it cannot run
         expect(await dlg.locator('.x-ffix button').count()).toBe(0);
+        // its fix says what to do, with the button that does it here (QA P5-4)
+        const notes = dlg.locator('.x-fwrap', { hasText: 'notes' });
+        expect(await notes.locator('.x-said').textContent()).toContain('git init in that folder');
+        expect(await notes.locator('.x-said button').allTextContents()).toEqual(['Look again']);
         expect(await dlg.locator('.x-stage .x-n').allTextContents()).toEqual(['Compile', 'Check', 'Start']);
         // nothing is written: no list of files to confirm, the start says where the harness goes
         expect(await dlg.locator('.x-confirm').count()).toBe(0);

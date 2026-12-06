@@ -172,5 +172,7 @@ export function useFolders({ project, folder }: { project: string; folder?: stri
     }
   };
 
-  return { folders, canAdd, addHow, place, creating, setCreating, adding, addNote, loadErr, path, setPath, fixing, fixNote, stateOf, fix, addExisting, changePlace, create, into, clones, adder, setAdder, addIn, dismiss };
+  /** Reads the rows again, keeping the picked one (a row's "Look again"). */
+  const lookAgain = (): Promise<void> => reread(path, false);
+  return { lookAgain, folders, canAdd, addHow, place, creating, setCreating, adding, addNote, loadErr, path, setPath, fixing, fixNote, stateOf, fix, addExisting, changePlace, create, into, clones, adder, setAdder, addIn, dismiss };
 }

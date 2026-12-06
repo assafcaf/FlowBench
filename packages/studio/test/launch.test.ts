@@ -222,7 +222,7 @@ describe('POST /runs/launch/plan', { timeout: 60_000 }, () => { // real compiles
     // not a git repository
     const plain = repo({ git: false });
     let p = await setup([plain]).launcher.plan(body(plain));
-    expect(stage(p, 'check')).toMatchObject({ state: 'failed', text: `${basename(plain)} is not a git repository` });
+    expect(stage(p, 'check')).toMatchObject({ state: 'failed', text: `${basename(plain)} is not a git repository`, fix: { act: 'look', text: expect.stringContaining('git init in that folder') } });
     actionable(p.steps);
 
     // a repository with no commit yet: a run starts from one

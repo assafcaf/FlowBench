@@ -191,8 +191,11 @@ plain `up`):
   `examples/` into the running containers. It watches on your machine, so it works on Windows,
   where file events do not cross a bind mount, and the containers keep their own Linux
   `node_modules` (never synced).
-- The engine, the Assistant and the Gateway run under `tsx watch`: a change to a file one of them
-  imports restarts just that service (a few seconds). The engine's runs survive its restart, as
+- The engine, the Assistant and the Gateway run under `docker/dev-run.mjs`: a change to any file
+  of a service's import graph (the same graph the images bundle, `docker/graph.mjs`, so a change to
+  `packages/contracts` restarts every service that imports it) restarts just that service (a few
+  seconds). It watches folders, not files: compose watch replaces a synced file, which left a
+  per-file watch such as `tsx watch` blind after the first change (QA P14-1). The engine's runs survive its restart, as
   they survive any engine restart (leases and its volume).
 - The web app is Vite's dev server: the page hot-reloads, and its server-side code (the Gateway
   door, the Run dialog, the agent panel) is loaded again before the next request after any package

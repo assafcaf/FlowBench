@@ -247,7 +247,7 @@ export const SETUP_DIRS = ['.', 'docker', 'packages/service-node/src'] as const;
  * compose watch's `rebuild`, which keeps the commit compose started with), so each rebuild is
  * labelled with the checkout's commit at that rebuild (QA P8-5).
  */
-export const IMAGE_SOURCES = ['package.json', 'package-lock.json', 'Dockerfile', 'docker/entrypoint.sh', 'docker/build.mjs'] as const;
+export const IMAGE_SOURCES = ['package.json', 'package-lock.json', 'Dockerfile', 'docker/entrypoint.sh', 'docker/build.mjs', 'docker/graph.mjs', 'docker/dev-run.mjs'] as const;
 
 /**
  * Whether a file is part of the setup the stack was started with: a change to it takes effect only

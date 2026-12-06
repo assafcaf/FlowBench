@@ -1,0 +1,73 @@
+{
+  "format": "flowbench.workflow/v1",
+  "harness": {
+    "name": "web-app",
+    "version": "0.1.0",
+    "description": ""
+  },
+  "library": {
+    "agents": [],
+    "skills": [],
+    "rules": [],
+    "artifacts": [],
+    "scripts": []
+  },
+  "workflows": [
+    {
+      "id": "main",
+      "name": "Main",
+      "description": "",
+      "steps": [
+        {
+          "id": "start",
+          "kind": "trigger",
+          "name": "Start",
+          "on": "manual",
+          "command": "web-app",
+          "outputs": [
+            {
+              "name": "request"
+            }
+          ]
+        },
+        {
+          "id": "done",
+          "kind": "end",
+          "name": "Done",
+          "inputs": [
+            {
+              "name": "request"
+            }
+          ]
+        }
+      ],
+      "connections": [
+        {
+          "id": "start-done",
+          "kind": "handoff",
+          "from": {
+            "step": "start",
+            "port": "request"
+          },
+          "to": {
+            "step": "done",
+            "port": "request"
+          }
+        }
+      ],
+      "layout": {
+        "positions": {
+          "start": {
+            "x": 0,
+            "y": 0
+          },
+          "done": {
+            "x": 320,
+            "y": 0
+          }
+        }
+      }
+    }
+  ],
+  "root": "main"
+}

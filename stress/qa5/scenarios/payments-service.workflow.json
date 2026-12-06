@@ -1,0 +1,891 @@
+{
+  "format": "flowbench.workflow/v1",
+  "harness": {
+    "name": "payments-service",
+    "version": "0.1.4",
+    "description": ""
+  },
+  "library": {
+    "agents": [
+      {
+        "name": "spec-writer",
+        "description": "Turns a feature request into a testable spec with acceptance criteria.",
+        "system": "You are a product engineer. Write a precise spec with acceptance criteria in Given/When/Then form.",
+        "model": "sonnet"
+      },
+      {
+        "name": "planner",
+        "description": "Breaks a spec into an ordered implementation plan.",
+        "system": "You are a tech lead. Produce a step-by-step plan with files to touch.",
+        "model": "opus"
+      },
+      {
+        "name": "implementer",
+        "description": "Writes the code for one plan item.",
+        "system": "You are a senior engineer. Implement the plan item with tests.",
+        "model": "sonnet",
+        "skills": [
+          "tdd"
+        ]
+      },
+      {
+        "name": "code-reviewer",
+        "description": "Reviews a diff for correctness, security and style.",
+        "system": "You are a strict code reviewer.",
+        "model": "opus"
+      },
+      {
+        "name": "new-agent",
+        "description": "",
+        "system": "",
+        "model": "sonnet"
+      },
+      {
+        "name": "triager",
+        "description": "",
+        "system": "",
+        "model": "sonnet"
+      },
+      {
+        "name": "fixer",
+        "description": "",
+        "system": "",
+        "model": "sonnet"
+      }
+    ],
+    "skills": [
+      {
+        "name": "tdd",
+        "description": "Write a failing test first, then the code.",
+        "instructions": "# TDD\n1. Write a failing test.\n2. Make it pass.\n3. Refactor."
+      }
+    ],
+    "rules": [
+      {
+        "name": "no-secrets",
+        "text": "Never commit secrets, tokens or .env files.",
+        "appliesTo": "*"
+      }
+    ],
+    "artifacts": [
+      {
+        "name": "spec",
+        "description": "The feature spec with acceptance criteria.",
+        "format": "markdown"
+      },
+      {
+        "name": "plan",
+        "description": "Ordered implementation items, one per line.",
+        "format": "markdown"
+      }
+    ],
+    "scripts": [
+      {
+        "name": "run-tests",
+        "description": "Runs the unit tests; exit code decides pass or fail.",
+        "runtime": "bash",
+        "body": "set -e\n# a real project runs its tests here\ntest -f README.md"
+      }
+    ]
+  },
+  "workflows": [
+    {
+      "id": "main",
+      "name": "Main",
+      "description": "",
+      "steps": [
+        {
+          "id": "start",
+          "kind": "trigger",
+          "name": "Start",
+          "on": "manual",
+          "command": "payments-service",
+          "outputs": [
+            {
+              "name": "request"
+            }
+          ]
+        },
+        {
+          "id": "done",
+          "kind": "end",
+          "name": "Done",
+          "inputs": [
+            {
+              "name": "request"
+            }
+          ]
+        },
+        {
+          "id": "spec-writer",
+          "kind": "agent",
+          "name": "Spec writer",
+          "agent": "spec-writer",
+          "task": "Write the spec for the request: problem, scope, acceptance criteria.",
+          "inputs": [
+            {
+              "name": "request"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "request"
+            }
+          ]
+        },
+        {
+          "id": "planner",
+          "kind": "agent",
+          "name": "Planner",
+          "agent": "planner",
+          "task": "Split the spec into small, ordered items. One list line per item.",
+          "inputs": [
+            {
+              "name": "request"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "request",
+              "artifact": "plan"
+            }
+          ]
+        },
+        {
+          "id": "approve",
+          "kind": "gate",
+          "name": "Approve",
+          "question": "Go ahead?",
+          "inputs": [
+            {
+              "name": "request",
+              "artifact": "plan"
+            }
+          ]
+        },
+        {
+          "id": "new-workflow",
+          "kind": "workflow",
+          "name": "Build each plan item",
+          "workflow": "new-workflow",
+          "inputs": [
+            {
+              "name": "request"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "request"
+            }
+          ]
+        },
+        {
+          "id": "reviewer",
+          "kind": "agent",
+          "name": "Reviewer",
+          "agent": "code-reviewer",
+          "task": "Review the whole change against the spec. List every blocking issue.",
+          "inputs": [
+            {
+              "name": "request"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "request"
+            }
+          ]
+        },
+        {
+          "id": "approve-2",
+          "kind": "gate",
+          "name": "Approve",
+          "question": "Go ahead?",
+          "inputs": [
+            {
+              "name": "request"
+            }
+          ]
+        }
+      ],
+      "connections": [
+        {
+          "id": "c1",
+          "kind": "handoff",
+          "from": {
+            "step": "start",
+            "port": "request"
+          },
+          "to": {
+            "step": "spec-writer",
+            "port": "request"
+          }
+        },
+        {
+          "id": "c2",
+          "kind": "handoff",
+          "from": {
+            "step": "spec-writer",
+            "port": "request"
+          },
+          "to": {
+            "step": "planner",
+            "port": "request"
+          }
+        },
+        {
+          "id": "c3",
+          "kind": "handoff",
+          "from": {
+            "step": "planner",
+            "port": "request"
+          },
+          "to": {
+            "step": "approve",
+            "port": "request"
+          }
+        },
+        {
+          "id": "c5",
+          "kind": "loop",
+          "from": {
+            "step": "approve",
+            "port": "reject"
+          },
+          "to": {
+            "step": "planner",
+            "port": "request"
+          },
+          "maxAttempts": 3
+        },
+        {
+          "id": "c5-2",
+          "kind": "dispatch",
+          "from": {
+            "step": "approve",
+            "port": "approve"
+          },
+          "to": {
+            "step": "new-workflow",
+            "port": "request"
+          },
+          "forEach": "approve",
+          "fanOut": 2
+        },
+        {
+          "id": "c6",
+          "kind": "handoff",
+          "from": {
+            "step": "new-workflow",
+            "port": "request"
+          },
+          "to": {
+            "step": "reviewer",
+            "port": "request"
+          }
+        },
+        {
+          "id": "c7",
+          "kind": "handoff",
+          "from": {
+            "step": "reviewer",
+            "port": "request"
+          },
+          "to": {
+            "step": "approve-2",
+            "port": "request"
+          }
+        },
+        {
+          "id": "c8",
+          "kind": "handoff",
+          "from": {
+            "step": "approve-2",
+            "port": "approve"
+          },
+          "to": {
+            "step": "done",
+            "port": "request"
+          }
+        },
+        {
+          "id": "c9",
+          "kind": "loop",
+          "from": {
+            "step": "approve-2",
+            "port": "reject"
+          },
+          "to": {
+            "step": "reviewer",
+            "port": "request"
+          },
+          "maxAttempts": 3
+        }
+      ],
+      "layout": {
+        "positions": {
+          "start": {
+            "x": 0,
+            "y": -18
+          },
+          "done": {
+            "x": 1588,
+            "y": -18
+          },
+          "spec-writer": {
+            "x": 149,
+            "y": -31
+          },
+          "planner": {
+            "x": 381,
+            "y": -31
+          },
+          "approve": {
+            "x": 613,
+            "y": -39
+          },
+          "new-workflow": {
+            "x": 845,
+            "y": -31
+          },
+          "reviewer": {
+            "x": 1097,
+            "y": -31
+          },
+          "approve-2": {
+            "x": 1332,
+            "y": -39
+          }
+        }
+      }
+    },
+    {
+      "id": "implement-item",
+      "name": "Implement item",
+      "description": "",
+      "steps": [
+        {
+          "id": "start",
+          "kind": "trigger",
+          "name": "Start",
+          "on": "manual",
+          "command": "implement-item",
+          "outputs": [
+            {
+              "name": "request"
+            }
+          ]
+        },
+        {
+          "id": "done",
+          "kind": "end",
+          "name": "Done",
+          "inputs": [
+            {
+              "name": "request"
+            }
+          ]
+        }
+      ],
+      "connections": [
+        {
+          "id": "start-done",
+          "kind": "handoff",
+          "from": {
+            "step": "start",
+            "port": "request"
+          },
+          "to": {
+            "step": "done",
+            "port": "request"
+          }
+        }
+      ],
+      "layout": {
+        "positions": {
+          "start": {
+            "x": 0,
+            "y": 0
+          },
+          "done": {
+            "x": 320,
+            "y": 0
+          }
+        }
+      }
+    },
+    {
+      "id": "bug-triage",
+      "name": "Bug triage",
+      "description": "",
+      "steps": [
+        {
+          "id": "start",
+          "kind": "trigger",
+          "name": "Start",
+          "on": "manual",
+          "command": "bug-triage",
+          "outputs": [
+            {
+              "name": "request"
+            }
+          ]
+        },
+        {
+          "id": "done",
+          "kind": "end",
+          "name": "Done",
+          "inputs": [
+            {
+              "name": "request"
+            }
+          ]
+        },
+        {
+          "id": "triager",
+          "kind": "agent",
+          "name": "Triager",
+          "agent": "triager",
+          "task": "",
+          "inputs": [
+            {
+              "name": "request"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "request"
+            }
+          ]
+        },
+        {
+          "id": "approve",
+          "kind": "gate",
+          "name": "Triage decision",
+          "question": "Fix it now, ask the reporter for more, or close it?",
+          "inputs": [
+            {
+              "name": "request"
+            }
+          ],
+          "decisions": [
+            "fix",
+            "needs-info",
+            "wont-fix"
+          ]
+        },
+        {
+          "id": "done-2",
+          "kind": "end",
+          "name": "Asked for info",
+          "inputs": [
+            {
+              "name": "needs_info"
+            }
+          ]
+        },
+        {
+          "id": "done-3",
+          "kind": "end",
+          "name": "Closed",
+          "inputs": [
+            {
+              "name": "wont_fix"
+            }
+          ]
+        },
+        {
+          "id": "fixer",
+          "kind": "agent",
+          "name": "Fixer",
+          "agent": "fixer",
+          "task": "",
+          "inputs": [
+            {
+              "name": "fix"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "request"
+            }
+          ]
+        },
+        {
+          "id": "run-tests",
+          "kind": "check",
+          "name": "Run tests",
+          "script": "run-tests"
+        }
+      ],
+      "connections": [
+        {
+          "id": "c1",
+          "kind": "handoff",
+          "from": {
+            "step": "start",
+            "port": "request"
+          },
+          "to": {
+            "step": "triager",
+            "port": "request"
+          }
+        },
+        {
+          "id": "c2",
+          "kind": "handoff",
+          "from": {
+            "step": "triager",
+            "port": "request"
+          },
+          "to": {
+            "step": "approve",
+            "port": "request"
+          }
+        },
+        {
+          "id": "c5-2",
+          "kind": "handoff",
+          "from": {
+            "step": "approve",
+            "port": "needs-info"
+          },
+          "to": {
+            "step": "done-2",
+            "port": "needs_info"
+          }
+        },
+        {
+          "id": "c6",
+          "kind": "handoff",
+          "from": {
+            "step": "approve",
+            "port": "wont-fix"
+          },
+          "to": {
+            "step": "done-3",
+            "port": "wont_fix"
+          }
+        },
+        {
+          "id": "c5",
+          "kind": "handoff",
+          "from": {
+            "step": "approve",
+            "port": "fix"
+          },
+          "to": {
+            "step": "fixer",
+            "port": "fix"
+          }
+        },
+        {
+          "id": "c6-2",
+          "kind": "handoff",
+          "from": {
+            "step": "fixer",
+            "port": "request"
+          },
+          "to": {
+            "step": "run-tests",
+            "port": "in"
+          }
+        },
+        {
+          "id": "c7",
+          "kind": "handoff",
+          "from": {
+            "step": "run-tests",
+            "port": "pass"
+          },
+          "to": {
+            "step": "done",
+            "port": "request"
+          }
+        },
+        {
+          "id": "c8",
+          "kind": "loop",
+          "from": {
+            "step": "run-tests",
+            "port": "fail"
+          },
+          "to": {
+            "step": "fixer",
+            "port": "fix"
+          },
+          "maxAttempts": 3
+        }
+      ],
+      "layout": {
+        "positions": {
+          "start": {
+            "x": 0,
+            "y": -18
+          },
+          "done": {
+            "x": 1101,
+            "y": 262
+          },
+          "triager": {
+            "x": 149,
+            "y": -31
+          },
+          "approve": {
+            "x": 381,
+            "y": -48
+          },
+          "done-2": {
+            "x": 613,
+            "y": -18
+          },
+          "done-3": {
+            "x": 613,
+            "y": 122
+          },
+          "fixer": {
+            "x": 613,
+            "y": 249
+          },
+          "run-tests": {
+            "x": 845,
+            "y": 230
+          }
+        }
+      }
+    },
+    {
+      "id": "test-generation",
+      "name": "Test generation",
+      "description": "",
+      "steps": [
+        {
+          "id": "start",
+          "kind": "trigger",
+          "name": "Start",
+          "on": "manual",
+          "command": "test-generation",
+          "outputs": [
+            {
+              "name": "request"
+            }
+          ]
+        },
+        {
+          "id": "done",
+          "kind": "end",
+          "name": "Done",
+          "inputs": [
+            {
+              "name": "request"
+            }
+          ]
+        }
+      ],
+      "connections": [
+        {
+          "id": "start-done",
+          "kind": "handoff",
+          "from": {
+            "step": "start",
+            "port": "request"
+          },
+          "to": {
+            "step": "done",
+            "port": "request"
+          }
+        }
+      ],
+      "layout": {
+        "positions": {
+          "start": {
+            "x": 0,
+            "y": 0
+          },
+          "done": {
+            "x": 320,
+            "y": 0
+          }
+        }
+      }
+    },
+    {
+      "id": "docs-update",
+      "name": "Docs update",
+      "description": "",
+      "steps": [
+        {
+          "id": "start",
+          "kind": "trigger",
+          "name": "Start",
+          "on": "manual",
+          "command": "docs-update",
+          "outputs": [
+            {
+              "name": "request"
+            }
+          ]
+        },
+        {
+          "id": "done",
+          "kind": "end",
+          "name": "Done",
+          "inputs": [
+            {
+              "name": "request"
+            }
+          ]
+        }
+      ],
+      "connections": [
+        {
+          "id": "start-done",
+          "kind": "handoff",
+          "from": {
+            "step": "start",
+            "port": "request"
+          },
+          "to": {
+            "step": "done",
+            "port": "request"
+          }
+        }
+      ],
+      "layout": {
+        "positions": {
+          "start": {
+            "x": 0,
+            "y": 0
+          },
+          "done": {
+            "x": 320,
+            "y": 0
+          }
+        }
+      }
+    },
+    {
+      "id": "new-workflow",
+      "name": "Build each plan item",
+      "description": "One plan item: implement it, then run the tests until they pass.",
+      "steps": [
+        {
+          "id": "start",
+          "kind": "trigger",
+          "name": "Start",
+          "on": "called",
+          "outputs": [
+            {
+              "name": "request"
+            }
+          ]
+        },
+        {
+          "id": "done",
+          "kind": "end",
+          "name": "Done",
+          "inputs": [
+            {
+              "name": "request"
+            }
+          ]
+        },
+        {
+          "id": "implementer",
+          "kind": "agent",
+          "name": "Implementer",
+          "agent": "implementer",
+          "task": "Implement this one plan item, with tests.",
+          "inputs": [
+            {
+              "name": "request"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "request"
+            }
+          ]
+        },
+        {
+          "id": "check",
+          "kind": "check",
+          "name": "Check",
+          "script": "run-tests"
+        }
+      ],
+      "connections": [
+        {
+          "id": "c1",
+          "kind": "handoff",
+          "from": {
+            "step": "start",
+            "port": "request"
+          },
+          "to": {
+            "step": "implementer",
+            "port": "request"
+          }
+        },
+        {
+          "id": "c2",
+          "kind": "handoff",
+          "from": {
+            "step": "implementer",
+            "port": "request"
+          },
+          "to": {
+            "step": "check",
+            "port": "in"
+          }
+        },
+        {
+          "id": "c3",
+          "kind": "handoff",
+          "from": {
+            "step": "check",
+            "port": "pass"
+          },
+          "to": {
+            "step": "done",
+            "port": "request"
+          }
+        },
+        {
+          "id": "c4",
+          "kind": "loop",
+          "from": {
+            "step": "check",
+            "port": "fail"
+          },
+          "to": {
+            "step": "implementer",
+            "port": "request"
+          },
+          "maxAttempts": 3
+        }
+      ],
+      "layout": {
+        "positions": {
+          "start": {
+            "x": 0,
+            "y": 0
+          },
+          "done": {
+            "x": 784,
+            "y": 0
+          },
+          "implementer": {
+            "x": 320,
+            "y": -13
+          },
+          "check": {
+            "x": 552,
+            "y": -32
+          }
+        }
+      }
+    }
+  ],
+  "root": "main"
+}

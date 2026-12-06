@@ -10,7 +10,7 @@
  * says nothing the receiver can still use.
  */
 import { z } from 'zod';
-import { EffectInput, EffectResult, Progress, RunPlace } from './engine.js';
+import { EffectInput, EffectResult, Progress, RunLayout, RunPlace } from './engine.js';
 
 export const WORKER_CONTRACT = 'worker/1.0';
 export const WORKER_SERVICE = 'worker';
@@ -45,7 +45,7 @@ export const ToWorker = z.discriminatedUnion('type', [
   /** The answer to `hello`: the engine takes calls from this worker (`welcome`), or says why not (`refused`). */
   z.strictObject({ type: z.literal('welcome'), contract: z.string().min(1) }),
   z.strictObject({ type: z.literal('refused'), message: z.string().min(1) }),
-  z.strictObject({ type: z.literal('perform'), call, runId: z.string().min(1), effect: EffectInput, pinned: z.strictObject({ harness: z.string().min(1), place: RunPlace }) }),
+  z.strictObject({ type: z.literal('perform'), call, runId: z.string().min(1), effect: EffectInput, pinned: z.strictObject({ harness: z.string().min(1), place: RunPlace, layout: RunLayout.optional() }) }),
   z.strictObject({ type: z.literal('abort'), call }),
   /** The person's choice for permission `ask`, or none when it can no longer be answered. */
   z.strictObject({ type: z.literal('answer'), call, ask: n, option: z.string().min(1).optional() }),

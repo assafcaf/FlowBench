@@ -190,6 +190,7 @@ export async function startApp(env: Env, deps: AppDeps = {}): Promise<RunningApp
     const engine: RunningEngine = await startEngine(cfg, {
       runner: (calls) => make((id) => calls.of(id)).run,
       runnerReady: () => make(() => new Map()).ready(),
+      signIn: (cwd) => make(() => new Map()).signIn(cwd),
       token: engineToken,
       tools: { platform: process.platform, bash: cfg.bash, python: cfg.python ?? findPython() },
       clock: { ms: () => Date.now(), iso: now },

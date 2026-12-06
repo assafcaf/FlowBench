@@ -77,6 +77,7 @@ async function main(): Promise<void> {
   const engine = await startEngine(cfg, {
     runner: (calls) => make((id) => calls.of(id)).run,
     runnerReady: () => make(() => new Map()).ready(),
+    signIn: (cwd) => make(() => new Map()).signIn(cwd),
     token,
     tools: { platform: process.platform, bash: cfg.bash, python: cfg.python ?? findPython() },
     clock: { ms: () => Date.now(), iso: () => new Date().toISOString() },

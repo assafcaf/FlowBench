@@ -10,7 +10,7 @@
  * Run dialog reads the list again while one is under way.
  */
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, renameSync, rmSync } from 'node:fs';
+import { accessSync, constants, existsSync, mkdirSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { repoFolderName } from '@flowbench/service-node';
 import type { RepoClone } from '@flowbench/schema';
@@ -63,14 +63,32 @@ function cloneError(output: string): string {
   return 'git could not clone it.';
 }
 
+/**
+ * Why FlowBench cannot add a repository to `root`, in people's words with the fix, or nothing when
+ * it can. The usual cause is a bind-mounted folder owned by another user than the one FlowBench
+ * runs as (Linux), which `docker compose` makes as root when the folder did not exist.
+ */
+export function unwritable(root: string, uid: number | undefined): string | undefined {
+  try {
+    accessSync(root, constants.W_OK);
+    return undefined;
+  } catch {
+    const who = uid === undefined ? 'the user FlowBench runs as' : `the user FlowBench runs as (uid ${String(uid)})`;
+    const own = uid === undefined ? '' : ` or sudo chown -R ${String(uid)} <that folder>`;
+    return `FlowBench may not write in the repositories folder (${root}). On this machine, give ${who} write access to the folder FLOWBENCH_REPOS_DIR names: chmod -R a+rwX <that folder>${own}. Then try again.`;
+  }
+}
+
 export function createRootRepos(root: string, o: { clone?: Cloner } = {}) {
   const runClone = o.clone ?? gitClone;
   /** Clones under way or failed, by folder name. */
   const clones = new Map<string, RepoClone>();
 
-  /** Refuses a name that is not a plain folder name, or one already taken in the folder. */
+  /** Refuses a name that is not a plain folder name, or one already taken in the folder, and a folder FlowBench may not write in. */
   function free(name: string): string {
     const n = name.trim();
+    const cannot = unwritable(root, process.getuid?.());
+    if (cannot !== undefined) throw new RunError(409, cannot);
     if (!repoFolderName(n)) throw new RunError(400, NAME_RULE);
     if (existsSync(join(root, n))) throw new RunError(409, `${n} is already in the repositories folder. Pick another name.`);
     if (clones.get(n)?.state === 'cloning') throw new RunError(409, `${n} is being cloned already.`);

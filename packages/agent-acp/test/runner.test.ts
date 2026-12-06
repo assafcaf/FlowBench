@@ -1,10 +1,10 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { methods } from '@agentclientprotocol/sdk';
+import { methods, RequestError } from '@agentclientprotocol/sdk';
 import type { TurnCall } from '@flowbench/engine-node';
 import { describe, expect, it } from 'vitest';
-import { AgentCommand, AgentCommands, ServerDefs, acpRunner, agentEnv, agentsByHarness, harnessClash, canSteer, envRefsOf, fillVars, harnessOf, pickChoice, serversFor, usesRole, type AcpRunnerOptions } from '../src/index.js';
+import { AUTH_REQUIRED_CODE, AgentCommand, AgentCommands, ServerDefs, acpRunner, signInOf, turnError, agentEnv, agentsByHarness, harnessClash, canSteer, envRefsOf, fillVars, harnessOf, pickChoice, serversFor, usesRole, type AcpRunnerOptions } from '../src/index.js';
 import { ctx, fake, type Script } from './fake.js';
 
 const agent = AgentCommand.parse({ command: 'my-agent', args: ['--as', '{agent}'], env: { WHO: '{agent}' }, meta: { harness: { options: { agent: '{agent}', role: '{roleFile}', at: '{cwd}' } } } });
@@ -330,5 +330,60 @@ describe('the tool servers of a turn', () => {
     expect(canSteer({ protocolVersion: 1 })).toBe(false);
     expect(canSteer({ protocolVersion: 1, _meta: { steering: { supported: 'yes' } } })).toBe(false);
     expect(canSteer({ protocolVersion: 1, _meta: { steering: { supported: true } } })).toBe(true);
+  });
+});
+
+describe('whether an agent is signed in (engine-api/1.6)', () => {
+  it('is the agent\'s own answer to auth/status, asked in the folder given, with no session and no prompt', async () => {
+    const out = fake({ auth: 'unauthenticated' });
+    expect(await signInOf(options(out), agent, out.connect, '/data/sign-in')).toBe('signed-out');
+    expect(out.log.launches).toEqual([{ command: 'my-agent', args: ['--as', ''], cwd: '/data/sign-in', env: { HOME: '/home/x', WHO: '' } }]);
+    expect(out.log.news).toEqual([]);
+    expect(out.log.prompts).toEqual([]);
+    expect(out.log.closed).toBe(1);
+    const yes = fake({ auth: 'authenticated' });
+    expect(await signInOf(options(yes), agent, yes.connect, '/d')).toBe('signed-in');
+    const free = fake({ auth: 'not_required' });
+    expect(await signInOf(options(free), agent, free.connect, '/d')).toBe('signed-in');
+  });
+
+  it('is unknown, never signed out, when the agent does not say: no auth/status, an answer it does not know, a failure, or no answer in time', async () => {
+    const silent = fake({});
+    expect(await signInOf(options(silent), agent, silent.connect, '/d')).toBe('unknown');
+    const odd = fake({ auth: 'maybe' });
+    expect(await signInOf(options(odd), agent, odd.connect, '/d')).toBe('unknown');
+    const broken = fake({ auth: 'fail' });
+    expect(await signInOf(options(broken), agent, broken.connect, '/d')).toBe('unknown');
+    const gone = fake({ auth: 'authenticated' });
+    gone.exit(new Error('The agent stopped (exit 1).'));
+    expect(await signInOf(options(gone), agent, gone.connect, '/d')).toBe('unknown');
+    const late = fake({ auth: 'hang' });
+    expect(await signInOf(options(late), agent, late.connect, '/d', 10)).toBe('unknown');
+    expect(late.log.closed).toBe(1);
+    const cannot: ReturnType<typeof fake>['connect'] = () => {
+      throw new Error('spawn my-agent ENOENT');
+    };
+    expect(await signInOf(options(silent), agent, cannot, '/d')).toBe('unknown');
+  });
+
+  it('asks every harness\'s agent, the default one first', async () => {
+    const f = fake({ auth: 'unauthenticated' });
+    const agents = AgentCommands.parse({ codex: { command: 'codex-acp' } });
+    expect(await acpRunner(options(f, { agents })).signIn('/d')).toEqual([
+      { harness: 'claude', state: 'signed-out' },
+      { harness: 'codex', state: 'signed-out' },
+    ]);
+  });
+
+  it('a turn the agent refuses for want of a sign-in says so, and where to give it', async () => {
+    const f = fake({
+      prompt: () => {
+        throw RequestError.authRequired(undefined, 'Authentication required');
+      },
+    });
+    await expect(acpRunner(options(f)).run(call(ctx()))).rejects.toThrow(/^The claude agent is not signed in where FlowBench runs it \(.*Authentication required\)\. Sign it in \(docs\/docker\.md, "Sign in"\), then Retry\.$/u);
+    expect(AUTH_REQUIRED_CODE).toBe(RequestError.authRequired().code);
+    expect(turnError(new Error('other'), 'codex').message).toBe('other');
+    expect(turnError('plain', 'codex').message).toBe('plain');
   });
 });

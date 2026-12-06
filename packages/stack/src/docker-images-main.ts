@@ -3,10 +3,16 @@
  * docker commands `docker-images.ts` builds, on this machine, with an argument list (no shell).
  * Needs only Node on the machine (it runs this file directly, types stripped) and the docker CLI.
  *
+ * Before `up` and `dev` it checks the setup (`docker-setup.ts`): no `.env` stops it, a missing
+ * repositories folder is made, a missing agent sign-in is said; after `up` it says where FlowBench is.
+ *
  * Exit codes: docker's own, or 64 (`EX_USAGE`) for an unknown command, 69 (`EX_UNAVAILABLE`) when
- * docker cannot be started.
+ * docker cannot be started, 78 (`EX_CONFIG`) when the setup is not done.
  */
 import { spawn } from 'node:child_process';
+import { mkdir, readFile, stat } from 'node:fs/promises';
+import { join } from 'node:path';
+import { planSetup, reposOf } from './docker-setup.ts';
 import { createPruner, danglingArgs, eventsArgs, idsOf, inspectArgs, parseCommand, pruneArgs, unlabelledFlowBench, USAGE } from './docker-images.ts';
 
 interface Done {
@@ -115,6 +121,22 @@ async function dev(compose: readonly string[]): Promise<number> {
   });
 }
 
+/** The setup checks before the stack starts; the web app's address, or undefined after saying why it cannot start. */
+async function setup(): Promise<string | undefined> {
+  const dir = process.cwd();
+  const env = await readFile(join(dir, '.env'), 'utf8').catch(() => undefined);
+  // whether the repositories folder is there is read first: the plan itself is pure
+  const there = env === undefined || (await stat(reposOf(dir, env, process.env)).then((s) => s.isDirectory(), () => false));
+  const plan = planSetup({ dir, env, shell: process.env, exists: () => there });
+  if (!plan.ok) {
+    process.stderr.write(`[flowbench] ${plan.error}\n`);
+    return undefined;
+  }
+  if (plan.makeRepos) await mkdir(plan.repos, { recursive: true });
+  for (const note of plan.notes) process.stdout.write(`[flowbench] ${note}\n`);
+  return plan.url;
+}
+
 async function main(): Promise<number> {
   const command = parseCommand(process.argv.slice(2));
   if (command === undefined) {
@@ -130,12 +152,20 @@ async function main(): Promise<number> {
       return prune();
     }
     case 'up': {
+      const url = await setup();
+      if (url === undefined) return 78;
       const up = await docker(command.compose, true);
       if (up.code !== 0) return up.code;
-      return prune();
+      const pruned = await prune();
+      process.stdout.write(`[flowbench] FlowBench is running at ${url}\n`);
+      return pruned;
     }
-    case 'dev':
+    case 'dev': {
+      const url = await setup();
+      if (url === undefined) return 78;
+      process.stdout.write(`[flowbench] FlowBench will answer at ${url} once the services are up.\n`);
       return dev(command.compose);
+    }
   }
 }
 

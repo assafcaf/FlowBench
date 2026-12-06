@@ -46,3 +46,4 @@
 @media (max-width: 640px) {
   .fb-proj .x-params.is-read li { grid-template-columns: minmax(0, 1fr); gap: 0; }
 }
+.fb-proj .x-projname .x-why { margin: var(--sp-1) 0 0; font-size: var(--fs-sm); color: var(--failed-fg); }

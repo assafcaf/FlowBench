@@ -22,7 +22,7 @@ The run keeps its own copy of the plan (E12). The engine reads no clock of its o
 
 - A run is an append-only list of events. Each event carries a `seq` (1, 2, 3, … with no gaps) and a time.
 - The run's state is `fold(log)` (`state.ts`). `apply` is the only code that changes state. It is pure: the same events always give the same state. An event the fold cannot place (an unknown instance, scope, effect or item; an answer given twice; a halt or an end while an effect is in flight; a seq out of order) is an `EngineFault`, never skipped. The one event it skips is an answer to an effect given up (by `Resumed`, or because its step was reset or skipped).
-- `RunStarted` freezes everything the run is pinned to: the contract that wrote the log, the run plan, the project, the version hash and number, the harness's content hash, the place (repository, base commit, run branch), the capability bindings, inputs, plain params, and secrets by name only. Nothing is read from anywhere else later. Workers get the harness and the place with every effect (`WorkerCtx.pinned`) and prove they hold them before they act.
+- `RunStarted` freezes everything the run is pinned to: the contract that wrote the log, the run plan, the project, the version hash and number, the harness's content hash, the place (repository, base commit, run branch), the harness laid over its checkout (`dress {hash, effects}`, ADR-0056), the capability bindings, inputs, plain params, and secrets by name only. Nothing is read from anywhere else later. Workers get the harness and the place with every effect (`WorkerCtx.pinned`) and prove they hold them before they act.
 - **Writing:** a batch is proven and folded, then appended. A batch the store refuses closes the run (`Run.live` is false) and the error is reported; the run is opened again from its log, where that batch never is.
 - Every reader (run page, terminal, MCP, Insights) reads the log or a fold of it. No reader keeps a copy of its own.
 
@@ -118,6 +118,7 @@ The kinds of effect are `commit`, `worktree`, `snapshot`, `turn`, `check`, `scri
 | `stop` | the run is running | `Stopped` (open permissions expire) |
 | `resume` | the run is stopped | `Resumed` |
 | `abandon` | the run has started and not ended | `RunEnded` result `abandoned`, with `why` and `by`; work in flight is told to stop |
+| `commitWork` | the run has ended and its last `work` result has uncommitted files (ADR-0048: the person's "Commit to the run's branch"; the engine never commits for the workflow otherwise) | `EffectRequested` kind `work` with `commit {message, by}` and the command's key; the workspace commits, mirrors the branch and reads it again |
 
 Each command that acts on the run's work (`answer`, `resumeHalt`, `message`) also needs a run that has started, and that hasn't ended or faulted.
 

@@ -140,12 +140,18 @@ export function suggestedName(e: unknown): string | undefined {
   return typeof s === 'string' ? s : undefined;
 }
 
-/** Renames the open project (ADR-0052: free text). A name another project uses is refused, with
- *  the Registry's suggestion offered. */
-export async function renameProject(name: string): Promise<void> {
+/** Why a rename was refused, said under the name field (it keeps what was typed), with the Registry's free name when it has one. */
+export interface RenameRefusal {
+  message: string;
+  suggestion?: string;
+}
+
+/** Renames the open project (ADR-0052: free text). A name another project uses is refused: the
+ *  refusal comes back, with the Registry's suggestion, for the field to say under what was typed. */
+export async function renameProject(name: string): Promise<RenameRefusal | undefined> {
   const p = open;
   const st = editor().getState();
-  if (!p) return;
+  if (!p) return { message: 'No project is open.' };
   try {
     await flushRegistry();
     const r = await client.renameProject(p.id, p.revision, name);
@@ -153,10 +159,10 @@ export async function renameProject(name: string): Promise<void> {
     p.name = r.name;
     await refreshProjects();
     st.toast(`Renamed the project to "${r.name}"`);
+    return undefined;
   } catch (e) {
     const other = suggestedName(e);
-    if (other) st.toast(`Not renamed. ${said(e)}`, { label: `Use "${other}"`, run: () => void renameProject(other) });
-    else st.toast(`Not renamed. ${said(e)}`);
+    return { message: `Not renamed. ${said(e)}`, ...(other ? { suggestion: other } : {}) };
   }
 }
 

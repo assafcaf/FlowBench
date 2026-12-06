@@ -8,7 +8,7 @@
 import type { WorkflowFile } from '@flowbench/schema';
 import { useEffect, useState } from 'react';
 import { editor, useEditor } from '../store/editor';
-import { renameProject, useProjectName } from '../store/projects';
+import { renameProject, useProjectName, type RenameRefusal } from '../store/projects';
 import { slugify } from '../store/ops';
 import { Button, Segmented, TextInput } from '../ui/controls';
 import { Icon } from '../ui/Icon';
@@ -33,24 +33,54 @@ export function HarnessIdentityBlock({ doc }: { doc: WorkflowFile }) {
 function ProjectName() {
   const name = useProjectName();
   const [v, setV] = useState(name);
+  // A refused name stays in the field, with why under it (QA phase 6); typing again clears the why.
+  const [refused, setRefused] = useState<RenameRefusal | undefined>(undefined);
   useEffect(() => setV(name), [name]);
   const changed = v.trim() !== '' && v.trim() !== name;
+  const rename = (to: string) =>
+    void renameProject(to).then((r) => {
+      setRefused(r);
+      if (!r) setV(to);
+    });
   return (
     <form
       className="x-sec x-projname"
       aria-label="Project name"
       onSubmit={(e) => {
         e.preventDefault();
-        if (changed) void renameProject(v.trim());
+        if (changed) rename(v.trim());
       }}
     >
       <label>
         <span className="x-l">Project name</span>
-        <input className="fb-input" value={v} aria-label="Project name" onChange={(e) => setV(e.target.value)} />
+        <input
+          className="fb-input"
+          value={v}
+          aria-label="Project name"
+          aria-invalid={refused ? true : undefined}
+          aria-describedby={refused ? 'fb-projname-why' : undefined}
+          onChange={(e) => {
+            setV(e.target.value);
+            setRefused(undefined);
+          }}
+        />
       </label>
       <Button small type="submit" disabled={!changed}>
         Rename
       </Button>
+      {refused ? (
+        <p id="fb-projname-why" className="x-why" role="alert">
+          {refused.message}
+          {refused.suggestion ? (
+            <>
+              {' '}
+              <button type="button" className="fb-link" onClick={() => rename(refused.suggestion ?? '')}>
+                Use “{refused.suggestion}”
+              </button>
+            </>
+          ) : null}
+        </p>
+      ) : null}
     </form>
   );
 }

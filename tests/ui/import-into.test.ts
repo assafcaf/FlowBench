@@ -1,7 +1,7 @@
 /**
  * Import workflow into this project (authoring QA 9), as a person does it: a project made from a
  * .json, then a second .json whose agent has the same name and another role imported into it. The
- * dialog asks which agent the imported blocks use; with "Add theirs" both stay in the Library, the
+ * dialog asks which agent the imported blocks use (the one here unless you pick theirs); with "Add theirs" both stay in the Library, the
  * imported workflow opens, and Save version keeps it.
  */
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -29,7 +29,9 @@ describe.skipIf(skip !== undefined)('import a workflow into the open project', (
     const dialog = page.locator('dialog[open]').filter({ hasText: 'Import other.json into this project' });
     await dialog.waitFor();
     const go = dialog.locator('button').filter({ hasText: /^Import$/ });
-    expect(await go.isDisabled()).toBe(true);
+    // each clash starts on "Keep the one here" (QA phase 6), so Import is ready at once
+    expect(await dialog.locator('label').filter({ hasText: 'Keep the one here' }).locator('input').isChecked()).toBe(true);
+    expect(await go.isDisabled()).toBe(false);
     await dialog.locator('label').filter({ hasText: 'Add theirs as writer-2' }).click();
     await ui.shot('ask');
     await go.click();

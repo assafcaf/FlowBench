@@ -272,6 +272,7 @@ export async function startApp(env: Env, deps: AppDeps = {}): Promise<RunningApp
       engineToken,
       registry: registry.registry,
       library: library.library,
+      compiler: front.compiler,
       assistantToken,
       launcherKey,
       now: () => Date.now(),

@@ -284,10 +284,10 @@ describe('the workspace', () => {
     writeFileSync(join(p.dir, 'left.md'), 'l\n');
     const r = await ws.perform({ kind: 'work', commit: { message: 'Keep it', by: 'dana' } });
     expect(r).toMatchObject({ kind: 'work', dirty: 0, commit: sh(p.dir, 'rev-parse', 'HEAD').trim() });
-    expect(sh(p.dir, 'log', '-1', '--format=%an <%ae>|%cn <%ce>|%s').trim()).toBe('t <t@t>|FlowBench <>|Keep it');
+    expect(sh(p.dir, 'log', '-1', '--format=%an <%ae>|%cn <%ce>|%s').trim()).toBe('t <t@t>|FlowBench <noreply@flowbench.invalid>|Keep it');
     writeFileSync(join(p.dir, 'more.md'), 'm\n');
     await ws.perform({ kind: 'work', commit: { message: 'More', author: { name: 'Dana Q', email: 'dana@example.com' } } });
-    expect(sh(p.dir, 'log', '-1', '--format=%an <%ae>|%cn <%ce>').trim()).toBe('Dana Q <dana@example.com>|FlowBench <>');
+    expect(sh(p.dir, 'log', '-1', '--format=%an <%ae>|%cn <%ce>').trim()).toBe('Dana Q <dana@example.com>|FlowBench <noreply@flowbench.invalid>');
     // nothing left to stage: no commit, and the reading says so
     expect(await ws.perform({ kind: 'work', commit: { message: 'Empty', author: { name: 'Dana Q', email: 'dana@example.com' } } })).not.toHaveProperty('commit');
     // no author given and none in the repository: refused, never made up

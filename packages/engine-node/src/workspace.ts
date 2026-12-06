@@ -304,6 +304,12 @@ export const RUN_KIT_SH = join(import.meta.dirname, 'run-kit.sh');
 /** Where the run kit sits in the run checkout: where the harness's entry point looks with FLOWBENCH_ROOT set. */
 export const RUN_KIT_PATH = '.work/engine/fb.sh';
 
+/**
+ * The committer of a person's commit of a run's work: FlowBench, at an address that can never reach
+ * anyone (`.invalid` is reserved, RFC 2606). An empty address is handled badly by git tools and hosts.
+ */
+export const COMMITTER = { name: 'FlowBench', email: 'noreply@flowbench.invalid' } as const;
+
 /** What the run kit is told of its run, in the run's own files (`run.env`): `key=value` lines. */
 export interface RunFacts {
   repo: string;
@@ -662,7 +668,7 @@ export class Workspace {
   /**
    * The person's commit of the run's uncommitted work, as GitHub commits from its web page: the
    * author is the person (as given, else as the repository's own git settings hold them), the
-   * committer is FlowBench with no address of its own. Only the run's files are staged: the harness
+   * committer is FlowBench (`COMMITTER`). Only the run's files are staged: the harness
    * overlay is excluded or skip-worktree, so `git add -A` never sees it, and `.work/` is the
    * platform's. Answers the commit made, or undefined when nothing was staged.
    */
@@ -675,7 +681,7 @@ export class Workspace {
     const staged = await this.git(co, ['diff', '--cached', '--quiet']);
     if (staged.code === 0) return undefined;
     if (staged.code !== 1) throw new Error(`Could not read what is staged in ${co}: ${gitSaid(staged)}`);
-    await gitOk(this.git, co, ['-c', 'user.name=FlowBench', '-c', 'user.email=', '-c', 'user.useConfigOnly=false', 'commit', '-q', '--author', `${author.name} <${author.email}>`, '-m', message], `Could not commit in ${co}`);
+    await gitOk(this.git, co, ['-c', `user.name=${COMMITTER.name}`, '-c', `user.email=${COMMITTER.email}`, '-c', 'user.useConfigOnly=false', 'commit', '-q', '--author', `${author.name} <${author.email}>`, '-m', message], `Could not commit in ${co}`);
     return (await gitOk(this.git, co, ['rev-parse', 'HEAD'], `Could not read the commit made in ${co}`)).trim();
   }
 

@@ -15,6 +15,8 @@ const viewOf = (items: NeedsItem[], state: string): RunView => ({ ...summary(ite
 
 let now: Now = { summary: summary(1, 'needs-you'), run: viewOf([halt], 'needs-you'), lines: [] };
 const changed: Array<() => void> = [];
+/** The run page's read of a run: the fold as it is, unless a test holds it in flight. */
+let read = (): Promise<{ run: RunView; lines: TranscriptLine[] }> => Promise.resolve({ run: now.run, lines: now.lines });
 const listRuns = vi.fn(() => Promise.resolve([now.summary]));
 const source = {
   now: () => now,
@@ -29,7 +31,7 @@ vi.mock('../../src/runs/api', async (orig) => ({
   ...(await orig<typeof Api>()),
   listRuns,
   runsSource: () => source,
-  getRun: () => Promise.resolve({ run: now.run, lines: now.lines }),
+  getRun: () => read(),
   followLaunches: () => undefined,
 }));
 vi.mock('../../src/runs/talks', async (orig) => ({ ...(await orig<typeof Talks>()), listTalks: () => Promise.resolve([]) }));
@@ -62,5 +64,26 @@ describe('the Inbox and the run page read one live fold', () => {
     expect(seen.at(-1)).toEqual({ page: 0, inbox: 0 });
     expect(runsStore().getState().runs[0]).toMatchObject({ state: 'running', open: 0 });
     expect(listRuns.mock.calls.length).toBe(reads);
+  });
+
+  it('a read of the run that was in flight while the stream moved on never draws the older run over the newer one', async () => {
+    const { runsStore, loadView } = await import('../../src/runs/store');
+    const { inboxGroups, inboxCount } = await import('../../src/runs/inboxModel');
+    const inbox = () => inboxCount(inboxGroups(runsStore().getState().runs, runsStore().getState().items, () => 'P1'));
+    // the run halts again, heard live
+    now = { summary: summary(1, 'needs-you'), run: viewOf([halt], 'needs-you'), lines: [] };
+    for (const f of changed) f();
+    expect(inbox()).toBe(1);
+    // the page reads the run; the engine resumes it while that read is still on its way
+    const stale = { run: now.run, lines: now.lines };
+    let answer: (v: typeof stale) => void = () => undefined;
+    read = () => new Promise((r) => (answer = r));
+    const loading = loadView('r1');
+    now = { summary: summary(0, 'running'), run: viewOf([{ ...halt, answered: { answer: 'retry', label: 'Retry', at: '2026-12-06T10:02:00.000Z', by: 'elsewhere' } }], 'running'), lines: [] };
+    for (const f of changed) f();
+    answer(stale);
+    await loading;
+    expect(runsStore().getState().view?.run?.items.filter((i) => !i.answered)).toHaveLength(0);
+    expect(inbox()).toBe(0);
   });
 });

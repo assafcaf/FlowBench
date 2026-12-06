@@ -179,7 +179,9 @@ export const useRuns = <T>(sel: (s: RunsState) => T): T => useStore(runsStore(),
 
 /** Reads a run's items; keeps its open ones for the list. */
 export async function loadItems(rid: string): Promise<NeedsItem[]> {
-  const items = (await getRun(rid)).run.items;
+  const read = (await getRun(rid)).run.items;
+  // a run followed live has a fold that may be newer than the read that was in flight: the fold wins
+  const items = runsSource().now(rid)?.run.items ?? read;
   const st = runsStore();
   const open = openOf(items);
   const next = { ...st.getState().items };
@@ -220,8 +222,11 @@ export async function loadView(rid: string): Promise<void> {
   if (st.getState().view?.rid !== rid) st.setState({ view: { rid, lines: [] } });
   const n = ++viewing;
   try {
-    const { run, lines, talks, earlier } = await getRun(rid);
+    const read = await getRun(rid);
     if (n !== viewing || st.getState().view?.rid !== rid) return;
+    const { talks, earlier } = read;
+    // events drawn while the read was in flight are already in the fold: never draw the older read over them
+    const { run, lines } = runsSource().now(rid) ?? read;
     const last = [run.lastEventAt, lines[lines.length - 1]?.at].filter((x): x is string => !!x).reduce<string | undefined>((a, b) => later(a, b), undefined);
     const open = openOf(run.items);
     const items = { ...st.getState().items };

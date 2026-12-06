@@ -27,6 +27,12 @@ describe('the Library client', () => {
     expect(calls[2]!.headers['idempotency-key']).toBe('key-1');
   });
 
+  it('ADR-0055: reads an answer with fields a newer Library added, without them', async () => {
+    const newer: LibraryTransport = () => Promise.resolve({ items: [{ ...summary('a'), fromTheFuture: 1 }], newerPaging: 'x' });
+    const listed = await libraryClient(newer).list('skill');
+    expect(listed).toEqual([summary('a')]);
+  });
+
   it('refuses an answer outside library/1.0, and names the Library when it does not answer', async () => {
     const bad: LibraryTransport = () => Promise.resolve({ nope: true });
     await expect(libraryClient(bad).get('skill', 'a')).rejects.toThrow(/The Library answered entity.get in a shape/);

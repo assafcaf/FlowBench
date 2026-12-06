@@ -27,7 +27,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ok, type EngineEvent } from '@flowbench/contracts';
+import { isSkipped, ok, type EngineEvent } from '@flowbench/contracts';
 import { AssistantClient, GatewayClient } from '@flowbench/gateway-client';
 import { openOf } from '@flowbench/testkit';
 
@@ -177,7 +177,7 @@ async function seed(c: GatewayClient): Promise<string> {
   while (openOf(events).ended === undefined) {
     const next = await stream.next();
     if (next.done === true) throw new Error(`The run's stream ended before the run did; last events: ${events.slice(-5).map((e) => e.type).join(', ')}`);
-    events.push(next.value);
+    if (!isSkipped(next.value)) events.push(next.value);
     for (const q of openOf(events).items)
       if (!answered.has(q.item)) {
         answered.add(q.item);

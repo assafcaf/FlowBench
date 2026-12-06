@@ -4,17 +4,21 @@
  */
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { NODE_MINIMUM } from '@flowbench/contracts';
+import { CONTRACT_FILES, NODE_MINIMUM, NOT_CONTRACT_FILES, contractShapes } from '@flowbench/contracts';
 import { checkCycles, checkPackage, workspaceGraph } from './architecture.js';
 import { checkDecisions, waitingFor, type Waiting } from './decisions.js';
 import type { Finding } from './findings.js';
 import { checkJoined } from './joined.js';
+import { checkContracts, SHAPES_FILE, writeShapes } from './contracts.js';
 import type { StandardPackage } from './policy.js';
 import { checkNpmrc, checkPins, checkRegister, checkRuntimeFacts, ciNodeMatrix, parseRegister } from './stack.js';
 import { checkTrace } from './trace.js';
-import { asManifest, decisionFiles, readManifest, readPolicy, readText, sourceFiles, workspaceDirs } from './tree.js';
+import { asManifest, decisionFiles, fileOnMain, readManifest, readPolicy, readText, sourceFiles, tsFiles, workspaceDirs } from './tree.js';
 
-export const CHECKS = ['architecture', 'decisions', 'stack'] as const;
+export const CHECKS = ['architecture', 'contracts', 'decisions', 'stack'] as const;
+
+/** Where main is, for the contracts check (ADR-0055): `origin/main` unless FLOWBENCH_CONTRACTS_BASE names another. */
+export const DEFAULT_BASE = 'origin/main';
 export type CheckName = (typeof CHECKS)[number];
 
 /** Register rows that are not npm packages: the runtime itself. */
@@ -97,10 +101,31 @@ export function stack(root: string): Finding[] {
   return out;
 }
 
-export function runCheck(name: CheckName, root: string): Finding[] {
+/** A8 (ADR-0055): the kept shapes match the contracts, and each contract's version follows its changes since main. */
+export function contracts(root: string, base: string = DEFAULT_BASE): Finding[] {
+  // a tree with no contracts package has nothing to keep (the checks' own test trees)
+  if (!existsSync(join(root, 'packages', 'contracts', 'package.json'))) return [];
+  return checkContracts({
+    now: contractShapes(),
+    sources: tsFiles(root, 'packages/contracts/src'),
+    listed: CONTRACT_FILES.map((c) => c.file),
+    notContracts: NOT_CONTRACT_FILES,
+    kept: readText(root, SHAPES_FILE),
+    base: fileOnMain(root, SHAPES_FILE, base),
+  });
+}
+
+/** The text `contracts --write` keeps in packages/contracts/shapes.json. */
+export function shapesText(): string {
+  return writeShapes(contractShapes());
+}
+
+export function runCheck(name: CheckName, root: string, base: string = DEFAULT_BASE): Finding[] {
   switch (name) {
     case 'architecture':
       return architecture(root);
+    case 'contracts':
+      return contracts(root, base);
     case 'decisions':
       return decisions(root);
     case 'stack':

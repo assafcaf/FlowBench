@@ -7,7 +7,7 @@
  * Every answer is proven against the Registry's contract before it is used or passed on (R4): an
  * answer in another shape is the Registry's fault, named, never a person's.
  */
-import { RegistryAnswers, VersionPlan, check, fail, ok, type Probe, type Readiness, type RequestEnvelope, type Result } from '@flowbench/contracts';
+import { RegistryAnswers, VersionPlan, fail, readAnswer, ok, type Probe, type Readiness, type RequestEnvelope, type Result } from '@flowbench/contracts';
 import type { z } from 'zod';
 import type { Plans, RunnableVersion } from './plans.js';
 
@@ -25,7 +25,7 @@ function answerOf(type: string): z.ZodType | undefined {
 }
 
 function proven<S extends z.ZodType>(type: string, schema: S, value: unknown): Result<z.infer<S>> {
-  const p = check(schema, value);
+  const p = readAnswer(schema, value);
   return p.ok ? p : fail('unavailable', `The Registry answered "${type}" with something registry/1.1 does not allow: ${p.error.message}`);
 }
 

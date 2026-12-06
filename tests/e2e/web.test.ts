@@ -39,7 +39,7 @@ beforeAll(async () => {
   if (!pw) return;
   const fails: string[] = [];
   for (let tryNo = 1; tryNo <= 3; tryNo++) {
-    const port = 4900 + Math.floor(Math.random() * 400);
+    const port = previewPort();
     const r = await startPreview(port);
     if (r.ok) return;
     fails.push(`try ${tryNo}, port ${port}: ${r.why}\n${r.output.trim() || '(vite printed nothing)'}`);
@@ -47,6 +47,16 @@ beforeAll(async () => {
   }
   throw new Error(`vite preview did not start (${fails.length} ${fails.length === 1 ? 'try' : 'tries'}):\n\n${fails.join('\n\n')}`);
 });
+
+/** fetch refuses the "bad ports" of the Fetch standard; 5060 and 5061 (SIP) fall in this range, and
+ *  vitest seeds Math.random, so a run could land on one every time and never see vite answer. */
+const FETCH_BAD_PORTS = new Set([5060, 5061]);
+function previewPort(): number {
+  for (;;) {
+    const port = 4900 + Math.floor(Math.random() * 400);
+    if (!FETCH_BAD_PORTS.has(port)) return port;
+  }
+}
 
 /** Starts `vite preview` on `port` and waits until it answers. A child that exits early (the
  *  port is taken, the build is missing) ends the wait at once, with what vite printed; the

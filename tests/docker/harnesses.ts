@@ -27,7 +27,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ok, type EngineEvent } from '@flowbench/contracts';
+import { isSkipped, ok, type EngineEvent } from '@flowbench/contracts';
 import { GatewayClient } from '@flowbench/gateway-client';
 import { openOf } from '@flowbench/testkit';
 
@@ -209,7 +209,7 @@ async function main(): Promise<void> {
     while (openOf(events).ended === undefined) {
       const next = await stream.next();
       if (next.done === true) throw new Error(`The run's stream ended before the run did (${next.value.ok ? 'closed' : next.value.error.message}); last events: ${JSON.stringify(events.slice(-4)).slice(0, 2000)}`);
-      events.push(next.value);
+      if (!isSkipped(next.value)) events.push(next.value);
     }
     await stream.return(ok(null));
     check(openOf(events).ended === 'success', `the run ended in success (${String(events.length)} events; last: ${JSON.stringify(events.slice(-3)).slice(0, 1500)})`);

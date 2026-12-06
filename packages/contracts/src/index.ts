@@ -13,6 +13,8 @@ export * from './library.js';
 export * from './imported.js';
 export * from './import-api.js';
 export * from './assistant-api.js';
+export * from './readers.js';
+export * from './shapes.js';
 export * from './sse.js';
 export * from './live.js';
 export * from './repo-name.js';

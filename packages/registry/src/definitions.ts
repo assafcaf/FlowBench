@@ -7,7 +7,7 @@
  * proven by `checkRunPlan` before the Registry keeps it. A compiler that breaks this contract is a
  * fault, never a version kept with a plan nobody proved.
  */
-import { DocHash, Problem, REGISTRY_LIMITS, checkRunPlan, type WorkflowDocument } from '@flowbench/contracts';
+import { DocHash, Problem, REGISTRY_LIMITS, checkRunPlan, readAnswer, type WorkflowDocument } from '@flowbench/contracts';
 import { z } from 'zod';
 import type { Compiled } from './store.js';
 
@@ -43,9 +43,10 @@ export async function compileProven(definitions: Definitions, doc: WorkflowDocum
     // a compiler that throws broke the port's contract: named as the compiler's fault, never as the database's
     throw new DefinitionsFault(`The compiler ${definitions.compiler} failed on this workflow: ${e instanceof Error ? e.message : String(e)}`);
   }
-  const answer = Answer.safeParse(raw);
-  if (!answer.success) throw new DefinitionsFault(`The compiler ${definitions.compiler} answered in a shape the Registry does not read: ${answer.error.issues.map((i) => `${i.path.map(String).join('.') || 'the answer'}: ${i.message}`).join('; ')}.`);
-  const a = answer.data;
+  // ADR-0055: a field a newer compiler added is dropped, never a reason to refuse its answer
+  const answer = readAnswer(Answer, raw);
+  if (!answer.ok) throw new DefinitionsFault(`The compiler ${definitions.compiler} answered in a shape the Registry does not read: ${answer.error.message}`);
+  const a = answer.value;
   if (!a.runnable) {
     const max = REGISTRY_LIMITS.problems;
     if (a.problems.length <= max) return { runnable: false, problems: a.problems };

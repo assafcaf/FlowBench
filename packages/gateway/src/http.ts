@@ -11,6 +11,8 @@ import {
   ClientName,
   EventPageQuery,
   GATEWAY_CONTRACT,
+  LIBRARY_CONTRACT,
+  REGISTRY_CONTRACT,
   GATEWAY_LIMITS,
   GATEWAY_SERVICE,
   HEALTH_PATHS,
@@ -52,6 +54,8 @@ import type { LauncherLink } from './launcher.js';
 import type { LiveHub } from './live.js';
 
 export const GATEWAY_VERSION = '0.1.0';
+/** What the Gateway speaks, named on /readyz (ADR-0055): its own API and the Registry's and Library's it carries. */
+export const GATEWAY_SPEAKS = [GATEWAY_CONTRACT, REGISTRY_CONTRACT, LIBRARY_CONTRACT] as const;
 
 /** A client that names none. */
 export const DEFAULT_CLIENT = 'api';
@@ -72,6 +76,8 @@ export interface ApiOptions {
 /** The request handler for `http.createServer`. */
 export function gatewayApi(o: ApiOptions): (req: IncomingMessage, res: ServerResponse) => void {
   return (req, res) => {
+    // ADR-0055: every answer names the contract it is in, so a reader that cannot read it says why
+    res.setHeader(CONTRACT_HEADER, GATEWAY_CONTRACT);
     handle(o, req, res).catch((e: unknown) => {
       o.report(`${req.method ?? '?'} ${req.url ?? '?'}`, e);
       if (!res.headersSent) send(res, 500, { code: 'unavailable', message: 'The Gateway failed while answering. It is in the Gateway log; try again.', retryable: true });
@@ -88,7 +94,7 @@ async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse):
   // GW1: the probes need no session and no contract
   if (path === HEALTH_PATHS.live && method === 'GET') return send(res, 200, { live: true });
   if (path === HEALTH_PATHS.ready && method === 'GET') {
-    const r = readiness(GATEWAY_SERVICE, GATEWAY_VERSION, await o.probes());
+    const r = readiness(GATEWAY_SERVICE, GATEWAY_VERSION, await o.probes(), GATEWAY_SPEAKS);
     if (!r.ok) throw new Error(r.error.message);
     return send(res, r.value.ready ? 200 : 503, r.value);
   }
@@ -96,7 +102,9 @@ async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse):
   // the contract: the same major, at the same or an older minor
   const contract = header(req, CONTRACT_HEADER);
   if (contract === undefined) return error(res, fail('incompatible', `Name your contract in the ${CONTRACT_HEADER} header; this Gateway speaks ${GATEWAY_CONTRACT}.`).error);
-  const hello = welcome({ service: GATEWAY_SERVICE, contract, client: 'a client', capabilities: [] }, GATEWAY_CONTRACT);
+  // ADR-0055: a mismatch names the client by the name it gives, in plain words
+  const calling = header(req, CLIENT_HEADER);
+  const hello = welcome({ service: GATEWAY_SERVICE, contract, client: calling !== undefined && ClientName.safeParse(calling).success ? calling : DEFAULT_CLIENT, capabilities: [] }, GATEWAY_CONTRACT);
   if (!hello.ok) return error(res, hello.error);
 
   if (path === '/v1/hello') {

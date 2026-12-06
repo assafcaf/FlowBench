@@ -394,6 +394,11 @@ describe('the live hub and its sources (GW17)', () => {
     expect(mapEvent('run:r1', { kind: 'run', run: 'r1' }, ev('engine', 'nope'), 0)).toEqual({ broken: 'an event is not JSON' });
     expect(mapEvent('run:r1', { kind: 'run', run: 'r1' }, ev('engine', '{"seq":1}'), 0)).toHaveProperty('broken');
     expect(mapEvent('run:r1', { kind: 'run', run: 'r1' }, ev('message', '{}'), 0)).toEqual({ skip: true });
+    // ADR-0055: an event type a newer engine added keeps its place and is passed on as sent, so a
+    // newer client reads it; a known event goes on with the fields this Gateway does not know
+    const future = { seq: 1, at: '2026-12-06T10:00:00.000Z', type: 'FromTheFuture', what: 1 };
+    expect(mapEvent('run:r1', { kind: 'run', run: 'r1' }, ev('engine', JSON.stringify(future)), 0)).toEqual({ frame: { kind: 'event', topic: 'run:r1', seq: 1, event: future }, seq: 1 });
+    expect(mapEvent('run:r1', { kind: 'run', run: 'r1' }, ev('engine', JSON.stringify(future)), 1)).toHaveProperty('broken');
     expect(mapEvent('assistant:c1', { kind: 'assistant', conversation: 'c1' }, ev('delta', '{"x":1}'), 0)).toHaveProperty('broken');
     expect(mapEvent('assistant:c1', { kind: 'assistant', conversation: 'c1' }, ev('assistant', '{"x":1}'), 0)).toHaveProperty('broken');
     expect(mapEvent('assistant:c1', { kind: 'assistant', conversation: 'c1' }, ev('assistant', '['), 0)).toEqual({ broken: 'an event is not JSON' });

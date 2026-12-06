@@ -6,13 +6,14 @@
  * It decides nothing: which profiles exist and what a conversation's agent may do are the
  * service's configuration. The client carries the request and proves the answer.
  */
+import type {
+  AssistantEvent,
+  AssistantEventPage} from '@flowbench/contracts';
 import {
   ASSISTANT_CONTRACT,
   AgentCheck,
   AssistantSettings,
   AssistantDelta,
-  AssistantEvent,
-  AssistantEventPage,
   CLIENT_HEADER,
   CONTRACT_HEADER,
   Conversation,
@@ -23,7 +24,10 @@ import {
   ReadGrants,
   ServiceErrorSchema,
   TurnAnswer,
-  check,
+  readAnswer,
+  unreadable,
+  readAssistantEvent,
+  readAssistantEventPage,
   fail,
   ok,
   type ConversationPageQuery,
@@ -48,9 +52,16 @@ export type AssistantItem = { kind: 'event'; event: AssistantEvent } | { kind: '
 
 export class AssistantClient {
   private readonly fetchFn: Fetch;
+  /** The contract the Gateway last named on an answer (ADR-0055): why an answer could not be read, when it is another version. */
+  private speaks: string | null = null;
 
   constructor(private readonly o: ClientOptions) {
-    this.fetchFn = o.fetch ?? ((url, init) => fetch(url, init));
+    const base = o.fetch ?? ((url, init) => fetch(url, init));
+    this.fetchFn = async (url, init) => {
+      const res = await base(url, init);
+      this.speaks = res.headers.get(CONTRACT_HEADER);
+      return res;
+    };
   }
 
   /** The kinds of conversation the service is configured with. */
@@ -122,7 +133,7 @@ export class AssistantClient {
   events(id: string, after = 0, limit?: number): Promise<Result<AssistantEventPage>> {
     const q = new URLSearchParams({ after: String(after) });
     if (limit !== undefined) q.set('limit', String(limit));
-    return this.call('GET', `/conversations/${encodeURIComponent(id)}/events?${q.toString()}`, AssistantEventPage);
+    return this.call('GET', `/conversations/${encodeURIComponent(id)}/events?${q.toString()}`, readAssistantEventPage);
   }
 
   /**
@@ -168,17 +179,18 @@ export class AssistantClient {
               return this.broken(`an event of ${id} is not JSON`);
             }
             if (ev.type === 'delta') {
-              const d = check(AssistantDelta, json);
+              const d = readAnswer(AssistantDelta, json);
               if (!d.ok) return this.broken(`a delta of ${id}: ${d.error.message}`);
               yield { kind: 'delta', delta: d.value };
               continue;
             }
             if (ev.type !== 'assistant') continue;
-            const e = check(AssistantEvent, json);
+            // ADR-0055: an event of a type a newer Assistant added keeps its place and is not shown
+            const e = readAssistantEvent(json);
             if (!e.ok) return this.broken(`an event of ${id}: ${e.error.message}`);
             if (e.value.seq !== last + 1) return this.broken(`the stream of ${id} sent event ${String(e.value.seq)} after ${String(last)}`);
             last = e.value.seq;
-            yield { kind: 'event', event: e.value };
+            if (!('unknownType' in e.value)) yield { kind: 'event', event: e.value };
           }
         }
       } catch {
@@ -199,17 +211,18 @@ export class AssistantClient {
       if (n.done === true) return n.value === undefined ? ok(null) : { ok: false, error: n.value };
       const f = n.value;
       if (f.kind === 'live') {
-        const d = check(AssistantDelta, f.event);
+        const d = readAnswer(AssistantDelta, f.event);
         if (!d.ok) return this.broken(`a delta of ${id}: ${d.error.message}`);
         yield { kind: 'delta', delta: d.value };
         continue;
       }
       if (f.kind !== 'event') continue;
-      const e = check(AssistantEvent, f.event);
+      // ADR-0055: an event of a type a newer Assistant added keeps its place and is not shown
+      const e = readAssistantEvent(f.event);
       if (!e.ok) return this.broken(`an event of ${id}: ${e.error.message}`);
       if (e.value.seq !== last + 1 || f.seq !== e.value.seq) return this.broken(`the stream of ${id} sent event ${String(e.value.seq)} after ${String(last)}`);
       last = e.value.seq;
-      yield { kind: 'event', event: e.value };
+      if (!('unknownType' in e.value)) yield { kind: 'event', event: e.value };
     }
   }
 
@@ -221,7 +234,8 @@ export class AssistantClient {
     return h;
   }
 
-  private async call<S extends z.ZodType>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, schema: S, body?: unknown, key?: string): Promise<Result<z.infer<S>>> {
+  /** `read` is the answer's schema (read tolerantly, ADR-0055) or a reader of its own. */
+  private async call<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, read: z.ZodType<T> | ((json: unknown) => Result<T>), body?: unknown, key?: string): Promise<Result<T>> {
     const headers = this.headers(key);
     // a POST always carries a body (the Gateway reads one), even a command with nothing to say
     const sent = body ?? (method === 'POST' ? {} : undefined);
@@ -239,7 +253,7 @@ export class AssistantClient {
     } catch {
       return this.broken(`its answer to ${method} ${path} is not JSON`);
     }
-    const r = check(schema, json);
+    const r = typeof read === 'function' ? read(json) : readAnswer(read, json);
     return r.ok ? r : this.broken(`its answer to ${method} ${path}: ${r.error.message}`);
   }
 
@@ -250,12 +264,13 @@ export class AssistantClient {
     } catch {
       return fail(res.status >= 500 ? 'unavailable' : 'invalid', `The Assistant answered ${String(res.status)} with no error in its contract's shape.`);
     }
-    const e = check(ServiceErrorSchema, json);
+    const e = readAnswer(ServiceErrorSchema, json);
     if (e.ok) return { ok: false, error: { code: e.value.code, message: e.value.message, retryable: e.value.retryable, ...(e.value.details !== undefined ? { details: e.value.details } : {}) } };
     return fail(res.status >= 500 ? 'unavailable' : 'invalid', `The Assistant answered ${String(res.status)} with no error in its contract's shape.`);
   }
 
+  /** An answer this client cannot read: another version of the Gateway it comes through, said in plain words, or the Assistant's fault. */
   private broken(what: string): { ok: false; error: ServiceError } {
-    return fail('unavailable', `The Assistant at ${this.o.url} broke ${ASSISTANT_CONTRACT}: ${what}.`);
+    return unreadable(this.o.client, GATEWAY_CONTRACT, 'gateway', this.speaks, fail('unavailable', `The Assistant at ${this.o.url} broke ${ASSISTANT_CONTRACT}: ${what}.`));
   }
 }

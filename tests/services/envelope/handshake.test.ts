@@ -17,7 +17,8 @@ describe.skipIf(!contracts)(`the handshake${contracts ? '' : ` (${missing('@flow
   it('refuses a client that needs a newer minor than the service speaks: it may use what the service lacks (F18)', () => {
     const r = C().welcome(hello('engine/1.7'), 'engine/1.0');
     expect(r).toMatchObject({ ok: false, error: { code: 'incompatible', retryable: false }, supported: ['engine/1.0'] });
-    expect(r.error?.message).toMatch(/engine\/1\.7/);
+    // ADR-0055: plain words, naming both sides and which one to restart
+    expect(r.error?.message).toBe('The web app needs engine 1.7, the engine speaks 1.0: restart the engine so both run the same FlowBench version.');
   });
 
   it('refuses another major, naming what it speaks, and how to fix it', () => {
@@ -25,9 +26,7 @@ describe.skipIf(!contracts)(`the handshake${contracts ? '' : ` (${missing('@flow
     expect(r.ok).toBe(false);
     expect(r.error).toMatchObject({ code: 'incompatible', retryable: false });
     expect(r.supported).toEqual(['engine/1.3']);
-    expect(r.error?.message).toMatch(/engine\/2/);
-    expect(r.error?.message).toMatch(/engine\/1\.3/);
-    expect(r.error?.message).toMatch(/update/i);
+    expect(r.error?.message).toBe('The web app speaks engine 2, the engine speaks 1: restart the engine so both run the same FlowBench version.');
   });
 
   it('refuses a hello meant for another service, and a version it cannot read', () => {

@@ -13,9 +13,9 @@
 import { chmodSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import Database from 'better-sqlite3';
-import { SetupHarness, type HarnessReadiness, type MachineReadiness, type ProgramReadiness, type ReadinessAsk, type SecretReadiness, type SetupView } from '@flowbench/contracts';
+import { SetupHarness, type HarnessReadiness, type MachineReadiness, type ProgramReadiness, type ReadinessAsk, type SecretReadiness, type ServerFacts, type SetupView } from '@flowbench/contracts';
 import { join } from 'node:path';
-import { AgentCommand, agentsByHarness, findProgram, harnessOf, probeHarness, spawnAgent, type AgentCommands, type MachineSetup, type Probed } from '@flowbench/agent-acp';
+import { AgentCommand, agentsByHarness, findProgram, harnessOf, probeHarness, serverFacts, spawnAgent, type AgentCommands, type MachineSetup, type Probed } from '@flowbench/agent-acp';
 import type { EngineConfig } from './config.js';
 
 const SCHEMA_VERSION = '1';
@@ -96,8 +96,8 @@ export interface MachineOptions {
   /** The engine's environment: the seed for secret values. */
   env: Readonly<Record<string, string | undefined>>;
   store: SetupStore;
-  /** Tool servers this machine defines by name (FLOWBENCH_ENGINE_SERVERS). */
-  overrides: readonly string[];
+  /** The tool servers this machine defines (FLOWBENCH_ENGINE_SERVERS), as facts. */
+  servers: readonly ServerFacts[];
   /** Checks one harness's agent now (agent-acp `probeHarness`), started in `cwd`. */
   probe: (harness: string, cmd: AgentCommand, cwd: string) => Promise<Probed>;
   /** Whether a program is on this machine. */
@@ -202,7 +202,7 @@ export class Machine implements MachineSetup {
       return { name, present, ...(present ? { from: inStore ? ('setup' as const) : ('environment' as const) } : {}) };
     });
     const programs: ProgramReadiness[] = await Promise.all([...new Set(ask.programs ?? [])].map(async (command) => ({ command, found: await this.o.programFound(command) })));
-    return { harnesses, secrets, programs, overrides: [...this.o.overrides], checkedAt: this.o.now() };
+    return { harnesses, secrets, programs, servers: [...this.o.servers], checkedAt: this.o.now() };
   }
 }
 
@@ -217,7 +217,7 @@ export function machineOf(cfg: Pick<EngineConfig, 'dataDir' | 'agent' | 'agents'
     agents: cfg.agents,
     env,
     store: new SetupStore(join(cfg.dataDir, 'setup.db'), platform !== 'win32'),
-    overrides: Object.keys(cfg.servers),
+    servers: serverFacts(cfg.servers),
     probe: (harness, cmd, cwd) => probeHarness({ env, servers: cfg.servers, installed: (a) => found(a.command) }, harness, cmd, spawnAgent, cwd),
     programFound: found,
     cwd: join(cfg.dataDir, 'readiness'),

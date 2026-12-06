@@ -78,7 +78,7 @@ describe('the engine over HTTP', () => {
           ],
           secrets: [{ name: 'JIRA_TOKEN', present: true, from: 'environment' }, { name: 'GH_TOKEN', present: false }],
           programs: [{ command: 'gh-mcp', found: false }, { command: 'node', found: true }],
-          overrides: [],
+          servers: [],
         },
       });
       expect(asked.length).toBeGreaterThan(0);

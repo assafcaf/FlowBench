@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ENGINE_API_CONTRACT, type CommandRequest, type EngineCommandType, type PlanAgent, type PlanStep, type Probe, type RunPlanContract, type StartRunInput } from '@flowbench/contracts';
 import type { TurnCall, TurnEnd, TurnRunner } from '@flowbench/engine-node';
+import { serverFacts } from '@flowbench/agent-acp';
 import { afterEach, expect } from 'vitest';
 import { Machine, SetupStore, startEngine, type CallSecrets, type EngineConfig, type MachineOptions, type RunningEngine } from '../src/index.js';
 
@@ -153,7 +154,7 @@ export function testMachine(cfg: EngineConfig, o: { env?: Record<string, string>
     agents: cfg.agents,
     env: o.env ?? {},
     store: new SetupStore(':memory:', false),
-    overrides: Object.keys(cfg.servers),
+    servers: serverFacts(cfg.servers),
     probe: o.probe ?? readyProbe,
     programFound: (command) => Promise.resolve(!(o.missing ?? []).includes(command)),
     cwd: join(cfg.dataDir, 'readiness'),

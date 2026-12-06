@@ -58,13 +58,22 @@ export type SecretReadiness = z.infer<typeof SecretReadiness>;
 export const ProgramReadiness = z.strictObject({ command: name, found: z.boolean() });
 export type ProgramReadiness = z.infer<typeof ProgramReadiness>;
 
+/** A tool server as the machine defines it: enough to judge it, no value of a secret. */
+export const ServerFacts = z.strictObject({
+  name,
+  transport: z.enum(['stdio', 'http', 'sse']),
+  secrets: z.array(SecretName).max(100),
+  program: name.optional(),
+});
+export type ServerFacts = z.infer<typeof ServerFacts>;
+
 /** The machine's readiness: every harness it runs, the secrets and programs asked about (and the ones it holds). */
 export const MachineReadiness = z.strictObject({
   harnesses: z.array(HarnessReadiness).max(20),
   secrets: z.array(SecretReadiness).max(500),
   programs: z.array(ProgramReadiness).max(500),
-  /** Tool servers this machine overrides by name (FLOWBENCH_ENGINE_SERVERS, ADR-0047: a local path to a program). */
-  overrides: z.array(name).max(500),
+  /** The tool servers this machine defines itself (FLOWBENCH_ENGINE_SERVERS), by name: how each is reached and the `${NAME}`s it reads, never a value. */
+  servers: z.array(ServerFacts).max(500),
   checkedAt: z.iso.datetime({ offset: true }),
 });
 export type MachineReadiness = z.infer<typeof MachineReadiness>;
@@ -160,7 +169,6 @@ export function machineGaps(d: MachineDemand, r: MachineReadiness): MachineGap[]
   }
   const secrets = new Map(r.secrets.map((s) => [s.name, s.present]));
   const programs = new Map(r.programs.map((p) => [p.command, p.found]));
-  const overridden = new Set(r.overrides);
   const said = new Set<string>();
   const once = (key: string, g: MachineGap): void => {
     if (said.has(key)) return;
@@ -175,7 +183,7 @@ export function machineGaps(d: MachineDemand, r: MachineReadiness): MachineGap[]
       }
     for (const n of s.secrets)
       if (secrets.get(n) !== true) once(`s:${n}`, { level: 'error', kind: 'secret', server: s.server, secret: n, message: `The tool server "${s.server}" (${s.usedBy}) needs ${n}, and this machine has no value for it. Set ${n} in Settings › Runs.` });
-    if (s.program !== undefined && !overridden.has(s.server) && programs.get(s.program) === false)
+    if (s.program !== undefined && programs.get(s.program) === false)
       once(`p:${s.server}`, { level: 'error', kind: 'server-program', server: s.server, message: `The tool server "${s.server}" (${s.usedBy}) runs "${s.program}", which is not on this machine. Install it, or set a local path for "${s.server}" in FLOWBENCH_ENGINE_SERVERS.` });
   }
   return out;

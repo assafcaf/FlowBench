@@ -10,7 +10,7 @@
  * environment (ADR-0040), and that variable is then kept out of every agent's environment, as is
  * every `FLOWBENCH_*` variable (`agentEnv`).
  */
-import type { MachineDemand } from '@flowbench/contracts';
+import type { MachineDemand, ServerFacts } from '@flowbench/contracts';
 import { z } from 'zod';
 
 const nonEmpty = z.string().min(1);
@@ -182,12 +182,21 @@ export function bindingDemand(defs: ServerDefs, bindings: ReadonlyArray<{ capabi
         undefinedServers.push(`The ${b.capability} this run binds is the tool server "${server}", and this engine has none by that name. Add it to FLOWBENCH_ENGINE_SERVERS.`);
         continue;
       }
-      const secrets = new Set<string>();
-      for (const v of Object.values(d.type === 'http' ? d.headers : d.env)) for (const m of v.matchAll(ENV_REF)) secrets.add(m[1] as string);
-      servers.push({ server, usedBy: `the run's ${b.capability}`, transport: d.type, harnesses: harnessesOf(b.capability), secrets: [...secrets], ...(d.type === 'stdio' ? { program: d.command } : {}) });
+      const f = factsOf(server, d);
+      servers.push({ server, usedBy: `the run's ${b.capability}`, transport: f.transport, harnesses: harnessesOf(b.capability), secrets: f.secrets, ...(f.program !== undefined ? { program: f.program } : {}) });
     }
   return { servers, undefinedServers };
 }
+
+/** A server as the machine defines it, for readiness: how it is reached and the `${NAME}`s it reads, no value. */
+export function factsOf(server: string, d: ServerDefs[string]): ServerFacts {
+  const secrets = new Set<string>();
+  for (const v of Object.values(d.type === 'http' ? d.headers : d.env)) for (const m of v.matchAll(ENV_REF)) secrets.add(m[1] as string);
+  return { name: server, transport: d.type, secrets: [...secrets], ...(d.type === 'stdio' ? { program: d.command } : {}) };
+}
+
+/** Every server the machine defines, as facts (`MachineReadiness.servers`). */
+export const serverFacts = (defs: ServerDefs): ServerFacts[] => Object.entries(defs).map(([n, d]) => factsOf(n, d));
 
 /** Every variable a server's headers or environment name as `${NAME}`. */
 export function envRefsOf(defs: ServerDefs): Set<string> {

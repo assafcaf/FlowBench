@@ -163,7 +163,7 @@ export async function world(o: { hold?: boolean; registry?: TableRegistry; libra
         agents: engineCfg.agents,
         env: {},
         store: new SetupStore(':memory:', false),
-        overrides: [],
+        servers: [],
         probe: (harness, cmd) => Promise.resolve({ harness, command: cmd.command, found: true, started: true, transports: { http: true, sse: true }, authMethods: [], signIn: 'signed-in', signInBy: 'agent' }),
         programFound: () => Promise.resolve(true),
         cwd: join(data, 'engine', 'readiness'),

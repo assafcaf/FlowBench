@@ -5,7 +5,7 @@ const req = { id: 'c1', type: 'stop', v: 1, at: '2026-12-02T10:00:00.000Z', by: 
 
 describe('engine-api/1', () => {
   it('names itself as a service contract', () => {
-    expect(parseVersion(ENGINE_API_CONTRACT)).toEqual({ service: ENGINE_API_SERVICE, major: 1, minor: 6 });
+    expect(parseVersion(ENGINE_API_CONTRACT)).toEqual({ service: ENGINE_API_SERVICE, major: 1, minor: 7 });
   });
 
   it('knows exactly the engine commands, and no inherited name', () => {

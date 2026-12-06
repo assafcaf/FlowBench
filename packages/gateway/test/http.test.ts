@@ -125,7 +125,7 @@ describe('the engine as the Gateway reaches it', () => {
       const s = await w.signIn('assaf');
       expect(await w.call('/v1/engine/readiness', { session: s, method: 'POST', body: { secrets: ['JIRA_TOKEN'] } })).toMatchObject({
         status: 200,
-        body: { harnesses: [{ harness: 'claude', command: 'agent', signIn: 'signed-in' }], secrets: [{ name: 'JIRA_TOKEN', present: false }], programs: [], overrides: [] },
+        body: { harnesses: [{ harness: 'claude', command: 'agent', signIn: 'signed-in' }], secrets: [{ name: 'JIRA_TOKEN', present: false }], programs: [], servers: [] },
       });
       expect((await w.call('/v1/engine/readiness', { session: s, method: 'POST', body: { fresh: 1 } })).status).toBe(400);
       const put = await w.call('/v1/engine/setup/secrets/JIRA_TOKEN', { session: s, method: 'PUT', body: { value: 's3cret' } });

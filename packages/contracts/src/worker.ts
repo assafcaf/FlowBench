@@ -18,7 +18,8 @@ import { EffectInput, EffectResult, Progress, RunLayout, RunPlace } from './engi
 // 1.4: a `work` effect may ask to commit what the run left (`commit`, ADR-0048 item 6)
 // 1.5: `perform.pinned.layout` may be 3 (ADR-0049 amendment 1).
 // 1.6: a `work` result names the uncommitted files (`files`).
-export const WORKER_CONTRACT = 'worker/1.6';
+// 1.7: a person's commit names its author; a `work` result names the commit made and the repository's author.
+export const WORKER_CONTRACT = 'worker/1.7';
 export const WORKER_SERVICE = 'worker';
 
 /** A call's id: the engine's effect id. */

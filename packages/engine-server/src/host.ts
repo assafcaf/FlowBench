@@ -8,7 +8,7 @@
  * are only which `Run` objects are open now.
  */
 import { ContractError, EngineCommands, StartRun, checkEvent, check, fail, ok, type CommandRequest, type EngineCommandType, type EngineEvent, type Probe, type ImportAnswer, type ImportPart, type Result, type RunDeleted, type RunLayout, type RunSummary, type StartDress, RunImported, checkImported } from '@flowbench/contracts';
-import { EngineFault, Run, type Workers } from '@flowbench/engine';
+import { EngineFault, Run, runStatus, statusOf, type Workers } from '@flowbench/engine';
 import { LeaseLost, type RunHead, type SqliteLogStore } from '@flowbench/engine-node';
 import type { CommandResult } from './commands.js';
 import type { z } from 'zod';
@@ -392,10 +392,12 @@ export class RunHost {
     const first = checkEvent(h.first);
     if (!first.ok || first.value.type !== 'RunStarted') throw new EngineFault(h.run, `the first line of its log is not a valid RunStarted: ${first.ok ? first.value.type : first.error.message}`);
     const held = this.runs.get(h.run);
-    // halted (1.3): a step halted and waits on the person's Retry or Abandon; the held state says so
-    // whatever came after, a run held elsewhere only by its last event
-    const halted = held !== undefined ? [...held.state.insts.values()].some((st) => st.status === 'halted') : h.lastType === 'Halted';
-    const status = h.lastType === 'RunEnded' ? 'ended' : h.lastType === 'RunFaulted' ? 'faulted' : held?.state.stopped === true || h.lastType === 'Stopped' ? 'stopped' : halted ? 'halted' : 'running';
+    // one derivation of a run's status (QA P11-1), the run view's too: the held state when this
+    // engine holds the run, else the store's facts (the line that finished it, wherever it is; a run
+    // held elsewhere is halted or stopped by its last line)
+    const status = held !== undefined && held.state.runId !== ''
+      ? runStatus(held.state)
+      : statusOf({ faulted: h.final === 'RunFaulted', ended: h.final === 'RunEnded', stopped: h.lastType === 'Stopped', halted: h.lastType === 'Halted' });
     return { runId: h.run, status, seq: h.seq, workflow: first.value.workflow, project: first.value.project, startedAt: first.value.at, folder: this.o.folderOf(h.run, first.value.layout) };
   }
 

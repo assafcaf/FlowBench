@@ -226,17 +226,21 @@ describe('what a run leaves uncommitted is the person\'s to commit (ADR-0048 ite
       expect(left.at(-1)?.dirty).toBe(2);
       expect([...(left.at(-1)?.files ?? [])].sort()).toEqual(['left.txt', 'write.md']);
       for (const h of [...HARNESS, 'README.md']) expect(left.at(-1)?.files).not.toContain(h);
-      const r = await e.send(command('commitWork', 'r1', { message: 'Keep what the run left' }));
+      // the repository names its author in its own git settings: a commit takes it
+      expect(left.at(-1)?.author).toEqual({ name: 't', email: 't@t' });
+      const keep = command('commitWork', 'r1', { message: 'Keep what the run left' });
+      const r = await e.send(keep);
       expect(r.status).toBe(200);
-      await settled(e, 'r1');
       const log = await events(e, 'r1');
-      // the person is the actor in the log, in their own words
-      const asked = log.flatMap((x) => (x.type === 'EffectRequested' && x.input.kind === 'work' && x.input.commit ? [x.input.commit] : []));
-      expect(asked).toEqual([{ message: 'Keep what the run left', by: 'assaf' }]);
-      const work = log.flatMap((x) => (x.type === 'EffectDone' && x.result.kind === 'work' ? [x.result] : []));
-      expect(work.at(-1)).toMatchObject({ dirty: 0, branch: 'flowbench/run' });
-      expect(work.at(-1)?.files).toBeUndefined();
-      expect(sh(c.dir, 'log', '-1', '--format=%s', 'flowbench/run').trim()).toBe('Keep what the run left');
+      // one fact after the end, never an effect of the run: the person is its actor, and the run stays ended (QA P11-1)
+      const fact = log.at(-1);
+      expect(fact).toMatchObject({ type: 'WorkCommitted', message: 'Keep what the run left', by: 'assaf', work: { dirty: 0, branch: 'flowbench/run' } });
+      if (fact?.type !== 'WorkCommitted') throw new Error('no WorkCommitted');
+      expect(fact.work.files).toBeUndefined();
+      expect(log.filter((x) => x.type === 'EffectRequested' && x.seq > (log.find((y) => y.type === 'RunEnded')?.seq ?? 0))).toEqual([]);
+      expect((await e.get('/v1/runs')).body).toMatchObject({ runs: [{ runId: 'r1', status: 'ended' }] });
+      // GitHub's web-commit pattern: the author is the person, the committer FlowBench, with no address made up
+      expect(sh(c.dir, 'log', '-1', '--format=%H|%an <%ae>|%cn <%ce>|%s', 'flowbench/run').trim()).toBe(`${fact.work.commit ?? ''}|t <t@t>|FlowBench <>|Keep what the run left`);
       expect(sh(c.dir, 'show', 'flowbench/run:left.txt')).toBe('left\n');
       // the commit holds the run's files and none of the harness: excluded files are never staged
       const committed = sh(c.dir, 'show', '--name-only', '--format=', 'flowbench/run').trim().split('\n');
@@ -245,6 +249,32 @@ describe('what a run leaves uncommitted is the person\'s to commit (ADR-0048 ite
       expect(sh(c.dir, 'show', 'flowbench/run:README.md')).toBe('hello\n');
       // nothing left: a second ask is refused, and the same key answers the same
       expect((await e.send(command('commitWork', 'r1', { message: 'again' }))).body).toMatchObject({ code: 'conflict' });
+      expect((await e.send(keep)).status).toBe(200);
+      expect((await events(e, 'r1')).length).toBe(log.length);
+    } finally {
+      await e.close();
+    }
+  });
+
+  it('a repository whose git settings name no author: the commit needs the person\'s own name and address, never one made up', async () => {
+    const c = clone();
+    sh(c.dir, 'config', '--unset', 'user.name');
+    sh(c.dir, 'config', '--unset', 'user.email');
+    const runner = writingRunner([], (call) => {
+      writeFileSync(join(call.cwd, 'left.txt'), 'left\n');
+      return Promise.resolve({ stopReason: 'end_turn', last: 'Done.', session: 's1' });
+    });
+    const e = await engine({ clone: c, runner });
+    try {
+      await e.send(command('start', 'r1', startBody(c.base, [agent('write')], { dress: dress() })));
+      await settled(e, 'r1');
+      const read = (await events(e, 'r1')).flatMap((x) => (x.type === 'EffectDone' && x.result.kind === 'work' ? [x.result] : [])).at(-1);
+      expect(read?.author).toBeUndefined();
+      expect((await e.send(command('commitWork', 'r1', { message: 'Keep it' }))).body).toMatchObject({ code: 'invalid', message: expect.stringContaining('name no author') as string });
+      expect((await e.send(command('commitWork', 'r1', { message: 'Keep it', author: { name: 'Dana', email: 'no-address' } }))).status).toBe(400);
+      expect((await e.send(command('commitWork', 'r1', { message: 'Keep it', author: { name: 'Dana Q', email: 'dana@example.com' } }))).status).toBe(200);
+      expect(sh(c.dir, 'log', '-1', '--format=%an <%ae>|%cn <%ce>', 'flowbench/run').trim()).toBe('Dana Q <dana@example.com>|FlowBench <>');
+      expect((await events(e, 'r1')).at(-1)).toMatchObject({ type: 'WorkCommitted', author: { name: 'Dana Q', email: 'dana@example.com' } });
     } finally {
       await e.close();
     }

@@ -376,6 +376,23 @@ export function followView(rid: string): void {
     });
 }
 
+/**
+ * The person commits what an ended run left (ADR-0048 item 6). The engine records it as one fact,
+ * which the page draws as it comes over the run's stream, as any event: no second read of the page.
+ */
+export async function commitRunWork(rid: string, body: { message: string; author?: { name: string; email: string } }): Promise<void> {
+  const src = runsSource();
+  const seq = await src.commandAt(rid, 'commitWork', body);
+  const st = runsStore();
+  await src.followTo(rid, seq, () => {
+    const fold = src.foldOf(rid);
+    const v = st.getState().view;
+    if (!fold || v?.rid !== rid) return;
+    const { run, lines } = fold.view();
+    st.setState({ view: { ...v, run, lines, lastEventAt: run.lastEventAt ?? v.lastEventAt } });
+  });
+}
+
 /** Starts reading runs (once): the list now and every LIST_EVERY_MS; the open run's page follows its stream. */
 export function startRuns(deps: StreamDeps): void {
   if (started || typeof window === 'undefined') return;

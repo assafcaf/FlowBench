@@ -14,9 +14,9 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { client, methods, ndJsonStream, PROTOCOL_VERSION, type ClientApp, type ClientContext, type InitializeResponse, type McpServer, type NewSessionRequest, type Stream } from '@agentclientprotocol/sdk';
-import type { HarnessReadiness, Probe, SignInState } from '@flowbench/contracts';
+import type { HarnessReadiness, Probe, SignInState, ToolServers } from '@flowbench/contracts';
 import type { TurnCall, TurnEnd, TurnRunner } from '@flowbench/engine-node';
-import { agentEnv, fillEnv, fillJson, fillParams, fillVars, harnessOf, usesRole, type AgentCommand, type MachineSetup, type ServerDefs, type TurnVars } from './config.js';
+import { agentEnv, envRefsOf, fillEnv, fillJson, fillParams, fillVars, harnessOf, usesRole, type AgentCommand, type MachineSetup, type ServerDefs, type TurnVars } from './config.js';
 import { Story, detailOf, ranOn, selectChoices, tokensOf } from './updates.js';
 
 /** P16: after Stop, the agent has 2 s to end its turn before its process is ended. */
@@ -149,7 +149,7 @@ export async function probeHarness(o: Pick<AcpRunnerOptions, 'env' | 'servers' |
   if (!(await o.installed(cmd))) return { ...base, found: false, started: false, signIn: 'unknown', signInBy: 'none', reason: `"${cmd.command}" is not on this machine.` };
   let conn: Connection | undefined;
   let timer: NodeJS.Timeout | undefined;
-  const env = (): Record<string, string> => ({ ...agentEnv(o.env, o.servers), ...Object.fromEntries(Object.entries(cmd.env).map(([k, v]) => [k, fillVars(v, vars)])) });
+  const env = (): Record<string, string> => ({ ...agentEnv(o.env, envRefsOf(o.servers)), ...Object.fromEntries(Object.entries(cmd.env).map(([k, v]) => [k, fillVars(v, vars)])) });
   // no agent, role or run yet: the turn variables are empty, so a command that names them still starts
   const vars: TurnVars = { agent: '', cwd, roleFile: '', role: '' };
   let init: InitializeResponse;
@@ -169,6 +169,8 @@ export async function probeHarness(o: Pick<AcpRunnerOptions, 'env' | 'servers' |
       started: true,
       ...(typeof init.agentInfo?.version === 'string' && init.agentInfo.version !== '' ? { version: init.agentInfo.version } : {}),
       transports: { http: init.agentCapabilities?.mcpCapabilities?.http === true, sse: init.agentCapabilities?.mcpCapabilities?.sse === true },
+      toolServers: toolServersOf(cmd, init),
+      ...(cmd.folderSlots !== undefined && cmd.folderSlots.length > 0 ? { folderSlots: [...cmd.folderSlots] } : {}),
       authMethods: (init.authMethods ?? []).map((m) => m.id),
     };
     const auth: unknown = init.agentCapabilities?.auth;
@@ -274,7 +276,7 @@ async function turn(o: AcpRunnerOptions, cmd: AgentCommand, connect: Connect, c:
     args: cmd.args.map((a) => fillVars(a, vars)),
     cwd: c.cwd,
     // the machine's, then the configured agent's, then the run's own (its kit, ADR-0035): the run names its own checkout
-    env: { ...agentEnv(o.env, o.servers), ...Object.fromEntries(Object.entries(cmd.env).map(([k, v]) => [k, fillVars(v, vars)])), ...c.env },
+    env: { ...agentEnv(o.env, envRefsOf(o.servers, (c.servers ?? []).map((x) => x.def))), ...Object.fromEntries(Object.entries(cmd.env).map(([k, v]) => [k, fillVars(v, vars)])), ...c.env },
   };
   const conn = connect(app, launch);
   const race = <T>(p: Promise<T>): Promise<T> => Promise.race([p, conn.exited]);
@@ -296,7 +298,9 @@ async function turn(o: AcpRunnerOptions, cmd: AgentCommand, connect: Connect, c:
     if (isStopped()) throw new Error('Stopped.');
     const init = await race(conn.agent.request(methods.agent.initialize, { protocolVersion: PROTOCOL_VERSION, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: 'flowbench-engine', version: '0.1.0' } }));
     const caps = init.agentCapabilities ?? {};
-    const mcpServers = serversFor(o.servers, c, init, secrets, (n) => o.setup.value(n));
+    const mcpServers = serversFor(o.servers, { ...c, agent: cmd }, init, secrets, (n) => o.setup.value(n));
+    // ADR-0047: never a silent drop; the compiler (T9) and admit refuse this first, so it shows only on a configuration changed mid-run
+    if (mcpServers.length > 0 && toolServersOf(cmd, init) === 'none') throw new Error(`This step's agent is given the tool servers ${mcpServers.map((m) => `"${m.name}"`).join(', ')}, and the ${c.harness ?? 'default'} agent takes none. Run it on another harness.`);
     const meta = cmd.meta === undefined ? undefined : Object.fromEntries(Object.entries(cmd.meta).map(([k, v]) => [k, fillJson(v, vars)]));
     const extraDirs = c.readDirs.filter((d) => d !== c.cwd);
     const base: NewSessionRequest = { cwd: c.cwd, mcpServers, ...(extraDirs.length > 0 ? { additionalDirectories: extraDirs } : {}), ...(meta !== undefined ? { _meta: meta } : {}) };
@@ -400,6 +404,15 @@ export function pickChoice(choice: ReturnType<typeof selectChoices>, want: strin
   throw new Error(`The ${harness} agent ${near.length > 1 ? `has several of ${what} that match "${want}"` : `does not offer ${what} "${want}"`} (${near.length > 1 ? 'they are' : 'it offers'}: ${list.join(', ')}${more}). Name one exactly in the agent's models.`);
 }
 
+/** What tool servers an agent takes (ADR-0047): its configuration's word where ACP cannot say it, else what `initialize` says. */
+export function toolServersOf(cmd: Pick<AgentCommand, 'toolServers'>, init: InitializeResponse): ToolServers {
+  // ACP: every agent takes stdio, and http/sse as it announces; a declaration may only take away
+  const m = init.agentCapabilities?.mcpCapabilities;
+  const announced: ToolServers = m?.http === true || m?.sse === true ? 'http' : 'stdio';
+  const rank: Record<ToolServers, number> = { none: 0, stdio: 1, http: 2 };
+  return cmd.toolServers !== undefined && rank[cmd.toolServers] < rank[announced] ? cmd.toolServers : announced;
+}
+
 /** Whether the agent says it takes the person's words in a running turn. */
 export function canSteer(init: InitializeResponse): boolean {
   const meta: unknown = init._meta;
@@ -408,25 +421,28 @@ export function canSteer(init: InitializeResponse): boolean {
 }
 
 /**
- * The MCP servers of one turn: exactly the ones its bindings name (`RunStarted.bindings`), each as
- * configured, its `${NAME}` filled from the engine's environment `env` and its `{param:…}` from
- * the turn's secrets. In the session a server goes by its
- * capability, as the compiled harness allows its tools (`mcp__<capability>__*`, then
- * `<capability>-2`… for a plugin with more servers: @flowbench/core `needServerName`), whichever
- * plugin the repository picked. A server that is not configured, or one the agent cannot reach
- * (HTTP to an agent without HTTP MCP), fails the turn naming it.
+ * The MCP servers of one turn (ADR-0047): exactly the ones it is given (`TurnCall.servers`: its
+ * bound needs', named as the need, and its agent's own plugins'), each as the plan pins it, unless
+ * this machine overrides that server by name (FLOWBENCH_ENGINE_SERVERS, e.g. a local path to its
+ * program). Its `${NAME}`s are filled from the machine's setup, its `{param:…}` from the turn's
+ * secrets. A turn of a plan made before servers were pinned names only bindings: those are the
+ * machine's own. A server nobody defines, or one the agent cannot reach (a remote server to an
+ * agent that takes only local ones), fails the turn naming it.
  */
-export function serversFor(defs: ServerDefs, c: Pick<TurnCall, 'bindings'>, init: InitializeResponse, secrets: ReadonlyMap<string, string>, value: (name: string) => string | undefined): McpServer[] {
-  const named = new Map<string, string>();
-  for (const b of c.bindings ?? []) b.servers.forEach((server, i) => named.set(i ? `${b.capability}-${String(i + 1)}` : b.capability, server));
-  return [...named].map(([name, server]): McpServer => {
-    const d = defs[server];
-    if (d === undefined) throw new Error(`The run binds the tool server "${server}", and this engine has none by that name. Add it to FLOWBENCH_ENGINE_SERVERS.`);
-    if (d.type === 'http') {
-      if (init.agentCapabilities?.mcpCapabilities?.http !== true) throw new Error(`The tool server "${server}" is reached over HTTP, and this agent takes only local servers.`);
-      return { type: 'http', name, url: d.url, headers: Object.entries(d.headers).map(([k, v]) => ({ name: k, value: fillParams(fillEnv(v, value, server), secrets, true) })) };
-    }
-    return { name, command: d.command, args: d.args, env: Object.entries(d.env).map(([k, v]) => ({ name: k, value: fillParams(fillEnv(v, value, server), secrets, true) })) };
+export function serversFor(defs: ServerDefs, c: Pick<TurnCall, 'bindings' | 'servers'> & { cwd?: string; agent?: Pick<AgentCommand, 'toolServers' | 'folderSlots'> }, init: InitializeResponse, secrets: ReadonlyMap<string, string>, value: (name: string) => string | undefined): McpServer[] {
+  const folder = c.cwd === undefined ? undefined : { cwd: c.cwd, slots: c.agent?.folderSlots ?? [] };
+  const given: NonNullable<TurnCall['servers']> = c.servers ?? (c.bindings ?? []).flatMap((b) => b.servers.map((server, i) => ({ as: i ? `${b.capability}-${String(i + 1)}` : b.capability, server })));
+  const fill = (v: string, server: string) => fillParams(fillEnv(v, value, server, folder), secrets, true);
+  const pairs = (r: Readonly<Record<string, string>>, server: string) => Object.entries(r).map(([k, v]) => ({ name: k, value: fill(v, server) }));
+  const remote = toolServersOf(c.agent ?? {}, init) === 'http';
+  const takes = init.agentCapabilities?.mcpCapabilities;
+  return given.map((g): McpServer => {
+    const own = defs[g.server];
+    const d = own !== undefined ? (own.type === 'http' ? { transport: 'http' as const, url: own.url, headers: own.headers } : { transport: 'stdio' as const, command: own.command, args: own.args, env: own.env }) : g.def;
+    if (d === undefined) throw new Error(`The run gives the tool server "${g.server}", and neither its workflow version nor this machine defines it. Publish the version again, or add "${g.server}" to FLOWBENCH_ENGINE_SERVERS.`);
+    if (d.transport === 'stdio') return { name: g.as, command: fill(d.command, g.server), args: d.args.map((a) => fill(a, g.server)), env: pairs(d.env, g.server) };
+    if (!remote || takes?.[d.transport] !== true) throw new Error(`The tool server "${g.server}" is reached over ${d.transport.toUpperCase()}, and this agent takes only local servers.`);
+    return { type: d.transport, name: g.as, url: fill(d.url, g.server), headers: pairs(d.headers, g.server) };
   });
 }
 

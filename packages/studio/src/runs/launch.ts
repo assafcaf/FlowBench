@@ -232,7 +232,7 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
       fail('compile', `${v} cannot run on this machine yet`, 'Fix it in Settings › Runs, then Look again.', { output: said(stops) });
       return finish();
     }
-    const res = compile(doc, { kit: KIT, compilerVersion: COMPILER_VERSION, targets });
+    const res = compile(doc, { kit: KIT, compilerVersion: COMPILER_VERSION, targets, servers: 'engine' });
     if (!res.ok || !res.tree || !res.manifest) {
       fail('compile', `${v} has errors`, 'Fix them, save a version, then Run.', { output: res.diagnostics.filter((d) => d.level === 'error').map((e) => e.message).join('\n') });
       return finish();
@@ -443,7 +443,7 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
     let oldTree: FileTree | undefined;
     try {
       const doc = state.version === undefined ? undefined : ((await o.engine.version(state.project, state.version)) as WorkflowFile);
-      const r = doc === undefined ? undefined : compile(doc, { kit: KIT, compilerVersion: COMPILER_VERSION, targets: resolveTargets(doc).map((t) => t.id) });
+      const r = doc === undefined ? undefined : compile(doc, { kit: KIT, compilerVersion: COMPILER_VERSION, targets: resolveTargets(doc).map((t) => t.id), servers: 'engine' });
       oldTree = r?.ok ? r.tree : undefined;
     } catch {
       oldTree = undefined;

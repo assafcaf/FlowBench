@@ -10,7 +10,7 @@
  * environment (ADR-0040), and that variable is then kept out of every agent's environment, as is
  * every `FLOWBENCH_*` variable (`agentEnv`).
  */
-import type { MachineDemand, ServerFacts } from '@flowbench/contracts';
+import { SLOT, STEP_DIR_SLOT, ToolServers, factsOfServer, type PlanServer, type ServerFacts } from '@flowbench/contracts';
 import { z } from 'zod';
 
 const nonEmpty = z.string().min(1);
@@ -53,6 +53,14 @@ export const AgentCommand = z.strictObject({
    * own `codex login status`. Without one (and without `auth/status`) sign-in is "unknown".
    */
   readiness: z.strictObject({ command: nonEmpty, args: z.array(z.string()).default([]) }).optional(),
+  /**
+   * ADR-0047: less than its agent announces, where the agent drops what it says it takes (pi-acp
+   * 0.0.35 drops every session server: `none`). Never more: ACP promises stdio, and http/sse only
+   * as `initialize` says (`toolServersOf`).
+   */
+  toolServers: ToolServers.optional(),
+  /** ADR-0047: this harness's own names for the step's folder in a plugin's server (Claude Code: `CLAUDE_PROJECT_DIR`), filled like `${FLOWBENCH_STEP_DIR}`. */
+  folderSlots: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/)).max(20).optional(),
 });
 export type AgentCommand = z.infer<typeof AgentCommand>;
 
@@ -156,70 +164,50 @@ export function fillJson(j: Json, v: TurnVars): Json {
 
 const PARAM = /\{param:([A-Za-z0-9_.-]+)\}/g;
 
-const ENV_REF = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
 /** The engine's own variables: its configuration (the tool servers' definitions among them). */
 export const ENGINE_ENV_PREFIX = 'FLOWBENCH_';
 
 /**
- * Fill `${NAME}` from the engine's environment `env` (a tool server's token, kept in the engine's
- * environment and out of its definition). A name with no value, or an empty one, is an error
- * naming the variable and the server, never a value.
+ * Fill a server's `${NAME}` slots (ADR-0040, ADR-0047) from the machine's setup (`value`):
+ * `${NAME:-default}` falls back to its default, `${FLOWBENCH_STEP_DIR}` and the harness's own `folder.slots` are the turn's folder. A
+ * slot with no value and no default is an error naming the variable and the server, never a value.
  */
-export function fillEnv(s: string, value: (name: string) => string | undefined, server: string): string {
-  return s.replace(ENV_REF, (_m, name: string) => {
+export function fillEnv(s: string, value: (name: string) => string | undefined, server: string, folder?: { cwd: string; slots: readonly string[] }): string {
+  return s.replace(SLOT, (_m, name: string, fallback: string | undefined) => {
+    if (folder !== undefined && (name === STEP_DIR_SLOT || folder.slots.includes(name))) return folder.cwd;
     const v = value(name);
-    if (v === undefined || v === '') throw new Error(`The tool server "${server}" needs ${name}, and this machine has no value for it. Set ${name} in Settings › Runs.`);
-    return v;
+    if (v !== undefined && v !== '') return v;
+    if (fallback !== undefined) return fallback;
+    throw new Error(`The tool server "${server}" needs ${name}, and this machine has no value for it. Set ${name} in Settings › Runs.`);
   });
-}
-
-/**
- * What a run's bindings ask of this machine (ADR-0046): each bound server as the engine defines
- * it, with the harnesses of the steps that need it, the `${NAME}`s it reads and a stdio server's
- * program, for `machineGaps` to hold against readiness. A bound server the engine has no
- * definition for is named in `undefinedServers`.
- */
-export function bindingDemand(defs: ServerDefs, bindings: ReadonlyArray<{ capability: string; servers: readonly string[] }>, harnessesOf: (capability: string) => readonly string[]): { servers: MachineDemand['servers'][number][]; undefinedServers: string[] } {
-  const servers: MachineDemand['servers'][number][] = [];
-  const undefinedServers: string[] = [];
-  for (const b of bindings)
-    for (const server of b.servers) {
-      const d = defs[server];
-      if (d === undefined) {
-        undefinedServers.push(`The ${b.capability} this run binds is the tool server "${server}", and this engine has none by that name. Add it to FLOWBENCH_ENGINE_SERVERS.`);
-        continue;
-      }
-      const f = factsOf(server, d);
-      servers.push({ server, usedBy: `the run's ${b.capability}`, transport: f.transport, harnesses: harnessesOf(b.capability), secrets: f.secrets, ...(f.program !== undefined ? { program: f.program } : {}) });
-    }
-  return { servers, undefinedServers };
 }
 
 /** A server as the machine defines it, for readiness: how it is reached and the `${NAME}`s it reads, no value. */
 export function factsOf(server: string, d: ServerDefs[string]): ServerFacts {
-  const secrets = new Set<string>();
-  for (const v of Object.values(d.type === 'http' ? d.headers : d.env)) for (const m of v.matchAll(ENV_REF)) secrets.add(m[1] as string);
-  return { name: server, transport: d.type, secrets: [...secrets], ...(d.type === 'stdio' ? { program: d.command } : {}) };
+  return factsOfServer(server, asPlanServer(d));
+}
+
+/** A machine's own server in the plan's shape (ADR-0047: one shape for both). */
+export function asPlanServer(d: ServerDefs[string]): PlanServer {
+  return d.type === 'http' ? { transport: 'http', url: d.url, headers: d.headers } : { transport: 'stdio', command: d.command, args: d.args, env: d.env };
 }
 
 /** Every server the machine defines, as facts (`MachineReadiness.servers`). */
 export const serverFacts = (defs: ServerDefs): ServerFacts[] => Object.entries(defs).map(([n, d]) => factsOf(n, d));
 
-/** Every variable a server's headers or environment name as `${NAME}`. */
-export function envRefsOf(defs: ServerDefs): Set<string> {
-  const out = new Set<string>();
-  for (const d of Object.values(defs)) for (const v of Object.values(d.type === 'http' ? d.headers : d.env)) for (const m of v.matchAll(ENV_REF)) out.add(m[1] as string);
-  return out;
+/** Every secret a server names as `${NAME}`, the machine's own and the plan's (`more`). */
+export function envRefsOf(defs: ServerDefs, more: ReadonlyArray<PlanServer | undefined> = []): Set<string> {
+  const facts = [...serverFacts(defs), ...more.flatMap((d) => (d === undefined ? [] : [factsOfServer('', d)]))];
+  return new Set(facts.flatMap((f) => f.secrets));
 }
 
 /**
  * The environment an agent inherits from the engine's: everything but the engine's own variables
  * (`FLOWBENCH_*`, which hold its configuration, the tool servers' definitions among them) and the
- * variables the tool servers name as `${NAME}` (their tokens): an agent reaches a tool through its
- * server, never through the server's credentials.
+ * variables the tool servers name as `${NAME}` (their tokens, `secret`): an agent reaches a tool
+ * through its server, never through the server's credentials.
  */
-export function agentEnv(machine: Readonly<Record<string, string | undefined>>, defs: ServerDefs): Record<string, string> {
-  const secret = envRefsOf(defs);
+export function agentEnv(machine: Readonly<Record<string, string | undefined>>, secret: ReadonlySet<string>): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(machine)) if (v !== undefined && !k.toUpperCase().startsWith(ENGINE_ENV_PREFIX) && !secret.has(k)) out[k] = v;
   return out;

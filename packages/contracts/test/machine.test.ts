@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MachineReadiness, ReadinessAsk, SetupHarness, machineGaps, type HarnessReadiness, type MachineDemand } from '../src/index.js';
+import { factsOfServer, MachineReadiness, ReadinessAsk, SetupHarness, machineGaps, type HarnessReadiness, type MachineDemand } from '../src/index.js';
 
 const at = '2026-12-06T10:00:00.000Z';
 const harness = (h: string, o: Partial<HarnessReadiness> = {}): HarnessReadiness => ({ harness: h, command: `${h}-acp`, found: true, started: true, transports: { http: true, sse: false }, authMethods: [], signIn: 'signed-in', signInBy: 'agent', from: 'environment', checkedAt: at, ...o });
@@ -45,5 +45,30 @@ describe('the readiness contract', () => {
     expect(ReadinessAsk.safeParse({ harnesses: ['Claude'] }).success).toBe(false);
     expect(SetupHarness.safeParse({ command: 'codex-acp', args: [], env: {}, readiness: { command: 'codex', args: ['login', 'status'] } }).success).toBe(true);
     expect(MachineReadiness.safeParse({ ...ready(), extra: 1 }).success).toBe(false);
+  });
+});
+
+describe('a pinned server definition as facts (ADR-0047)', () => {
+  it('secrets are slots with no default, never the step folder; a local server names its program', () => {
+    expect(factsOfServer('t', { transport: 'stdio', command: 'tracker-mcp', args: ['--root', '${FLOWBENCH_STEP_DIR}', '${MODE:-ro}'], env: { TOKEN: '${TRACKER_TOKEN}', AGAIN: '${TRACKER_TOKEN}' } })).toEqual({ name: 't', transport: 'stdio', secrets: ['TRACKER_TOKEN'], program: 'tracker-mcp' });
+    expect(factsOfServer('j', { transport: 'sse', url: 'https://x/${SITE}', headers: { Authorization: 'Bearer ${JIRA_TOKEN}' } })).toEqual({ name: 'j', transport: 'sse', secrets: ['SITE', 'JIRA_TOKEN'] });
+  });
+
+  it('a harness that takes no tool servers is an error for any server it is given', () => {
+    const gaps = machineGaps({ harnesses: ['pi'], servers: [tracker({ harnesses: ['pi'] })] }, ready({ harnesses: [harness('pi', { toolServers: 'none' })] }));
+    expect(gaps.filter((g) => g.level === 'error').map((g) => g.kind)).toContain('transport');
+  });
+
+  it('a harness\'s own folder slot is no secret where its configuration maps it, and is one elsewhere (ADR-0026)', () => {
+    const fs = tracker({ server: 'fs', transport: 'stdio', secrets: ['CLAUDE_PROJECT_DIR'] });
+    const claude = harness('claude', { folderSlots: ['CLAUDE_PROJECT_DIR'] });
+    expect(machineGaps({ harnesses: ['claude'], servers: [fs] }, ready({ harnesses: [claude] }))).toEqual([]);
+    const both = machineGaps({ harnesses: ['claude', 'codex'], servers: [{ ...fs, harnesses: ['claude', 'codex'] }] }, ready({ harnesses: [claude, harness('codex')] }));
+    expect(both.map((g) => [g.kind, g.secret])).toEqual([['secret', 'CLAUDE_PROJECT_DIR']]);
+  });
+
+  it('a harness declared to take only local servers is given no remote one, whatever it announced', () => {
+    const gaps = machineGaps({ harnesses: ['claude'], servers: [tracker()] }, ready({ harnesses: [harness('claude', { toolServers: 'stdio' })] }));
+    expect(gaps.map((g) => g.kind)).toEqual(['transport']);
   });
 });

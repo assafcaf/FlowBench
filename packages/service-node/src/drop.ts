@@ -78,15 +78,18 @@ export function dropTo(service: string, runAs: RunAs | undefined, id: Identity):
   return { ok: true, did: 'dropped' };
 }
 
-/** This process's identity calls. */
-export const processIdentity = (): Identity => ({
-  platform: process.platform,
-  getuid: () => process.getuid?.() ?? -1,
+/** The process calls a drop uses (Node's own; absent on Windows). */
+type ProcessCalls = Pick<NodeJS.Process, 'platform' | 'getuid' | 'setgroups' | 'initgroups' | 'setgid' | 'setuid'>;
+
+/** This process's identity calls (`p`: the process, given in tests). */
+export const processIdentity = (p: ProcessCalls = process): Identity => ({
+  platform: p.platform,
+  getuid: () => p.getuid?.() ?? -1,
   username: () => userInfo().username,
-  setgroups: (g) => process.setgroups?.(g),
-  initgroups: (u, g) => process.initgroups?.(u, g),
-  setgid: (g) => process.setgid?.(g),
-  setuid: (u) => process.setuid?.(u),
+  setgroups: (g) => p.setgroups?.(g),
+  initgroups: (u, g) => p.initgroups?.(u, g),
+  setgid: (g) => p.setgid?.(g),
+  setuid: (u) => p.setuid?.(u),
 });
 
 /**

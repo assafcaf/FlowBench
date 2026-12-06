@@ -83,28 +83,32 @@ describe('every service gives up root itself (drop.ts, ADR-0054)', () => {
     }
   });
 
-  it('this process\'s calls are the process\'s own (set calls stubbed here)', () => {
+  it('the identity calls are the process\'s own (a stand-in process here, so nothing changes user)', () => {
     const id = processIdentity();
     expect(id.platform).toBe(process.platform);
     expect(id.getuid()).toBe(process.getuid?.() ?? -1);
     expect(typeof id.username()).toBe('string');
-    if (process.platform === 'win32') return;
     const calls: string[] = [];
-    const stubs = [
-      vi.spyOn(process, 'setgroups').mockImplementation((g) => void calls.push(`groups ${g.join()}`)),
-      vi.spyOn(process, 'initgroups').mockImplementation((u) => void calls.push(`init ${String(u)}`)),
-      vi.spyOn(process, 'setgid').mockImplementation((g) => void calls.push(`gid ${String(g)}`)),
-      vi.spyOn(process, 'setuid').mockImplementation((u) => void calls.push(`uid ${String(u)}`)),
-    ];
-    try {
-      id.setgroups([5]);
-      id.initgroups('a', 'a');
-      id.setgid(5);
-      id.setuid(6);
-    } finally {
-      for (const s of stubs) s.mockRestore();
-    }
-    expect(calls).toEqual(['groups 5', 'init a', 'gid 5', 'uid 6']);
+    const fake = processIdentity({
+      platform: 'linux',
+      getuid: () => 7,
+      setgroups: (g: readonly (string | number)[]) => void calls.push(`groups ${g.join()}`),
+      initgroups: (u: string | number) => void calls.push(`init ${String(u)}`),
+      setgid: (g: string | number) => void calls.push(`gid ${String(g)}`),
+      setuid: (u: string | number) => void calls.push(`uid ${String(u)}`),
+    } as never);
+    fake.setgroups([5]);
+    fake.initgroups('a', 'a');
+    fake.setgid(5);
+    fake.setuid(6);
+    expect([fake.getuid(), calls]).toEqual([7, ['groups 5', 'init a', 'gid 5', 'uid 6']]);
+    // Windows has none of them: the calls do nothing
+    const none = processIdentity({ platform: 'win32' } as never);
+    expect(none.getuid()).toBe(-1);
+    none.setgroups([1]);
+    none.initgroups('a', 'a');
+    none.setgid(1);
+    none.setuid(1);
   });
 
   // The reason the drop is in the service's own process: a process that changed user itself is

@@ -13,8 +13,8 @@
 import { PLAN_LIMITS, type EffectInput, type EngineEventBody, type InstanceId, type PlanAgent, type PlanEnd, type PlanGate, type PlanItems, type PlanLoop, type PlanRoute, type PlanScript, type PlanStep, type PlanWf, type PlanWorkflow, type ScopeId } from '@flowbench/contracts';
 import { must } from './fault.js';
 import { childScope, instId, label, parseInst } from './ids.js';
-import { TERMINAL, idleScope, type InstState, type RunState, type ScopeState } from './state.js';
-import { STOP_WORDS, expand, lastLines, times } from './text.js';
+import { TERMINAL, idleScope, toolCalls, type InstState, type RunState, type ScopeState } from './state.js';
+import { STOP_WORDS, endedWithout, expand, lastLines, times } from './text.js';
 
 /**
  * Every tool server a turn of `p` is given (ADR-0047): each bound need's servers, named in the
@@ -465,7 +465,9 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
   if (missing.length) {
     // it neither wrote its work nor asked: the step halts, and the person decides: Retry from the brief, or Continue in its session with a note (ADR-0051)
     const names = missing.map((x) => x.split('/').pop() ?? x).join(', ');
-    return [{ type: 'Halted', inst: st.id, kind: 'step', why: `${who} ended without writing ${names}.${last ? `\n\n${last}` : ''}` }];
+    const f = st.turnFacts;
+    const facts = f ? { tools: toolCalls(f), ...(f.to !== undefined ? { ms: Date.parse(f.to) - Date.parse(f.from) } : {}) } : undefined;
+    return [{ type: 'Halted', inst: st.id, kind: 'step', why: endedWithout(who, names, facts, last) }];
   }
   // the checks that prove the outputs, run where it worked, by the engine
   const ci = st.check ?? 0;

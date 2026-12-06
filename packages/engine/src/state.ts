@@ -62,6 +62,11 @@ export interface InstState {
   saved?: boolean;
   baseline?: Record<string, string | null>;
   turn?: Extract<EffectResult, { kind: 'turn' }>;
+  /**
+   * What its last turn did, from the log's own facts (QA P12-1): when it was asked for and when it
+   * answered, and its tool calls (each call id once; a 1.0 report without one is one finished call).
+   */
+  turnFacts?: TurnFacts;
   check?: number;
   checkTries: number;
   /** What the next turn tells its session (the person's answer). */
@@ -82,6 +87,18 @@ export interface InstState {
   /** Why it halted (ADR-0051): its id (`halt<seq>`), its kind, and what a loop or a conflict adds. */
   halt?: Halt;
 }
+
+/** What one turn did, as its log tells it: from request to answer, and how many tool calls it made. */
+export interface TurnFacts {
+  from: string;
+  to?: string;
+  calls: Set<string>;
+  /** Tool reports that named no call (1.0): each is one finished call. */
+  bare: number;
+}
+
+/** How many tool calls a turn made. */
+export const toolCalls = (f: TurnFacts): number => f.calls.size + f.bare;
 
 /** A halt (ADR-0051): `loop` is the loop out of tries (`<scope>|<key>`), `redo` the item a conflict does again. */
 export interface Halt {
@@ -497,6 +514,7 @@ export function apply(s: RunState, e: EngineEvent): RunState {
           delete st.turn;
           delete st.check;
           delete st.saved;
+          st.turnFacts = { from: e.at, calls: new Set(), bare: 0 };
         }
       }
       break;
@@ -522,6 +540,7 @@ export function apply(s: RunState, e: EngineEvent): RunState {
         if (r.session) st.session = r.session;
         else delete st.session;
         st.turn = r;
+        if (st.turnFacts) st.turnFacts.to = e.at;
       }
       if (r.kind === 'list') st.lines = r.lines;
       if (r.kind === 'save') {
@@ -576,6 +595,10 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       const pr = b.progress;
       const st = ef.inst !== undefined ? waiter(s, e, ef) : undefined;
       if (pr.kind === 'session' && st) st.session = pr.session;
+      if (pr.kind === 'tool' && st?.turnFacts && ef.input.kind === 'turn') {
+        if (pr.call !== undefined) st.turnFacts.calls.add(pr.call);
+        else st.turnFacts.bare++;
+      }
       if (pr.kind === 'permission') {
         if (!st) broken(s, e, `asks a permission inside ${ef.id}, which no step does`);
         if (s.items.has(pr.item)) broken(s, e, `asks ${pr.item}, which was asked already`);

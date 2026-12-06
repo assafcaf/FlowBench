@@ -162,7 +162,7 @@ How a turn ended comes from the harness and the step's files:
 | --- | --- |
 | `end_turn`, every output written since the try began, every check passes | Done (a worktree's leftovers committed, the branch read from git) |
 | `end_turn`, an output missing, the last message asks something | The message on the agent's card; the answer into its session |
-| `end_turn`, an output missing, no question | "It ended without writing …" on its card; the person replies, retries or stops |
+| `end_turn`, an output missing, no question | A halt that states the turn's facts from the log, and only those: "<agent> ended its turn after 4 s with no tool calls and without writing write-out.md. Its reply: “…”" (a longer reply goes under the line). No cause is guessed and no harness is named (QA P12-1). The person retries, continues or stops |
 | `end_turn`, a check fails | Its output back to the agent, twice at most, then a halt |
 | `refusal`, `max_tokens`, `max_turn_requests`, an error | A halt with the reason |
 

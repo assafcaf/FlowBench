@@ -1,4 +1,4 @@
-# ADR-0056: Readers accept a newer minor version of a contract; a major mismatch is named, never a parse error
+# ADR-0055: Readers accept a newer minor version of a contract; a major mismatch is named, never a parse error
 
 - **Status:** Accepted
 - **Date:** 2026-12-06

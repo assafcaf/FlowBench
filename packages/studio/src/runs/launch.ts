@@ -6,13 +6,13 @@
  * repository: the engine starts the run from the branch's commit in its own clone and lays the
  * harness over the run's checkout only.
  *
- * `plan` answers the three stages (compile, check, start). `launch` plans again, compares the token
+ * `plan` answers the four stages (compile, agents ready, check, start). `launch` plans again, compares the token
  * (so what you confirmed is what starts), then starts, sending `launch` events. Every stage that
  * asks the person to do something names the one action that does it (`fix.act`, QA P5-4).
  */
 import { createHash } from 'node:crypto';
 import { basename } from 'node:path';
-import type { EngineEvent, MachineReadiness, PreflightAnswer, ReadinessAsk } from '@flowbench/contracts';
+import { harnessName, type EngineEvent, type MachineReadiness, type PreflightAnswer, type ReadinessAsk } from '@flowbench/contracts';
 import { fold, inFlight } from '@flowbench/engine';
 import { planContinue, whyNotContinue } from '@flowbench/run-view';
 import { COMPILER_VERSION, CONFIG_PATH, addMissingKeys, applySet, needHint, providersOf, runBindings, envValue, compile, runPlan, resolveTargets, runHarnesses, validate, pluginEnv } from '@flowbench/core';
@@ -26,7 +26,7 @@ import type { UpdatePlan } from '@flowbench/schema';
 
 export { COMPILER_VERSION };
 export const PLAN_TTL_MS = 10 * 60_000;
-export const STAGES: readonly LaunchStage[] = ['compile', 'check', 'start'];
+export const STAGES: readonly LaunchStage[] = ['compile', 'agents', 'check', 'start'];
 const SHOWN = 3;
 const PROJECT = /^[A-Za-z0-9_.-]{1,64}$/;
 const SLUG = /^[A-Za-z0-9_.-]{1,80}$/;
@@ -231,19 +231,6 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
       return finish();
     }
     const targets: string[] = resolveTargets(doc).map((t) => t.id);
-    if (machine !== undefined && 'error' in machine) {
-      fail('compile', `FlowBench could not check the machine it runs on: ${machine.error}`, fixOf('Check that FlowBench is running.', 'look'));
-      return finish();
-    }
-    // ADR-0046: the version against the machine, by the compiler's own rules (M1–M3: each harness
-    // has its agent and is signed in); the engine refuses a start for exactly these
-    const ready = machine;
-    const onMachine = ready === undefined ? [] : validate(doc, { targets, machine: { readiness: ready } }).filter((d) => d.rule.startsWith('M'));
-    const stops = onMachine.filter((d) => d.level === 'error');
-    if (stops.length > 0) {
-      fail('compile', `${v} cannot run on this machine yet`, fixOf('Set it up in Settings › Runs.', 'settings'), { output: said(stops) });
-      return finish();
-    }
     const res = compile(doc, { kit: KIT, compilerVersion: COMPILER_VERSION, targets, servers: 'engine' });
     if (!res.ok || !res.tree || !res.manifest) {
       fail('compile', `${v} has errors`, fixVersion, { output: res.diagnostics.filter((d) => d.level === 'error').map((e) => e.message).join('\n') });
@@ -264,9 +251,30 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
     plan.command = entry.command;
     const trig = wf.steps.find((s) => s.id === entry.trigger);
     plan.inputs = (trig?.outputs ?? []).map((p) => ({ port: p.port, ...(p.artifact ? { artifact: p.artifact } : {}), path: p.path ?? '', label: p.artifact ?? p.port }));
-    Object.assign(at('compile'), { state: 'done', text: `${v} compiles (#${tree.hash.slice(0, 8)})`, ...(onMachine.length > 0 ? { note: said(onMachine) } : {}) });
+    Object.assign(at('compile'), { state: 'done', text: `${v} compiles (#${tree.hash.slice(0, 8)})` });
 
-    /* 2 · Check: read only; the run starts from a commit, so the checkout's own state never stops it */
+    /* 2 · Agents ready (ADR-0046): the version against the machine, by the compiler's own rules
+       (M1–M3: each harness has its agent and is signed in); the engine refuses a start for exactly these */
+    if (machine === undefined) Object.assign(at('agents'), { state: 'skip', text: 'No engine to ask' });
+    else if ('error' in machine) {
+      fail('agents', `FlowBench could not check the machine it runs on: ${machine.error}`, fixOf('Check that FlowBench is running.', 'look'));
+      return finish();
+    } else {
+      const onMachine = validate(doc, { targets, machine: { readiness: machine } }).filter((d) => d.rule.startsWith('M'));
+      const stops = onMachine.filter((d) => d.level === 'error');
+      if (stops.length > 0) {
+        fail('agents', `${v}'s agents cannot run on this machine yet`, fixOf('Set it up in Settings › Runs.', 'settings'), { output: said(stops) });
+        return finish();
+      }
+      const who = runHarnesses(doc, targets).map(harnessName);
+      Object.assign(at('agents'), {
+        state: 'done',
+        text: who.length === 0 ? 'No agent steps' : `${listed(who)} ${who.length === 1 ? 'is' : 'are'} set up${onMachine.length > 0 ? '' : ' and signed in'}`,
+        ...(onMachine.length > 0 ? { note: said(onMachine) } : {}),
+      });
+    }
+
+    /* 3 · Check: read only; the run starts from a commit, so the checkout's own state never stops it */
     const dir = runs.known(body.folder);
     if (!dir) {
       fail('check', 'That folder is not open to FlowBench.', fixOf('Pick a repository from the list.', 'look'));
@@ -345,7 +353,24 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
       if (d.replaced !== undefined) plan.replaced = d.replaced;
     }
     if (body.replace) plan.replace = true;
-    if (pre.problems.length > 0) fail('check', pre.problems.length === 1 ? pre.problems[0]! : `${plural(pre.problems.length, 'thing')} stop this run here`, fixOf('Set it up in Settings › Runs.', 'settings'), { output: pre.problems.join('\n') });
+    // a gap with the run's agents shows where it belongs, not where it was read: the preflight named
+    // one Agents ready did not (the machine changed between the reads), so Agents ready turns failed
+    // with it, the newer read winning, and Check stops there; the rest stay on Check
+    let problems = pre.problems;
+    if (problems.length > 0 && at('agents').state === 'done') {
+      const now = await machineOf(doc, true);
+      const gaps = now === undefined || 'error' in now ? [] : validate(doc, { targets, machine: { readiness: now } }).filter((x) => x.rule.startsWith('M') && x.level === 'error').map((x) => x.message);
+      const moved = problems.filter((p) => gaps.includes(p));
+      if (moved.length > 0) {
+        Object.assign(at('agents'), { state: 'failed', text: `${v}'s agents cannot run on this machine yet`, fix: fixOf('Set it up in Settings › Runs.', 'settings'), output: moved.join('\n') });
+        delete at('agents').note;
+        problems = problems.filter((p) => !moved.includes(p));
+        if (problems.length === 0) Object.assign(at('check'), { state: 'skip', text: 'Stopped at Agents ready' });
+      }
+    }
+    if (at('check').state === 'skip') {
+      // stopped at Agents ready: nothing more to say here
+    } else if (problems.length > 0) fail('check', problems.length === 1 ? problems[0]! : `${plural(problems.length, 'thing')} stop this run here`, fixOf('Set it up in Settings › Runs.', 'settings'), { output: problems.join('\n') });
     else if (d !== undefined && d.conflicts.length > 0) {
       const ps = d.conflicts.map((c) => c.path);
       // the harness's version can stand in for the person's files on the run's branch; theirs stay as they are
@@ -365,7 +390,7 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
     if (notes.length) at('check').note = notes.join(' ');
     if (at('check').state === 'failed') return finish();
 
-    /* 3 · Start */
+    /* 4 · Start */
     const lays = plan.files.length ? ` · the harness laid on its branch (${plural(plan.files.length, 'file')})` : '';
     Object.assign(at('start'), { text: `Starts ${plan.command} on a new branch${lays}`, ...(plan.files.length ? { output: plan.files.map((f) => `${f.action} ${f.path}`).join('\n') } : {}) });
     return finish();
@@ -375,10 +400,10 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
    * The machine's readiness (ADR-0046), asked of the engine through the Gateway each time, the
    * version's harnesses checked now. No engine: no check here, the start stage refuses.
    */
-  async function machineOf(doc: WorkflowFile): Promise<Machine> {
+  async function machineOf(doc: WorkflowFile, fresh = false): Promise<Machine> {
     if (!o.engine) return undefined;
     try {
-      return await o.engine.readiness(askFor(doc));
+      return await o.engine.readiness({ ...askFor(doc), fresh });
     } catch (e) {
       return { error: e instanceof Error ? e.message : String(e) };
     }
@@ -517,6 +542,7 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
       return failed(text);
     };
     set('compile', {});
+    set('agents', {});
     set('check', {});
     set('start', { state: 'running' });
     // the plan proved these: an engine, a project and its published version

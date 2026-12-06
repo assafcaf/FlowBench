@@ -1,7 +1,7 @@
 /**
  * Run a workflow (design-2 §1, ADR-0048): the Run button in the workflow page's header and its one
  * dialog. The dialog runs the saved version, never the draft: pick a repository, and the server
- * plans the three stages (compile, check through the Gateway's preflight, start). Nothing is ever
+ * plans the four stages (compile, agents ready, check through the Gateway's preflight, start). Nothing is ever
  * written to the repository: the run starts from its branch's commit on a branch of its own, with
  * the harness laid there. Pressing Run is the confirm; the same rows then move live from the stream.
  * A failure stops at its stage with its fix and the button that does it (QA P5-4), and the primary

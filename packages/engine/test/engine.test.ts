@@ -123,7 +123,7 @@ describe('engine', () => {
     });
     expect(d.run.state.items.size).toBe(0);
     expect(n).toBe(1);
-    expect(d.run.state.insts.get('main:a')?.halt?.why).toBe('a-a ended without writing a.md.\n\nI could not write it. Which file did you mean?');
+    expect(d.run.state.insts.get('main:a')?.halt?.why).toBe('a-a ended its turn after 2 s with no tool calls and without writing a.md. Its reply: “I could not write it. Which file did you mean?”');
     // Continue tells the same session the note
     await d.run.resumeHalt({ halt: haltOf(d.run.state, 'main:a'), action: 'continue', note: 'The one in out/.' });
     await d.settle();
@@ -188,6 +188,29 @@ describe('engine', () => {
     const again = fold(d.log.of('r1'));
     expect(again.ended).toEqual(d.run.state.ended);
     expect([...again.insts.values()].map((i) => [i.id, i.status])).toEqual([...d.run.state.insts.values()].map((i) => [i.id, i.status]));
+  });
+
+  it('a turn that ends without its outputs halts on the facts its log holds: how long, its tool calls, what it did not write, its reply as written (QA P12-1)', async () => {
+    const run = runWith('p1', {
+      log: new MemLog(),
+      workers: {
+        perform: (i, ctx) => {
+          if (i.kind !== 'turn') return Promise.resolve(i.kind === 'snapshot' ? { kind: 'snapshot', hashes: {} } : plainResult(i));
+          // one call reported as it starts and as it ends, another, and a 1.0 report without a call id
+          ctx.progress({ kind: 'tool', name: 'Read', call: 'c1', status: 'running' });
+          ctx.progress({ kind: 'tool', name: 'Read', call: 'c1', status: 'completed' });
+          ctx.progress({ kind: 'tool', name: 'Grep', call: 'c2', status: 'completed' });
+          ctx.progress({ kind: 'tool', name: 'Bash', ok: false });
+          ctx.progress({ kind: 'text', text: 'thinking' });
+          return Promise.resolve({ kind: 'turn', stopReason: 'end_turn', last: 'I looked.\n\nNothing to write.', session: 's1', hashes: { 'out/a.md': null } });
+        },
+      },
+    });
+    await run.open();
+    await run.start({ plan: planOf([agent('a')], [['a']]), ...PIN, workflow: 'main' });
+    await settle(run);
+    const why = run.state.insts.get('main:a')?.halt?.why ?? '';
+    expect(why).toMatch(/^a-a ended its turn after \d+ s with 3 tool calls and without writing a\.md\.\n\nI looked\.\n\nNothing to write\.$/);
   });
 
   it('a permission inside a turn is an item for the person; the answer goes back into the turn; Stop expires it', async () => {

@@ -391,7 +391,7 @@ const plan = (o: Partial<LaunchPlan> = {}): LaunchPlan => ({
 
 describe('Run button', () => {
   const doc = exampleDoc();
-  const v = { n: 4, doc };
+  const v = { n: 4, doc, verdict: { runnable: true as const, entries: [doc.root] } };
   it('runs the saved version; says why it cannot, in words', () => {
     expect(runBlocker({ version: v, workflow: doc.root })).toBeUndefined();
     expect(runBlocker({ offline: true, version: v, workflow: doc.root })).toBe('The runs service does not answer. Check that FlowBench is running');
@@ -399,9 +399,7 @@ describe('Run button', () => {
     const sub = doc.workflows.find((w) => w.steps.some((s) => s.kind === 'trigger' && s.on === 'called'));
     expect(sub).toBeDefined();
     expect(runBlocker({ version: v, workflow: sub!.id })).toBe('Add a Trigger to run it');
-    const broken = structuredClone(doc);
-    broken.workflows.find((w) => w.id === doc.root)!.connections = [];
-    expect(runBlocker({ version: { n: 4, doc: broken }, workflow: doc.root })).toBe('v4 has errors. Fix them and save a version');
+    expect(runBlocker({ version: { ...v, verdict: { runnable: false, problems: [{ message: 'Connect "Plan".' }] } }, workflow: doc.root })).toBe('v4 won\'t run yet: Connect "Plan".');
   });
   it('with a draft open, the tooltip says the draft is not in it', () => {
     expect(runButtonTitle(4, undefined)).toBe('Runs v4, the saved version');

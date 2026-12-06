@@ -276,7 +276,9 @@ describe('projects', () => {
     await P.flushRegistry();
     const v = versions.getState().list[0];
     expect(v?.n).toBe(4);
-    expect(toast()).toMatch(/^Saved v4\. It won't run yet: Add a first step to ".+"\.$/);
+    // the Registry's verdict, in the compiler's words (QA P13-1): never "has errors"
+    expect(toast()).toMatch(/^Saved v4\. It won't run yet: ".+" has no step between its Trigger and its End/);
+    expect(v?.verdict.runnable).toBe(false);
   });
 });
 

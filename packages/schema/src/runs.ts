@@ -284,7 +284,7 @@ export type RunEvent =
 
 /* ─────────── Run this workflow (design-2 §1.3, §4.1) ─────────── */
 
-export type LaunchStage = 'compile' | 'check' | 'start';
+export type LaunchStage = 'compile' | 'agents' | 'check' | 'start';
 export type StageState = 'todo' | 'running' | 'done' | 'skip' | 'failed';
 /**
  * The one action a stage's fix names, drawn as its button next to the words (QA P5-4): `look`

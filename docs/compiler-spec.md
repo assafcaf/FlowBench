@@ -31,6 +31,8 @@ Every request is a `RequestEnvelope`, proven first. Its `type` names a query, an
 | `undress.plan` | `repo`, `options` | The same, for taking the harness off |
 
 - `harness` in an answer is `sha256:` over `path\0mode\0sha256\n` of every file in path order; `source` is `sha256:` over the document's canonical form without layout.
+- Every query compiles the document one way, so `plan.compile`, `harness.compile` and the pin `dress.reads` and `dress.plan` check name **one hash**: a pure function of the document, the compiler and its kit. It is the harness an engine run dresses, with every tool server given to the sessions through ACP and none in `.mcp.json` (ADR-0047). Nothing a run picks (bindings, the settings `options.set` writes, the repository) is an input; what those shape is the dress's own, checked by its effects' hash. Before QA P13-5, `harness.compile` and the dress queries compiled the `.mcp.json` form while `plan.compile` compiled the engine's, so a version whose agents use a plugin was refused at its first Check.
+- **One form under the pin.** If a person ever needs the harness for Claude Code directly, with its tool servers in `.mcp.json` (part 2b's Install harness may), that is a different artifact, the **installable harness**, with its own name and its own hash. It is never compared with the pin and never what a run dresses. Two forms never share one hash.
 - `compiler` names the core and the kit: `@flowbench/core 0.1.0 · kit 0.7.0`.
 - A document that does not compile is an **answer**, not a refusal: `runnable: false` with at least one error, errors first, then warnings, each `{rule, level, message, where?, pointer?}`.
 

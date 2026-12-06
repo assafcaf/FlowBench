@@ -8,15 +8,24 @@ import { wfOf } from '../store/ops';
 import { isStarted } from '../shell/wfTree';
 import type { LaunchAct, LaunchPlan, LaunchStage, LaunchStep, RunFolder, StageState } from './api';
 import { nameOf } from '../store/names';
-import { versionBlocker } from '../validate/diagnostics';
+import type { Verdict } from '../store/persist';
 
-/** Why Run cannot run now, in words (undefined: it can). Checked in this order. */
-export function runBlocker(o: { offline?: boolean; version?: { n: number; doc: WorkflowFile }; workflow: Slug }): string | undefined {
+/**
+ * Why Run cannot run now, in words (undefined: it can). Checked in this order. Whether a saved
+ * version runs, and at which workflows, is the Registry's verdict (the compiler judged it when it
+ * was published, QA P13-1): it is quoted, never worked out again from the document here.
+ */
+export function runBlocker(o: { offline?: boolean; version?: { n: number; doc: WorkflowFile; verdict: Verdict }; workflow: Slug }): string | undefined {
   if (o.offline) return 'The runs service does not answer. Check that FlowBench is running';
-  if (!o.version || !wfOf(o.version.doc, o.workflow)) return 'Save a version to run it';
+  const wf = o.version ? wfOf(o.version.doc, o.workflow) : undefined;
+  if (!o.version || !wf) return 'Save a version to run it';
   if (!isStarted(o.version.doc, o.workflow)) return 'Add a Trigger to run it';
-  // The same words Save version said (QA phase 6): a to-do is quoted, never called an error.
-  return versionBlocker(o.version.n, o.version.doc);
+  const { n, verdict } = o.version;
+  const v = `v${String(n)}`;
+  if (!verdict.runnable) return `${v} won't run yet${verdict.problems[0] ? `: ${verdict.problems[0].message}` : '. Its problems are on the Versions page.'}`;
+  // Runnable, but not at this workflow (F34: an empty started workflow is left out of the entries).
+  if (!verdict.entries.includes(o.workflow)) return `${v} doesn't start at "${wf.name}": it has no step between its Trigger and its End`;
+  return undefined;
 }
 
 /** The button's tooltip: what it runs (the saved version), and what a draft leaves out. */
@@ -77,7 +86,7 @@ export function defaultFolder(fs: RunFolder[], ok: (f: RunFolder) => boolean, wa
 /** The primary's label says what pressing it does: nothing is written, so a plan that can run just runs. */
 export const primaryLabel = (plan: Pick<LaunchPlan, 'ok'> | undefined): string => (plan?.ok ? 'Run' : 'Look again');
 
-export const STAGE_WORD: Record<LaunchStage, string> = { compile: 'Compile', check: 'Check', start: 'Start' };
+export const STAGE_WORD: Record<LaunchStage, string> = { compile: 'Compile', agents: 'Agents ready', check: 'Check', start: 'Start' };
 
 /** The button each fix carries (QA P5-4): the words say what to do, the button does it. */
 export const ACT_LABEL: Record<LaunchAct, string> = {

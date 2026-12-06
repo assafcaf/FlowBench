@@ -72,6 +72,30 @@ RUN --mount=type=cache,target=/root/.npm \
     if [ -s /run/secrets/ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/ca npm_config_cafile=/run/secrets/ca; fi; \
     npm ci --ignore-scripts --omit=dev --no-audit --no-fund && chmod 755 pi-approved
 
+# ── uv (its `uvx` starts Python tool servers, e.g. the Library's "Jira with an API token",
+#    `uvx mcp-atlassian`): the official wheel from PyPI, pinned by version and sha256 per
+#    architecture, its two programs taken out of it. Only the engine image takes them.
+FROM ${TOOLS_IMAGE} AS uv
+ARG TARGETARCH
+ARG UV_VERSION=0.13.13
+ARG UV_SHA256_AMD64=282acd989aab172885143c209d8ecf3b5cce1d38a8756f243567853039f26dde
+ARG UV_SHA256_ARM64=7b692e532e5246ff64ebe32dbe02fa5e06f80ef4a24dae7a96b8da6abecf837d
+WORKDIR /opt/uv
+RUN --mount=type=secret,id=ca,required=false \
+    set -eu; \
+    if [ -s /run/secrets/ca ]; then export CURL_CA_BUNDLE=/run/secrets/ca; fi; \
+    case "${TARGETARCH:-amd64}" in \
+      amd64) url=https://files.pythonhosted.org/packages/98/42/8826fee580a06e9f8dff54ea832cd742f802f1d0e8e8472b3326b2b487ef/uv-${UV_VERSION}-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl; sum=$UV_SHA256_AMD64 ;; \
+      arm64) url=https://files.pythonhosted.org/packages/17/0a/db9a78edac5ae72c12efb58c087d11897cbd18c36d1bf06093b92019cbf4/uv-${UV_VERSION}-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.musllinux_1_1_aarch64.whl; sum=$UV_SHA256_ARM64 ;; \
+      *) echo "no uv wheel pinned for ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSLo uv.whl "$url"; \
+    echo "$sum  uv.whl" | sha256sum -c -; \
+    python3 -I -m zipfile -e uv.whl wheel; \
+    install -m 755 wheel/uv-${UV_VERSION}.data/scripts/uv wheel/uv-${UV_VERSION}.data/scripts/uvx /usr/local/bin/; \
+    rm -rf uv.whl wheel; \
+    /usr/local/bin/uv --version
+
 # ── the Gateway: the only service people reach (ADR-0024). No git, no agents' tools.
 FROM base AS gateway
 COPY --from=app --chown=node:node /app /app
@@ -98,6 +122,7 @@ CMD ["node", "packages/stack/dist/gateway.mjs"]
 FROM tools AS engine
 COPY --from=app --chown=node:node /app /app
 COPY --from=agents /opt/flowbench-agents /opt/flowbench-agents
+COPY --from=uv /usr/local/bin/uv /usr/local/bin/uvx /usr/local/bin/
 # the agents' own homes exist owned by node, so a named volume mounted there (their sign-ins) is node's
 RUN mkdir -p /data/engine /data/keys /home/node/.codex /home/node/.pi && chown -R node:node /data /home/node/.codex /home/node/.pi && chmod 700 /data/keys
 # starts as root and becomes the user before it opens anything (ADR-0040, ADR-0054): the change of
@@ -106,6 +131,10 @@ RUN mkdir -p /data/engine /data/keys /home/node/.codex /home/node/.pi && chown -
 USER root
 ENV PATH=/app/node_modules/.bin:/opt/flowbench-agents/node_modules/.bin:$PATH \
     FLOWBENCH_OWN="/data/engine /home/node/.codex /home/node/.pi" \
+    UV_CACHE_DIR=/tmp/uv-cache \
+    UV_TOOL_DIR=/tmp/uv-tools \
+    UV_PYTHON_PREFERENCE=only-system \
+    UV_SYSTEM_CERTS=1 \
     FLOWBENCH_ENGINE_HOST=0.0.0.0 \
     FLOWBENCH_ENGINE_PORT=7431 \
     FLOWBENCH_ENGINE_DATA_DIR=/data/engine

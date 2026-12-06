@@ -494,7 +494,7 @@ function runsStub(o: { rid: string; launched: () => Promise<void> }) {
     inputs: [{ port: 'request', path: '', label: 'request' }],
     base: 'ef3671c8aa11ef3671c8aa11ef3671c8aa11ef36',
     files,
-    steps: [step('compile', 'done', 'v1 compiles (#ef3671c8)'), step('check', 'done', 'app · main at ef3671c8'), step('start', 'todo', 'Starts /ship on a new branch · the harness laid on its branch (14 files)')],
+    steps: [step('compile', 'done', 'v1 compiles (#ef3671c8)'), step('agents', 'done', 'Claude Code is set up and signed in'), step('check', 'done', 'app · main at ef3671c8'), step('start', 'todo', 'Starts /ship on a new branch · the harness laid on its branch (14 files)')],
     ok: true,
   });
   const route = async (r: PW) => {
@@ -530,7 +530,7 @@ function runsStub(o: { rid: string; launched: () => Promise<void> }) {
       const body = JSON.parse(req.postData() ?? '{}');
       st.launches.push(body);
       if (st.launchFails-- > 0)
-        return json({ ok: false, error: 'The Gateway does not answer.', steps: [step('compile', 'done', 'v1 compiles (#ef3671c8)'), step('check', 'done', 'app · main at ef3671c8'), step('start', 'failed', 'The Gateway does not answer.', { fix: { text: 'Check that FlowBench is running.', act: 'look' } })] });
+        return json({ ok: false, error: 'The Gateway does not answer.', steps: [step('compile', 'done', 'v1 compiles (#ef3671c8)'), step('agents', 'done', 'Claude Code is set up and signed in'), step('check', 'done', 'app · main at ef3671c8'), step('start', 'failed', 'The Gateway does not answer.', { fix: { text: 'Check that FlowBench is running.', act: 'look' } })] });
       // the studio started it through the Gateway: the run is the engine's
       await o.launched();
       return json({ ok: true, rid });
@@ -585,7 +585,7 @@ describe.skipIf(!pw)('Run dialog: a file that conflicts with the harness', () =>
       await p.goto(`${base}#/p/${project()}/workflow/ship`);
       await p.locator('.fb-head .x-acts .fb-btn.is-primary').click();
       const dlg = p.locator('.fb-launch');
-      const check = dlg.locator('.x-stage').nth(1);
+      const check = dlg.locator('.x-stage', { hasText: 'Check' });
       await check.locator('.x-sfix').waitFor();
       expect(await check.locator('.x-fix').textContent()).toBe("The run can use the workflow's CLAUDE.md instead; yours stays as it is on main.");
       expect(await check.locator('.x-sfix button').allTextContents()).toEqual(["Use the workflow's version"]);
@@ -747,10 +747,10 @@ describe.skipIf(!pw)('Runs screens', () => {
         const notes = dlg.locator('.x-fwrap', { hasText: 'notes' });
         expect(await notes.locator('.x-said').textContent()).toContain('git init in that folder');
         expect(await notes.locator('.x-said button').allTextContents()).toEqual(['Look again']);
-        expect(await dlg.locator('.x-stage .x-n').allTextContents()).toEqual(['Compile', 'Check', 'Start']);
+        expect(await dlg.locator('.x-stage .x-n').allTextContents()).toEqual(['Compile', 'Agents ready', 'Check', 'Start']);
         // nothing is written: no list of files to confirm, the start says where the harness goes
         expect(await dlg.locator('.x-confirm').count()).toBe(0);
-        expect(await dlg.locator('.x-stage').nth(2).locator('.x-line').textContent()).toBe('Starts /ship on a new branch · the harness laid on its branch (14 files)');
+        expect(await dlg.locator('.x-stage').nth(3).locator('.x-line').textContent()).toBe('Starts /ship on a new branch · the harness laid on its branch (14 files)');
         const primary = dlg.locator('footer .fb-btn.is-primary');
         expect(await primary.textContent()).toBe('Run');
         await dlg.locator('textarea').fill('Add a dark mode');

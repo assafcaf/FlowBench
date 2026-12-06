@@ -173,7 +173,8 @@ version's definition on this machine (a local build under `/tools`, a mock track
 
 A server a dressed repository names in its own `.mcp.json` runs the same way, in the engine
 container: point its command at `/tools/…` or at a program the image has (`node`, `npx`, `python3`,
-`bash`, `git`). After changing any of these, `docker compose up -d` again.
+`uvx`, `bash`, `git`). `uvx` (uv 0.13.13, AC22) fetches a Python server's package from PyPI the
+first time it starts, so the Library's "Jira with an API token" (`uvx mcp-atlassian`) runs as is. After changing any of these, `docker compose up -d` again.
 
 ## Dev mode: edits apply without a rebuild
 

@@ -95,6 +95,13 @@ describe('runs from the Gateway (source.ts)', () => {
     expect(all.find((r) => r.runId === 'run-2')?.continuedAs).toBeUndefined();
     expect((await s.get('run-1')).run.continuedAs).toBe('run-2');
     expect((await s.get('run-2')).run.continuedAs).toBeUndefined();
+    // what a held run shows now, read from its fold with nothing fetched: the row and the page agree
+    const n = s.now('run-1');
+    expect(n?.summary.continuedAs).toBe('run-2');
+    expect(n?.run.continuedAs).toBe('run-2');
+    expect(s.now('run-2')).toMatchObject({ summary: { runId: 'run-2' }, run: { runId: 'run-2' } });
+    expect(s.now('run-2')?.summary.continuedAs).toBeUndefined();
+    expect(s.now('run-9')).toBeUndefined();
   });
 
   it('a run’s page is its fold; one that is not yours is said so', async () => {
@@ -111,6 +118,49 @@ describe('runs from the Gateway (source.ts)', () => {
     await s.follow('run-1', new AbortController().signal, (e) => seen.push(e.seq), () => undefined);
     expect(seen).toEqual([]);
     expect(s.foldOf('run-1')?.seq).toBe(2);
+  });
+
+  it('a run held but not read yet has nothing to show now', async () => {
+    const f = fakeGateway({ 'run-1': { mine: {}, events: log } });
+    const events = f.gw.events.bind(f.gw);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => (release = r));
+    f.gw.events = async (id, after, limit) => {
+      await held;
+      return events(id, after, limit);
+    };
+    const s = new RunsSource(f.gw);
+    const reading = s.get('run-1');
+    await vi.waitFor(() => {
+      expect(s.foldOf('run-1')).toBeDefined();
+    });
+    expect(s.now('run-1')).toBeUndefined();
+    release();
+    await reading;
+    expect(s.now('run-1')).toBeDefined();
+  });
+
+  it('a read of the log that was in flight while the stream folded the same events skips them, and catches up', async () => {
+    const f = fakeGateway({ 'run-1': { mine: {}, events: log } }, 10);
+    const s = new RunsSource(f.gw);
+    await s.get('run-1');
+    // the run moves on: two events, a read of the log on its way while the stream delivers them
+    const grown = [...log, ...logOf([started(plan), { type: 'InstanceReady', inst: 'main:design', attempt: 1 }, { type: 'TurnStarted', inst: 'main:design', turn: 1, at: AT }, { type: 'TurnEnded', inst: 'main:design', turn: 1, at: AT, stop: 'end_turn' }] as EngineEventBody[]).slice(2)];
+    f.grow('run-1', grown);
+    const events = f.gw.events.bind(f.gw);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => (release = r));
+    f.gw.events = async (id, after, limit) => {
+      const page = await events(id, after, limit);
+      await held;
+      return page;
+    };
+    const reading = s.get('run-1');
+    await s.follow('run-1', new AbortController().signal, () => undefined, () => undefined);
+    expect(s.foldOf('run-1')?.seq).toBe(4);
+    release();
+    await expect(reading).resolves.toBeDefined();
+    expect(s.foldOf('run-1')?.seq).toBe(4);
   });
 
   it('commands go to the run; a refusal is thrown in the Gateway’s words', async () => {
@@ -276,6 +326,7 @@ describe('runs from the Gateway (source.ts)', () => {
     const all = await s.list('p1');
     expect(all.map((r) => [r.runId, r.state]).sort()).toEqual([['old-1', 'done'], ['r1', 'running']]);
     expect((await s.get('old-1')).run).toMatchObject({ runId: 'old-1', imported: { from: 'studio', plan: 'gone' } });
+    expect(s.now('old-1')).toMatchObject({ summary: { runId: 'old-1' }, run: { runId: 'old-1' } });
     await s.follow('old-1', new AbortController().signal, () => undefined, () => undefined);
     await expect(s.restart('old-1')).rejects.toThrow(READ_ONLY);
     await expect(s.answer('old-1', 'x', 'y')).rejects.toThrow(READ_ONLY);

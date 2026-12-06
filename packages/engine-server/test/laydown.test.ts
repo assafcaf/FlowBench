@@ -240,7 +240,7 @@ describe('what a run leaves uncommitted is the person\'s to commit (ADR-0048 ite
       expect(log.filter((x) => x.type === 'EffectRequested' && x.seq > (log.find((y) => y.type === 'RunEnded')?.seq ?? 0))).toEqual([]);
       expect((await e.get('/v1/runs')).body).toMatchObject({ runs: [{ runId: 'r1', status: 'ended' }] });
       // GitHub's web-commit pattern: the author is the person, the committer FlowBench, with no address made up
-      expect(sh(c.dir, 'log', '-1', '--format=%H|%an <%ae>|%cn <%ce>|%s', 'flowbench/run').trim()).toBe(`${fact.work.commit ?? ''}|t <t@t>|FlowBench <>|Keep what the run left`);
+      expect(sh(c.dir, 'log', '-1', '--format=%H|%an <%ae>|%cn <%ce>|%s', 'flowbench/run').trim()).toBe(`${fact.work.commit ?? ''}|t <t@t>|FlowBench <noreply@flowbench.invalid>|Keep what the run left`);
       expect(sh(c.dir, 'show', 'flowbench/run:left.txt')).toBe('left\n');
       // the commit holds the run's files and none of the harness: excluded files are never staged
       const committed = sh(c.dir, 'show', '--name-only', '--format=', 'flowbench/run').trim().split('\n');
@@ -273,7 +273,7 @@ describe('what a run leaves uncommitted is the person\'s to commit (ADR-0048 ite
       expect((await e.send(command('commitWork', 'r1', { message: 'Keep it' }))).body).toMatchObject({ code: 'invalid', message: expect.stringContaining('name no author') as string });
       expect((await e.send(command('commitWork', 'r1', { message: 'Keep it', author: { name: 'Dana', email: 'no-address' } }))).status).toBe(400);
       expect((await e.send(command('commitWork', 'r1', { message: 'Keep it', author: { name: 'Dana Q', email: 'dana@example.com' } }))).status).toBe(200);
-      expect(sh(c.dir, 'log', '-1', '--format=%an <%ae>|%cn <%ce>', 'flowbench/run').trim()).toBe('Dana Q <dana@example.com>|FlowBench <>');
+      expect(sh(c.dir, 'log', '-1', '--format=%an <%ae>|%cn <%ce>', 'flowbench/run').trim()).toBe('Dana Q <dana@example.com>|FlowBench <noreply@flowbench.invalid>');
       expect((await events(e, 'r1')).at(-1)).toMatchObject({ type: 'WorkCommitted', author: { name: 'Dana Q', email: 'dana@example.com' } });
     } finally {
       await e.close();

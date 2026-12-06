@@ -145,6 +145,13 @@ describe('names', () => {
     expect(newEntity(doc, 'agent')).toBe('new-agent');
   });
 
+  it('a new agent pins no model: it runs on its harness\'s default until one is picked (authoring #23)', () => {
+    const name = newEntity(doc, 'agent', 'Model free');
+    const a = doc.library.agents.find((x) => x.name === name);
+    expect(a).toBeDefined();
+    expect(a && 'model' in a).toBe(false);
+  });
+
   it('a script block shows its script\'s name without storing one (ADR-0052)', () => {
     const id = addStep(doc, wf, 'check', { script: 'run-tests' });
     expect(id).toBe('run-tests');

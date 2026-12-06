@@ -25,7 +25,7 @@ export const engineNodeWorkers: WorkerFactory = (o) => {
   const base = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: o.root, encoding: 'utf8' }).trim();
   const w = nodeWorkers({
     // the run's own files and worktrees sit beside the checkout, as in the engine's workspace (ADR-0022)
-    place: { runId: 'run-w', files: join(o.root, '.work', 'runs', 'run-w'), checkout: o.root, worktrees: join(o.root, '.work', 'wt'), base, start: base },
+    place: { runId: 'run-w', files: join(o.root, '.work', 'runs', 'run-w'), checkout: o.root, worktrees: join(o.root, '.work', 'wt'), base },
     runner: () => Promise.reject(new Error('no agent turn runner is bound in these tests (it is P4’s)')),
     tools,
     env: {},

@@ -181,8 +181,7 @@ export class Gateway {
     // a key whose run was deleted never starts it again (ES26)
     if (rec.deletedAt !== undefined) return fail('conflict', `The idempotency key "${key}" started run ${rec.run}, which you deleted. Use a new key to start a new run.`);
     const p = plan.value;
-    // ADR-0048: the harness goes on the run's branch, planned from its base, never into the person's repository
-    if (req.place.start !== undefined) return fail('invalid', "A start does not name place.start: the engine sets it when it lays the run's harness down.");
+    // ADR-0048: the harness is laid over the run's checkout, planned from its base, never written into the person's repository
     let dress: StartDress | undefined;
     if (this.d.compiler !== undefined) {
       const planned = await this.dressOf(req.project, req.version, p.harness, { repo: req.place.repo, at: req.place.base, ...(req.dress !== undefined ? { dress: req.dress } : {}) });

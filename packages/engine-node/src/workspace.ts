@@ -26,52 +26,53 @@ export interface RunPlace {
   checkout: string;
   /** Where each instance attempt's worktree is made. */
   worktrees: string;
-  /** The commit the run is pinned to (the person's commit it started from). */
+  /** The commit the run is pinned to (the person's commit it started from); what the run committed is counted from here. */
   base: string;
   /**
-   * The commit the run's own work starts from (ADR-0048): `base` with the harness the engine laid
-   * down committed on it, and for a run that continues another, that run's work merged in. What the
-   * run committed is counted from here. `base` itself for a run started before ADR-0048.
+   * The run's harness (ADR-0048, ADR-0056): the dress effects laid over the checkout and every
+   * worktree made from it, never committed. Absent for a run started before ADR-0048 (its base
+   * held its harness).
    */
-  start: string;
+  overlay?: readonly DressEffect[];
 }
 
 /** The layout of a run's own folder (ADR-0022): `<dir>/files`, `<dir>/checkout`, `<dir>/wt`. */
-export function runPlaceIn(dir: string, runId: string, base: string, start: string = base): RunPlace {
-  return { runId, files: join(dir, 'files'), checkout: join(dir, 'checkout'), worktrees: join(dir, 'wt'), base, start };
+export function runPlaceIn(dir: string, runId: string, base: string, overlay?: readonly DressEffect[]): RunPlace {
+  return { runId, files: join(dir, 'files'), checkout: join(dir, 'checkout'), worktrees: join(dir, 'wt'), base, ...(overlay !== undefined ? { overlay } : {}) };
 }
 
 /**
  * Make the run's own folder from the repository's clone (ADR-0022, ADR-0054): the checkout is a git
  * worktree of `clone` on `branch`, started at `base`. Asked again (a restart), it answers the
  * folder already made after proving it is on `branch`. A `branch` that already exists in the clone
- * is taken only when it points at `start` (the run's first commits made, then a crash took the
- * folder) or at `base` (a start cut off by a crash); any other is refused, so a run never takes
- * over someone's branch.
+ * is taken only when it points at `base` (a start cut off by a crash); any other is refused, so a
+ * run never takes over someone's branch. A checkout made here gets the run's `overlay` laid over it.
  */
-export async function makeRunPlace(clone: string, dir: string, runId: string, pin: { base: string; branch: string; start?: string | undefined }, git: Git = machineGit): Promise<RunPlace> {
-  const start = pin.start ?? pin.base;
-  const place = runPlaceIn(dir, runId, pin.base, start);
+export async function makeRunPlace(clone: string, dir: string, runId: string, pin: { base: string; branch: string; overlay?: readonly DressEffect[] | undefined }, git: Git = machineGit): Promise<RunPlace> {
+  const place = runPlaceIn(dir, runId, pin.base, pin.overlay);
   if (existsSync(place.checkout)) {
     const on = (await gitOk(git, place.checkout, ['rev-parse', '--abbrev-ref', 'HEAD'], `Could not read the branch of ${place.checkout}`)).trim();
     if (on !== pin.branch) throw new Error(`${place.checkout} is there but is on ${on}, not the run branch ${pin.branch}.`);
     return place;
   }
   if (!existsSync(clone)) throw new Error(`The repository clone ${clone} is not there.`);
-  for (const c of new Set([pin.base, start])) {
-    const full = (await gitOk(git, clone, ['rev-parse', '--verify', '--quiet', `${c}^{commit}`], `The clone ${clone} has no commit ${c}`)).trim();
-    if (full !== c) throw new Error(`The clone ${clone} names ${c} as ${full}; a run starts only from a full commit id.`);
-  }
+  const full = (await gitOk(git, clone, ['rev-parse', '--verify', '--quiet', `${pin.base}^{commit}`], `The clone ${clone} has no commit ${pin.base}`)).trim();
+  if (full !== pin.base) throw new Error(`The clone ${clone} names ${pin.base} as ${full}; a run starts only from a full commit id.`);
   mkdirSync(dir, { recursive: true });
   const had = await git(clone, ['rev-parse', '--verify', '--quiet', `refs/heads/${pin.branch}`]);
   if (had.code === 0) {
     const at = had.stdout.trim();
-    if (at !== start && at !== pin.base) throw new Error(`The branch ${pin.branch} already exists in ${clone} and has moved from ${start}. Pick another run branch.`);
+    if (at !== pin.base) throw new Error(`The branch ${pin.branch} already exists in ${clone} and has moved from ${pin.base}. Pick another run branch.`);
     await gitOk(git, clone, ['worktree', 'add', place.checkout, pin.branch], `Could not check out ${pin.branch} for run ${runId}`);
   } else if (had.code === 1) {
-    await gitOk(git, clone, ['worktree', 'add', '-b', pin.branch, place.checkout, start], `Could not make the run branch ${pin.branch} for run ${runId}`);
+    await gitOk(git, clone, ['worktree', 'add', '-b', pin.branch, place.checkout, pin.base], `Could not make the run branch ${pin.branch} for run ${runId}`);
   } else throw new Error(`Could not tell whether ${clone} has a branch ${pin.branch}: ${gitSaid(had)}`);
   mkdirSync(place.files, { recursive: true });
+  if (pin.overlay !== undefined) {
+    // the engine's own clone: the run's files (.work/, the platform's) are never the run's work, in any worktree of it
+    await exclude(place.checkout, ['/.work/'], git);
+    await layOverlay(place.checkout, pin.overlay, git);
+  }
   return place;
 }
 
@@ -131,35 +132,41 @@ export function applyEffects(root: string, effects: readonly DressEffect[]): voi
   }
 }
 
+/** A path as a line of a git exclude file that names exactly it, from the repository's top. */
+function excludeLine(path: string): string {
+  return `/${path.replace(/[\\*?[\]!# ]/g, (c) => `\\${c}`)}`;
+}
+
 /**
- * Lay the run's harness down on its branch (ADR-0048 item 2): apply the dress `effects` in the run
- * checkout and commit them as `message` (nothing when they change nothing: a base dressed with this
- * harness already). Then, for a run that continues another, merge that run's work (`carry`, a
- * commit): only what it did since its own first commit (`since`), so the old run's harness never
- * meets the new one; without `since` (a run made before ADR-0048, whose base held its harness), a
- * plain merge. A conflict is refused, naming the files, and nothing is left half done.
- * Answers the commit the run's own work starts from. Done once, before the run's log exists: the
- * caller removes the folder when this throws.
+ * Lay the run's harness over `dir`, the run checkout or a worktree of it (ADR-0048 item 2, as
+ * amended): apply the dress `effects`, then hide them from git, so no `git add -A` (the engine's or
+ * a workflow's) ever stages them and the run's history never holds the harness. A tracked file the
+ * dress writes or removes is marked skip-worktree in this worktree's index; a file it adds is named
+ * in the clone's own exclude file (`info/exclude` of the common git folder: the engine's clone, so
+ * every worktree of it). Asked again for the same `dir`, it does the same again.
  */
-export async function layDown(place: RunPlace, o: { effects: readonly DressEffect[]; message: string; carry?: { commit: string; message: string; since?: string | undefined } | undefined }, git: Git = machineGit): Promise<string> {
-  const co = place.checkout;
-  applyEffects(co, o.effects);
-  await commitAll(co, o.message, git);
-  if (o.carry !== undefined) {
-    const { commit, message, since } = o.carry;
-    // a three-way merge on the old run's own start: its work, not its harness (git 2.39 has no merge-tree --merge-base)
-    const m = since === undefined ? await git(co, ['merge', '--no-ff', '--no-edit', '-q', '-m', message, commit]) : await git(co, ['merge-recursive', since, '--', 'HEAD', commit]);
-    if (m.code === 0 && since !== undefined) {
-      const tree = (await gitOk(git, co, ['write-tree'], `Could not write the merged tree in ${co}`)).trim();
-      const made = (await gitOk(git, co, ['commit-tree', tree, '-p', 'HEAD', '-p', commit, '-m', message], `Could not commit the run's work in ${co}`)).trim();
-      await gitOk(git, co, ['reset', '-q', '--soft', made], `Could not move the run's branch in ${co}`);
-    }
-    if (m.code !== 0) {
-      const files = (await gitOk(git, co, ['diff', '--name-only', '--diff-filter=U'], `Could not list what conflicts in ${co}`)).split(/\r?\n/).filter(Boolean);
-      throw new Error(files.length > 0 ? `The run's work conflicts with the new version in ${files.slice(0, 5).join(', ')}${files.length > 5 ? ` and ${String(files.length - 5)} more` : ''}. Restart it from scratch instead, or merge its branch by hand.` : `Could not merge the run's work: ${gitSaid(m)}`);
-    }
-  }
-  return (await gitOk(git, co, ['rev-parse', 'HEAD'], `Could not read the head of ${co}`)).trim();
+export async function layOverlay(dir: string, effects: readonly DressEffect[], git: Git = machineGit): Promise<void> {
+  if (effects.length === 0) return;
+  const paths = [...new Set(effects.map((e) => e.path))];
+  // what the index holds under each path, before anything changes on disk
+  const tracked = (await gitOk(git, dir, ['ls-files', '-z', '--', ...paths.map((p) => `:(literal)${p}`)], `Could not read what ${dir} tracks`)).split('\0').filter(Boolean);
+  applyEffects(dir, effects);
+  const known = new Set(tracked);
+  const added = effects.flatMap((e) => (e.op === 'write' && !known.has(e.path) ? [e.path] : []));
+  for (let i = 0; i < tracked.length; i += 200) await gitOk(git, dir, ['update-index', '--skip-worktree', '--', ...tracked.slice(i, i + 200)], `Could not hide the harness's changes from git in ${dir}`);
+  if (added.length > 0) await exclude(dir, added.map(excludeLine), git);
+}
+
+/** Name `lines` in the exclude file of `dir`'s common git folder (the engine's clone), each once. */
+async function exclude(dir: string, lines: readonly string[], git: Git): Promise<void> {
+  const common = (await gitOk(git, dir, ['rev-parse', '--path-format=absolute', '--git-common-dir'], `Could not find the git folder of ${dir}`)).trim();
+  const file = join(common, 'info', 'exclude');
+  const had = unlessAbsent(() => readFileSync(file, 'utf8')) ?? '';
+  const have = new Set(had.split(/\r?\n/));
+  const more = [...new Set(lines)].filter((l) => !have.has(l));
+  if (more.length === 0) return;
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, `${had}${had === '' || had.endsWith('\n') ? '' : '\n'}${more.join('\n')}\n`);
 }
 
 /**
@@ -529,6 +536,8 @@ export class Workspace {
     }
     mkdirSync(dirname(dir), { recursive: true });
     await gitOk(this.git, this.place.checkout, ['worktree', 'add', '-b', branch, dir, 'HEAD'], `Could not make a worktree for ${inst}`);
+    // the run's harness over this worktree too, hidden from git (ADR-0048 item 2)
+    if (this.place.overlay !== undefined) await layOverlay(dir, this.place.overlay, this.git);
     // the run's files by the path the workflow writes, from this worktree too (ADR-0035)
     this.linkRunFiles(dir);
     return { kind: 'worktree', dir, branch };
@@ -606,7 +615,7 @@ export class Workspace {
       .filter((l) => l.trim() && !/ \.work\//.test(l)).length;
     const b = (await gitOk(this.git, co, ['rev-parse', '--abbrev-ref', 'HEAD'], `Could not read the branch of ${co}`)).trim();
     if (!b || b === 'HEAD') return { kind: 'work', dirty };
-    const commits = Number((await gitOk(this.git, co, ['rev-list', '--count', `${this.place.start}..HEAD`], `Could not count the commits since ${this.place.start}`)).trim());
+    const commits = Number((await gitOk(this.git, co, ['rev-list', '--count', `${this.place.base}..HEAD`], `Could not count the commits since ${this.place.base}`)).trim());
     return { kind: 'work', branch: b, dirty, commits };
   }
 }

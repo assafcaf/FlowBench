@@ -570,7 +570,9 @@
   },
   "rootTooling": [
     "@flowbench/assistant",
+    "@flowbench/compiler",
     "@flowbench/engine-server",
+    "@flowbench/kit",
     "vitest"
   ],
   "legacyCycles": []

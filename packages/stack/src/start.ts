@@ -12,8 +12,8 @@
  * - The run's bindings are what the studio read from the repository's own picks
  *   (`use_<need>` in `.flowbench/config.env`), for every need of the version (START6).
  * - A run that continues another (docs/runs-update.md) names the old run, its branch's head and the
- *   instances it carries; the engine merges that head onto the new run's branch after laying the
- *   new version's harness down (START4, ADR-0048).
+ *   instances it carries, and starts from that head: the new version's harness is laid over it like
+ *   any run's (START4, ADR-0048).
  *
  * `engineRuns` reads what continuing needs through the same session: one run with its events and
  * the folder of its repository, whether a newer run continues it already, and a version's
@@ -121,9 +121,9 @@ export function engineStart(o: StartOptions): (s: StartSpec) => Promise<string> 
     for (const [name, path] of Object.entries(reposWith(o.repos, o.root))) if (repo === undefined && (await same(path, s.dir))) repo = name;
     if (repo === undefined) throw new Error(`The engine does not know ${s.dir}. Put it in the repositories folder, or name it in FLOWBENCH_ENGINE_REPOS (for the engine and this server), then Run again.`);
     const c = s.continues;
-    // ADR-0048: the run starts from the folder's commit now; the engine lays the harness down on the
-    // run's branch and, for a continue, merges the old run's work there (its commit is in the engine's clone)
-    const base = await head(s.dir);
+    // ADR-0048: the run starts from the folder's commit now, or, continuing another run, from that
+    // run's work (its branch's head, in the engine's clone); the engine lays the harness over it
+    const base = c !== undefined ? c.commit : await head(s.dir);
     // the branch the base was taken from (run.env base=, as the harness contract says), for scripts
     const baseRef = await branchOf(s.dir);
     const key = o.key();

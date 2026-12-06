@@ -36,12 +36,6 @@ export const RunPlace = z.strictObject({
   /** The branch `base` was taken from (its tip when the run started), when the run started on one: run.env's `base`, which scripts compare with a branch name (docs/fb-sh-contract.md); `base` itself is run.env's `base_commit`. */
   baseRef: z.string().min(1).regex(/^[^\r\n]+$/, 'a branch name is one line').optional(),
   branch: z.string().min(1),
-  /**
-   * ADR-0048: the commit the run's own work starts from: `base` with the run's harness committed on
-   * the run branch by the engine (and, for a continue, the old run's work merged in). Set by the
-   * engine when it lays the harness down, never by a caller; absent on runs started before.
-   */
-  start: z.string().regex(/^([0-9a-f]{40}|[0-9a-f]{64})$/, 'a start is a full commit id').optional(),
 });
 export type RunPlace = z.infer<typeof RunPlace>;
 
@@ -49,21 +43,20 @@ export type RunPlace = z.infer<typeof RunPlace>;
 export const DRESS_LIMITS = {
   /** P21: effects one dress may carry. */
   effects: 10_000,
-  /** The commit message of the run branch's first commit. */
+  /** A commit message the person gives (commitWork). */
   messageChars: 500,
 } as const;
 
 /**
- * The harness laid down on the run's branch (ADR-0048 item 2): the compiler's dress plan of the
- * run's base, as the changes an applier makes (contracts `Effect`, ADR-0014), in order, and the
- * message of the commit that holds them. `hash` is the fingerprint of `effects` (SHA-256 over their
- * JSON with keys sorted, `sha256:` + 64 hex): the engine proves it before it applies them, and keeps
- * it in `RunStarted`.
+ * The run's harness (ADR-0048 item 2, as amended): the compiler's dress plan of the run's base, as
+ * the changes an applier makes (contracts `Effect`, ADR-0014), in order. The engine lays them over
+ * the run's checkout and every worktree made from it, hidden from git: they never enter the run's
+ * history. `hash` is the fingerprint of `effects` (SHA-256 over their JSON with keys sorted,
+ * `sha256:` + 64 hex): the engine proves it before it applies them, and keeps it in `RunStarted`.
  */
 export const StartDress = z.strictObject({
   effects: z.array(Effect).max(DRESS_LIMITS.effects),
   hash: z.string().regex(/^sha256:[0-9a-f]{64}$/, 'a hash is "sha256:" and 64 lowercase hex digits'),
-  message: z.string().min(1).max(DRESS_LIMITS.messageChars).regex(/^[^\r\n]+$/, 'a commit message here is one line'),
 });
 export type StartDress = z.infer<typeof StartDress>;
 

@@ -82,7 +82,7 @@ describe('the workspace', () => {
     expect(() => ws.where('.work/runs/r2/x.md')).toThrow(/names another run's files/);
     expect(ws.where('./.work/runs/r1/y.md')).toBe(join(p.files, 'y.md'));
     const own = runPlaceIn(join(p.dir, 'data', 'r1'), 'r1', p.base);
-    expect(own).toEqual({ runId: 'r1', files: join(p.dir, 'data', 'r1', 'files'), checkout: join(p.dir, 'data', 'r1', 'checkout'), worktrees: join(p.dir, 'data', 'r1', 'wt'), base: p.base, start: p.base });
+    expect(own).toEqual({ runId: 'r1', files: join(p.dir, 'data', 'r1', 'files'), checkout: join(p.dir, 'data', 'r1', 'checkout'), worktrees: join(p.dir, 'data', 'r1', 'wt'), base: p.base });
     expect(ws.runRel).toBe('.work/runs/r1/');
   });
 
@@ -262,7 +262,7 @@ describe('the workspace', () => {
 
   it('names a base that is not a commit instead of counting from nowhere', async () => {
     const p = repo();
-    const ws = new Workspace({ ...p, start: 'no-such-commit' });
+    const ws = new Workspace({ ...p, base: 'no-such-commit' });
     await expect(ws.perform({ kind: 'work' })).rejects.toThrow(/Could not count the commits since no-such-commit/);
   });
 

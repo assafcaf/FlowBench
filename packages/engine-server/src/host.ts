@@ -7,7 +7,7 @@
  * The host keeps nothing a restart needs: the log and the leases are in the store (R11). Its maps
  * are only which `Run` objects are open now.
  */
-import { ContractError, EngineCommands, StartRun, checkEvent, check, fail, ok, type CommandRequest, type EngineCommandType, type EngineEvent, type Probe, type ImportAnswer, type ImportPart, type Result, type RunDeleted, type RunSummary, RunImported, checkImported } from '@flowbench/contracts';
+import { ContractError, EngineCommands, StartRun, checkEvent, check, fail, ok, type CommandRequest, type EngineCommandType, type EngineEvent, type Probe, type ImportAnswer, type ImportPart, type Result, type RunDeleted, type RunSummary, type StartDress, RunImported, checkImported } from '@flowbench/contracts';
 import { EngineFault, Run, type Workers } from '@flowbench/engine';
 import { LeaseLost, type RunHead, type SqliteLogStore } from '@flowbench/engine-node';
 import type { CommandResult } from './commands.js';
@@ -38,12 +38,12 @@ export interface HostOptions {
   /** Whether this engine can run a start as asked (its repository is one it knows): a refusal names why. */
   admit: (start: z.infer<typeof StartBody>) => Result<undefined>;
   /**
-   * ADR-0048: make the run's checkout from the engine's clone and lay its harness down there as the
-   * run branch's first commit, before the run's log exists. Answers the commit the run's own work
-   * starts from, or why it could not (nothing of the run is left behind then). Absent: the engine
-   * makes the checkout at the first effect, from the base as it is.
+   * ADR-0048: make the run's checkout from the engine's clone and lay its harness over it, hidden
+   * from git, before the run's log exists. Answers the dress laid (RunStarted records it), or why it
+   * could not (nothing of the run is left behind then). Absent: the engine makes the checkout at the
+   * first effect, from the base as it is.
    */
-  layDown?: (runId: string, start: z.infer<typeof StartBody>) => Promise<Result<string>>;
+  layDown?: (runId: string, start: z.infer<typeof StartBody>) => Promise<Result<StartDress>>;
   /** Remove a run's own folder and, when named, its branches (ES26); throws a named error when it cannot. */
   clear: (runId: string, repo: string | undefined, branches: readonly string[]) => Promise<{ files: boolean; branches: string[] }>;
   /** A run was deleted: its streams end. */
@@ -221,7 +221,7 @@ export class RunHost {
             await this.letGo(req.runId, run);
             return laid;
           }
-          proven.value.body.place = { ...proven.value.body.place, start: laid.value };
+          proven.value.body.dress = laid.value;
         }
         await apply(run, proven.value, by, req.idempotencyKey);
         return ok({ runId: req.runId, seq: run.state.seq });
@@ -461,7 +461,6 @@ function prove(type: EngineCommandType, req: CommandRequest): Result<Proven> {
       if (typeof body !== 'object' || body === null || Array.isArray(body)) return fail('invalid', 'A start command body is an object.');
       if ('runId' in body && body.runId !== req.runId) return fail('invalid', `The body names run ${String(body.runId)}, the command run ${req.runId}.`);
       const r = check(StartBody, body);
-      if (r.ok && r.value.place.start !== undefined) return fail('invalid', "A start does not name place.start: the engine sets it when it lays the run's harness down.");
       return r.ok ? ok({ type, body: r.value }) : r;
     }
     case 'answer': {

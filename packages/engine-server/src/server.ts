@@ -9,13 +9,13 @@
  */
 import { existsSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
-import { join } from 'node:path';
-import { mkdir } from 'node:fs/promises';
-import { DRESS_BASE_DIRS, DRESS_STATE_PATHS, checkEvent, fail, ok, planHarnesses, type Binding, type EngineAgent, type HarnessSignIn, type Probe, type RepoRead, type RepoReadAnswer, type Result, type RunPlace as RunPin, type RunPlanContract, type StartRun } from '@flowbench/contracts';
+import { dirname, join } from 'node:path';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { DRESS_BASE_DIRS, DRESS_STATE_PATHS, checkEvent, fail, ok, planHarnesses, type Binding, type EngineAgent, type HarnessSignIn, type Probe, type RepoRead, type RepoReadAnswer, type Result, type RunPlace as RunPin, type RunPlanContract, type StartDress, type StartRun } from '@flowbench/contracts';
 import { agentsByHarness, bindingGaps, harnessOf } from '@flowbench/agent-acp';
 import { fingerprint, repoFolder, urlOf } from '@flowbench/service-node';
 import type { Workers } from '@flowbench/engine';
-import { SqliteLogStore, cloneIn, commitIn, readAt, dropMirror, layDown, makeRunPlace, mirrorBranch, nodeWorkers, removeRunPlace, runPlaceIn, syncClone, type MachineTools, type TurnRunner } from '@flowbench/engine-node';
+import { SqliteLogStore, cloneIn, commitIn, readAt, dropMirror, makeRunPlace, mirrorBranch, nodeWorkers, removeRunPlace, runPlaceIn, syncClone, type DressEffect, type MachineTools, type TurnRunner } from '@flowbench/engine-node';
 import { CommandStore, Idempotent, KEY_DAYS } from './commands.js';
 import type { EngineConfig } from './config.js';
 import { CallSecrets, guarded } from './guard.js';
@@ -124,39 +124,47 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
     }
   };
 
-  /** The commit a run's own work starts from (ADR-0048), from its log; undefined for a run made before, or one this engine has no log of. */
-  const startOf = async (runId: string): Promise<string | undefined> => {
+  /** Where the engine keeps a run's harness (ADR-0056): by its hash, so it is laid again over any checkout or worktree the run makes. */
+  const overlayFile = (hash: string): string => join(cfg.dataDir, 'overlays', `${hash.replace(/^sha256:/, '')}.json`);
+
+  /** The harness a run laid down, as RunStarted names it; undefined for a run started before ADR-0048. */
+  const overlayOf = async (runId: string): Promise<DressEffect[] | undefined> => {
     const [line] = await store.load(runId);
     const first = line === undefined ? undefined : checkEvent(line);
-    return first?.ok === true && first.value.type === 'RunStarted' ? first.value.place.start : undefined;
+    const dress = first?.ok === true && first.value.type === 'RunStarted' ? first.value.dress : undefined;
+    if (dress === undefined) return undefined;
+    const effects = JSON.parse(await readFile(overlayFile(dress.hash), 'utf8')) as DressEffect[];
+    if (fingerprint(effects) !== dress.hash) throw new Error(`The harness kept for run ${runId} is not the one it started with (${dress.hash}).`);
+    return effects;
   };
 
-  /** ADR-0048: the run's checkout from the engine's clone, its harness laid down as the run branch's first commit, and the branch shown in the person's repository. */
-  const layRunDown = async (runId: string, start: Omit<StartRun, 'runId'>): Promise<Result<string>> => {
+  /**
+   * ADR-0048 (amended): the run's checkout from the engine's clone at its base, with its harness laid
+   * over it and hidden from git, and the run's branch shown in the person's repository. Answers the
+   * dress laid (none: an empty one), which RunStarted records.
+   */
+  const layRunDown = async (runId: string, start: Omit<StartRun, 'runId'>): Promise<Result<StartDress>> => {
     const at = await fetched(start.place.repo);
     if (!at.ok) return at;
     const { source, clone } = at.value;
-    const dress = start.dress;
-    if (dress !== undefined) {
-      const hash = fingerprint(dress.effects);
-      if (hash !== dress.hash) return fail('invalid', `The start's dress says its hash is ${dress.hash}, and its effects hash to ${hash}. Plan the dress again.`);
-    }
-    const dir = runDir(runId);
+    const dress = start.dress ?? { effects: [], hash: fingerprint([]) };
+    const hash = fingerprint(dress.effects);
+    if (hash !== dress.hash) return fail('invalid', `The start's dress says its hash is ${dress.hash}, and its effects hash to ${hash}. Plan the dress again.`);
     const branch = start.place.branch;
     // the run branch is the platform's: shown in the person's repository, so only under flowbench/, where no branch of theirs is
     if (!branch.startsWith('flowbench/')) return fail('invalid', `A run branch is under flowbench/; ${branch} is not.`);
+    // a run that continues another starts from that run's work: its branch's head
+    const c = start.continues;
+    if (c !== undefined && c.commit !== start.place.base) return fail('invalid', `A run that continues ${c.run} starts from its work: place.base must be ${c.commit}.`);
+    const dir = runDir(runId);
     try {
+      await mkdir(dirname(overlayFile(hash)), { recursive: true });
+      await writeFile(overlayFile(hash), JSON.stringify(dress.effects));
       // a start cut short before its log was written left a folder and a branch: they go, and it is made again
       await removeRunPlace(clone, dir, [branch]);
-      const place = await makeRunPlace(clone, dir, runId, { base: start.place.base, branch });
-      const c = start.continues;
-      const head = await layDown(place, {
-        effects: dress?.effects ?? [],
-        message: dress?.message ?? 'FlowBench: run harness',
-        ...(c !== undefined ? { carry: { commit: c.commit, message: `Continue ${c.run}: its work`, since: await startOf(c.run) } } : {}),
-      });
+      await makeRunPlace(clone, dir, runId, { base: start.place.base, branch, overlay: dress.effects });
       await mirrorBranch(clone, source, branch);
-      return ok(head);
+      return ok(dress);
     } catch (e) {
       await removeRunPlace(clone, dir, [branch]).catch((r: unknown) => {
         d.report(`Run ${runId}: could not remove what a refused start left`, r);
@@ -172,10 +180,11 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
       (ready ??= (async () => {
         const source = repoOf(pin.repo);
         if (source === undefined) throw new Error(`This engine has no clone of the repository "${pin.repo}". ${ADD_IT}`);
-        // ADR-0048: a run with a start was made from the engine's clone; one started before works in a worktree of the person's repository
-        const ours = pin.start !== undefined;
+        // ADR-0048: a run that laid a harness down was made from the engine's clone; one started before works in a worktree of the person's repository
+        const overlay = await overlayOf(runId);
+        const ours = overlay !== undefined;
         const clone = ours ? cloneIn(cfg.dataDir, pin.repo) : source;
-        const place = await makeRunPlace(clone, runDir(runId), runId, { base: pin.base, branch: pin.branch, start: pin.start });
+        const place = await makeRunPlace(clone, runDir(runId), runId, { base: pin.base, branch: pin.branch, overlay });
         const mirror = ours ? () => mirrorBranch(clone, source, pin.branch) : undefined;
         return guarded(nodeWorkers({ place, runner, tools: d.tools, ...(mirror !== undefined ? { mirror } : {}) }), { turnDeadlineMs: cfg.turnDeadlineMs, effectDeadlineMs: cfg.effectDeadlineMs, secrets, calls });
       })());

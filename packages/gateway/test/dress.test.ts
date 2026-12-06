@@ -4,7 +4,7 @@
  * and hands the engine the changes. The person's repository keeps its branches, index and tree.
  */
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openCompiler } from '@flowbench/compiler';
@@ -61,15 +61,15 @@ interface Preflight {
   dress?: { harness: { name: string }; replaced?: { name: string }; files: Array<{ path: string; action: string }>; conflicts: Array<{ path: string; reason: string }>; blockers: string[] };
 }
 
-function started(w: World, runId: string): { place: { base: string; start: string }; dress?: { hash: string; effects: number } } {
+function started(w: World, runId: string): { place: { base: string }; dress?: { hash: string; effects: number } } {
   const run = w.engine.host.get(runId);
   if (run === undefined) throw new Error(`run ${runId} is not open`);
   const ev = run.events.find((e) => e.type === 'RunStarted');
-  return ev as unknown as { place: { base: string; start: string }; dress?: { hash: string; effects: number } };
+  return ev as unknown as { place: { base: string }; dress?: { hash: string; effects: number } };
 }
 
 describe('the dress of a run (ADR-0056, GW17)', () => {
-  it('preflight plans it from the base through the engine and writes nothing; the start lays it down as the first commit and mirrors the branch', async () => {
+  it('preflight plans it from the base through the engine and writes nothing; the start lays it over the run checkout, out of every history, and mirrors the branch', async () => {
     const repo = clone();
     writeFileSync(join(repo.dir, 'mine.txt'), 'not committed\n');
     const w = await world({ hold: true, repo, compiler, registry: registryOf({ p1: mini }) });
@@ -89,15 +89,14 @@ describe('the dress of a run (ADR-0056, GW17)', () => {
       expect(r.status, JSON.stringify(r.body)).toBe(200);
       const ran = started(w, (r.body as { runId: string }).runId);
       expect(ran.dress?.hash).toMatch(/^sha256:[0-9a-f]{64}$/);
-      expect(git(repo.dir, 'rev-parse', `${ran.place.start}^`)).toBe(repo.base);
-      expect(git(repo.dir, 'log', '-1', '--format=%s', branch)).toMatch(/^Dress with mini .* \(#[0-9a-f]{8}\)$/);
+      // the run branch is the base: the harness is in the run's checkout only, where git does not see it
+      expect(git(repo.dir, 'rev-parse', branch)).toBe(repo.base);
+      const checkout = join(w.engineData, 'runs', (r.body as { runId: string }).runId, 'checkout');
+      expect(readFileSync(join(checkout, '.flowbench', 'lock.json'), 'utf8')).toContain('"mini"');
+      expect(git(checkout, 'status', '--porcelain', '--untracked-files=all').split('\n').filter((l) => l !== '' && !l.includes('.work/'))).toEqual([]);
       expect(look(repo.dir)).toEqual(before);
       expect(readFileSync(join(repo.dir, 'mine.txt'), 'utf8')).toBe('not committed\n');
 
-      // a caller never names the first commit: the engine does
-      const named = await w.call('/v1/runs', { method: 'POST', session: s, key: newKey(), body: { project: 'p1', version: 1, place: { repo: 'demo', base: repo.base, branch: `flowbench/${newKey()}`, start: repo.base } } });
-      expect(named.status).toBe(400);
-      expect(JSON.stringify(named.body)).toContain('place.start');
     } finally {
       await w.close();
     }
@@ -134,32 +133,48 @@ describe('the dress of a run (ADR-0056, GW17)', () => {
 
       const r = await w.call('/v1/runs', { method: 'POST', session: s, key: newKey(), body: { project: 'p1', version: 1, place: { repo: 'demo', base, branch: 'flowbench/yes' }, dress: { replace: true, set: { note: 'x' } } } });
       expect(r.status, JSON.stringify(r.body)).toBe(200);
-      expect(git(repo.dir, 'show', `flowbench/yes:${owned}`)).not.toBe('theirs');
+      // the run works on the harness's version; theirs stays in every history, the run branch's too
+      expect(readFileSync(join(w.engineData, 'runs', (r.body as { runId: string }).runId, 'checkout', owned), 'utf8')).not.toBe('theirs\n');
+      expect(git(repo.dir, 'show', `flowbench/yes:${owned}`)).toBe('theirs');
       expect(git(repo.dir, 'show', `main:${owned}`)).toBe('theirs');
     } finally {
       await w.close();
     }
   });
 
-  it('another harness on the base is taken off on the run branch, in the same first commit, and named', async () => {
+  it('another harness on the base is taken off in the same overlay, and named', async () => {
     const repo = clone();
+    // the base holds mini's harness, committed by hand (an install of it)
+    const empty = { locks: [], files: {}, base: [], git: { isRepo: true, dirtyPaths: [] } };
+    const v = published('p1', mini);
+    const installed = real.handle({ id: 'i', type: 'dress.plan', v: 1, at: AT, by: { client: 'test' }, body: { doc: mini, harness: v.harness, repo: empty, options: {} } });
+    if (!installed.ok) throw new Error(installed.error.message);
+    for (const e of (installed.value as { effects: Array<{ op: string; path: string; content?: string }> }).effects) {
+      const at = join(repo.dir, e.path);
+      if (e.op === 'write') {
+        mkdirSync(dirname(at), { recursive: true });
+        writeFileSync(at, e.content ?? '');
+      } else rmSync(at, { recursive: true, force: true });
+    }
+    git(repo.dir, 'add', '-A');
+    git(repo.dir, 'commit', '-qm', 'install mini');
     let port: CompilerPort = compiler;
     const w = await world({ hold: true, repo, compiler: { handle: (r) => port.handle(r) }, registry: registryOf({ p1: mini, p2: other }) });
     try {
       const s = await w.signIn('assaf');
-      const r1 = await w.call('/v1/runs', { method: 'POST', session: s, key: newKey(), body: { project: 'p1', version: 1, place: { repo: 'demo', base: repo.base, branch: 'flowbench/one' } } });
-      expect(r1.status, JSON.stringify(r1.body)).toBe(200);
-      const p = (await w.call('/v1/runs/preflight', { method: 'POST', session: s, body: { project: 'p2', version: 1, repo: 'demo', at: 'flowbench/one' } })).body as Preflight;
+      const p = (await w.call('/v1/runs/preflight', { method: 'POST', session: s, body: { project: 'p2', version: 1, repo: 'demo', at: 'main' } })).body as Preflight;
       expect(p, JSON.stringify(p)).toMatchObject({ ok: true, dress: { harness: { name: 'other-mini' }, replaced: { name: 'mini' } } });
       expect(p.dress?.files.some((f) => f.action === 'delete')).toBe(true);
-      const base = git(repo.dir, 'rev-parse', 'flowbench/one');
+      const base = git(repo.dir, 'rev-parse', 'main');
       const r2 = await w.call('/v1/runs', { method: 'POST', session: s, key: newKey(), body: { project: 'p2', version: 1, place: { repo: 'demo', base, branch: 'flowbench/two' } } });
       expect(r2.status, JSON.stringify(r2.body)).toBe(200);
-      expect(git(repo.dir, 'log', '-1', '--format=%s', 'flowbench/two')).toMatch(/^Dress with other-mini .*, replacing mini /);
-      expect(git(repo.dir, 'rev-parse', 'flowbench/two^')).toBe(base);
+      const lock = readFileSync(join(w.engineData, 'runs', (r2.body as { runId: string }).runId, 'checkout', '.flowbench', 'lock.json'), 'utf8');
+      expect(lock).toContain('"other-mini"');
+      expect(lock).not.toContain('"name": "mini"');
+      expect(git(repo.dir, 'rev-parse', 'flowbench/two')).toBe(base);
 
       // each answer the Gateway relies on, when the Compiler gives another one
-      const pre = async (): Promise<{ status: number; body: unknown }> => w.call('/v1/runs/preflight', { method: 'POST', session: s, body: { project: 'p2', version: 1, repo: 'demo', at: 'flowbench/one' } });
+      const pre = async (): Promise<{ status: number; body: unknown }> => w.call('/v1/runs/preflight', { method: 'POST', session: s, body: { project: 'p2', version: 1, repo: 'demo', at: 'main' } });
       const NOT = { runnable: false, compiler: 'test', problems: [{ rule: 'X1', level: 'error', message: 'Broken here.' }] };
       const when = (type: string, n: number, answer: (real: Result<unknown>) => Result<unknown>): void => {
         let seen = 0;

@@ -1,7 +1,7 @@
 /**
  * A run never writes the person's repository (ADR-0048, ADR-0056), on the whole app: the Gateway
  * asks the engine what the base holds and the Compiler how to dress it; the engine lays the harness
- * down on the run's branch in its own clone and mirrors the branch back. The person's branches,
+ * over the run's checkout in its own clone, out of git's sight, and mirrors the run branch back. The person's branches,
  * working tree and index stay as they were; only `flowbench/` branches appear.
  */
 import { execFileSync } from 'node:child_process';
@@ -98,24 +98,21 @@ describe('a run lays its harness down on its own branch (ADR-0048, ADR-0056)', {
     expect(git('branch', '--list', 'flowbench/*')).toBe('');
   });
 
-  it('a start commits the dress as the run branch’s first commit and mirrors the branch; the person’s branches, index and tree stay as they were', async () => {
+  it('a start lays the harness over the run’s checkout, out of every history, and mirrors the branch; the person’s branches, index and tree stay as they were', async () => {
     const before = look();
     const base = git('rev-parse', 'main');
     const started = await post('/runs', { project: 'mini', version: 1, place: { repo: 'shop', base, branch: 'flowbench/run-mini' }, inputs: { request: 'A note about tea.' }, params: {} }, 'k-start-mini');
     expect(started.status, await started.clone().text()).toBe(200);
     const { runId } = (await started.json()) as { runId: string };
     const evs = await events(runId, 'RunStarted');
-    const ran = evs.find((e) => e['type'] === 'RunStarted') as { dress?: { hash: string; effects: number }; place: { base: string; start?: string } } | undefined;
+    const ran = evs.find((e) => e['type'] === 'RunStarted') as { dress?: { hash: string; effects: number } } | undefined;
     expect(ran?.dress?.hash).toMatch(/^sha256:[0-9a-f]{64}$/);
     expect(ran?.dress?.effects).toBeGreaterThan(0);
-    // the first commit sits on the base and carries the harness; the run starts from it
-    const start = ran?.place.start ?? '';
-    expect(git('rev-parse', `${start}^`)).toBe(base);
-    expect(git('log', '-1', '--format=%s', start)).toMatch(/^Dress with mini /);
-    expect(git('show', `${start}:.flowbench/lock.json`)).toContain('"mini"');
-    // nothing of the run's own files was committed
-    expect(git('diff', '--name-only', base, start).split('\n').filter((f) => f.startsWith('.work/'))).toEqual([]);
-    expect(git('merge-base', '--is-ancestor', start, 'flowbench/run-mini')).toBe('');
+    // the run branch starts at the base; the harness is in the run's checkout, where git does not see it
+    expect(git('merge-base', '--is-ancestor', base, 'flowbench/run-mini')).toBe('');
+    expect(git('diff', '--name-only', base, 'flowbench/run-mini').split('\n').filter((f) => f.startsWith('.flowbench/') || f.startsWith('.claude/') || f.startsWith('.work/'))).toEqual([]);
+    const checkout = join(TMP, 'engine', 'runs', runId, 'checkout');
+    expect(readFileSync(join(checkout, '.flowbench', 'lock.json'), 'utf8')).toContain('"mini"');
     expect(look()).toEqual(before);
     expect(readFileSync(join(SHOP, 'notes.txt'), 'utf8')).toBe('mine, not committed\n');
   });
@@ -144,29 +141,10 @@ describe('a run lays its harness down on its own branch (ADR-0048, ADR-0056)', {
     expect(ran.status, await ran.clone().text()).toBe(200);
     const { runId } = (await ran.json()) as { runId: string };
     await events(runId, 'RunStarted');
-    // the run's branch has the harness's file; the person's branch keeps theirs
-    expect(git('show', `flowbench/run-replace:${owned}`)).not.toBe('the person’s own');
+    // the run works on the harness's file; theirs stays in every history, the run branch's too
+    expect(readFileSync(join(TMP, 'engine', 'runs', runId, 'checkout', owned), 'utf8')).not.toBe('the person’s own\n');
+    expect(git('show', `flowbench/run-replace:${owned}`)).toBe('the person’s own');
     expect(git('show', `main:${owned}`)).toBe('the person’s own');
-    expect(look()).toEqual(before);
-  });
-
-  it('a base that holds another harness has it taken off on the run branch, in the same first commit', async () => {
-    const p = (await (await post('/runs/preflight', { project: 'other', version: 1, repo: 'shop', at: 'flowbench/run-mini' })).json()) as Preflight;
-    expect(p.ok, JSON.stringify(p)).toBe(true);
-    expect(p.dress?.harness.name).toBe('other-mini');
-    expect(p.dress?.replaced?.name).toBe('mini');
-    const base = git('rev-parse', 'flowbench/run-mini');
-    const before = look();
-    const ran = await post('/runs', { project: 'other', version: 1, place: { repo: 'shop', base, branch: 'flowbench/run-other' }, inputs: { request: 'x' }, params: {} }, 'k-start-other');
-    expect(ran.status, await ran.clone().text()).toBe(200);
-    const { runId } = (await ran.json()) as { runId: string };
-    const evs = await events(runId, 'RunStarted');
-    const start = (evs.find((e) => e['type'] === 'RunStarted') as { place: { start: string } }).place.start;
-    expect(git('rev-parse', `${start}^`)).toBe(base);
-    expect(git('log', '-1', '--format=%s', start)).toMatch(/^Dress with other-mini .*, replacing mini /);
-    const lock = git('show', `${start}:.flowbench/lock.json`);
-    expect(lock).toContain('"other-mini"');
-    expect(lock).not.toContain('"name": "mini"');
     expect(look()).toEqual(before);
   });
 });

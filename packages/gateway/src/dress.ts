@@ -1,12 +1,12 @@
 /**
- * The harness a run lays down on its own branch (ADR-0048, ADR-0056): the Gateway asks the engine
- * what the run's base commit holds, asks the Compiler how to dress it with the version's harness
- * (pinned to the hash the version was published with, so a start proves the harness, finding F3),
- * and hands the engine the changes to apply. The engine needs no compiler; the Compiler keeps
- * nothing; the person's repository is only read.
+ * The harness a run lays over its checkout (ADR-0048, ADR-0056): the Gateway asks the engine what
+ * the run's base commit holds, asks the Compiler how to dress it with the version's harness (pinned
+ * to the hash the version was published with, so a start proves the harness, finding F3), and
+ * hands the engine the changes to apply. The engine needs no compiler; the Compiler keeps nothing;
+ * the person's repository is only read, and the harness never enters any history.
  *
- * A base that holds another harness (another workflow, another project) is taken off first, on the
- * run's branch only: the undress and the dress go into the one first commit. A file of the person's
+ * A base that holds another harness (another workflow, another project) has it taken off first, in
+ * the same overlay: the undress's effects, then the dress's. A file of the person's
  * where the harness puts its own is a conflict: the run is refused, naming it, unless the person
  * chose to run on the harness's version for this run (`replace`; theirs stays on their branch).
  */
@@ -164,6 +164,5 @@ export async function planRunDress(d: DressDeps, q: DressAsk): Promise<Result<Pl
   const out: PlannedDress = { commit, harness: p.harness, ...(replaced !== undefined ? { replaced } : {}), files, conflicts, blockers: p.blockers };
   if (p.blockers.length > 0 || conflicts.length > 0) return ok(out);
   const effects = [...(undress?.effects ?? []), ...p.effects];
-  const message = `Dress with ${p.harness.name} ${p.harness.version} (#${p.harness.hash.replace(/^sha256:/, '').slice(0, 8)})${replaced !== undefined ? `, replacing ${replaced.name} ${replaced.version}` : ''}`;
-  return ok({ ...out, dress: { effects, hash: fingerprint(effects), message: message.slice(0, 500) } });
+  return ok({ ...out, dress: { effects, hash: fingerprint(effects) } });
 }

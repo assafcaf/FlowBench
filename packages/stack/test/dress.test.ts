@@ -80,7 +80,9 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await app.close();
-  rmSync(TMP, { recursive: true, force: true });
+  // Windows holds a folder a moment after the processes that worked in it (the agents, git) have
+  // exited, and answers EPERM meanwhile: Node retries those (maxRetries) instead of failing
+  rmSync(TMP, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 });
 
 describe('a run lays its harness down on its own branch (ADR-0048, ADR-0056)', { timeout: 120_000 }, () => {

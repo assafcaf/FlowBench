@@ -112,7 +112,8 @@ export class SqliteLogStore implements LogStore {
     try {
       this.db.pragma('journal_mode = WAL');
       this.db.pragma('synchronous = FULL');
-      this.db.exec(`
+      // one transaction: one sync to disk, not one per statement (each would wait on the disk, slow on Windows)
+      this.db.transaction(() => this.db.exec(`
         CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
         INSERT OR IGNORE INTO meta (k, v) VALUES ('schema', '${SCHEMA_VERSION}');
         CREATE TABLE IF NOT EXISTS events (
@@ -123,7 +124,7 @@ export class SqliteLogStore implements LogStore {
           body TEXT    NOT NULL,
           PRIMARY KEY (run, seq)
         ) WITHOUT ROWID;
-      `);
+      `))();
       this.db.transaction(() => {
         const { v } = proven(SchemaRow, this.db.prepare(`SELECT v FROM meta WHERE k = 'schema'`).get(), 'its schema version');
         if (v !== '1' && v !== '2' && v !== SCHEMA_VERSION) return;

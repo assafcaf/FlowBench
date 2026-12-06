@@ -30,12 +30,13 @@ export class SetupStore {
     try {
       this.db.pragma('journal_mode = WAL');
       this.db.pragma('synchronous = FULL');
-      this.db.exec(`
+      // one transaction: one sync to disk, not one per statement (each would wait on the disk, slow on Windows)
+      this.db.transaction(() => this.db.exec(`
         CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
         INSERT OR IGNORE INTO meta (k, v) VALUES ('schema', '${SCHEMA_VERSION}');
         CREATE TABLE IF NOT EXISTS harnesses (harness TEXT PRIMARY KEY, def TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS secrets (name TEXT PRIMARY KEY, value TEXT NOT NULL);
-      `);
+      `))();
       const v = (this.db.prepare("SELECT v FROM meta WHERE k = 'schema'").get() as { v: string } | undefined)?.v;
       if (v !== SCHEMA_VERSION) throw new Error(`The setup store ${path} has schema ${String(v)}; this engine reads schema ${SCHEMA_VERSION}.`);
       // the secrets' values live here: only the engine's own user reads the file (ADR-0023)

@@ -17,7 +17,6 @@ import { skipReason, useSuite, UI_WORKFLOWS, unexpected } from './support/suite.
 
 const WF = join(UI_WORKFLOWS, 'fidelity-release.json');
 const NOTE_1 = 'Add a changelog line, and call it 2.1 (note one).';
-const NOTE_2 = 'Still not right, stop here (note two).';
 const skip = skipReason({ real: false });
 const s = useSuite('fidelity-release', {
   repos: { shop: { 'README.md': '# Shop\n' } },
@@ -45,10 +44,14 @@ describe.skipIf(skip !== undefined)('release review: routes, loops, order, as de
 
     await run.decide('main.review', 'Rework', NOTE_1);
     await run.waitForStep('main.review', 'needs-you');
-    await run.decide('main.review', 'Rework', NOTE_2);
+    // no tries left: the rework goes nowhere back, so the card asks for no words
+    await run.decide('main.review', 'Rework');
     await run.waitForStep('main.dropped', 'done');
     // the workflow ended at its cancelled End: the run says Cancelled, never Failed
     await run.waitForStatus(/^cancelled$/i);
+    // the gate the person answered finished (its last answer jumped on): done, never skipped
+    expect((await run.steps()).find((x) => x.key === 'main.review')?.state).toBe('done');
+    await ui.shot('release-cancelled');
 
     const evs = await events(ui, run.id);
     expectFaithful(evs, WF);
@@ -78,7 +81,6 @@ describe.skipIf(skip !== undefined)('release review: routes, loops, order, as de
     expect(codes.length).toBe(4);
     expect(codes[1]?.prompt).toContain('missing-ok-marker');
     expect(codes[3]?.prompt).toContain('missing-ok-marker');
-    expect(prompts.every((p) => !p.prompt.includes(NOTE_2))).toBe(true);
 
     // order: code and docs were both asked for before either finished; news waited for pack (after)
     for (const pass of [0, 1]) {

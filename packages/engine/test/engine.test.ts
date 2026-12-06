@@ -144,7 +144,7 @@ describe('engine', () => {
     expect(d.run.state.insts.get('main:a')?.status).toBe('halted');
   });
 
-  it('a gate that rejects goes back through its loop with the comment, then halts when out of tries; Retry gives one more', async () => {
+  it('a gate that rejects goes back through its loop with the comment, then (no comment asked once no tries are left) halts; Retry gives one more', async () => {
     const plan = planOf(
       [
         agent('a'),
@@ -159,7 +159,9 @@ describe('engine', () => {
     await d.settle();
     const turns = d.seen.filter((i): i is Extract<EffectInput, { kind: 'turn' }> => i.kind === 'turn');
     expect(present(turns[1], 'a second turn').prompt).toContain('Shorter, please.');
-    await d.run.answer({ item: ask().id, answer: 'reject', comment: 'Still long.' });
+    // no tries left: a reject sends nothing back, so its words are not asked for
+    expect(ask().commentOn).toEqual([]);
+    await d.run.answer({ item: ask().id, answer: 'reject' });
     await d.settle();
     expect(d.run.state.insts.get('main:g')).toMatchObject({ status: 'halted', halt: { why: 'Sent back once; no tries left' } });
     await d.run.retry({ inst: 'main:g', note: 'One more go.' });

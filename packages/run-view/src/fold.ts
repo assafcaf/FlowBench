@@ -136,6 +136,8 @@ export class RunFold {
 
   /** Gates whose answer sent the run back (the loop forgot them): shown as rejected until they are reached again. */
   private readonly rejected = new Map<InstanceId, { decision: string; comment?: string; at: string }>();
+  /** Steps whose answer or result ran out of tries and jumped on (Jumped.from): they finished, so they are not shown as skipped. */
+  private readonly jumpedFrom = new Set<InstanceId>();
   private readonly limits: ViewLimits;
 
   constructor(private readonly o: RunFoldOptions = {}) {
@@ -219,6 +221,7 @@ export class RunFold {
       case 'InstanceReady': {
         this.putInst(e.inst, { startedAt: e.at, ...(e.line !== undefined ? { line: e.line } : {}) });
         this.rejected.delete(e.inst);
+        this.jumpedFrom.delete(e.inst);
         const p = parseInst(e.inst);
         const st = this.stepOf(e.inst);
         if (st.kind === 'workflow' && st.copies && p.n === undefined) this.newPass(e.inst, e.attempt, e.at);
@@ -253,7 +256,8 @@ export class RunFold {
       case 'Jumped':
         for (const k of e.skipped) {
           this.ended(k, e.at);
-          this.milestone(e.at, 'step', k, ['skip']);
+          if (k === e.from) this.jumpedFrom.add(k);
+          this.milestone(e.at, 'step', k, [k === e.from ? (this.failedScript(k) ? 'failed' : 'done') : 'skip']);
         }
         break;
       case 'Halted': {
@@ -965,7 +969,8 @@ export class RunFold {
     // a trigger fired when its scope opened: the engine records nothing more for it
     const opened = !st && p.kind === 'trigger' && this.core.scopes.has(parseInst(inst).scope) ? this.scopes.get(parseInst(inst).scope)?.at : undefined;
     if (opened !== undefined) return { key, name: p.name, kind: kind ?? p.kind, depth, status: 'done', startedAt: opened, endedAt: opened };
-    const status = statusOf(st, this.failedScript(inst));
+    // the step that decided a jump (an answered gate, a failed check) finished: done or failed, never skipped
+    const status = st?.status === 'skipped' && this.jumpedFrom.has(inst) ? (this.failedScript(inst) ? 'failed' : 'done') : statusOf(st, this.failedScript(inst));
     // a run that ended (abandoned, failed, done) or faulted waits on nobody, whatever its steps' marks say
     const over = this.core.ended !== undefined || this.core.faulted !== undefined;
     const waiting = !over && (st?.status === 'waiting-person' || st?.status === 'halted');

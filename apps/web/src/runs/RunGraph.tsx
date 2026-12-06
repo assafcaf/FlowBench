@@ -22,6 +22,7 @@ import { pastOf } from './needsModel';
 import { missingWord, outputsOf } from './outputs';
 import { RunGraphContext } from './rungraph/context';
 import { PhaseStep, WorkflowPhase } from './rungraph/StepList';
+import { asShown } from '../store/names';
 
 /** The step list (narrow screens, versions no longer kept): rows open their block when they can. */
 export function Steps({ steps, now, onPick, picked }: { steps: StepRow[]; now: number; onPick?: (key: string) => void; picked?: (key: string) => boolean }) {
@@ -146,7 +147,7 @@ export function RunGraph({ run, now, onFile }: { run: RunWithVersion; now: numbe
   const versions = useVersions();
   // the versions kept here are the open project's: another project's vN is another workflow
   const kept = run.version !== undefined && run.project && run.project === projectScope() ? versionOf(versions, run.version) : undefined;
-  const doc = kept?.doc;
+  const doc = kept ? asShown(kept.doc) : undefined;
   const wf = doc ? workflowOf(doc, run.workflowId ?? doc.root) : undefined;
   const states = useMemo(() => (doc && wf ? blockStates(doc, wf.id, run) : undefined), [doc, wf, run]);
   const phases = useMemo(() => (wf && states ? phasesOf(wf, states, run) : []), [wf, states, run]);

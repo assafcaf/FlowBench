@@ -204,3 +204,26 @@ function bypass(succ: Map<string, Connection[]>, first: Connection, guard: strin
   }
   return undefined;
 }
+
+/** F29: the wires into an untyped input carry different artifact types, so it has none (ADR-0052:
+ *  a type is derived only when the wires agree; one is never picked silently). */
+export function checkPortTypes(ctx: Ctx): void {
+  for (const { wf, wi, g } of ctx.workflows()) {
+    for (const s of g.steps) {
+      for (const p of ctx.portsOf(wf, s.id)?.inputs ?? []) {
+        if (!p.conflict) continue;
+        const feeds = p.conflict.map((id) => {
+          const c = must(wf.connections.find((x) => x.id === id), `connection ${id}`);
+          const art = ctx.portsOf(wf, c.from.step)?.outputs.find((o) => o.name === c.from.port)?.artifact;
+          return `${art ?? 'nothing'} from ${q(g, c.from.step)}`;
+        });
+        ctx.report(
+          'F29',
+          { ...stepAt(wf, wi, s), port: p.name },
+          `Input "${p.name}" of ${q(g, s.id)} gets ${feeds.join(' and ')}, so it has no type. Give the input a type, or make the wires carry one type.`,
+          { action: 'pick-artifact' },
+        );
+      }
+    }
+  }
+}

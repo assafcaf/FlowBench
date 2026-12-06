@@ -8,6 +8,7 @@ import type { IconName } from '../ui/icons';
 import { wfOf } from '../store/ops';
 import { isStarted } from '../shell/wfTree';
 import type { LaunchPlan, LaunchStage, LaunchStep, RunFolder, StageState } from './api';
+import { nameOf } from '../store/names';
 
 /** Why Run cannot run now, in words (undefined: it can). Checked in this order. */
 export function runBlocker(o: { offline?: boolean; version?: { n: number; doc: WorkflowFile }; workflow: Slug }): string | undefined {
@@ -120,9 +121,27 @@ export function liveSteps(plan: LaunchStep[], heard: LaunchStep[] | undefined): 
 }
 
 /** The workflow's commands in the saved version: "/<namespace><command>" for each started Trigger, with its inputs. */
-export function commandsOf(doc: WorkflowFile, workflow: Slug): Array<{ command: string; name: string; inputs: Array<{ port: string; label: string }> }> {
+export function commandsOf(
+  doc: WorkflowFile,
+  workflow: Slug,
+): Array<{
+  command: string;
+  name: string;
+  inputs: Array<{ port: string; label: string }>;
+}> {
   const ns = doc.harness.namespace ?? '';
   return (wfOf(doc, workflow)?.steps ?? []).flatMap((s) =>
-    s.kind === 'trigger' && s.on !== 'called' ? [{ command: `/${ns}${s.command ?? s.id}`, name: s.name, inputs: (s.outputs ?? []).map((p) => ({ port: p.name, label: p.artifact ?? p.name })) }] : [],
+    s.kind === 'trigger' && s.on !== 'called'
+      ? [
+          {
+            command: `/${ns}${s.command ?? s.id}`,
+            name: nameOf(doc, workflow, s.id),
+            inputs: (s.outputs ?? []).map((p) => ({
+              port: p.name,
+              label: p.artifact ?? p.name,
+            })),
+          },
+        ]
+      : [],
   );
 }

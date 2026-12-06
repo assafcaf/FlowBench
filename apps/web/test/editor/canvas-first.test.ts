@@ -1,5 +1,6 @@
 /** Round 2, canvas-first editor: wires route around blocks, labels never sit on a block or on
  *  another label, Tidy up is one row and keeps what you placed, and the floating panels' state. */
+import { asShown } from '../../src/store/names';
 import { describe, expect, it } from 'vitest';
 import { estimatedSizes, layoutOverlaps, positionsOf } from '../../src/canvas/derive';
 import { CARD_MAX, CARD_MIN, COL_GAP, sharesColumn, tidy } from '../../src/canvas/layout';
@@ -50,7 +51,7 @@ describe('wire routing and labels', () => {
 
 describe('layout', () => {
   it('Tidy up is one left-to-right row: no wire but a loop runs back, branches stack; an After adds no column', () => {
-    for (const wf of exampleDoc().workflows) {
+    for (const wf of asShown(exampleDoc()).workflows) {
       const pos = tidy(wf, estimatedSizes(wf));
       for (const c of wf.connections.filter((x) => x.kind !== 'loop' && x.kind !== 'message'))
         if (sharesColumn(wf, c)) expect(pos[c.to.step]!.x).toBe(pos[c.from.step]!.x);
@@ -59,7 +60,7 @@ describe('layout', () => {
   });
 
   it('round 4 geometry: ship is one row of 7 columns, about 1,450 px, 64 px apart, no name cut', () => {
-    const ship = wfOf(exampleDoc(), 'ship')!;
+    const ship = wfOf(asShown(exampleDoc()), 'ship')!;
     const sizes = estimatedSizes(ship);
     const pos = tidy(ship, sizes);
     const xs = [...new Set(Object.values(pos).map((p) => p.x))];
@@ -80,7 +81,7 @@ describe('layout', () => {
   });
 
   it('a block without a saved place goes next to its neighbour; nothing else moves', () => {
-    const ship = structuredClone(wfOf(exampleDoc(), 'ship')!);
+    const ship = structuredClone(wfOf(asShown(exampleDoc()), 'ship')!);
     const shown = tidy(ship, estimatedSizes(ship));
     ship.layout = { positions: Object.fromEntries(Object.entries(shown).filter(([id]) => id !== 'summarize')) };
     const pos = positionsOf(ship);

@@ -700,7 +700,6 @@
                   },
                   "required": [
                     "id",
-                    "name",
                     "kind",
                     "on"
                   ],
@@ -868,7 +867,6 @@
                   },
                   "required": [
                     "id",
-                    "name",
                     "kind",
                     "agent",
                     "task"
@@ -972,7 +970,6 @@
                   },
                   "required": [
                     "id",
-                    "name",
                     "kind",
                     "script"
                   ],
@@ -1066,7 +1063,6 @@
                   },
                   "required": [
                     "id",
-                    "name",
                     "kind",
                     "script"
                   ],
@@ -1162,7 +1158,6 @@
                   },
                   "required": [
                     "id",
-                    "name",
                     "kind",
                     "question"
                   ],
@@ -1246,7 +1241,6 @@
                   },
                   "required": [
                     "id",
-                    "name",
                     "kind",
                     "workflow"
                   ],
@@ -1337,7 +1331,6 @@
                   },
                   "required": [
                     "id",
-                    "name",
                     "kind"
                   ],
                   "additionalProperties": false

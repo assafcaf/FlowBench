@@ -8,7 +8,8 @@
  * Actions on the focused row sit under the tree as real buttons, with keys: Enter inspect,
  * C connect, F2 rename, K change kind, Delete delete (with Undo).
  */
-import { workflowPorts, type EffectivePort } from '@flowbench/core';
+import { asShown, nameOf as stepNameOf } from '../store/names';
+import { shownName, workflowPorts, type EffectivePort } from '@flowbench/core';
 import type { Connection, Slug, Step, WorkflowFile } from '@flowbench/schema';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { currentWorkflow, editor, useEditor } from '../store/editor';
@@ -50,7 +51,7 @@ function buildRows(doc: WorkflowFile, wfId: Slug, diags: ReturnType<typeof useDi
   const rows = new Map<string, Row>();
   const roots: Array<{ id: string; i: number; e: number; w: number }> = [];
   if (!wf) return { rows, roots: [] };
-  const ports = workflowPorts(wf, doc.library);
+  const ports = workflowPorts(wf, doc);
   wf.steps.forEach((s, i) => {
     const mine = diags.filter((d) => d.at.workflow === wfId && d.at.step === s.id);
     const sid = `s:${s.id}`;
@@ -108,7 +109,7 @@ function Badge({ e, w }: { e: number; w: number }) {
 const Caret = ({ open }: { open: boolean }) => <Icon name="caret" size={12} className={open ? 'is-open' : undefined} />;
 
 export function Outline() {
-  const doc = useEditor((s) => s.doc);
+  const doc = asShown(useEditor((s) => s.doc));
   const wfId = useEditor(currentWorkflow);
   const sel = useEditor((s) => s.ui.selection);
   const diags = useDiagnostics();
@@ -175,7 +176,7 @@ export function Outline() {
     if (select) selectRow(r);
   };
 
-  const nameOf = (id: Slug) => wf?.steps.find((s) => s.id === id)?.name ?? id;
+  const nameOf = (id: Slug) => stepNameOf(doc, wfId, id);
 
   const del = (r: Row) =>
     editThen(() => {
@@ -185,7 +186,7 @@ export function Outline() {
       const after = visible.slice(idx + 1).find((x) => !inside(x)) ?? visible[idx - 1];
       if (r.type === 'step') {
         st.edit((d) => removeStep(d, wfId, r.step.id));
-        st.toast(`Deleted ${kindWord(r.step.kind).toLowerCase()} "${r.step.name}"`, true);
+        st.toast(`Deleted ${kindWord(r.step.kind).toLowerCase()} "${shownName(r.step)}"`, true);
       } else if (r.type === 'conn' && r.conn) {
         const c = r.conn;
         st.edit((d) => {
@@ -203,7 +204,7 @@ export function Outline() {
           s[key] = (s[key] ?? []).filter((x) => x.name !== pname);
           w.connections = w.connections.filter((c) => !(r.dir === 'in' ? c.to.step === r.step.id && c.to.port === pname : c.from.step === r.step.id && c.from.port === pname));
         });
-        st.toast(`Removed ${r.dir === 'in' ? 'input' : 'output'} "${pname}" of "${r.step.name}"`, true);
+        st.toast(`Removed ${r.dir === 'in' ? 'input' : 'output'} "${pname}" of "${shownName(r.step)}"`, true);
       } else return;
       st.select(null);
       if (after) moveTo(after, false);
@@ -215,7 +216,7 @@ export function Outline() {
       const st = editor().getState();
       if (r.type === 'step') {
         const name = v.trim();
-        if (name && name !== r.step.name)
+        if (name && name !== shownName(r.step))
           st.edit((d) => {
             const s = wfOf(d, wfId)?.steps.find((x) => x.id === r.step.id);
             if (s) s.name = name;
@@ -314,7 +315,7 @@ export function Outline() {
   const rowLabel = (r: Row): string => {
     if (r.type === 'step') {
       const ag = r.step.kind === 'agent' ? `, uses ${r.step.agent}` : '';
-      return `${kindWord(r.step.kind)} ${r.step.name}${ag}${r.err ? `, ${r.err} error${r.err > 1 ? 's' : ''}` : r.warn ? `, ${r.warn} warning${r.warn > 1 ? 's' : ''}` : ''}`;
+      return `${kindWord(r.step.kind)} ${shownName(r.step)}${ag}${r.err ? `, ${r.err} error${r.err > 1 ? 's' : ''}` : r.warn ? `, ${r.warn} warning${r.warn > 1 ? 's' : ''}` : ''}`;
     }
     if (r.type === 'port' && r.port) return `${r.dir === 'in' ? 'Input' : r.step.kind === 'gate' ? 'Decision' : 'Output'} ${r.port.name}${r.port.artifact ? `, ${r.port.artifact}` : ''}, ${r.children.length ? `${r.children.length} connection${r.children.length > 1 ? 's' : ''}` : 'not connected'}`;
     const c = r.conn!;
@@ -331,8 +332,8 @@ export function Outline() {
       body = (
         <input
           className="fb-input x-rename"
-          aria-label={r.type === 'step' ? `New name for ${r.step.name}` : `New name for ${r.port?.name}`}
-          defaultValue={r.type === 'step' ? r.step.name : r.port?.name}
+          aria-label={r.type === 'step' ? `New name for ${shownName(r.step)}` : `New name for ${r.port?.name}`}
+          defaultValue={r.type === 'step' ? shownName(r.step) : r.port?.name}
           autoFocus
           onFocus={(e) => e.currentTarget.select()}
           onKeyDown={(e) => {
@@ -362,7 +363,7 @@ export function Outline() {
             {r.children.length ? <Caret open={isOpen(r)} /> : null}
           </span>
           <TypeIcon kind={{ step: r.step.kind }} size={14} title={k.word} />
-          <span className="x-t">{r.step.name}</span>
+          <span className="x-t">{shownName(r.step)}</span>
           {r.step.kind === 'agent' && r.step.agent ? <Ref kind="agent" name={r.step.agent} /> : null}
           <Badge e={r.err} w={r.warn} />
         </>
@@ -389,7 +390,7 @@ export function Outline() {
           <span className="x-arrow" aria-hidden>
             <Icon name="arrow" size={12} className={r.dir === 'in' ? 'is-back' : undefined} />
           </span>
-          <span className="x-t">{os?.name ?? other.step}</span>
+          <span className="x-t">{os ? shownName(os) : other.step}</span>
           {other.port ? <code className="x-port">{other.port}</code> : null}
           <WireGlyph kind={c.kind} word={false} />
           {c.kind === 'loop' ? <span className="x-tries">≤{c.maxAttempts ?? 3}</span> : null}
@@ -475,7 +476,7 @@ export function Outline() {
           ) : (
             <>
               <div className="x-title">
-                {at.type === 'step' ? at.step.name : at.type === 'port' ? `${at.step.name} · ${at.port?.name}` : `${nameOf(at.conn!.from.step)} → ${nameOf(at.conn!.to.step)}`}
+                {at.type === 'step' ? shownName(at.step) : at.type === 'port' ? `${shownName(at.step)} · ${at.port?.name}` : `${nameOf(at.conn!.from.step)} → ${nameOf(at.conn!.to.step)}`}
               </div>
               <div className="x-btns">
                 {at.type !== 'conn' && (at.type === 'step' ? at.step.kind !== 'end' : at.dir === 'out') ? (

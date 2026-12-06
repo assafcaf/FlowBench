@@ -59,6 +59,7 @@ import { useWireReason } from './wireReason';
 import { CanvasToolbar, MoreRight, ToolRail } from './CanvasToolbar';
 import { useArrowNudge } from './useArrowNudge';
 import { FAR, READ, useFitView } from './useFitView';
+import { asShown, nameNow } from '../store/names';
 
 const nodeTypes = { block: BlockNode };
 const edgeTypes = { wire: Wire };
@@ -212,7 +213,7 @@ function CanvasInner() {
       const pt = 'changedTouches' in event ? event.changedTouches[0]! : event;
       const wf = wfOf(st.doc, wfId);
       if (!wf) return;
-      const ports = workflowPorts(wf, st.doc.library);
+      const ports = workflowPorts(wf, st.doc);
       const handle = cs.fromHandle.id ?? '';
       const fromOut = handle.startsWith(OUT);
       const fromIn = handle.startsWith(IN);
@@ -227,8 +228,8 @@ function CanvasInner() {
         const d = structuredClone(st.doc);
         const dwf = wfOf(d, wfId)!;
         const s = dwf.steps.find((x) => x.id === onNode)!;
-        const there = fromOut ? inputFor(dwf, s, end) : outputFor(d, dwf, s, end);
-        if (!there) return st.toast(fromOut ? `"${s.name}" takes no input: a Trigger only starts a flow.` : `"${s.name}" gives nothing: an End only finishes a flow.`);
+        const there = fromOut ? inputFor(d, dwf, s, end) : outputFor(d, dwf, s, end);
+        if (!there) return st.toast(fromOut ? `"${nameNow(d, wfId, s.id)}" takes no input: a Trigger only starts a flow.` : `"${nameNow(d, wfId, s.id)}" gives nothing: an End only finishes a flow.`);
         const req = fromOut ? { source: end.step, sourceHandle: OUT + port, target: onNode, targetHandle: IN + there } : { source: onNode, sourceHandle: OUT + there, target: end.step, targetHandle: IN + port };
         const probe = probeConnection(d, wfId, req, 'handoff');
         if (!probe.ok) return st.toast(probe.reason);
@@ -236,7 +237,7 @@ function CanvasInner() {
         st.edit((x) => {
           const w = wfOf(x, wfId)!;
           const t = w.steps.find((y) => y.id === onNode)!;
-          if (fromOut) inputFor(w, t, end);
+          if (fromOut) inputFor(x, w, t, end);
           else outputFor(x, w, t, end);
           id = addConnection(w, probe.conn);
         });
@@ -258,8 +259,9 @@ function CanvasInner() {
     const st = editor().getState();
     st.edit((d) => {
       const wf = wfOf(d, wfId);
-      if (!wf) return;
-      const pos = tidy(wf, measured.current);
+      const drawn = wfOf(asShown(d), wfId);
+      if (!wf || !drawn) return;
+      const pos = tidy(drawn, measured.current);
       wf.layout = { ...(wf.layout ?? {}), positions: pos };
     });
     st.toast('Tidied up', true);

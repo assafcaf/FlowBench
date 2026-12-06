@@ -3,6 +3,7 @@
  * siblings folded, the counts direct and in all, the step list holding what started, levels down
  * into nested workflows and their copies. Fixture: fixtures/pad-like (ship › build).
  */
+import { asShown } from '../../src/store/names';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { WorkflowFile } from '@flowbench/schema';
@@ -11,7 +12,8 @@ import { workflowOf } from '../../src/runs/graph';
 import type { Lane, RunView, StepRow } from '../../src/runs/api';
 import { activePath, countWork, foldSiblings, listedSteps, foldWord, laneTree, levelWords, nameOf, nextOf, scopeAt, tileWork, workWords } from '../../src/runs/workspaceModel';
 
-const doc = JSON.parse(readFileSync(join(__dirname, '../../../../fixtures/pad-like/workflow.json'), 'utf8')) as WorkflowFile;
+// as the run page draws it: named and with nested ports (ADR-0052)
+const doc = asShown(JSON.parse(readFileSync(join(__dirname, '../../../../fixtures/pad-like/workflow.json'), 'utf8')) as WorkflowFile);
 const ship = workflowOf(doc, 'ship')!;
 
 const L = (id: string, key: string, who: string, state: Lane['state'], parent?: string): Lane => ({ id, key, kind: 'agent', who, state, ...(parent ? { parent } : {}) });

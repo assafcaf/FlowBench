@@ -17,7 +17,7 @@
  * cut and listed too. End inputs of the original that only the moved part fed are removed.
  */
 import type { Connection, EndStep, Slug, Step, Workflow, WorkflowFile } from '@flowbench/schema';
-import { STARTING_KINDS, buildGraph, reachable } from '../graph/index.js';
+import { STARTING_KINDS, buildGraph, reachable, stepName } from '../graph/index.js';
 import { uniqueName } from './names.js';
 import { must } from '../fault.js';
 
@@ -106,10 +106,12 @@ export function splitWorkflow(file: WorkflowFile, workflowId: Slug, triggerId: S
     });
 
   const taken = new Set(f.workflows.map((w) => w.id));
-  const id = uniqueName(slugOf(trigger.name) || slugOf(trigger.id) || 'workflow', taken);
+  // The new workflow is named after its Trigger, as the canvas shows it (ADR-0052).
+  const triggerName = stepName(f, wf.id, trigger.id);
+  const id = uniqueName(slugOf(triggerName) || slugOf(trigger.id) || 'workflow', taken);
   const next: Workflow = {
     id,
-    name: trigger.name,
+    name: triggerName,
     description: '',
     steps: [...wf.steps.filter((s) => movedSet.has(s.id)), ...copySteps].sort((x, y) => wf.steps.findIndex((s) => s.id === x.id) - wf.steps.findIndex((s) => s.id === y.id)),
     connections: newConns,

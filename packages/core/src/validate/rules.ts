@@ -38,7 +38,6 @@ export const RULES: Readonly<Record<RuleId, RuleInfo>> = Object.fromEntries(
     r('C18', 'Peers are other agent steps of the same workflow'),
     r('C19', 'Peers have no connection between them'),
     r('C29', 'A workflow does not contain itself'),
-    r('F11', "A workflow block's ports equal the nested workflow's Trigger outputs and End inputs"),
     r('C24', 'A script step writes only its output ports'),
     r('F12', 'doneWhen.judgedBy is a check or gate downstream of the step'),
     r('C4', 'Every {{name}} is a param; compile params have a value; script bodies do not use target params'),
@@ -66,6 +65,8 @@ export const RULES: Readonly<Record<RuleId, RuleInfo>> = Object.fromEntries(
     r('F26', 'Text an agent reads names none of the platform\'s plumbing (fb.sh, .flowbench/bin, SCRIPT OK): the engine runs checks, fills settings and gives run files'),
     r('F27', 'An agent can do what it is told: a command its text gives needs Bash, an output its step writes needs Write or Edit, a need or plugin needs its server\'s tools not denied'),
     r('F28', 'A workflow that passes every other rule makes a run plan the engine accepts, so a valid workflow can always run'),
+    r('F29', 'The wires into an input with no type carry one artifact type, so the input takes it'),
+    r('F30', 'No two blocks of a workflow show the same name (runs show blocks by name)', 'warning'),
   ].map((x) => [x.id, x]),
 );
 

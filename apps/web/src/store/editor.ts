@@ -3,6 +3,7 @@
  * are derived from it per render; positions live in `workflow.layout`), `ui` holds selection,
  * open workflow, drawer, picker and route, `past`/`future` hold undo history (max 100 docs).
  */
+import { adoptDerived } from '@flowbench/core';
 import type { ConnectionKind, Slug, WorkflowFile } from '@flowbench/schema';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import { useStore } from 'zustand';
@@ -190,8 +191,15 @@ export function createEditor(
     startDraft: () => {
       if (get().draft) return;
       lastKey = undefined;
+      // A file saved before ADR-0052 stored names and Workflow-block ports the app now works out;
+      // the draft starts without the ones it would show anyway, so no block looks different and
+      // the base carries the same change (a draft never shows it as an edit of the person's).
+      const saved = get().doc;
+      const migrated = clone(saved);
+      const r = adoptDerived(migrated);
+      const base = r.names || r.ports ? migrated : saved;
       // Undo stays inside the draft: it never reaches back past the saved workflow.
-      set({ draft: { base: get().doc, since: now() }, discarded: null, past: [], future: [] });
+      set({ doc: base, draft: { base, since: now() }, discarded: null, past: [], future: [] });
     },
     commitDraft: () => {
       const d = get().draft;

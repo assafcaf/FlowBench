@@ -1,3 +1,4 @@
+import { shownName } from '@flowbench/core';
 /**
  * From `fb.sh` keys to the blocks of the run's workflow (design-2 §4.3). Pure: the run page draws
  * the version's graph with these states, the summary line counts them, and the selected-block
@@ -201,7 +202,14 @@ export function summaryParts(wf: Workflow, states: Map<Slug, BlockRun>, run: Pic
   const of = (st: BlockState) => order.filter((s) => states.get(s.id)?.state === st);
   const named = (st: BlockState, verb: string): SummaryPart[] => {
     const list = of(st);
-    return list.length ? [{ state: st, text: `${list.map((s) => s.name).join(', ')} ${verb}` }] : [];
+    return list.length
+      ? [
+          {
+            state: st,
+            text: `${list.map((s) => shownName(s)).join(', ')} ${verb}`,
+          },
+        ]
+      : [];
   };
   const counted = (st: BlockState, word: string): SummaryPart[] => {
     const n = of(st).length;

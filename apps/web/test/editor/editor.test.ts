@@ -1,5 +1,6 @@
 /** T08 web editor: store, derived canvas, wire refusal, layout, Library ops, validate feed. */
-import { validate } from '@flowbench/core';
+import { asShown } from '../../src/store/names';
+import { validate, workflowPorts } from '@flowbench/core';
 import type { WorkflowFile } from '@flowbench/schema';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { probeConnection } from '../../src/canvas/connect';
@@ -8,7 +9,7 @@ import { estimatedSizes } from '../../src/canvas/derive';
 import { tidy } from '../../src/canvas/layout';
 import { libraryRows } from '../../src/library/LibraryList';
 import { createEditor, currentWorkflow, HISTORY_MAX, installEditor } from '../../src/store/editor';
-import { addStep, addWorkflow, nestedPorts, removeStep, renameEntity, slugify, portify, trailTo, usagesOf, wfOf, workflowPortsStale } from '../../src/store/ops';
+import { addStep, addWorkflow, nestedPorts, removeStep, renameEntity, slugify, portify, trailTo, usagesOf, wfOf } from '../../src/store/ops';
 import { exampleDoc } from '../../src/store/persist';
 import { href, hrefWith, parseLocation, parseRoute, parseSelection, setProjectScope } from '../../src/store/route';
 import { pickOptions } from '../../src/ui/Picker';
@@ -227,7 +228,7 @@ describe('canvas: refuse bad wires while drawing (core checks)', () => {
 
 describe('layout', () => {
   it('Tidy up places cards left to right without overlap', () => {
-    for (const wf of doc.workflows) {
+    for (const wf of asShown(doc).workflows) {
       const pos = tidy(wf, estimatedSizes(wf));
       expect(layoutOverlaps(wf, pos)).toBe(false);
       expect(pos.start!.x).toBeLessThan(pos[wf.steps[wf.steps.length - 1]!.id]!.x);
@@ -235,7 +236,7 @@ describe('layout', () => {
   });
 
   it('a saved layout that is too tight for the cards is tidied for display', () => {
-    const ship = wfOf(doc, 'ship')!;
+    const ship = wfOf(asShown(doc), 'ship')!;
     expect(layoutOverlaps(ship, ship.layout!.positions)).toBe(true);
     expect(layoutOverlaps(ship, positionsOf(ship))).toBe(false);
   });
@@ -268,7 +269,15 @@ describe('ops: blocks and Library', () => {
         { name: 'tests', artifact: 'test-suite' },
       ],
     });
-    expect(workflowPortsStale(d, wfOf(d, 'ship')!.steps.find((s) => s.id === 'build')!)).toBe(false);
+    const shown = workflowPorts(wfOf(d, 'ship')!, d).get('build');
+    expect(shown?.inputs.map((p) => [p.name, p.artifact])).toEqual([
+      ['plan', 'plan'],
+      ['tasks', 'task-list'],
+    ]);
+    expect(shown?.outputs.map((p) => [p.name, p.artifact])).toEqual([
+      ['change', 'diff'],
+      ['tests', 'test-suite'],
+    ]);
   });
 
   it('renaming a Library entity follows every reference, so validation stays clean', () => {

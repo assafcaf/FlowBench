@@ -12,8 +12,8 @@ describe('newWorkflow', () => {
       name: 'Triage',
       description: '',
       steps: [
-        { id: 'start', kind: 'trigger', name: 'Start', on: 'manual', command: 'triage', outputs: [{ name: 'request', artifact: 'request' }] },
-        { id: 'done', kind: 'end', name: 'Done', inputs: [{ name: 'request', artifact: 'request' }] },
+        { id: 'start', kind: 'trigger', on: 'manual', command: 'triage', outputs: [{ name: 'request', artifact: 'request' }] },
+        { id: 'done', kind: 'end', inputs: [{ name: 'request', artifact: 'request' }] },
       ],
       connections: [{ id: 'start-done', kind: 'handoff', from: { step: 'start', port: 'request' }, to: { step: 'done', port: 'request' } }],
     });
@@ -31,7 +31,7 @@ describe('newWorkflow', () => {
 
   it('a started one hands on its given input; command and hint are kept', () => {
     const w = newWorkflow(mini(), { id: 'main', name: 'Fix', started: true, command: 'fix', argumentHint: '<bug>', input: { name: 'bug_report', artifact: 'bug-report' } });
-    expect(w.steps[0]).toEqual({ id: 'start', kind: 'trigger', name: 'Start', on: 'manual', command: 'fix', argumentHint: '<bug>', outputs: [{ name: 'bug_report', artifact: 'bug-report' }] });
+    expect(w.steps[0]).toEqual({ id: 'start', kind: 'trigger', on: 'manual', command: 'fix', argumentHint: '<bug>', outputs: [{ name: 'bug_report', artifact: 'bug-report' }] });
     expect(w.connections).toEqual([{ id: 'start-done', kind: 'handoff', from: { step: 'start', port: 'bug_report' }, to: { step: 'done', port: 'bug_report' } }]);
   });
 
@@ -42,8 +42,8 @@ describe('newWorkflow', () => {
       name: 'Wave',
       description: '',
       steps: [
-        { id: 'start', kind: 'trigger', name: 'Start', on: 'called', outputs: [] },
-        { id: 'done', kind: 'end', name: 'Done', inputs: [] },
+        { id: 'start', kind: 'trigger', on: 'called', outputs: [] },
+        { id: 'done', kind: 'end', inputs: [] },
       ],
       connections: [{ id: 'start-done', kind: 'after', from: { step: 'start' }, to: { step: 'done' } }],
     });

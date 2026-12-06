@@ -234,23 +234,6 @@ const cases: Case[] = [
     },
   },
   {
-    file: 'f11-workflow-block-ports',
-    make: (f) => {
-      withInner(f);
-      const steps = wf(f).steps;
-      steps[1] = {
-        id: 'plan',
-        kind: 'workflow',
-        name: 'Draft plan',
-        workflow: 'inner',
-        inputs: [{ name: 'spec', artifact: 'ticket' }],
-        outputs: [{ name: 'plan', artifact: 'plan' }],
-      };
-      conn(f, 'c1').to = { step: 'plan', port: 'spec' };
-      conn(f, 'c4').to = { step: 'plan', port: 'spec' };
-    },
-  },
-  {
     file: 'c24-script-writes-unknown-port',
     make: (f) => {
       f.library.scripts.push({ name: 'stamp', description: 'Stamps the plan', runtime: 'bash', body: 'cp "$1" "$2"\n' });
@@ -268,6 +251,15 @@ const cases: Case[] = [
       wf(f).connections.push(h('c5', ['stamp', 'plan'], ['approve', 'plan']));
     },
   },
+  {
+    file: 'f29-inputs-disagree-on-type',
+    make: (f) => {
+      const approve = step(f, 'approve');
+      approve.inputs = [{ name: 'plan' }];
+      wf(f).connections.push(h('c5', ['start', 'ticket'], ['approve', 'plan']));
+    },
+  },
+  { file: 'f30-two-blocks-one-name', warning: true, make: (f) => void (step(f, 'approve').name = 'plan') },
   { file: 'f12-judged-by-earlier-step', make: (f) => void (must(must(agent(f, 'plan').doneWhen, 'agent(f, \'plan\').doneWhen')[0], 'agent(f, \'plan\').doneWhen[0]').judgedBy = 'start') },
   { file: 'c4-unknown-param', make: (f) => void (agent(f, 'plan').task = 'Write the plan and link it in {{tracker}}.') },
   { file: 'f13-absolute-artifact-path', make: (f) => void (must(f.library.artifacts[1], 'f.library.artifacts[1]').path = '/tmp/plan.md') },

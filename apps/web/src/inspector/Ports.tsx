@@ -3,11 +3,12 @@
  * other end), its problem as the row's state, and a ⋯ menu for Connect, Change type, Rename,
  * Remove while drafting. An unconnected port offers Connect right on the row.
  */
+import { nameOf as stepNameOf } from '../store/names';
 import { workflowPorts, type EffectivePort } from '@flowbench/core';
 import type { Connection, Port, Slug, Step, WorkflowFile } from '@flowbench/schema';
 import { useState } from 'react';
 import { editor } from '../store/editor';
-import { portify, typeOnward, uniqueName, wfOf } from '../store/ops';
+import { portify, uniqueName, wfOf } from '../store/ops';
 import { StepChip } from '../ui/Chip';
 import { Button, CommitInput } from '../ui/controls';
 import { Menu, type MenuItem } from '../ui/Menu';
@@ -35,12 +36,12 @@ function ConnRow({ doc, wf, c, dir, lead }: { doc: WorkflowFile; wf: Slug; c: Co
   const other = w?.steps.find((s) => s.id === otherId);
   const otherPort = dir === 'in' ? c.from.port : c.to.port;
   const open = () => editor().getState().select({ kind: 'connection', id: c.id });
-  const name = other?.name ?? otherId;
+  const name = other ? stepNameOf(doc, wf, otherId) : otherId;
   return (
     <li>
       {lead ? <span className="x-lead">{dir === 'in' ? 'After' : 'Before'}</span> : null}
       {c.kind !== 'handoff' && !lead ? <WireGlyph kind={c.kind} word={false} /> : null}
-      <StepChip step={other ?? { id: otherId, name, kind: 'agent' }} workflow={wf} port={otherPort} onClick={open} aria-label={`${dir === 'in' ? 'From' : 'To'} ${name}${otherPort ? ` ${otherPort}` : ''}: open the connection`} />
+      <StepChip step={other ?? { id: otherId, kind: 'agent' }} workflow={wf} port={otherPort} onClick={open} aria-label={`${dir === 'in' ? 'From' : 'To'} ${name}${otherPort ? ` ${otherPort}` : ''}: open the connection`} />
       {c.kind === 'loop' ? <span className="x-tries">{c.maxAttempts ?? 3} tries</span> : null}
     </li>
   );
@@ -65,17 +66,12 @@ function PortRow({ doc, wf, step, p, dir, editable, flow }: { doc: WorkflowFile;
           kind: 'artifact',
           title: `What does ${p.name} carry?`,
           allowNew: true,
-          onPick: (name) => {
-            let onward: string[] = [];
-            editStep(wf, step.id, (s, d) => {
+          // Inputs with no type of their own take it from the wires into them (ADR-0052): nothing to pass on.
+          onPick: (name) =>
+            editStep(wf, step.id, (s) => {
               const port = s[key]?.find((x) => x.name === p.name);
-              if (!port) return;
-              port.artifact = name;
-              // an output's new type goes on to the inputs it alone feeds that have none yet
-              if (dir === 'out') onward = typeOnward(d, wf, step.id, p.name, name);
-            });
-            if (onward.length) editor().getState().toast(`${onward.map((n) => `"${n}"`).join(', ')} ${onward.length > 1 ? 'take' : 'takes'} ${name} too.`, true);
-          },
+              if (port) port.artifact = name;
+            }),
         }),
     });
     items.push({ label: 'Rename', run: () => setRenaming(true) });
@@ -176,7 +172,7 @@ function PortRow({ doc, wf, step, p, dir, editable, flow }: { doc: WorkflowFile;
 export function PortsEditor({ doc, wf, step }: { doc: WorkflowFile; wf: Slug; step: Step }) {
   const locked = useLocked();
   const w = wfOf(doc, wf);
-  const eff = w ? workflowPorts(w, doc.library).get(step.id) : undefined;
+  const eff = w ? workflowPorts(w, doc).get(step.id) : undefined;
   const flow = useConnectFlow(wf);
   const fixed = step.kind === 'check' || step.kind === 'workflow';
   const after = (w?.connections ?? []).filter((c) => c.kind === 'after' && (c.from.step === step.id || c.to.step === step.id));

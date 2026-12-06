@@ -3,6 +3,7 @@
  * marks on the step they judge, a fired loop in words, which phases open by themselves.
  * Fixture: fixtures/pad-like (ship › build; build's Tests pass? judges Implement and loops back to it).
  */
+import { asShown } from '../../src/store/names';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { WorkflowFile } from '@flowbench/schema';
@@ -11,7 +12,8 @@ import { blockStates, workflowOf } from '../../src/runs/graph';
 import { judgedBy, openPhases, phaseOfBlock, phasesOf, phaseShare, phaseState, retryWord } from '../../src/runs/progress';
 import type { StepRow } from '../../src/runs/api';
 
-const doc = JSON.parse(readFileSync(join(__dirname, '../../../../fixtures/pad-like/workflow.json'), 'utf8')) as WorkflowFile;
+// as the run page draws it: named and with nested ports (ADR-0052)
+const doc = asShown(JSON.parse(readFileSync(join(__dirname, '../../../../fixtures/pad-like/workflow.json'), 'utf8')) as WorkflowFile);
 const ship = workflowOf(doc, 'ship')!;
 const build = workflowOf(doc, 'build')!;
 const row = (key: string, status?: StepRow['status'], o: Partial<StepRow> = {}): StepRow => ({ key, name: key, kind: 'agent', depth: key.split('.').length - 2, ...(status ? { status } : {}), ...o });

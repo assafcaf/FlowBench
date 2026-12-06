@@ -18,7 +18,9 @@ import { RunPlanSchema } from './runplan.js';
 // 1.9: `resumeHalt`, one way on from every halt (ADR-0051); `retry` stays as its deprecated alias.
 // 1.10: a harness's readiness says what tool servers it takes and its folder slots; plans pin tool servers (ADR-0047)
 // 1.11: /v1/repos/read, /v1/check and a start's dress (ADR-0048, ADR-0056)
-export const ENGINE_API_CONTRACT = 'engine-api/1.11';
+// 1.12: a run's folder on the engine's disk (`RunSummary.folder`, ADR-0049 amendment 1).
+// 1.13: a harness's readiness names the variables the engine signed it in with to check it (`signedInWith`, AC21)
+export const ENGINE_API_CONTRACT = 'engine-api/1.13';
 export const ENGINE_API_SERVICE = 'engine-api';
 
 /** The header every request names its contract in, and the one that carries the service token. */
@@ -97,6 +99,8 @@ export const RunSummary = z.strictObject({
   startedAt: z.iso.datetime({ offset: true }),
   /** 1.1: an imported run (ES27, `import/0`): a record of an old run, never run here. */
   imported: z.literal(true).optional(),
+  /** 1.9: where the run's own folder is on the engine's disk (ADR-0049), so an operator can find it; absent for an imported run. */
+  folder: z.string().min(1).optional(),
 });
 export type RunSummary = z.infer<typeof RunSummary>;
 

@@ -2,7 +2,7 @@ import { ENGINE_API_CONTRACT, ENGINE_API_LIMITS, ENGINE_CONTRACT, checkEvent, ty
 import type { TurnCall } from '@flowbench/engine-node';
 import { existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { TOKEN, agent, clone, command, engine, settled, startBody, writingRunner } from './support.js';
+import { TOKEN, agent, clone, command, engine, placeOf, settled, startBody, writingRunner } from './support.js';
 
 const types = (events: unknown): string[] =>
   (events as unknown[]).map((l) => {
@@ -25,7 +25,8 @@ describe('the engine over HTTP', () => {
       expect(types(evs).at(-1)).toBe('RunEnded');
       expect((page.body as { last: number }).last).toBe(evs.at(-1)?.seq);
       const list = await e.get('/v1/runs');
-      expect(list.body).toEqual({ runs: [{ runId: 'run1', status: 'ended', seq: evs.length, workflow: 'main', project: 'p1', startedAt: evs[0]?.at }] });
+      // the run's folder on the engine's disk is named for an operator (ADR-0049)
+      expect(list.body).toEqual({ runs: [{ runId: 'run1', status: 'ended', seq: evs.length, workflow: 'main', project: 'p1', startedAt: evs[0]?.at, folder: placeOf(e.cfg.dataDir, 'run1') }] });
       // a page after the end is empty, and its last is where the client already is
       expect((await e.get(`/v1/runs/run1/events?after=${String(evs.length)}`)).body).toEqual({ runId: 'run1', events: [], last: evs.length });
       // a page shorter than the log names the log's last seq (1.4), so a reader knows to read on

@@ -187,7 +187,7 @@ describe('run tools on the Gateway', () => {
     expect(await callRunTool(client, c, 'continue_run', { run: 'run-a', dryRun: true })).toMatchObject({ ok: true, settings: [{ name: 'use_tracker', need: 'tracker', choices: ['jira', 'github-issues'], hint: 'github-issues' }, { name: 'test_command', description: 'How the tests run' }] });
     // nothing given, or a pick that is not a choice: one error naming every setting still to give, and nothing launched
     const none = await callRunTool(client, c, 'continue_run', { run: 'run-a' });
-    expect(none).toMatchObject({ ok: false, error: 'The repo leaves settings empty that the run needs. Pass settings with use_tracker (the tracker this repo uses: jira or github-issues; it points at github-issues), test_command (How the tests run); they are saved to the repo\'s .flowbench/config.env and committed with the run.' });
+    expect(none).toMatchObject({ ok: false, error: 'The repo leaves settings empty that the run needs. Pass settings with use_tracker (the tracker this repo uses: jira or github-issues; it points at github-issues), test_command (How the tests run); they travel with the run, and the repository is not written.' });
     expect(await callRunTool(client, c, 'continue_run', { run: 'run-a', settings: { use_tracker: 'linear', test_command: 'npm test' } })).toMatchObject({ ok: false, error: expect.stringContaining('Pass settings with use_tracker (') as unknown });
     expect(await callRunTool(client, c, 'continue_run', { run: 'run-a', settings: { use_tracker: 'jira', test_command: 'npm\ntest' } })).toMatchObject({ ok: false, error: expect.stringContaining('Pass settings with test_command (') as unknown });
     expect(posts.filter((p) => p.path === '/runs/launch')).toEqual([]);

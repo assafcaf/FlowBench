@@ -79,9 +79,9 @@ describe('the /runs routes', () => {
       });
       stream.end();
       await until(() => s.streams.size === 1);
-      s.runs.broadcast({ type: 'launch', token: 't', step: { stage: 'dress', state: 'running', text: '' } });
+      s.runs.broadcast({ type: 'launch', token: 't', step: { stage: 'check', state: 'running', text: '' } });
       await until(() => events.length === 1);
-      expect(events[0]).toMatchObject({ type: 'launch', token: 't', step: { stage: 'dress' } });
+      expect(events[0]).toMatchObject({ type: 'launch', token: 't', step: { stage: 'check' } });
       stream.destroy();
       await until(() => s.streams.size === 0);
 

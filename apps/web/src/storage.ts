@@ -15,7 +15,10 @@ export const KEYS = {
   assistantFull: 'flowbench.claude.full',
   talkWidth: 'flowbench.talk.width',
   talkWide: 'flowbench.talk.wide',
+  bandHeight: 'flowbench.runGraph.height',
   lastCompile: 'flowbench.lastCompile.v1',
+  /** The name and address a person gave for their commits of a run's work when their repository named none (a prefill only). */
+  commitAuthor: 'flowbench.commitAuthor.v1',
   /** The project this browser opened last (the Registry keeps the projects). */
   openProject: 'flowbench.openProject',
   /** The last dress of a project into a repo. */

@@ -12,6 +12,10 @@ import { Icon } from '../ui/Icon';
 export const LockedCtx = createContext(false);
 export const useLocked = (): boolean => useContext(LockedCtx);
 
+/** False where the panel shows a doc other than the editor's (a run's pinned version): the editor's
+ * findings are about its own draft, so they are left out. */
+export const FindingsCtx = createContext(true);
+
 /** Edits the step `id` of workflow `wf`; edits with the same `key` fold while typing. */
 export function editStep<K extends Step['kind']>(wf: Slug, id: Slug, fn: (s: Extract<Step, { kind: K }>, doc: WorkflowFile) => void, key?: string): void {
   editThen(() =>

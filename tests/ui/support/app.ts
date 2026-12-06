@@ -126,7 +126,7 @@ export class App {
     return new Editor(this);
   }
 
-  /** On an open workflow: Run › pick the repository › fill the trigger's inputs › Dress, commit and run. */
+  /** On an open workflow: Run › pick the repository › fill the trigger's inputs › Run (ADR-0048: nothing is written to the repository). */
   async startRun(o: { repo: string; inputs?: readonly string[] }): Promise<RunPage> {
     const run = this.page.locator(SELECTORS.headPrimary);
     await run.waitFor();

@@ -50,6 +50,12 @@ interface Held {
   old?: { lines: ImportedEvent[]; page?: { run: RunView; lines: TranscriptLine[] } };
 }
 
+/** The run as the fold has it, plus where the engine keeps it on its disk, when the engine names that (ADR-0049). */
+function withFolder<R extends { engineFolder?: string }>(r: R, m: MyRun): R {
+  const folder = m.engine?.folder;
+  return folder === undefined ? r : { ...r, engineFolder: folder };
+}
+
 /** The wait before the `n`th try (1, 2, …): 2 s, doubling, at most a minute. */
 export const backoffMs = (n: number): number => Math.min(2000 * 2 ** (n - 1), 60_000);
 
@@ -153,7 +159,7 @@ export class RunsSource {
           // only a run whose log grew past what the fold holds is read again (the list names each
           // run's last event); a finished run's summary does not change: read it once
           if (h.fold.seq === 0 || (!FINISHED.has(h.fold.summary().state) && behind(m, h.fold.seq))) await this.catchUp(h);
-          out.push(h.fold.summary());
+          out.push(withFolder(h.fold.summary(), m));
         }),
     );
     for (const r of out) {
@@ -176,7 +182,8 @@ export class RunsSource {
     if (h.old?.page) return h.old.page;
     const v = h.fold.view();
     const as = this.continuedAs(runId);
-    return as === undefined ? v : { ...v, run: { ...v.run, continuedAs: as } };
+    const run = withFolder(v.run, h.mine);
+    return { ...v, run: as === undefined ? run : { ...run, continuedAs: as } };
   }
 
   private async find(runId: string): Promise<Held> {
@@ -255,7 +262,44 @@ export class RunsSource {
 
   /** One command to a run. */
   async command(runId: string, type: RunCommandType, body: Record<string, unknown>): Promise<void> {
-    unwrap(await this.gw.command(runId, crypto.randomUUID(), type, body));
+    await this.commandAt(runId, type, body);
+  }
+
+  /** One command to a run; answers the seq the run's log reached with it. */
+  async commandAt(runId: string, type: RunCommandType, body: Record<string, unknown>): Promise<number> {
+    return unwrap(await this.gw.command(runId, crypto.randomUUID(), type, body)).seq;
+  }
+
+  /**
+   * Brings the fold up to `seq` over the run's stream, one event at a time as for a live run, then
+   * stops: a person's act on a finished run (a commit of its work) is drawn from its own event, never
+   * from a second read of the page. An engine that no longer holds the run refuses the stream: the
+   * events are then read from the log instead.
+   */
+  async followTo(runId: string, seq: number, changed: () => void): Promise<void> {
+    const h = this.held.get(runId) ?? (await this.find(runId));
+    if (h.old || h.fold.seq >= seq) return;
+    const stop = new AbortController();
+    // one try: a link that drops, or an engine that refuses it, sends the read to the log
+    const once = (): Promise<void> => Promise.reject(new Error('the stream is not served now'));
+    try {
+      const it = this.gw.stream(runId, h.fold.seq, stop.signal, () => undefined, once);
+      while (h.fold.seq < seq) {
+        const next = await it.next();
+        if (next.done === true) break;
+        if (next.value.seq <= h.fold.seq) continue;
+        this.fold(h, next.value);
+        if (!isSkipped(next.value)) changed();
+      }
+    } catch {
+      // read from the log below
+    } finally {
+      stop.abort();
+    }
+    if (h.fold.seq < seq) {
+      await this.catchUp(h);
+      changed();
+    }
   }
 
   /** The fold of a run, caught up when nothing is held yet. */

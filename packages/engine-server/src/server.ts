@@ -15,7 +15,7 @@ import { DRESS_BASE_DIRS, DRESS_STATE_PATHS, RUN_LAYOUT, checkEvent, factsOfServ
 import { factsOf, harnessOf, type ServerDefs } from '@flowbench/agent-acp';
 import { fingerprint, repoFolder, urlOf } from '@flowbench/service-node';
 import type { Workers } from '@flowbench/engine';
-import { SqliteLogStore, cloneIn, commitIn, readAt, dropMirror, makeRunPlace, mirrorBranch, nodeWorkers, removeRunPlace, runPlaceIn, syncClone, type DressEffect, type MachineTools, type TurnRunner } from '@flowbench/engine-node';
+import { SqliteLogStore, cloneIn, commitIn, readAt, dropMirror, makeRunPlace, mirrorBranch, nodeWorkers, removeRunPlace, runFolder, runPlaceIn, syncClone, type DressEffect, type MachineTools, type TurnRunner } from '@flowbench/engine-node';
 import { CommandStore, Idempotent, KEY_DAYS } from './commands.js';
 import type { EngineConfig } from './config.js';
 import { CallSecrets, guarded } from './guard.js';
@@ -46,6 +46,8 @@ export interface EngineDeps {
   /** Whether file permission bits protect secrets here (not on Windows). */
   posix: boolean;
   report: (what: string, error: unknown) => void;
+  /** What an operator should know that is not an error: the process log. */
+  info?: (what: string) => void;
 }
 
 /** A repeating timer: runs `f` every `ms`; the answer stops it. */
@@ -63,7 +65,7 @@ const HOUR = 60 * 60 * 1000;
 
 export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<RunningEngine> {
   // a run's own folder (ADR-0022): its files, its checkout and its worktrees
-  const runDir = (runId: string): string => join(cfg.dataDir, 'runs', runId);
+  const runDir = (runId: string, layout: RunLayout | undefined): string => runFolder(cfg.dataDir, runId, layout);
   // ADR-0044: a repository by name, from FLOWBENCH_ENGINE_REPOS or the repositories folder, read when asked (one added since this engine started is found)
   const repoOf = (name: string): string | undefined => repoFolder(cfg.repos, cfg.reposRoot, name);
   const machine = d.machine;
@@ -155,7 +157,8 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
     // a run that continues another starts from that run's work: its branch's head
     const c = start.continues;
     if (c !== undefined && c.commit !== start.place.base) return fail('invalid', `A run that continues ${c.run} starts from its work: place.base must be ${c.commit}.`);
-    const dir = runDir(runId);
+    // a new run: its folder in the layout it records (ADR-0049 amendment 1)
+    const dir = runDir(runId, RUN_LAYOUT);
     try {
       await mkdir(dirname(overlayFile(hash)), { recursive: true });
       await writeFile(overlayFile(hash), JSON.stringify(dress.effects));
@@ -183,7 +186,7 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
         const overlay = await overlayOf(runId);
         const ours = overlay !== undefined;
         const clone = ours ? cloneIn(cfg.dataDir, pin.repo) : source;
-        const place = await makeRunPlace(clone, runDir(runId), runId, { base: pin.base, branch: pin.branch, layout, overlay });
+        const place = await makeRunPlace(clone, runDir(runId, layout), runId, { base: pin.base, branch: pin.branch, layout, overlay });
         const mirror = ours ? () => mirrorBranch(clone, source, pin.branch) : undefined;
         return guarded(nodeWorkers({ place, runner, tools: d.tools, ...(mirror !== undefined ? { mirror } : {}) }), { turnDeadlineMs: cfg.turnDeadlineMs, effectDeadlineMs: cfg.effectDeadlineMs, secrets, calls });
       })());
@@ -211,11 +214,12 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
     const clone = repo === undefined ? undefined : cloneIn(cfg.dataDir, repo);
     const ours = clone !== undefined && existsSync(clone) ? clone : undefined;
     if (ours === undefined && source === undefined && branches.length > 0) throw new Error(`This engine has no clone of the run's repository, so it cannot delete its branches (${branches.join(', ')}). Delete the run keeping its branches.`);
-    const gone = await removeRunPlace(ours ?? source, runDir(runId), ours !== undefined ? branches : []);
+    const dir = runDir(runId, await layoutOf(runId));
+    const gone = await removeRunPlace(ours ?? source, dir, ours !== undefined ? branches : []);
     const deleted = new Set(gone.branches);
     if (source !== undefined) {
       // a run started before ADR-0048 had its worktrees in the person's repository
-      const old = await removeRunPlace(source, runDir(runId), []);
+      const old = await removeRunPlace(source, dir, []);
       for (const b of branches) if (await dropMirror(source, b)) deleted.add(b);
       return { files: gone.files || old.files, branches: [...deleted] };
     }
@@ -237,6 +241,8 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
     },
     clear,
     layDown: layRunDown,
+    folderOf: runDir,
+    ...(d.info !== undefined ? { info: d.info } : {}),
     onDeleted: (runId) => {
       hub.end(runId);
     },
@@ -254,7 +260,10 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
     d.report('the first readiness check', e);
   });
   const agent = () => Promise.resolve({ target: harnessOf(cfg.agent), harnesses: [...machine.agents().keys()] });
-  const server: Server = createServer(engineApi({ host, hub, idempotent, read: readRepo, check: (c) => startProblems(c.repo, c.plan, c.bindings), filesOf: async (runId) => runPlaceIn(runDir(runId), runId, '', await layoutOf(runId)).files, agent, machine, token: d.token, probes: async () => [await d.runnerReady()], report: d.report, ...(d.build !== undefined ? { build: d.build } : {}) }));
+  const server: Server = createServer(engineApi({ host, hub, idempotent, read: readRepo, check: (c) => startProblems(c.repo, c.plan, c.bindings), filesOf: async (runId) => {
+      const layout = await layoutOf(runId);
+      return runPlaceIn(runDir(runId, layout), runId, '', layout).files;
+    }, agent, machine, token: d.token, probes: async () => [await d.runnerReady()], report: d.report, ...(d.build !== undefined ? { build: d.build } : {}) }));
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(cfg.port, cfg.host, () => {

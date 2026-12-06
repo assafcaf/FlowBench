@@ -7,8 +7,8 @@
  * The host keeps nothing a restart needs: the log and the leases are in the store (R11). Its maps
  * are only which `Run` objects are open now.
  */
-import { ContractError, EngineCommands, StartRun, checkEvent, check, fail, ok, type CommandRequest, type EngineCommandType, type EngineEvent, type Probe, type ImportAnswer, type ImportPart, type Result, type RunDeleted, type RunSummary, type StartDress, RunImported, checkImported } from '@flowbench/contracts';
-import { EngineFault, Run, inFlight, type Workers } from '@flowbench/engine';
+import { ContractError, EngineCommands, StartRun, checkEvent, check, fail, ok, type CommandRequest, type EngineCommandType, type EngineEvent, type Probe, type ImportAnswer, type ImportPart, type Result, type RunDeleted, type RunLayout, type RunSummary, type StartDress, RunImported, checkImported } from '@flowbench/contracts';
+import { EngineFault, Run, inFlight, runStatus, statusOf, type Workers } from '@flowbench/engine';
 import { LeaseLost, type RunHead, type SqliteLogStore } from '@flowbench/engine-node';
 import type { CommandResult } from './commands.js';
 import type { z } from 'zod';
@@ -48,6 +48,10 @@ export interface HostOptions {
   clear: (runId: string, repo: string | undefined, branches: readonly string[]) => Promise<{ files: boolean; branches: string[] }>;
   /** A run was deleted: its streams end. */
   onDeleted?: (runId: string) => void;
+  /** Where a run's own folder is on this engine's disk, by the layout its RunStarted records (ADR-0049): shown to an operator. */
+  folderOf: (runId: string, layout: RunLayout | undefined) => string;
+  /** What an operator should know that is not an error (a run taken up again, and where): the process log. */
+  info?: (what: string) => void;
 }
 
 /** A run that could not be opened again: left closed, named on /readyz (ES15). */
@@ -85,7 +89,9 @@ export class RunHost {
     for (const id of ids) {
       if (this.runs.has(id) || this.broken.has(id)) continue;
       if (this.openFailed.has(id) && !this.mayReopen(id)) continue;
-      await this.take(id);
+      const run = await this.take(id);
+      // an operator finds a run taken up again on its disk (ADR-0049: the folder's name does not say which run it is)
+      if (run !== undefined) this.o.info?.(`Run ${id} goes on in ${this.o.folderOf(id, run.state.layout)}`);
     }
   }
 
@@ -386,11 +392,13 @@ export class RunHost {
     const first = checkEvent(h.first);
     if (!first.ok || first.value.type !== 'RunStarted') throw new EngineFault(h.run, `the first line of its log is not a valid RunStarted: ${first.ok ? first.value.type : first.error.message}`);
     const held = this.runs.get(h.run);
-    // halted (1.3): a step halted and waits on the person's Retry or Abandon; the held state says so
-    // whatever came after, a run held elsewhere only by its last event
-    const halted = held !== undefined ? [...held.state.insts.values()].some((st) => st.status === 'halted') : h.lastType === 'Halted';
-    const status = h.lastType === 'RunEnded' ? 'ended' : h.lastType === 'RunFaulted' ? 'faulted' : held?.state.stopped === true || h.lastType === 'Stopped' ? 'stopped' : halted ? 'halted' : 'running';
-    return { runId: h.run, status, seq: h.seq, workflow: first.value.workflow, project: first.value.project, startedAt: first.value.at };
+    // one derivation of a run's status (QA P11-1), the run view's too: the held state when this
+    // engine holds the run, else the store's facts (the line that finished it, wherever it is; a run
+    // held elsewhere is halted or stopped by its last line)
+    const status = held !== undefined && held.state.runId !== ''
+      ? runStatus(held.state)
+      : statusOf({ faulted: h.final === 'RunFaulted', ended: h.final === 'RunEnded', stopped: h.lastType === 'Stopped', halted: h.lastType === 'Halted' });
+    return { runId: h.run, status, seq: h.seq, workflow: first.value.workflow, project: first.value.project, startedAt: first.value.at, folder: this.o.folderOf(h.run, first.value.layout) };
   }
 
   /** The run's events after `after`, at most `limit`, as stored. */
@@ -516,9 +524,9 @@ function apply(run: Run, c: Proven, by: string, key: string): Promise<void> {
     case 'answer':
       return run.answer({ ...c.body, by, key });
     case 'resumeHalt':
-      return run.resumeHalt({ ...c.body, key });
+      return run.resumeHalt({ ...c.body, by, key });
     case 'retry':
-      return run.retry({ ...c.body, key });
+      return run.retry({ ...c.body, by, key });
     case 'message':
       return run.message({ ...c.body, by, key });
     case 'abandon':

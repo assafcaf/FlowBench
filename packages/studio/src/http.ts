@@ -21,7 +21,7 @@ import { LAUNCH_GRANT_HEADER, LAUNCH_ROUTES } from '@flowbench/contracts';
 import { checkLaunchGrant } from '@flowbench/service-node';
 import { configStore, type ConfigStore } from './config.js';
 import { readDirsFrom, realPath } from './paths.js';
-import { createLauncher, type EngineReader, type EngineStart, type Launcher } from './runs/launch.js';
+import { createLauncher, type EnginePreflight, type EngineReader, type EngineStart, type Launcher } from './runs/launch.js';
 import { createRunManager, type RunManager } from './runs/manager.js';
 import { createRepos, type Repos } from './runs/repos.js';
 import { createRootRepos } from './runs/root-repos.js';
@@ -48,6 +48,8 @@ export interface HandlerOptions {
   launcher?: Launcher;
   /** The engine's start through the Gateway (docs/cutover-spec.md); unset: no run can start, and the Run dialog says so. */
   start?: EngineStart;
+  /** The Gateway's preflight (ADR-0048): what a start would meet, nothing written; unset: no run can start. */
+  preflight?: EnginePreflight;
   /** What continuing a run reads through the Gateway (docs/runs-update.md); unset: a run cannot continue, and the dialog says so. */
   engine?: EngineReader;
   /** Add a repo from the Run dialog; default the computer's folder picker and config.json. */
@@ -141,7 +143,7 @@ export function claudeMiddleware(opts: HandlerOptions = {}) {
   // what the app shows for the folder: the person's own path (a container sees the host's folder as /repos, ADR-0054)
   const label = opts.rootLabel ?? process.env.FLOWBENCH_REPOS_LABEL;
   const rootRepos = root !== undefined ? createRootRepos(root, label !== undefined ? { label } : {}) : undefined;
-  const launcher = opts.launcher ?? createLauncher(runs, { ...(opts.start ? { start: opts.start } : {}), ...(opts.engine ? { engine: opts.engine } : {}) });
+  const launcher = opts.launcher ?? createLauncher(runs, { ...(opts.start ? { start: opts.start } : {}), ...(opts.preflight ? { preflight: opts.preflight } : {}), ...(opts.engine ? { engine: opts.engine } : {}) });
   const repos = opts.repos ?? createRepos(runs);
   const addHow = opts.addHow ?? process.env.FLOWBENCH_ADD_REPO_HOW ?? ADD_REPO_HOW;
 

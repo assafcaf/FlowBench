@@ -201,18 +201,6 @@ export function createRepos(runs: RunManager, o: { pick?: PickFolder } = {}) {
       return { ok: true, path: real, text: `Created ${name} on main.` };
     },
 
-    /** Make a folder in the list a git repository: git init on main, and a first commit of what is there. */
-    init(folder: string): { ok: true; text: string } {
-      const dir = runs.known(folder);
-      if (!dir) throw new RunError(400, 'That folder is not open to FlowBench.');
-      if (gitInfo(dir).repo) throw new RunError(409, `${basename(dir)} is a git repository already.`);
-      const who = identity(dir);
-      if (who) throw new RunError(409, who);
-      const n = readdirSync(dir).length;
-      initRepo(dir, {});
-      return { ok: true, text: n ? `${basename(dir)} is a git repository on main; what was there is its first commit.` : `${basename(dir)} is a git repository on main.` };
-    },
-
     /** Take a repo added in the app off the list. The folder stays as it is. */
     remove(folder: string): { ok: true; text: string } {
       if (!runs.repos) throw new RunError(501, 'Adding repos is not available here.');

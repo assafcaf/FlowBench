@@ -9,8 +9,8 @@ import { join } from 'node:path';
 import type { WorkflowFile } from '@flowbench/schema';
 import { describe, expect, it } from 'vitest';
 import { workflowOf } from '../../src/runs/graph';
-import type { Lane, RunView, StepRow } from '../../src/runs/api';
-import { activePath, countWork, foldSiblings, listedSteps, foldWord, laneTree, levelWords, nameOf, nextOf, scopeAt, tileWork, workWords } from '../../src/runs/workspaceModel';
+import type { Lane, NeedsItem, RunView, StepRow } from '../../src/runs/api';
+import { activePath, countWork, foldSiblings, listedSteps, foldWord, laneTree, levelWords, nameOf, nextOf, openHalt, scopeAt, tileWork, workWords } from '../../src/runs/workspaceModel';
 
 // as the run page draws it: named and with nested ports (ADR-0052)
 const doc = asShown(JSON.parse(readFileSync(join(__dirname, '../../../../fixtures/pad-like/workflow.json'), 'utf8')) as WorkflowFile);
@@ -87,5 +87,17 @@ describe('levels', () => {
 
   it('says what comes next, a loop with its tries', () => {
     expect(nextOf(ship, 'approve-spec').map((n) => (n.loop ? `↺ ${n.step.id} ≤${n.loop.max}` : n.step.id))).toEqual(['plan', '↺ spec ≤3']);
+  });
+});
+
+describe('a halt card holds the one text field (ADR-0051)', () => {
+  const halt = (over: Partial<NeedsItem> = {}): NeedsItem => ({ id: 'halt3', rid: 'r', kind: 'halt', key: 'ship.build', step: 'Build', question: 'Build halted', since: '2026-12-01T08:00:00Z', answers: [], show: [], ...over }) as NeedsItem;
+
+  it('a selection with an open halt names it, so the box under it offers no second text field', () => {
+    expect(openHalt([halt()])?.id).toBe('halt3');
+  });
+
+  it('an answered or expired halt, or another kind of request, leaves the box as it is', () => {
+    expect(openHalt([halt({ answered: { answer: 'retry', label: 'Retry', at: '2026-12-01T08:01:00Z', by: 'you' } }), halt({ expired: true }), halt({ kind: 'gate' })])).toBeUndefined();
   });
 });

@@ -15,7 +15,7 @@
 import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, lstatSync, mkdirSync, promises as fsp, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { RUN_LAYOUT, type EffectInput, type EffectResult, type RunLayout } from '@flowbench/contracts';
+import { Author, DRESS_LIMITS, RUN_LAYOUT, type EffectInput, type EffectResult, type RunLayout } from '@flowbench/contracts';
 import { asError, settle, unlessAbsent } from './fail.js';
 import { git as machineGit, gitOk, gitSaid, type Git } from './git.js';
 
@@ -37,13 +37,25 @@ export interface RunPlace {
   overlay?: readonly DressEffect[];
 }
 
-/** The layout of a run's own folder (ADR-0022): `<dir>/files`, `<dir>/checkout`, `<dir>/wt`. */
+/**
+ * Where a run's own folder is in the engine's data folder (ADR-0049). Layout 3: `places/<id>`, an id
+ * from the run's id that names neither `runs/` nor the run, so no absolute path an agent sees
+ * shares a segment with a plan path (`.work/runs/<run>/…`): real agents spliced the two where they
+ * met (QA 2026-12-06). Layouts 2 and before: `runs/<run>`, where those runs already are.
+ */
+export function runFolder(dataDir: string, runId: string, layout: RunLayout | undefined): string {
+  return layout === RUN_LAYOUT ? join(dataDir, 'places', createHash('sha256').update(runId).digest('hex').slice(0, PLACE_ID_HEX)) : join(dataDir, 'runs', runId);
+}
+/** 48 bits: two runs of one engine meeting in one folder would be refused (the checkout is on another branch), never mixed. */
+const PLACE_ID_HEX = 12;
+
+/** The layout of a run's own folder (ADR-0022): `<dir>/checkout`, `<dir>/wt`, and before layout 2 `<dir>/files`. */
 export function runPlaceIn(dir: string, runId: string, base: string, layout: RunLayout | undefined, overlay?: readonly DressEffect[]): RunPlace {
   const checkout = join(dir, 'checkout');
   // ADR-0049: the run's files live in the run checkout, exactly where the plan names them (W1): an
   // agent there sees one folder, its own, and no second folder whose path it could join a plan path
   // onto. A run started before (its RunStarted names no layout) keeps its `files/` folder beside the checkout.
-  return { runId, files: layout === RUN_LAYOUT ? join(checkout, '.work', 'runs', runId) : join(dir, 'files'), checkout, worktrees: join(dir, 'wt'), base, ...(overlay !== undefined ? { overlay } : {}) };
+  return { runId, files: layout !== undefined ? join(checkout, '.work', 'runs', runId) : join(dir, 'files'), checkout, worktrees: join(dir, 'wt'), base, ...(overlay !== undefined ? { overlay } : {}) };
 }
 
 /** Whether the run's files are inside its checkout (every run made since 2026-12-06), so an agent needs no folder of its own for them. */
@@ -258,6 +270,22 @@ export function hashOf(abs: string): string | null {
  * Commit everything in a folder (the engine never asks an agent to commit) and say its branch.
  * Commits are the repository's own: its configured identity. With none, git's error is the answer (W3).
  */
+/**
+ * The paths `git status --porcelain -z` names: one entry per path, `XY path`, and a rename or copy
+ * followed by the path it came from, which is not a change of its own.
+ */
+export function changedPaths(z: string): string[] {
+  const parts = z.split('\0');
+  const out: string[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const e = parts[i] ?? '';
+    if (e.length < 4) continue;
+    out.push(e.slice(3));
+    if (e[0] === 'R' || e[0] === 'C') i++;
+  }
+  return out;
+}
+
 export async function commitAll(dir: string, message: string, git: Git = machineGit): Promise<string | null> {
   await gitOk(git, dir, ['add', '-A'], `Could not stage the work in ${dir}`);
   // `.work/` is the platform's own folder in every checkout (the link to the run's files, the run
@@ -530,8 +558,10 @@ export class Workspace {
       case 'work':
         return this.one(async () => {
           // the person's own commit of what the run left (ADR-0048 item 6): what is staged is theirs, said in their words
-          if (e.commit !== undefined) await commitAll(this.place.checkout, e.commit.message, this.git);
-          return this.work();
+          if (e.commit === undefined) return this.work();
+          const made = await this.commitAs(e.commit.message, e.commit.author);
+          const read = await this.work();
+          return read.kind === 'work' && made !== undefined ? { ...read, commit: made } : read;
         }, signal);
     }
   }
@@ -629,15 +659,53 @@ export class Workspace {
     return { kind: 'gather', ok: true };
   }
 
-  /** What the repository holds as the run ends: the branch, commits since the run's base, uncommitted files (W8). */
+  /**
+   * The person's commit of the run's uncommitted work, as GitHub commits from its web page: the
+   * author is the person (as given, else as the repository's own git settings hold them), the
+   * committer is FlowBench with no address of its own. Only the run's files are staged: the harness
+   * overlay is excluded or skip-worktree, so `git add -A` never sees it, and `.work/` is the
+   * platform's. Answers the commit made, or undefined when nothing was staged.
+   */
+  private async commitAs(message: string, given: Author | undefined): Promise<string | undefined> {
+    const co = this.place.checkout;
+    const author = given ?? (await this.author());
+    if (author === undefined) throw new Error("The repository's git settings name no author, and none was given.");
+    await gitOk(this.git, co, ['add', '-A'], `Could not stage the work in ${co}`);
+    await gitOk(this.git, co, ['reset', '-q', '--', '.work'], `Could not keep .work/ out of the commit in ${co}`);
+    const staged = await this.git(co, ['diff', '--cached', '--quiet']);
+    if (staged.code === 0) return undefined;
+    if (staged.code !== 1) throw new Error(`Could not read what is staged in ${co}: ${gitSaid(staged)}`);
+    await gitOk(this.git, co, ['-c', 'user.name=FlowBench', '-c', 'user.email=', '-c', 'user.useConfigOnly=false', 'commit', '-q', '--author', `${author.name} <${author.email}>`, '-m', message], `Could not commit in ${co}`);
+    return (await gitOk(this.git, co, ['rev-parse', 'HEAD'], `Could not read the commit made in ${co}`)).trim();
+  }
+
+  /** The author the repository's own git settings give (copied into the engine's clone from the person's repository), when they hold both a name and an address. */
+  private async author(): Promise<Author | undefined> {
+    const one = async (key: string): Promise<string | undefined> => {
+      const r = await this.git(this.place.checkout, ['config', '--local', '--get', key]);
+      if (r.code === 1) return undefined;
+      if (r.code !== 0) throw new Error(`Could not read ${key} in ${this.place.checkout}: ${gitSaid(r)}`);
+      return r.stdout.trim() || undefined;
+    };
+    const name = await one('user.name');
+    const email = await one('user.email');
+    if (name === undefined || email === undefined) return undefined;
+    const a = Author.safeParse({ name, email });
+    return a.success ? a.data : undefined;
+  }
+
+  /** What the repository holds as the run ends: the branch, commits since the run's base, uncommitted files (W8), and the repository's own author. */
   async work(): Promise<EffectResult> {
     const co = this.place.checkout;
-    const dirty = (await gitOk(this.git, co, ['status', '--porcelain', '--untracked-files=all'], `Could not read the state of ${co}`))
-      .split(/\r?\n/)
-      .filter((l) => l.trim() && !/ \.work\//.test(l)).length;
+    // the harness is never uncommitted work: its new files are excluded and its changed ones skip the worktree (ADR-0056), so git does not list them
+    const paths = changedPaths(await gitOk(this.git, co, ['status', '--porcelain', '-z', '--untracked-files=all'], `Could not read the state of ${co}`)).filter((p) => p !== '.work' && !p.startsWith('.work/'));
+    const dirty = paths.length;
+    const files = dirty ? { files: paths.slice(0, DRESS_LIMITS.workFiles) } : {};
+    const who = await this.author();
+    const more = { ...files, ...(who !== undefined ? { author: who } : {}) };
     const b = (await gitOk(this.git, co, ['rev-parse', '--abbrev-ref', 'HEAD'], `Could not read the branch of ${co}`)).trim();
-    if (!b || b === 'HEAD') return { kind: 'work', dirty };
+    if (!b || b === 'HEAD') return { kind: 'work', dirty, ...more };
     const commits = Number((await gitOk(this.git, co, ['rev-list', '--count', `${this.place.base}..HEAD`], `Could not count the commits since ${this.place.base}`)).trim());
-    return { kind: 'work', branch: b, dirty, commits };
+    return { kind: 'work', branch: b, dirty, commits, ...more };
   }
 }

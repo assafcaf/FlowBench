@@ -3,4 +3,4 @@
  * and the MCP tools. Runs themselves are the engine's (docs/cutover-spec.md): this server only
  * prepares a repository and starts a run through the Gateway.
  */
-export type { LaunchStage, StageState, LaunchStep, LaunchPlan, FolderInfo, RunEvent } from '@flowbench/schema';
+export type { LaunchAct, LaunchStage, StageState, LaunchStep, LaunchPlan, FolderInfo, RunEvent } from '@flowbench/schema';

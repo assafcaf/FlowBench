@@ -7,8 +7,8 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ENGINE_API_CONTRACT, type Build, type CommandRequest, type EngineCommandType, type PlanAgent, type PlanStep, type Probe, type RunPlanContract, type StartRunInput } from '@flowbench/contracts';
-import type { TurnCall, TurnEnd, TurnRunner } from '@flowbench/engine-node';
+import { ENGINE_API_CONTRACT, RUN_LAYOUT, type Build, type CommandRequest, type EngineCommandType, type PlanAgent, type PlanStep, type Probe, type RunPlanContract, type StartRunInput } from '@flowbench/contracts';
+import { runFolder, type TurnCall, type TurnEnd, type TurnRunner } from '@flowbench/engine-node';
 import { serverFacts } from '@flowbench/agent-acp';
 import { afterEach, expect } from 'vitest';
 import { Machine, SetupStore, startEngine, type CallSecrets, type EngineConfig, type MachineOptions, type RunningEngine } from '../src/index.js';
@@ -219,3 +219,6 @@ export async function settled(e: RunningEngine, runId: string): Promise<void> {
   if (run === undefined) throw new Error(`run ${runId} is not open here`);
   await run.settled();
 }
+
+/** Where a run started now has its own folder (ADR-0049, layout 3): an opaque name, never `runs/<run>`. */
+export const placeOf = (dataDir: string, runId: string): string => runFolder(dataDir, runId, RUN_LAYOUT);

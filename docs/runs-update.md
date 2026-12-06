@@ -15,7 +15,7 @@ A run keeps the version it started with. When a newer version of its workflow is
 
 It says where the new run picks up ("Picks up at Build · 4 finished steps carried over"). A step that changed *itself* has a **Keep** box: the person can say the change does not touch the work it already did, and then what follows it holds too.
 
-**Continue on vN** dresses the repo with vN and commits it (the Run stages: compile, check, dress, commit, preflight), then starts a **new run, linked to the old one**:
+**Continue on vN** checks the repository as Run does (the stages compile, check, start; nothing is written there), then starts a **new run, linked to the old one**, from the old run's work with vN's harness laid on its branch:
 
 1. `fb.sh run-start --new --worktree` makes its worktree and branch from the repo, now on vN.
 2. The old run's branch is merged into it, so the work it committed comes along. A conflict stops here and removes the new run again.

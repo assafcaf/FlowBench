@@ -1,10 +1,10 @@
 /** The workspace worker on real git repos: every answer, and every failure named (R6). */
-import { RUN_LAYOUT } from '@flowbench/contracts';
+import { DRESS_LIMITS, RUN_LAYOUT } from '@flowbench/contracts';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { Workspace, commitAll, git, hashOf, itemsIn, filesInCheckout, makeRunPlace, removeRunPlace, runPlaceIn, type Git } from '../src/index.js';
+import { Workspace, changedPaths, commitAll, git, hashOf, itemsIn, filesInCheckout, makeRunPlace, removeRunPlace, runFolder, runPlaceIn, type Git } from '../src/index.js';
 import { repo, sh, tmp } from './support.js';
 
 describe('items of a list (W6)', () => {
@@ -86,6 +86,13 @@ describe('the workspace', () => {
     const own = runPlaceIn(join(p.dir, 'data', 'r1'), 'r1', p.base, RUN_LAYOUT);
     expect(own).toEqual({ runId: 'r1', files: join(p.dir, 'data', 'r1', 'checkout', '.work', 'runs', 'r1'), checkout: join(p.dir, 'data', 'r1', 'checkout'), worktrees: join(p.dir, 'data', 'r1', 'wt'), base: p.base });
     expect(filesInCheckout(own)).toBe(true);
+    // layout 3: the run's folder names neither runs/ nor the run, so no path an agent sees shares a segment with a plan path
+    const opaque = runFolder(join(p.dir, 'data'), 'r1', RUN_LAYOUT);
+    expect(opaque).toMatch(/[/\\]places[/\\][0-9a-f]{12}$/);
+    expect(opaque).not.toMatch(/r1|[/\\]runs[/\\]/);
+    expect(runFolder(join(p.dir, 'data'), 'r1', RUN_LAYOUT)).toBe(opaque);
+    expect(runFolder(join(p.dir, 'data'), 'r1', 2)).toBe(join(p.dir, 'data', 'runs', 'r1'));
+    expect(runFolder(join(p.dir, 'data'), 'r1', undefined)).toBe(join(p.dir, 'data', 'runs', 'r1'));
     // a run whose RunStarted names no layout started before: its files/ folder beside the checkout
     const before = runPlaceIn(join(p.dir, 'data', 'r0'), 'r0', p.base, undefined);
     expect(before.files).toBe(join(p.dir, 'data', 'r0', 'files'));
@@ -262,9 +269,42 @@ describe('the workspace', () => {
     await commitAll(p.dir, 'x');
     writeFileSync(join(p.dir, 'dirty.md'), 'd\n');
     ws.write('.work/runs/r1/ignored.md', 'i');
-    expect(await ws.perform({ kind: 'work' })).toEqual({ kind: 'work', branch: 'run-1', dirty: 1, commits: 1 });
+    const author = { name: 't', email: 't@t' };
+    expect(await ws.perform({ kind: 'work' })).toEqual({ kind: 'work', branch: 'run-1', dirty: 1, commits: 1, files: ['dirty.md'], author });
     sh(p.dir, 'checkout', '-q', '--detach');
-    expect(await ws.perform({ kind: 'work' })).toEqual({ kind: 'work', dirty: 1 });
+    expect(await ws.perform({ kind: 'work' })).toEqual({ kind: 'work', dirty: 1, files: ['dirty.md'], author });
+    // a repository that names no author, or only half of one, gives none
+    sh(p.dir, 'config', '--unset', 'user.email');
+    expect(await ws.perform({ kind: 'work' })).toEqual({ kind: 'work', dirty: 1, files: ['dirty.md'] });
+  });
+
+  it('a person\'s commit: the author they give, else the repository\'s; the committer FlowBench; nothing staged commits nothing', async () => {
+    const p = repo();
+    const ws = new Workspace(p);
+    writeFileSync(join(p.dir, 'left.md'), 'l\n');
+    const r = await ws.perform({ kind: 'work', commit: { message: 'Keep it', by: 'dana' } });
+    expect(r).toMatchObject({ kind: 'work', dirty: 0, commit: sh(p.dir, 'rev-parse', 'HEAD').trim() });
+    expect(sh(p.dir, 'log', '-1', '--format=%an <%ae>|%cn <%ce>|%s').trim()).toBe('t <t@t>|FlowBench <>|Keep it');
+    writeFileSync(join(p.dir, 'more.md'), 'm\n');
+    await ws.perform({ kind: 'work', commit: { message: 'More', author: { name: 'Dana Q', email: 'dana@example.com' } } });
+    expect(sh(p.dir, 'log', '-1', '--format=%an <%ae>|%cn <%ce>').trim()).toBe('Dana Q <dana@example.com>|FlowBench <>');
+    // nothing left to stage: no commit, and the reading says so
+    expect(await ws.perform({ kind: 'work', commit: { message: 'Empty', author: { name: 'Dana Q', email: 'dana@example.com' } } })).not.toHaveProperty('commit');
+    // no author given and none in the repository: refused, never made up
+    sh(p.dir, 'config', '--unset', 'user.name');
+    writeFileSync(join(p.dir, 'x.md'), 'x\n');
+    await expect(ws.perform({ kind: 'work', commit: { message: 'Nobody' } })).rejects.toThrow(/name no author/);
+  });
+
+  it('names every kind of uncommitted change once, a rename by its new path, and at most the limit of them', async () => {
+    expect(changedPaths(' M a.md\0?? new dir/b c.md\0R  to.md\0from.md\0 D gone.md\0')).toEqual(['a.md', 'new dir/b c.md', 'to.md', 'gone.md']);
+    expect(changedPaths('')).toEqual([]);
+    const p = repo();
+    const ws = new Workspace(p);
+    for (let i = 0; i <= DRESS_LIMITS.workFiles; i++) writeFileSync(join(p.dir, `f${String(i)}.md`), 'x\n');
+    const r = await ws.perform({ kind: 'work' });
+    expect(r).toMatchObject({ kind: 'work', dirty: DRESS_LIMITS.workFiles + 1 });
+    expect(r.kind === 'work' ? r.files?.length : 0).toBe(DRESS_LIMITS.workFiles);
   });
 
   it('names a base that is not a commit instead of counting from nowhere', async () => {

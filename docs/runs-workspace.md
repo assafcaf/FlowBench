@@ -31,6 +31,15 @@ Fit); the list holds only the steps that ran or run.
   Build") and, when it runs once per item, a copy picker. The page opens on the nested workflow at
   work (`activePath`). `canvas/mode.ts` says how a canvas is shown, so a block looks the same in
   both places.
+  A click on a block also opens its panel over the graph's right side (`RunInspector.tsx`): the
+  editor's own block details (`inspector/StepDetails`) for the run's pinned version, view only
+  (`LockedCtx`), without the editor's findings, which are about its draft (`FindingsCtx`). × or
+  Escape closes it; the run state of the block stays in the columns below.
+  The band's bottom edge is a separator that makes the graph taller or shorter, as the Talk panel's
+  left edge widens it (`bandHeight.ts`): drag it, or ↑ ↓ (⇧ for bigger steps), Home, End; a double
+  click gives back the usual height. The height is a per-browser convenience kept with the other
+  layout keys (`storage.ts`, `flowbench.runGraph.height`), clamped to leave 240 px for the rest of
+  the run. After a resize the graph fits its new room unless you panned or zoomed it yourself.
 - **Steps** (left, `StepTree`): the steps of the level that ran or run, in run order, of all seven
   kinds (`listedSteps`); what has not started is on the graph only. The selected step stays listed. Under an
   agent step, its agents; under an agent, the agents it started, at any depth (`laneTree`). With
@@ -52,7 +61,9 @@ Fit); the list holds only the steps that ran or run.
   interrupts it (it replaces the old Talk panel). Ask shows its conversation in the middle like an
   agent's; "To: …" goes back. "Talk about this" on a request opens an Ask about it. A script can't
   be talked to: the box goes to the run. An agent another agent started is view only, with
-  "Message <parent>" and Ask. A finished run keeps Ask.
+  "Message <parent>" and Ask. A finished run keeps Ask. A selection with an open halt has one text field,
+  the note on its card that goes with the way on you pick (ADR-0051: one resume command); the space
+  under it holds only two quiet links, Conversation and Ask, instead of a second field.
 
 A run whose version is no longer kept in this browser keeps the earlier step list and transcript.
 

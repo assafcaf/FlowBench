@@ -646,3 +646,14 @@ body.is-resizing { cursor: col-resize; user-select: none; }
 .fb-rlog details.x-err > pre { margin: var(--sp-1) 0 0; padding: var(--sp-2); max-height: 240px; overflow: auto; background: var(--bg-sunken); border-radius: var(--r-md); color: var(--fg-2); white-space: pre-wrap; font: inherit; }
 .fb-talk .x-newer { position: relative; z-index: var(--z-lift); align-self: center; margin: calc(-1 * (var(--h-md) + var(--sp-3))) 0 var(--sp-3); display: inline-flex; align-items: center; min-height: var(--h-md); padding: 0 var(--sp-3); border: 1px solid var(--line); border-radius: 999px; background: var(--bg-raised); color: var(--fg); font: var(--text-label); box-shadow: var(--shadow-2, 0 2px 8px rgb(0 0 0 / .12)); cursor: pointer; }
 .fb-rreq { max-height: 60vh; overflow: auto; overflow-wrap: anywhere; }
+
+/* what an ended run left uncommitted, and the person's commit of it (ADR-0048 item 6) */
+.fb-commit { display: flex; flex-direction: column; gap: var(--sp-2); margin: 0 0 var(--sp-4); padding: var(--sp-3) var(--sp-4); background: var(--bg-raised); border-radius: var(--r-lg); }
+.fb-commit .x-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); margin: 0; }
+.fb-commit .x-files { margin: 0; padding: 0 0 0 var(--sp-4); display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-4); font: var(--text-caption); }
+.fb-commit .x-row { display: flex; align-items: flex-end; flex-wrap: wrap; gap: var(--sp-2); }
+.fb-commit .x-msg { display: flex; flex-direction: column; gap: var(--sp-1); flex: 1 1 20rem; min-width: 0; font: var(--text-caption); }
+.fb-commit .x-err { margin: 0; color: var(--failed-fg); }
+.fb-commit .x-why { flex: 1 0 100%; font: var(--text-caption); }
+.fb-commit .x-as { margin: 0; font: var(--text-caption); }
+.fb-committed { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-1); margin: 0 0 var(--sp-4); font: var(--text-caption); color: var(--fg-2); }

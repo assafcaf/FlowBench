@@ -8,9 +8,16 @@ const count = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' :
 export const errorsWord = (n: number): string => count(n, 'error');
 export const warningsWord = (n: number): string => count(n, 'warning');
 
-/** "2 errors · 1 warning", "1 warning", or "No errors" when there is nothing to report. */
-export function statusWords(errors: number, warnings: number): string {
-  const parts = [errors ? errorsWord(errors) : '', warnings ? warningsWord(warnings) : ''].filter(Boolean);
+export const todosWord = (n: number): string => count(n, 'to-do');
+
+/**
+ * "2 errors · 1 warning", "1 to-do", "1 warning", or "No errors" when there is nothing to report.
+ * `todos`: what keeps a version from running that is not an error yet (F31, F32: a workflow with no
+ * step, a task not written). Counted only while there is no error, so one answer is given: the
+ * drawer, Run, Save version and the Run dialog say the same to-do (QA phase 6).
+ */
+export function statusWords(errors: number, warnings: number, todos = 0): string {
+  const parts = [errors ? errorsWord(errors) : todos ? todosWord(todos) : '', warnings ? warningsWord(warnings) : ''].filter(Boolean);
   return parts.length ? parts.join(' · ') : 'No errors';
 }
 

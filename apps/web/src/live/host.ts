@@ -60,6 +60,10 @@ export class Host {
       return;
     }
     const tab = this.connect(m.tab, post);
+    if (m.t === 'hello') {
+      post({ t: 'hi', tab: m.tab });
+      return;
+    }
     const key = `${m.tab}/${m.id}`;
     if (m.t === 'remove') {
       tab.readers.delete(m.id);

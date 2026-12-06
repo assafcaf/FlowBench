@@ -3,7 +3,8 @@
  * of one browser profile, each on a different run that needs the person, all follow their runs
  * live, and a Retry pressed in one of them is still answered within its budget: before, each tab
  * held a stream per run plus one for launch progress, so three tabs used up the six connections a
- * browser allows per host and every other request waited (runs bug (c)).
+ * browser allows per host and every other request waited (runs bug (c)). A SharedWorker that
+ * exists but fails (not found, throws, silent) leaves the tab on the next way, still live (P6-2).
  */
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -64,6 +65,11 @@ describe.skipIf(skip !== undefined)('one live stream for every tab (ADR-0050)', 
     // one stream for the whole browser: no tab opened one of its own
     // no tab opened a stream of its own: every tab heard its run through the browser's one stream (its SharedWorker)
     expect(streams).toEqual([]);
+    // and that stream is the SharedWorker's: the built app starts its worker (Settings names the way)
+    await last.app.page.evaluate(() => {
+      location.hash = '#/settings';
+    });
+    await expect.poll(() => last.app.page.locator('[data-live-path]').getAttribute('data-live-path'), { timeout: 10_000 }).toBe('shared');
     for (const t of tabs) expect(unexpected(t.app.errors)).toEqual([]);
     expect(unexpected(ui.errors)).toEqual([]);
     shared.project = project;
@@ -105,6 +111,37 @@ describe.skipIf(skip !== undefined)('one live stream for every tab (ADR-0050)', 
     await expect.poll(async () => (await other.run.card('main.write')).getAttribute('id'), { timeout: 30_000 }).not.toBe(halt);
     for (const t of rest) expect(unexpected(t.app.errors)).toEqual([]);
   });
+  // P6-2: in a browser whose SharedWorker exists but does not work, the page must not go silent
+  const BROKEN: ReadonlyArray<{ how: string; url: string; skipped: RegExp }> = [
+    { how: 'its script is not found', url: "'/__flowbench-no-such-worker.js'", skipped: /shared worker failed/ },
+    { how: 'its script throws on start', url: "URL.createObjectURL(new Blob(['throw new Error(\"broken on start\")'], { type: 'text/javascript' }))", skipped: /shared worker (failed|did not answer)/ },
+    { how: 'it never answers', url: "URL.createObjectURL(new Blob(['onconnect = () => {}'], { type: 'text/javascript' }))", skipped: /shared worker did not answer/ },
+  ];
+  for (const [k, b] of BROKEN.entries()) {
+    it(`a SharedWorker that exists but fails (${b.how}): the tab takes the next way and keeps updating live, and Settings says which`, async () => {
+      const { project, runs } = shared;
+      const id = runs[3 + k];
+      if (id === undefined) throw new Error('the first scenario started too few runs');
+      const ui = await s.person(undefined, `(() => { const Real = globalThis.SharedWorker; const url = ${b.url}; globalThis.SharedWorker = class extends Real { constructor(_u, o) { super(url, o); } }; })();`);
+      const run = new Run(ui, project, id, s.repos['notes'] ?? '');
+      await run.open();
+      await run.waitForStep('main.write', 'needs-you');
+      // the tab holds the stream itself, as the leader of its browser
+      await expect.poll(() => ui.requests.filter((r) => /^GET .*\/v1\/live$/.test(r)).length, { timeout: 10_000 }).toBe(1);
+      const card = await run.card('main.write');
+      const halt = await card.getAttribute('id');
+      await card.locator('.x-ans').filter({ hasText: 'Retry' }).first().click();
+      await expect.poll(async () => (await run.card('main.write')).getAttribute('id'), { timeout: 30_000 }).not.toBe(halt);
+      // Settings names the way, and why the shared one was left
+      await ui.page.evaluate(() => {
+        location.hash = '#/settings';
+      });
+      const said = ui.page.locator('[data-live-path]');
+      await expect.poll(() => said.getAttribute('data-live-path'), { timeout: 10_000 }).toBe('leader');
+      expect(await ui.page.locator('.x-live').innerText()).toMatch(b.skipped);
+      expect(unexpected(ui.errors)).toEqual([]);
+    });
+  }
 });
 
 /** What the first scenario leaves for the second: its project and runs. */

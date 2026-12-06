@@ -95,6 +95,7 @@ function holdTabLock(locks: LockManager, tab: string): Promise<void> {
 /** GA18: how long a way to the host has to answer the tab's `hello` before the tab takes the next one. */
 export const HELLO_MS = 2_000;
 
+
 /** The way a tab reaches the browser's live stream. */
 export type LivePath = 'shared' | 'leader' | 'direct';
 
@@ -126,6 +127,8 @@ export interface LiveEnv {
   locks?: LockManager | undefined;
   /** The host of the leader or direct way (a test's own Gateway). */
   host: (locks?: LockManager) => Host;
+  /** How long a way has to answer the tab's `hello` (HELLO_MS in the app). */
+  helloMs: number;
   setTimeout: (f: () => void, ms: number) => unknown;
   clearTimeout: (t: unknown) => void;
   /** The way changed. */
@@ -306,10 +309,11 @@ export function connect(env: LiveEnv, ready: Promise<void> = Promise.resolve()):
       return;
     }
     current = opened;
+    const wait = env.helloMs;
     if (way.path !== 'direct') {
       timer = env.setTimeout(() => {
-        if (!answered) failed(`the ${way.path === 'shared' ? 'shared worker' : 'leader tab'} did not answer within ${String(HELLO_MS / 1000)} s`);
-      }, HELLO_MS);
+        if (!answered) failed(`the ${way.path === 'shared' ? 'shared worker' : 'leader tab'} did not answer within ${String(wait / 1000)} s`);
+      }, wait);
     }
     c.hello();
   };
@@ -343,6 +347,17 @@ export function live(): Subscribe {
 /** `live()`, started on its first subscription only (a client built at load opens nothing). */
 export const onLive: Subscribe = (topic, after, on) => live()(topic, after, on);
 
+/**
+ * The hello deadline the tab starts with, read once here: `HELLO_MS`, unless the page set
+ * `FLOWBENCH_LIVE_HELLO_MS` on its global before the app started. That global is only how a UI
+ * test passes this parameter (a deadline far past a runner's jitter, so only a worker's own
+ * `error` can move the tab on); nothing else reads it.
+ */
+function helloAtStart(): number {
+  const set = (globalThis as { FLOWBENCH_LIVE_HELLO_MS?: unknown }).FLOWBENCH_LIVE_HELLO_MS;
+  return typeof set === 'number' && set > 0 ? set : HELLO_MS;
+}
+
 function start(): TabClient {
   const tab = crypto.randomUUID();
   const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
@@ -355,6 +370,7 @@ function start(): TabClient {
       BroadcastChannel: typeof BroadcastChannel !== 'undefined' ? BroadcastChannel : undefined,
       locks,
       host: (l) => new Host(l !== undefined ? { locks: l } : {}),
+      helloMs: helloAtStart(),
       setTimeout: (f, ms) => setTimeout(f, ms),
       clearTimeout: (t) => {
         clearTimeout(t as ReturnType<typeof setTimeout>);

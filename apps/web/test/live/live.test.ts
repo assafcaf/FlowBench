@@ -192,6 +192,7 @@ function envOf(g: Gateway, over: Partial<LiveEnv>): { env: LiveEnv; states: Live
   const env: LiveEnv = {
     tab: 'tab-1',
     host: (l) => new Host({ fetch: g.fetch, wait: () => turn(), ...(l !== undefined ? { locks: { request: () => Promise.resolve() } as unknown as LockManager } : {}) }),
+    helloMs: HELLO_MS,
     setTimeout: (f, ms) => {
       expect(ms).toBe(HELLO_MS);
       timers.push(f);

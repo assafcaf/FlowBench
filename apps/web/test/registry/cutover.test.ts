@@ -196,6 +196,31 @@ describe('projects', () => {
     expect(P.projects.getState().current).toBe('q1');
   });
 
+  it('a free-name create that keeps losing the name to another tab stops after a fixed number of tries', async () => {
+    const fresh = inProcess();
+    const rival = fresh.other();
+    let creates = 0;
+    // Another tab always takes the name this one is about to use, just before it does.
+    const racing: typeof fresh.transport = async (req, key) => {
+      if (req.type === 'project.create') {
+        creates++;
+        const b: unknown = req.body;
+        if (typeof b !== 'object' || b === null || !('name' in b) || typeof b.name !== 'string') throw new Error('project.create sent no name.');
+        await rival.createProject(undefined, b.name, exampleDoc(), 'theirs');
+      }
+      return fresh.transport(req, key);
+    };
+    P.setRegistryClient(registryClient(racing));
+    try {
+      expect(await P.createProject('Race', exampleDoc(), { freeName: true })).toBeUndefined();
+      expect(creates).toBe(P.FREE_NAME_TRIES);
+      expect(toast()).toMatch(/10 free names in a row were taken/);
+    } finally {
+      P.setRegistryClient(registryClient(r.transport));
+      await P.refreshProjects();
+    }
+  });
+
   it('refuses to switch while a draft is open, but opens another project\'s run', async () => {
     editor().getState().startDraft();
     expect(await P.openProject(made)).toBe(false);

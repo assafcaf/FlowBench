@@ -404,7 +404,10 @@ export function openProjectAt(id: string, route: Route): Promise<boolean> | void
  * use (G17) is said, with the Registry's free one offered; with `freeName` (a name nobody typed:
  * the example, a file's name) that free one is taken at once.
  */
-export async function createProject(name: string, doc: WorkflowFile = blankProject(name), o: { freeName?: boolean } = {}): Promise<string | undefined> {
+/** How many names one free-name create tries before it gives up and says so (every loop bounded). */
+export const FREE_NAME_TRIES = 10;
+
+export async function createProject(name: string, doc: WorkflowFile = blankProject(name), o: { freeName?: boolean; tried?: number } = {}): Promise<string | undefined> {
   if (refuseWhileDraft()) return undefined;
   let id: string;
   try {
@@ -414,9 +417,13 @@ export async function createProject(name: string, doc: WorkflowFile = blankProje
   } catch (e) {
     const other = suggestedName(e);
     // Another tab took the name meanwhile: take the Registry's suggestion, still as a free name, so a
-    // third tab taking that one too is answered the same way. Ends: each refusal means another live
-    // project now holds the name tried, so every pass tries a name no earlier pass tried.
-    if (other && o.freeName) return createProject(other, doc, o);
+    // third tab taking that one too is answered the same way, up to FREE_NAME_TRIES names.
+    const tried = (o.tried ?? 0) + 1;
+    if (other && o.freeName && tried < FREE_NAME_TRIES) return createProject(other, doc, { ...o, tried });
+    if (other && o.freeName) {
+      editor().getState().toast(`The project was not made: ${String(FREE_NAME_TRIES)} free names in a row were taken by others meanwhile. Try again.`);
+      return undefined;
+    }
     // A name in use: say so, and offer the free one the Registry suggests (G17).
     if (other) editor().getState().toast(`The project was not made. ${said(e)}`, { label: `Use "${other}"`, run: () => void createProject(other, doc) });
     else editor().getState().toast(`The project was not made. ${said(e)}`);

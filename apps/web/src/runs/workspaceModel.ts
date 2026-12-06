@@ -355,3 +355,12 @@ export function placeOf(doc: WorkflowFile, root: Workflow, run: RunView, id: str
   };
   return walk([], 0);
 }
+
+/**
+ * The open halt a selection shows, if any (ADR-0051: one resume command). Its card holds the one
+ * text field, the note that goes with the way on you pick, so the box under the selection does not
+ * offer a second one: messaging outside a resume is the run's conversation.
+ */
+export function openHalt(items: readonly NeedsItem[]): NeedsItem | undefined {
+  return items.find((i) => i.kind === 'halt' && !i.answered && !i.expired);
+}

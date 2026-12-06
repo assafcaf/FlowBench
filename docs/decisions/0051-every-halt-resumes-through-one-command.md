@@ -26,3 +26,8 @@
 ## Alternatives considered
 
 - **Fix the conflict path to pass the note**: fixes (h), leaves the next halt kind to forget it again.
+
+## Notes
+
+- **2026-12-06, a turn's stderr (#181).** A turn's result keeps the end of the agent process's stderr, and a halt after it shows that text. The capture is verified with a real child process in tests (`agent-acp/test/process.test.ts`). As of 2026-12-06 it is dormant on Claude Code, Codex and Pi: none of them writes to stderr and then finishes a turn (QA P12-1). It stays as harness-agnostic insurance, at no cost when empty.
+- **2026-12-06, the silent-success case (QA P12-1).** A turn that ends `end_turn` without writing its outputs halts on the facts its log holds, and only those: how long the turn took, how many tool calls it made, what it did not write, and its reply as written. Example: "ended its turn after 4 s with no tool calls and without writing write-out.md". This is the primary signal. The engine reads no harness's own files and guesses no cause. A harness that drops its own error (pi-acp drops Pi's RPC error event) is that harness's bug.

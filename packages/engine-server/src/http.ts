@@ -8,6 +8,7 @@ import {
   CONTRACT_HEADER,
   CommandRequest,
   ENGINE_API_CONTRACT,
+  ENGINE_CONTRACT,
   ENGINE_API_LIMITS,
   ENGINE_API_SERVICE,
   EventPageQuery,
@@ -44,6 +45,8 @@ import type { Machine } from './machine.js';
 import type { StreamHub } from './stream.js';
 
 export const ENGINE_VERSION = '0.1.0';
+/** What the engine speaks, named on /readyz (ADR-0055): its API and the log its events are read as. */
+export const ENGINE_SPEAKS = [ENGINE_API_CONTRACT, ENGINE_CONTRACT] as const;
 
 export interface ApiOptions {
   host: RunHost;
@@ -55,9 +58,9 @@ export interface ApiOptions {
   token: string;
   /** ES28: what the engine's agent needs of a workflow (`GET /v1/agent`), from its setup. */
   agent: () => Promise<EngineAgent>;
-  /** 1.9 (ADR-0056): fetch a repository into the engine's clone and read what a dress plan reads at a commit or branch. */
+  /** 1.10 (ADR-0056): fetch a repository into the engine's clone and read what a dress plan reads at a commit or branch. */
   read: (r: RepoRead) => Promise<Result<RepoReadAnswer>>;
-  /** 1.9 (ADR-0048 item 3): why this engine could not start a run of a plan on a repository with its bindings now; admission runs the same. */
+  /** 1.10 (ADR-0048 item 3): why this engine could not start a run of a plan on a repository with its bindings now; admission runs the same. */
   check: (c: StartCheck) => Promise<string[]>;
   /** ADR-0046: the machine's setup and readiness (`/v1/readiness`, `/v1/setup`). */
   machine: Machine;
@@ -70,6 +73,8 @@ export interface ApiOptions {
 export function engineApi(o: ApiOptions): (req: IncomingMessage, res: ServerResponse) => void {
   const want = digest(o.token);
   return (req, res) => {
+    // ADR-0055: every answer names the contract it is in, so a reader that cannot read it says why
+    res.setHeader(CONTRACT_HEADER, ENGINE_API_CONTRACT);
     handle(o, want, req, res).catch((e: unknown) => {
       o.report(`${req.method ?? '?'} ${req.url ?? '?'}`, e);
       if (!res.headersSent) void send(res, 500, { code: 'unavailable', message: 'The engine failed while answering. It is in the engine log; try again.', retryable: true });
@@ -86,7 +91,7 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
   // ES4: the probes need no token and no contract
   if (path === HEALTH_PATHS.live && method === 'GET') return send(res, 200, { live: true });
   if (path === HEALTH_PATHS.ready && method === 'GET') {
-    const r = readiness('engine', ENGINE_VERSION, [...o.host.probes(), ...(await o.probes())]);
+    const r = readiness('engine', ENGINE_VERSION, [...o.host.probes(), ...(await o.probes())], ENGINE_SPEAKS);
     // two checks with one name is this process's own bug: a 500, reported, never an answer about the caller
     if (!r.ok) throw new Error(r.error.message);
     return send(res, r.value.ready ? 200 : 503, r.value);
@@ -98,7 +103,7 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
   // the contract: the same major, at the same or an older minor
   const contract = header(req, CONTRACT_HEADER);
   if (contract === undefined) return error(res, fail('incompatible', `Name your contract in the ${CONTRACT_HEADER} header; this engine speaks ${ENGINE_API_CONTRACT}.`).error);
-  const hello = welcome({ service: ENGINE_API_SERVICE, contract, client: 'a client', capabilities: [] }, ENGINE_API_CONTRACT);
+  const hello = welcome({ service: ENGINE_API_SERVICE, contract, client: 'gateway' /* only the Gateway holds the token */, capabilities: [] }, ENGINE_API_CONTRACT);
   if (!hello.ok) return error(res, hello.error);
 
   if (path === '/v1/hello') {

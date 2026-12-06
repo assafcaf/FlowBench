@@ -6,6 +6,7 @@
  * · the Assistant · at most one primary. Each fact is said once. Projects and Assistant settings
  * are not in a project: a plain header. A page that is not there keeps the project's crumb only.
  */
+import { useProjectName } from '../store/projects';
 import { StatusPill } from '../validate/StatusPill';
 import type { Slug } from '@flowbench/schema';
 import type { ReactNode } from 'react';
@@ -19,7 +20,7 @@ import { Button } from '../ui/controls';
 import { Icon, TypeIcon } from '../ui/Icon';
 import type { IconName } from '../ui/icons';
 import { ENTITY } from '../ui/types';
-import { errorsOf, useDiagnostics } from '../validate/diagnostics';
+import { blockersOf, useAllDiagnostics } from '../validate/diagnostics';
 import { useTrail } from './WorkflowNav';
 import { isStarted, unknownWorkflow } from './wfTree';
 import { useRunTitle } from '../runs/store';
@@ -40,7 +41,7 @@ const libCrumb = (): Crumb => ({ label: titled('library', 'Library'), href: href
 const setCrumb = (): Crumb => ({ label: titled('settings', 'Project settings'), href: href({ screen: 'project' }) });
 
 function ProjectCrumb() {
-  const name = useEditor((s) => (s.draft ? s.draft.base : s.doc).harness.name);
+  const name = useProjectName();
   return (
     <a className="x-proj" href={href({ screen: 'home' })}>
       <Icon name="project" className="x-g" />
@@ -139,7 +140,7 @@ function useTitle(route: Route): { crumbs: Crumb[]; title: ReactNode } {
  *  Compile on the project home; elsewhere nothing. */
 function NextStep({ route }: { route: Route }) {
   const drafting = useEditor((s) => !!s.draft);
-  const errs = errorsOf(useDiagnostics()).length;
+  const errs = blockersOf(useAllDiagnostics()).length;
   // Save version where the draft is edited; an output page (Compile, Dress, Versions) keeps its own.
   if (drafting)
     return isEditable(route) ? (

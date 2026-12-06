@@ -16,7 +16,7 @@ What is written here is what the code does today (`packages/engine`, PR #81, and
 | Late | Not applicable: a run has no plan until `start`, and every other command before it is refused (`conflict`, "The run has not started."). | `commands.test.ts` |
 | Changed by the caller after `start` | Has no effect: the run keeps its own parsed copy (E12). | `boundary.test.ts` |
 
-### The dress (in `start`, engine-api/1.9, ADR-0056)
+### The dress (in `start`, engine-api/1.10, ADR-0056)
 
 | Case | What happens | Proven by |
 |---|---|---|
@@ -30,13 +30,13 @@ What is written here is what the code does today (`packages/engine`, PR #81, and
 | The kept overlay is missing or not its hash (a restart) | The run's next effect fails naming it; the run halts, and nothing is laid from it. | `laydown.test.ts` › "a kept harness that was changed…" |
 | The mirror push fails | The effect that committed fails with git's words; the run halts there and Retry pushes again. | **No test yet** |
 
-### Commands: `answer`, `retry`, `message`, `stop`, `resume`
+### Commands: `answer`, `resumeHalt`, `message`, `stop`, `resume`
 
 | Case | What happens | Proven by |
 |---|---|---|
 | Missing field | Refused as `invalid` by the command's schema, naming the field. | `commands.test.ts` |
 | Malformed | The same: refused as `invalid`. A gate answer that is not one of its answers, or a missing required comment, is refused as `invalid`. | `commands.test.ts`; the missing comment in `engine.test.ts`. **No test yet** for an answer outside the gate's answers. |
-| Duplicated | Refused by the state, not done twice: a second `answer` is `conflict` ("answered already"); `retry` on an instance that is no longer halted is `conflict`; a second `stop` does nothing. | `commands.test.ts` |
+| Duplicated | Refused by the state, not done twice: a second `answer` is `conflict` ("answered already"); `resumeHalt` naming a halt that is no longer open is `not_found` ("Nothing in this run waits on …"), and a way the halt does not allow, a note where no agent works next, or `continue` with no note is `invalid`, naming the ways it allows; a second `stop` does nothing. | `commands.test.ts` |
 | Duplicated with an idempotency key | The engine process answers a repeated key and request with the first answer (refusals too) without doing it again; the same key for another request is `conflict`; two at once share one execution (ES7). After a crash between the append and the answer, the retried key is found in the run's log and answers ok, writing nothing. | `engine-server/test/idempotency.test.ts` › "after a crash between the log and the keys database…" |
 | Late (the item expired, the run ended or faulted) | Refused as `not_found` or `conflict`, naming why. | `commands.test.ts` |
 | Out of order (`resume` on a running run, `message` to a step not working) | Refused as `conflict`. | `commands.test.ts` |

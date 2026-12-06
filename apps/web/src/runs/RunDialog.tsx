@@ -228,7 +228,9 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
                   onChange={(e) => setCreating({ name: e.target.value })}
                   onKeyDown={(e) => {
                     if (e.key === 'Escape') {
+                      // closes the name field, not the dialog
                       e.stopPropagation();
+                      e.preventDefault();
                       setCreating(undefined);
                     }
                   }}

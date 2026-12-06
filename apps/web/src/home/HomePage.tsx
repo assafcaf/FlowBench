@@ -7,7 +7,7 @@
  * Patterns: Vercel project overview (status line), Apple Freeform / Figma file browser (gallery).
  */
 import type { Slug, Workflow, WorkflowFile } from '@flowbench/schema';
-import { useMemo, useRef, useState, useEffect } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { editor, useEditor } from '../store/editor';
 import { addWorkflow, cannotDeleteWorkflow, cannotSwitchStart, moveWorkflow, removeWorkflow, setStartable } from '../store/ops';
 import { useProjects } from '../store/projects';
@@ -16,6 +16,7 @@ import { compileDoc } from '../preview/compile';
 import { Button } from '../ui/controls';
 import { editThen } from '../ui/editGate';
 import { Icon, TypeIcon } from '../ui/Icon';
+import { Popover } from '../ui/layer';
 import { PageHead } from '../ui/PageHead';
 import { COLLECTION, ENTITY, type EntityKind } from '../ui/types';
 import { errorsOf, useDiagnostics, warningsOf } from '../validate/diagnostics';
@@ -230,18 +231,7 @@ function WorkflowCard({ node, wf, where, mono, probs }: { node: ForestNode; wf: 
 function CardMenu({ node, wf }: { node: ForestNode; wf: Workflow }) {
   const doc = useEditor((s) => s.doc);
   const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: Event) => box.current && !box.current.contains(e.target as Node) && setOpen(false);
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
-    document.addEventListener('pointerdown', away);
-    document.addEventListener('keydown', esc);
-    return () => {
-      document.removeEventListener('pointerdown', away);
-      document.removeEventListener('keydown', esc);
-    };
-  }, [open]);
+  const btn = useRef<HTMLButtonElement>(null);
   const i = doc.workflows.findIndex((w) => w.id === wf.id);
   const why = cannotDeleteWorkflow(doc, wf.id);
   const noSwitch = cannotSwitchStart(doc, wf.id);
@@ -250,12 +240,12 @@ function CardMenu({ node, wf }: { node: ForestNode; wf: Workflow }) {
     fn();
   };
   return (
-    <div className="x-menu" ref={box}>
-      <button type="button" className="fb-btn is-quiet is-small x-mb" aria-haspopup="menu" aria-expanded={open} aria-label={`More for ${wf.name}`} onClick={() => setOpen(!open)}>
+    <div className="x-menu">
+      <button ref={btn} type="button" className="fb-btn is-quiet is-small x-mb" aria-haspopup="menu" aria-expanded={open} aria-label={`More for ${wf.name}`} onClick={() => setOpen(!open)}>
         <Icon name="more" size={14} />
       </button>
       {open ? (
-        <ul className="x-pop" role="menu">
+        <Popover as="ul" anchor={btn} place={{ side: 'above', align: 'end' }} onDismiss={() => setOpen(false)} className="x-pop" role="menu">
           <li>
             <button type="button" role="menuitem" disabled={!!noSwitch} title={noSwitch} onClick={act(() => edit((d) => setStartable(d, wf.id, !node.started)))}>
               {node.started ? 'Only run it as a block' : 'Let people start it'}
@@ -286,7 +276,7 @@ function CardMenu({ node, wf }: { node: ForestNode; wf: Workflow }) {
               Delete
             </button>
           </li>
-        </ul>
+        </Popover>
       ) : null}
     </div>
   );

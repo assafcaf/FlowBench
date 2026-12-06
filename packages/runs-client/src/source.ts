@@ -6,7 +6,7 @@
  */
 import type { GatewayClient } from '@flowbench/gateway-client';
 import { ReviewFold, RunFold, importedView, type RunReview } from '@flowbench/run-view';
-import type { EngineEvent, ImportedEvent, MyRun, Result, RunCommandType, RunDeleted, RunFilesAnswer } from '@flowbench/contracts';
+import { isSkipped, type EngineEvent, type ImportedEvent, type MyRun, type Result, type RunCommandType, type RunDeleted, type RunFilesAnswer, type RunLine } from '@flowbench/contracts';
 import type { RunSummary, RunView, TranscriptLine } from '@flowbench/schema/runs';
 
 /** The newest runs the list holds: two pages of the Gateway's. */
@@ -230,13 +230,14 @@ export class RunsSource {
       // events the fold already has (a catch-up raced the stream) are skipped, never applied twice
       if (next.value.seq <= h.fold.seq) continue;
       this.fold(h, next.value);
-      changed(next.value);
+      // a line of a type a newer engine added keeps the fold's place and changes nothing to show
+      if (!isSkipped(next.value)) changed(next.value);
     }
   }
 
-  private fold(h: Held, e: EngineEvent): void {
+  private fold(h: Held, e: RunLine): void {
     h.fold.apply(e);
-    if (e.type === 'RunStarted') h.started = e;
+    if (!isSkipped(e) && e.type === 'RunStarted') h.started = e;
   }
 
   /** Starts the run again from the start: the same version, place, bindings and inputs; the old one is linked. */

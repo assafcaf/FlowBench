@@ -9,15 +9,17 @@
  * - an instance is one step in a scope: `main/build#2:implement`, an item of it `…:implement#3`.
  */
 import { z } from 'zod';
-import { check, fail, ok, type Result } from './envelope.js';
+import { check, fail, ok, sameMajor, type Result } from './envelope.js';
 import { Effect } from './compiler.js';
+import { readAnswer, readEvent, type SkippedEvent } from './readers.js';
 import { PLAN_LIMITS, RunPlanSchema } from './runplan.js';
 
-// 1.1: RunStarted carries the run folder's layout (ADR-0049). A log started at 1.0 stays readable.
-// 1.2: RunStarted carries the run's dress, its harness overlay (ADR-0048, ADR-0056). Logs started at 1.0 and 1.1 stay readable.
-export const ENGINE_CONTRACT = 'engine/1.2';
+// 1.1: RunStarted carries the run folder's layout (ADR-0049).
+// 1.2: a halt names its kind, `HaltResumed` (ADR-0051), tool calls reported from their start (`call`, `status`). A log started at 1.0 or 1.1 stays readable.
+// 1.3: RunStarted carries the run's dress, its harness overlay (ADR-0048, ADR-0056). Logs started at 1.0, 1.1 and 1.2 stay readable.
+export const ENGINE_CONTRACT = 'engine/1.3';
 /** Every event contract a run's log may name in its RunStarted: a minor only adds. */
-export const ENGINE_CONTRACTS = ['engine/1.0', 'engine/1.1', ENGINE_CONTRACT] as const;
+export const ENGINE_CONTRACTS = ['engine/1.0', 'engine/1.1', 'engine/1.2', ENGINE_CONTRACT] as const;
 
 export type ScopeId = string;
 export type InstanceId = string;
@@ -77,7 +79,8 @@ export type RunLayout = z.infer<typeof RunLayout>;
 export const Binding = z.strictObject({ capability: z.string().min(1), servers: z.array(z.string().min(1)).min(1) });
 export type Binding = z.infer<typeof Binding>;
 
-export const StartRun = z.object({
+/** ADR-0055: every command is read strictly (z.strictObject): a field the engine does not know is refused, never dropped. */
+export const StartRun = z.strictObject({
   runId: z.string().min(1),
   /** The compiled run plan the run is pinned to (flowbench.runplan/v1), frozen into the log. Its references are proven by `checkRunPlan`. */
   plan: RunPlanSchema,
@@ -123,22 +126,50 @@ export type StartRunInput = z.input<typeof StartRun>;
  */
 const key = z.string().min(1).max(200).optional();
 
-export const Answer = z.object({ item: z.string().min(1), answer: z.string().min(1), comment: z.string().optional(), key });
+export const Answer = z.strictObject({ item: z.string().min(1), answer: z.string().min(1), comment: z.string().optional(), key });
 export type Answer = z.infer<typeof Answer>;
 
-export const Retry = z.object({ inst: z.string().min(1), note: z.string().optional(), key });
+/**
+ * What stopped a step (ADR-0051), each with its own id (`halt<seq>`, the seq of its `Halted`):
+ * - `step`: the step fell short of what the workflow asks (an output not written, a script that
+ *   failed, a check out of tries, a nested workflow that ended unsuccessfully, …);
+ * - `conflict`: its work conflicts with work merged since it began;
+ * - `loop`: a loop sent the run back as often as it may;
+ * - `crash`: it was working when the engine went down, so it may have done part of its work;
+ * - `worker`: the platform could not do what the step needed (its worker failed, an agent not signed in).
+ */
+export const HaltKind = z.enum(['step', 'conflict', 'loop', 'crash', 'worker']);
+export type HaltKind = z.infer<typeof HaltKind>;
+
+/**
+ * How a halted step goes on (ADR-0051): `retry` does its work again (an agent step from its brief,
+ * a conflicting item on the run branch as it is now, a loop one more try); `continue` goes on in
+ * the agent's own session, telling it the note. Which a halt allows is `haltActions` (@flowbench/engine).
+ */
+export const HaltAction = z.enum(['retry', 'continue']);
+export type HaltAction = z.infer<typeof HaltAction>;
+
+/** The one way on from a halt (ADR-0051): the halt's id, how, and the person's note for the next turn. */
+export const ResumeHalt = z.strictObject({ halt: z.string().min(1), action: HaltAction, note: z.string().optional(), key });
+export type ResumeHalt = z.infer<typeof ResumeHalt>;
+/**
+ * Deprecated since engine-api/1.9 (ADR-0051): `resumeHalt` with `action: 'retry'` on the
+ * instance's open halt, taken on the same path, so a client that has not updated keeps working
+ * through a rollout. It goes in a later major that collects several breaks.
+ */
+export const Retry = z.strictObject({ inst: z.string().min(1), note: z.string().optional(), key });
 export type Retry = z.infer<typeof Retry>;
 
 /** Words for an agent while it works (steering); refused when it is not working. */
-export const Message = z.object({ inst: z.string().min(1), text: z.string().min(1), key });
+export const Message = z.strictObject({ inst: z.string().min(1), text: z.string().min(1), key });
 export type Message = z.infer<typeof Message>;
 
-export const Stop = z.object({ key });
+export const Stop = z.strictObject({ key });
 export type Stop = z.infer<typeof Stop>;
-export const Resume = z.object({ key });
+export const Resume = z.strictObject({ key });
 export type Resume = z.infer<typeof Resume>;
 /** The person gives the run up (F6): it ends `abandoned`, saying why; what is in flight is told to stop. */
-export const Abandon = z.object({ why: z.string().min(1), key });
+export const Abandon = z.strictObject({ why: z.string().min(1), key });
 export type Abandon = z.infer<typeof Abandon>;
 /**
  * The person commits what the workflow left uncommitted in the run's checkout when the run ended
@@ -148,7 +179,7 @@ export type Abandon = z.infer<typeof Abandon>;
 export const CommitWork = z.object({ message: z.string().min(1).max(DRESS_LIMITS.messageChars).regex(/^[^\r\n]+$/, 'a commit message here is one line'), key });
 export type CommitWork = z.infer<typeof CommitWork>;
 
-export const EngineCommands = { start: StartRun, answer: Answer, retry: Retry, message: Message, stop: Stop, resume: Resume, abandon: Abandon, commitWork: CommitWork } as const;
+export const EngineCommands = { start: StartRun, answer: Answer, resumeHalt: ResumeHalt, retry: Retry, message: Message, stop: Stop, resume: Resume, abandon: Abandon, commitWork: CommitWork } as const;
 
 /* ─────────── effects: what the engine asks a worker to do ─────────── */
 
@@ -239,7 +270,10 @@ export const EffectResult = z.union([
   z.strictObject({ kind: z.literal('commit') }),
   z.strictObject({ kind: z.literal('worktree'), dir: nonEmpty, branch: nonEmpty }),
   z.strictObject({ kind: z.literal('snapshot'), hashes }),
-  /** `model`: the model the turn ran on, as the harness names it (absent when it does not say). */
+  /**
+   * `model`: the model the turn ran on, as the harness reports it after the step's model was applied
+   * (absent when it says none: the run page then shows the model the step asked for, marked so).
+   */
   z.strictObject({ kind: z.literal('turn'), stopReason: nonEmpty, last: str, session: nonEmpty.optional(), error: nonEmpty.optional(), hashes, tokens: tokens.optional(), model: nonEmpty.optional() }),
   z.strictObject({ kind: z.literal('check'), passed: z.boolean(), output: str }),
   z.strictObject({ kind: z.literal('script'), passed: z.boolean(), output: str, report: str.optional() }),
@@ -274,7 +308,23 @@ export const Progress = z.discriminatedUnion('kind', [
   /** The agent session the turn runs in (known before it ends). */
   z.strictObject({ kind: z.literal('session'), session: nonEmpty }),
   z.strictObject({ kind: z.literal('text'), text: str, thought: z.boolean().optional() }),
-  z.strictObject({ kind: z.literal('tool'), name: nonEmpty, ok: z.boolean().optional(), tool: str.optional(), act: str.optional(), paths: z.array(str).optional(), error: str.optional() }),
+  /**
+   * A tool call, reported when it starts and on every update that changes what it shows (ADR-0051).
+   * `call` (1.1): the call's own id, the same on each report; `status` (1.1): `pending` or
+   * `running` while it works, `completed` or `failed` once. A report with no `call` (1.0) is one
+   * finished call; `ok` says how it ended.
+   */
+  z.strictObject({
+    kind: z.literal('tool'),
+    name: nonEmpty,
+    call: nonEmpty.optional(),
+    status: z.enum(['pending', 'running', 'completed', 'failed']).optional(),
+    ok: z.boolean().optional(),
+    tool: str.optional(),
+    act: str.optional(),
+    paths: z.array(str).optional(),
+    error: str.optional(),
+  }),
   /** How full its context is, and tokens so far (its harness's own count). */
   z.strictObject({ kind: z.literal('usage'), used: z.number().nonnegative().optional(), size: z.number().nonnegative().optional(), tokens: tokens.optional() }),
   z.strictObject({ kind: z.literal('plan'), entries: z.array(z.strictObject({ content: str, status: str })) }),
@@ -293,7 +343,8 @@ export const EngineEventBody = z.discriminatedUnion('type', [
   /** Everything the run is pinned to (finding F3), and the contract that wrote the log (F17). */
   z.strictObject({
     type: z.literal('RunStarted'),
-    contract: z.enum(ENGINE_CONTRACTS),
+    // any engine/1.x wrote a log every engine/1 reads (ADR-0055); the writer names its own
+    contract: sameMajor(ENGINE_CONTRACT),
     runId: nonEmpty,
     plan: RunPlanSchema,
     project: nonEmpty,
@@ -373,8 +424,12 @@ export const EngineEventBody = z.discriminatedUnion('type', [
     feedback: str.optional(),
   }),
   z.strictObject({ type: z.literal('Jumped'), from: inst, to: inst, skipped: z.array(inst) }),
-  z.strictObject({ type: z.literal('Halted'), inst, why: nonEmpty, loop: nonEmpty.optional(), redo: inst.optional() }),
+  /** A step stops and the person decides (ADR-0051). Its id is `halt<seq>`; `kind` (1.1; a 1.0 log's is read from `redo` and `loop`). */
+  z.strictObject({ type: z.literal('Halted'), inst, why: nonEmpty, kind: HaltKind.optional(), loop: nonEmpty.optional(), redo: inst.optional() }),
+  /** 1.0 only: the Retry a 1.0 log holds. It is read as `HaltResumed`; the engine no longer writes it. */
   z.strictObject({ type: z.literal('RetryPressed'), inst, note: str.optional(), key: nonEmpty.optional() }),
+  /** 1.1: the person's way on from halt `halt` of `inst` (the `resumeHalt` command); the note goes to the next turn of the step that works next. */
+  z.strictObject({ type: z.literal('HaltResumed'), halt: nonEmpty, inst, action: HaltAction, note: str.optional(), key: nonEmpty.optional() }),
   z.strictObject({ type: z.literal('ScopeEnded'), scope: nonEmpty, result: nonEmpty }),
   z.strictObject({ type: z.literal('Stopped'), key: nonEmpty.optional() }),
   /** `crash`: the engine opened a run that was working when it went down (not a person's Resume after Stop). */
@@ -383,7 +438,9 @@ export const EngineEventBody = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('RunEnded'), result: nonEmpty, notice: nonEmpty, by: nonEmpty.optional(), why: nonEmpty.optional(), key: nonEmpty.optional() }),
   /** The engine broke one of its own rules (a bug): the run stops here and says what was found. Nothing moves it on. */
   z.strictObject({ type: z.literal('RunFaulted'), why: nonEmpty }),
-]);
+])
+  // ADR-0055: a minor version may add an event type; a reader skips one it does not know (readEngineEvent)
+  .meta({ open: true });
 export type EngineEventBody = z.infer<typeof EngineEventBody>;
 export type EngineEventType = EngineEventBody['type'];
 
@@ -399,6 +456,27 @@ export function checkEvent(line: unknown): Result<EngineEvent> {
   const place = check(Place, { seq, at });
   if (!place.ok) return place;
   const b = check(EngineEventBody, body);
+  if (!b.ok) return b;
+  return ok({ ...b.value, ...place.value });
+}
+
+/** A line of a run's log of a type this reader does not know: it keeps its place in the stream, and nothing else. */
+export type SkippedLine = SkippedEvent & { seq: number; at: string };
+
+/** A line of a run's log as another service reads it: an event it knows, or one it skips. */
+export type RunLine = EngineEvent | SkippedLine;
+
+/**
+ * One line of a run's log as **another service** reads it (ADR-0055): fields this reader does not
+ * know are dropped, and an event type a newer engine/1 minor added is skipped (`{ unknownType, seq, at }`,
+ * so a reader still follows the stream's order). The engine reads its own log with `checkEvent`.
+ */
+export function readEngineEvent(line: unknown): Result<RunLine> {
+  if (typeof line !== 'object' || line === null) return fail('invalid', 'A log line is not an object.');
+  const { seq, at, ...body } = line as Record<string, unknown>;
+  const place = readAnswer(Place, { seq, at });
+  if (!place.ok) return place;
+  const b = readEvent(EngineEventBody, body);
   if (!b.ok) return b;
   return ok({ ...b.value, ...place.value });
 }

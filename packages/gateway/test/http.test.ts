@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { CONTRACT_HEADER, ENGINE_API_CONTRACT, GATEWAY_CONTRACT, GATEWAY_LIMITS, fail, ok } from '@flowbench/contracts';
+import { CONTRACT_HEADER, ENGINE_API_CONTRACT, GATEWAY_CONTRACT, GATEWAY_LIMITS, LIBRARY_CONTRACT, REGISTRY_CONTRACT, fail, ok } from '@flowbench/contracts';
 import { urlOf } from '@flowbench/service-node';
 import { describe, expect, it } from 'vitest';
 import { EngineClient, startGateway } from '../src/index.js';
@@ -27,7 +27,9 @@ describe('the Gateway over HTTP (GW1)', () => {
     const w = await world({ registry });
     try {
       expect(await fetch(`${w.gw.url}/livez`).then((r) => r.status)).toBe(200);
-      expect(await (await fetch(`${w.gw.url}/readyz`)).json()).toEqual({ service: 'gateway', version: '0.1.0', ready: true, checks: [{ name: 'store', ok: true }, { name: 'engine', ok: true }, { name: 'registry', ok: true }] });
+      // ADR-0055: every answer names the contract it is in
+      expect((await fetch(`${w.gw.url}/livez`)).headers.get('flowbench-contract')).toBe(GATEWAY_CONTRACT);
+      expect(await (await fetch(`${w.gw.url}/readyz`)).json()).toEqual({ service: 'gateway', version: '0.1.0', ready: true, checks: [{ name: 'store', ok: true }, { name: 'engine', ok: true }, { name: 'registry', ok: true }], contracts: [GATEWAY_CONTRACT, REGISTRY_CONTRACT, LIBRARY_CONTRACT] });
       registry.readiness = ok({ service: 'registry', version: '0.1.0', ready: false, checks: [{ name: 'store', ok: false, reason: 'The Registry database is locked.' }] });
       const r = await fetch(`${w.gw.url}/readyz`);
       expect(r.status).toBe(503);

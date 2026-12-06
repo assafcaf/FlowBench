@@ -58,7 +58,7 @@ export function ProjectsPage({ create }: { create?: boolean } = {}) {
                 <span className="fb-ptile" aria-hidden>
                   <Icon name="project" size={16} />
                 </span>
-                <span className="x-name">{doc?.harness.name ?? p.name}</span>
+                <span className="x-name">{p.name}</span>
                 {open ? <span className="x-open">Open</span> : null}
               </div>
               <p className="x-desc">{st.description || <span className="x-none">No description</span>}</p>

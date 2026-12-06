@@ -4,7 +4,7 @@
  * nested workflow's own steps for that copy, drawn by the same components as any step list,
  * from a run "as the copy sees it" (`copyRun`). Pure.
  */
-import type { CopyPass, CopyRow, CopySet, Lane, RunView, StepRow } from './api';
+import type { CopyPass, CopyRow, CopySet, Lane, NeedsItem, RunView, StepRef, StepRow } from './api';
 import type { BlockState } from './graph';
 import type { BadgeTone } from '../ui/Chip';
 import { stepWord } from './words';
@@ -24,14 +24,25 @@ export function unscope(key: string, copy: string): string | undefined {
   return undefined;
 }
 
+/** A step reference as copy `copy` sees it: in the copy, its copy id without the copy's own; outside it, undefined. */
+export function atIn(at: StepRef, copy: string): StepRef | undefined {
+  if (at.copy === copy) {
+    const { copy: _c, ...rest } = at;
+    return rest;
+  }
+  if (at.copy?.startsWith(`${copy}-`)) return { ...at, copy: at.copy.slice(copy.length + 1) };
+  return undefined;
+}
+
 /** A lane of this copy, as the copy sees it (its key and copy without the copy's id). */
 function laneIn(l: Lane, copy: string): Lane | undefined {
   if (!l.copy || (l.copy !== copy && !l.copy.startsWith(`${copy}-`))) return undefined;
   const key = unscope(l.key, copy);
   if (!key) return undefined;
   const inner = l.copy === copy ? undefined : l.copy.slice(copy.length + 1);
-  const { copy: _c, ...rest } = l;
-  return { ...rest, key, ...(inner ? { copy: inner } : {}) };
+  const { copy: _c, at: _a, ...rest } = l;
+  const at = l.at !== undefined ? atIn(l.at, copy) : undefined;
+  return { ...rest, key, ...(inner ? { copy: inner } : {}), ...(at ? { at } : {}) };
 }
 
 /** The agents working in a copy: its runner, then the agents it started (keys as the copy sees them). */
@@ -51,7 +62,14 @@ export const inRound = (l: Pick<Lane, 'startedAt'>, c: Pick<CopyRow, 'startedAt'
 /** The run as one copy sees it: the nested workflow's rows are the copy's, its agents are the copy's, its copies are the ones it started. */
 export function copyRun<T extends RunView>(run: T, set: CopySet, c: CopyRow): T {
   const mine = new Set(c.steps.map((r) => r.key));
-  const items = run.items.flatMap((i) => {
+  // an item by its ids when it names them (ADR-0051), else by its key
+  const items = run.items.flatMap((i): NeedsItem[] => {
+    if (i.at !== undefined) {
+      const at = atIn(i.at, c.id);
+      if (!at) return [];
+      const k = i.key !== undefined ? unscope(i.key, c.id) : undefined;
+      return [{ ...i, at, ...(k ? { key: k } : {}) }];
+    }
     if (!i.key) return [];
     const k = unscope(i.key, c.id);
     return k ? [{ ...i, key: k }] : [];
@@ -67,7 +85,7 @@ export function copyRun<T extends RunView>(run: T, set: CopySet, c: CopyRow): T 
 
 /** A copy's state, as a block's: what waits on you first, then trouble, then work. */
 export function copyState(c: CopyRow, run: Pick<RunView, 'items' | 'state'>): BlockState {
-  const asks = run.items.some((i) => !i.answered && !i.expired && i.key && unscope(i.key, c.id));
+  const asks = run.items.some((i) => !i.answered && !i.expired && (i.at !== undefined ? atIn(i.at, c.id) !== undefined : i.key !== undefined && unscope(i.key, c.id) !== undefined));
   const live = run.state === 'running' || run.state === 'needs-you' || run.state === 'stopped';
   // a halted step in it (blocked) waits for the person's Retry, whatever the copy's own mark says, while the run can go on
   if (live && (asks || c.steps.some((r) => r.waiting || r.status === 'blocked'))) return 'needs-you';

@@ -100,7 +100,8 @@ export const LiveFrame = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('live'), topic: Topic, event: z.unknown() }),
   /** The topic stopped. Retryable: subscribe again from the last seq held. Otherwise it is over (refused, gone). */
   z.strictObject({ kind: z.literal('ended'), topic: Topic, error: ServiceErrorSchema }),
-]);
+  // ADR-0055: a client skips a kind of frame a newer Gateway added
+]).meta({ open: true });
 export type LiveFrame = z.infer<typeof LiveFrame>;
 
 /** The SSE event names on the stream. */

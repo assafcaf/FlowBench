@@ -13,6 +13,10 @@ export const CARD_MIN = 168;
 export const CARD_MAX = 232;
 /** Kept for callers that need one width before a card exists (a new block). */
 export const CARD_W = CARD_MIN;
+/** React Flow's own order of wires and blocks inside its viewport (its `zIndex` field, not CSS).
+ *  A selected block is raised by 1000 (elevateNodesOnSelect); a peeked block goes as high, so it
+ *  is never under the block it was opened from. Page stacking uses the --z-* tokens (ADR-0053). */
+export const FLOW_Z = { wire: 0, peek: 1000 } as const;
 /** Room between two columns: an arrow, the artifact name and the "+" of a hovered wire. */
 export const COL_GAP = 64;
 /** Extra room before the End: its wire in keeps a "+" (insert into the flow) clear of the ports. */

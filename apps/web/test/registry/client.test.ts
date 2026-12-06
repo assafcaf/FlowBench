@@ -25,6 +25,16 @@ describe('the client', () => {
     expect(calls[1]!.body).toEqual({ type: 'project.delete', v: 1, body: { project: 'p1', expectedRevision: 1 } });
   });
 
+  it('ADR-0055: reads an answer, or a refusal, with fields a newer Registry added, without them', async () => {
+    const newer = ((_url: string, init: RequestInit) => {
+      const type = (JSON.parse(String(init.body)) as { type: string }).type;
+      return Promise.resolve(type === 'project.list' ? new Response(JSON.stringify({ items: [], fromTheFuture: true }), { status: 200 }) : new Response(JSON.stringify({ code: 'not_found', message: 'No p9.', retryable: false, hint: 'new' }), { status: 404 }));
+    }) as typeof fetch;
+    expect(await registryClient(fetchTransport(REGISTRY_DOOR, newer)).listProjects()).toEqual([]);
+    const e = await registryClient(fetchTransport(REGISTRY_DOOR, newer)).getProject('p9').catch((x: unknown) => x);
+    expect((e as RegistryError).error).toEqual({ code: 'not_found', message: 'No p9.', retryable: false });
+  });
+
   it('turns a refusal into a RegistryError, and no answer into "can\'t be reached"', async () => {
     const refused = (() => Promise.resolve(new Response(JSON.stringify({ code: 'not_found', message: 'There is no project p9 in the Registry.', retryable: false }), { status: 404 }))) as typeof fetch;
     const e = await registryClient(fetchTransport(REGISTRY_DOOR, refused)).getProject('p9').catch((x: unknown) => x);
@@ -47,6 +57,15 @@ describe('the client', () => {
     expect(made).toMatchObject({ project: 'p1', revision: 1, latest: 1, draftChanged: false });
     expect((await c.listVersions('p1')).map((v) => v.version)).toEqual([1]);
     expect(r.sent.filter((s) => s.key).map((s) => s.type)).toEqual(['project.create']);
+  });
+
+  it('gets the one starter project however many tabs ask for it (G18)', async () => {
+    const r = inProcess();
+    const c = registryClient(r.transport);
+    const answers = await Promise.all([1, 2, 3].map((i) => c.starterProject('pad-like', named(exampleDoc(), `tab ${String(i)}`), 'Starting point')));
+    expect(answers.filter((a) => a.made)).toHaveLength(1);
+    expect(new Set(answers.map((a) => a.project.project))).toEqual(new Set(['p1']));
+    expect((await c.listProjects()).map((p) => p.project)).toEqual(['p1']);
   });
 });
 

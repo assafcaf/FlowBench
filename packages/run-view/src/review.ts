@@ -13,7 +13,7 @@
  * Generic: it reads only the engine's events and the plan inside RunStarted, so it works for any
  * workflow and any harness. Pure (R7): no clock, no randomness, no I/O.
  */
-import { checkEvent, checkRunPlan, type EngineEvent, type InstanceId, type PlanStep, type PlanWf, type RunPlanContract } from '@flowbench/contracts';
+import { isImportedStart, isSkipped, readEngineEvent, checkRunPlan, type EngineEvent, type InstanceId, type PlanStep, type PlanWf, type RunPlanContract } from '@flowbench/contracts';
 import { EngineFault, TERMINAL, apply as applyCore, emptyState, instId, openerOf, parseInst, scopeChain, type RunState as CoreState } from '@flowbench/engine';
 import { endState } from './end.js';
 import { RunViewFault, VIEW_LIMITS, room } from './fault.js';
@@ -127,7 +127,8 @@ const cut = (t: string, n: number): string => (t.length > n ? `${t.slice(0, n - 
 const times = (n: number): string => (n === 1 ? 'once' : n === 2 ? 'twice' : `${String(n)} times`);
 const plural = (n: number, one: string, many = `${one}s`): string => `${String(n)} ${n === 1 ? one : many}`;
 /** Tokens as the run page counts them: in (with cache writes) and out. */
-const spent = (t: { input: number; output: number; cacheWrite?: number | undefined }): number => t.input + (t.cacheWrite ?? 0) + t.output;
+/** Every token a turn spent as its harness reported it: new input, cache writes, cache reads and output (runs (k), ADR-0051). */
+const spent = (t: { input: number; output: number; cacheRead?: number | undefined; cacheWrite?: number | undefined }): number => t.input + (t.cacheWrite ?? 0) + (t.cacheRead ?? 0) + t.output;
 
 export function tokWord(n: number): string {
   if (n >= 1e6) return `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M`;
@@ -204,7 +205,7 @@ export class ReviewFold {
   private readonly checks = new Map<ReviewCheckId, { checked: number; issues: ReviewRef[]; more: number }>();
   private readonly asked = new Map<string, Asked>();
   private readonly loops = new Map<string, LoopRec>();
-  private readonly effects = new Map<string, { inst?: InstanceId; kind: string; who?: string }>();
+  private readonly effects = new Map<string, { inst?: InstanceId; kind: string; who?: string; model?: string }>();
   private readonly conflicts: ReviewRef[] = [];
   private readonly conflictFiles = new Set<string>();
   private conflictCount = 0;
@@ -244,13 +245,21 @@ export class ReviewFold {
   }
 
   private applyNow(line: unknown): void {
-    const r = checkEvent(line);
+    // an imported run's log (import/0) is not an engine log: importedView reads it
+    if (isImportedStart(line)) throw new RunViewFault('invalid', 'this is an imported run\'s log (import/0): it is read as an imported run, not folded as an engine log.');
+    // ADR-0055: the view reads the log as a client: an event type a newer engine added keeps its place and changes nothing
+    const r = readEngineEvent(line);
     if (!r.ok) throw new RunViewFault('invalid', `a line is not a valid engine event: ${r.error.message}`);
     const e = r.value;
     const next = this.core.seq + 1;
     if (e.seq < next) throw new RunViewFault('repeat', `seq ${String(e.seq)} came again after seq ${String(this.core.seq)}.`);
     if (e.seq > next) throw new RunViewFault('gap', `seq ${String(e.seq)} came after seq ${String(this.core.seq)}; seq ${String(next)} is missing.`);
     room(this.core.seq, REVIEW_LIMITS.events, 'The events of the run');
+    if (isSkipped(e)) {
+      this.core.seq = e.seq;
+      this.lastAt = e.at;
+      return;
+    }
     if (e.type === 'RunStarted') {
       const plan = checkRunPlan(e.plan, e.workflow);
       if (!plan.ok) throw new RunViewFault('invalid', `the plan in RunStarted does not hold: ${plan.error.message}`);
@@ -376,6 +385,7 @@ export class ReviewFold {
       case 'Jumped':
       case 'Halted':
       case 'RetryPressed':
+      case 'HaltResumed':
       case 'ScopeEnded':
       case 'Stopped':
       case 'Resumed':
@@ -474,7 +484,7 @@ export class ReviewFold {
         }
         break;
       case 'EffectRequested':
-        this.effects.set(e.id, { ...(e.inst !== undefined ? { inst: e.inst } : {}), kind: e.input.kind, ...(e.input.kind === 'turn' ? { who: e.input.agent } : {}) });
+        this.effects.set(e.id, { ...(e.inst !== undefined ? { inst: e.inst } : {}), kind: e.input.kind, ...(e.input.kind === 'turn' ? { who: e.input.agent, ...(e.input.model !== undefined ? { model: e.input.model } : {}) } : {}) });
         if (e.input.kind === 'turn') this.rec(this.rootStep(e.input.inst)).turns++;
         break;
       case 'EffectDone':
@@ -548,6 +558,7 @@ export class ReviewFold {
       case 'MessageDelivered':
       case 'MessageNotTaken':
       case 'RetryPressed':
+      case 'HaltResumed':
       case 'ScopeEnded':
       case 'ScopeOpened':
       case 'SlotGiven':
@@ -585,7 +596,10 @@ export class ReviewFold {
         r.tokens += spent(res.tokens);
         r.reported = true;
       }
-      if (res.model !== undefined) r.models.add(res.model);
+      // the models the harness says the turn ran on; when it says none, the model the step asked for, marked so (ADR-0051)
+      const ran = res.model !== undefined ? [res.model] : [];
+      for (const m of ran) r.models.add(m);
+      if (ran.length === 0 && ef.model !== undefined) r.models.add(`${ef.model} (requested)`);
     }
     if (res.kind === 'integrate' && !res.ok) {
       this.conflictCount++;

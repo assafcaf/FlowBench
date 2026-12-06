@@ -12,7 +12,7 @@ import { z } from 'zod';
 import { RunPlanSchema } from './runplan.js';
 
 /** The contract this file defines (ADR-0003: a minor only adds, a major breaks). */
-export const REGISTRY_CONTRACT = 'registry/1.1';
+export const REGISTRY_CONTRACT = 'registry/1.2';
 /** The service name in a hello. */
 export const REGISTRY_SERVICE = 'registry';
 /** The one event stream the Registry writes: every change of every project, in one order (G13). */
@@ -85,19 +85,38 @@ export const Problem = z.strictObject({
 });
 export type Problem = z.infer<typeof Problem>;
 
-/* ─────────── commands: they change state; each carries an idempotency key ─────────── */
+/* ─────────── commands: they change state; each carries an idempotency key. Each is marked a
+   command (ADR-0055): the Registry may accept more within a minor, never less. ─────────── */
 
-/** Make a project: its first version (v1) is `doc`, and its draft starts there. */
-export const CreateProject = z.strictObject({ project: ProjectId, name: Name, doc: WorkflowDocument, note: Note });
+/**
+ * Make a project: its first version (v1) is `doc`, and its draft starts there. The Registry makes
+ * its id when `project` is left out (ADR-0052; registry/1.2): the name is free text, the id is
+ * the system's. A name already used by a live project, compared case-insensitively, is refused
+ * with a free one to use instead (`details.suggestion`, G17).
+ */
+export const CreateProject = z.strictObject({ project: ProjectId.optional(), name: Name, doc: WorkflowDocument, note: Note }).meta({ direction: 'command' });
 /** Replace the project's draft with `doc`, if nobody changed the project since `expectedRevision`. */
-export const SaveDraft = z.strictObject({ project: ProjectId, expectedRevision: Revision, doc: WorkflowDocument });
+export const SaveDraft = z.strictObject({ project: ProjectId, expectedRevision: Revision, doc: WorkflowDocument }).meta({ direction: 'command' });
 /** Freeze the draft as the next version. Refused when the draft equals the newest version (G11). */
-export const PublishVersion = z.strictObject({ project: ProjectId, expectedRevision: Revision, note: Note });
+export const PublishVersion = z.strictObject({ project: ProjectId, expectedRevision: Revision, note: Note }).meta({ direction: 'command' });
 /** Set the draft to what version `version` holds (discard a draft, or start from an earlier version). */
-export const ResetDraft = z.strictObject({ project: ProjectId, expectedRevision: Revision, version: VersionNumber });
-export const RenameProject = z.strictObject({ project: ProjectId, expectedRevision: Revision, name: Name });
+export const ResetDraft = z.strictObject({ project: ProjectId, expectedRevision: Revision, version: VersionNumber }).meta({ direction: 'command' });
+/** What two project names are compared by (G17): case and spacing do not make a name new. */
+export function projectNameKey(name: string): string {
+  return name.normalize('NFC').trim().replace(/\s+/gu, ' ').toLowerCase();
+}
+
+/**
+ * The first project (ADR-0052 review): made by the Registry itself, once, when it has no live
+ * project, in one write; otherwise nothing is made and the answer is the first live project. Every
+ * client may ask it at start and all get the same project; nobody is refused (G18).
+ */
+export const StarterProject = z.strictObject({ name: Name, doc: WorkflowDocument, note: Note }).meta({ direction: 'command' });
+
+/** Rename a project; a name another live project uses is refused as on create (G17). */
+export const RenameProject = z.strictObject({ project: ProjectId, expectedRevision: Revision, name: Name }).meta({ direction: 'command' });
 /** Retire a project (G8): it leaves every list, its id is never reused, and its versions are kept. */
-export const DeleteProject = z.strictObject({ project: ProjectId, expectedRevision: Revision });
+export const DeleteProject = z.strictObject({ project: ProjectId, expectedRevision: Revision }).meta({ direction: 'command' });
 /**
  * Bring a project from elsewhere (the browser storage of the old app, once) with its history: each
  * version keeps its number, time and note. Numbers rise strictly; the draft starts on the newest.
@@ -110,7 +129,7 @@ export const ImportProject = z.strictObject({
     .min(1)
     .max(REGISTRY_LIMITS.importVersions),
   draft: WorkflowDocument,
-});
+}).meta({ direction: 'command' });
 
 export const RegistryCommands = {
   'project.create': CreateProject,
@@ -120,6 +139,7 @@ export const RegistryCommands = {
   'project.rename': RenameProject,
   'project.delete': DeleteProject,
   'project.import': ImportProject,
+  'project.starter': StarterProject,
 } as const;
 export type RegistryCommandType = keyof typeof RegistryCommands;
 
@@ -223,6 +243,8 @@ export const RegistryAnswers = {
   'project.rename': ProjectSummary,
   'project.delete': z.strictObject({ project: ProjectId, revision: Revision }),
   'project.import': ProjectSummary,
+  /** `made`: whether this request made it (false: a project was there already, and this is the first live one). */
+  'project.starter': z.strictObject({ made: z.boolean(), project: ProjectSummary }),
   'project.list': pageOf(ProjectSummary, ProjectId),
   'project.get': ProjectSummary,
   'draft.get': Draft,

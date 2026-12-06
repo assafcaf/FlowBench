@@ -105,7 +105,8 @@ describe('editing without breaking the flow', () => {
     const a = spliceOwn(doc, wf, wfOf(doc, wf)!.connections[0]!, 'agent', { agent: writer })!.id;
     expect(removeStepJoining(doc, wf, a)).toEqual({ from: 'Start', to: 'Done' });
     expect(wires(doc, wf)).toEqual(['handoff start.request->done.request']);
-    expect(errors(doc)).toEqual([]);
+    // back to Start → Done: nothing broken, only no step yet (F31)
+    expect(errors(doc).map((x) => x.rule)).toEqual(['F31']);
   });
 
   it('a block with two ways out is removed as it is: nothing is guessed', () => {
@@ -143,6 +144,13 @@ describe('names', () => {
     expect(newEntity(doc, 'agent', 'Bug Triager')).toBe('bug-triager');
     expect(newEntity(doc, 'agent', 'Bug Triager')).toBe('bug-triager-2');
     expect(newEntity(doc, 'agent')).toBe('new-agent');
+  });
+
+  it('a new agent pins no model: it runs on its harness\'s default until one is picked (authoring #23)', () => {
+    const name = newEntity(doc, 'agent', 'Model free');
+    const a = doc.library.agents.find((x) => x.name === name);
+    expect(a).toBeDefined();
+    expect(a && 'model' in a).toBe(false);
   });
 
   it('a script block shows its script\'s name without storing one (ADR-0052)', () => {

@@ -8,10 +8,11 @@
  * out twice. What the engine's state does not keep (when things happened, what agents said, the
  * tries a loop has gone back) is kept here, every list bounded (R5).
  */
-import { checkEvent, checkRunPlan, type EffectInput, type EngineEvent, type InstanceId, type PlanStep, type PlanWf, type RunPlanContract, type ScopeId } from '@flowbench/contracts';
-import { EngineFault, apply as applyCore, childScope, emptyState, inFlight, instId, label, parseInst, type InstState, type RunState as CoreState } from '@flowbench/engine';
-import type { AnswerOption, CopyMerge, CopyPass, CopyRow, CopySet, Lane, NeedsItem, PlanEntry, RunState, RunSummary, RunView, StepRow, StepStatus, TranscriptLine } from '@flowbench/schema/runs';
+import { isImportedStart, isSkipped, readEngineEvent, checkRunPlan, type EffectInput, type EngineEvent, type InstanceId, type PlanStep, type PlanWf, type RunPlanContract, type ScopeId } from '@flowbench/contracts';
+import { EngineFault, apply as applyCore, childScope, emptyState, haltActions, haltTarget, inFlight, instId, label, parseInst, planStep, type HaltOption, type InstState, type RunState as CoreState } from '@flowbench/engine';
+import type { AnswerOption, CopyMerge, CopyPass, CopyRow, CopySet, Lane, NeedsItem, PlanEntry, RunState, RunSummary, RunView, StepRef, StepRow, StepStatus, TranscriptLine } from '@flowbench/schema/runs';
 import { endState } from './end.js';
+import { SHOWN } from './states.js';
 import { LIMIT_NAMES, RunViewFault, VIEW_LIMITS, need, room, type ViewLimits } from './fault.js';
 import { answerLabel, copyLabel, firstLine, itemTitle, outputPaths, short, shown, sumTokens, type RawTokens } from './words.js';
 
@@ -22,11 +23,16 @@ export interface RunFoldOptions {
   limits?: Partial<ViewLimits>;
 }
 
-/** The halt item's answers (as the earlier run pages had them): Retry, and Abandon… with a reason. */
+/**
+ * A halt item's answers (ADR-0051): the ways on its halt allows (`retry`, `continue`, the engine's
+ * own action names), and Abandon… with a reason. Its id is the halt's own (`halt<seq>`).
+ */
 export const HALT_RETRY = 'retry';
+export const HALT_CONTINUE = 'continue';
 export const HALT_ABANDON = 'abandon';
-/** A question's one answer: the person's words. */
+/** A question's one answer, Answer: the person's words. */
 export const REPLY = 'reply';
+export const ANSWER_LABEL = 'Answer';
 /** The result a run given up ends with (the engine's `abandon` command). */
 const ABANDONED = 'abandoned';
 
@@ -34,16 +40,8 @@ const ABANDONED = 'abandoned';
 /** The engine command a person's answer on the run page becomes (`commandFor`). */
 export type EngineCommandFor =
   | { type: 'answer'; body: { item: string; answer: string; comment?: string } }
-  | { type: 'retry'; body: { inst: InstanceId; note?: string } }
+  | { type: 'resumeHalt'; body: { halt: string; action: 'retry' | 'continue'; note?: string } }
   | { type: 'abandon'; body: { why: string } };
-
-/** A halt item's id: `halt:<seq>:<instance>`; the instance is what the engine's `retry` command names. */
-export const haltItemId = (seq: number, inst: InstanceId): string => `halt:${String(seq)}:${inst}`;
-/** The instance a halt item stands for, or undefined when the id is not a halt item's. */
-export function haltInstOf(id: string): InstanceId | undefined {
-  const m = /^halt:\d+:(.+)$/.exec(id);
-  return m?.[1];
-}
 
 interface ScopeRec {
   workflow: string;
@@ -118,8 +116,10 @@ export class RunFold {
   /** The files each instance has written so far, as its effects answered (a turn's hashes, a script's stdout and report). */
   private readonly made = new Map<InstanceId, Set<string>>();
   private readonly items = new Map<string, ItemRec>();
-  /** The latest halt item of each instance. */
+  /** The latest halt item of each instance (its id is the engine's halt id). */
   private readonly haltOf = new Map<InstanceId, string>();
+  /** The ways on each halt allowed when it was made, to name the answer a person gave. */
+  private readonly haltWays = new Map<string, HaltOption[]>();
   /** What a loop sent back to each step (shown until that step is done again). */
   private readonly tries = new Map<InstanceId, { k: number; max: number; loop: string }>();
   private readonly passes = new Map<InstanceId, PassRec[]>();
@@ -139,6 +139,8 @@ export class RunFold {
   /** Steps whose answer or result ran out of tries and jumped on (Jumped.from): they finished, so they are not shown as skipped. */
   private readonly jumpedFrom = new Set<InstanceId>();
   private readonly limits: ViewLimits;
+  /** Tool lines still running, by effect id and call id (`<effect>\0<call>`). */
+  private readonly calls = new Map<string, TranscriptLine>();
 
   constructor(private readonly o: RunFoldOptions = {}) {
     const limits: ViewLimits = { ...VIEW_LIMITS };
@@ -174,20 +176,28 @@ export class RunFold {
   }
 
   private applyNow(line: unknown): void {
-    const r = checkEvent(line);
+    // an imported run's log (import/0) is not an engine log: importedView reads it
+    if (isImportedStart(line)) throw new RunViewFault('invalid', 'this is an imported run\'s log (import/0): it is read as an imported run, not folded as an engine log.');
+    // ADR-0055: the view reads the log as a client: an event type a newer engine added keeps its place and changes nothing
+    const r = readEngineEvent(line);
     if (!r.ok) throw new RunViewFault('invalid', `a line is not a valid engine event: ${r.error.message}`);
     const e = r.value;
     const next = this.core.seq + 1;
     if (e.seq < next) throw new RunViewFault('repeat', `seq ${String(e.seq)} came again after seq ${String(this.core.seq)}.`);
     if (e.seq > next) throw new RunViewFault('gap', `seq ${String(e.seq)} came after seq ${String(this.core.seq)}; seq ${String(next)} is missing.`);
     room(this.core.seq, this.limits.events, 'The events of the run');
+    if (isSkipped(e)) {
+      this.core.seq = e.seq;
+      this.lastAt = e.at;
+      return;
+    }
     if (e.type === 'RunStarted') {
       const plan = checkRunPlan(e.plan, e.workflow);
       if (!plan.ok) throw new RunViewFault('invalid', `the plan in RunStarted does not hold: ${plan.error.message}`);
     }
     // what an effect's answer finds before the engine folds it: a given-up effect's late answer is not recorded
     const live = 'id' in e && e.type !== 'EffectRequested' ? this.liveEffect(e.id) : false;
-    if (e.type === 'LoopWentBack' || e.type === 'Jumped' || e.type === 'RetryPressed') this.freezePasses();
+    if (e.type === 'LoopWentBack' || e.type === 'Jumped' || e.type === 'RetryPressed' || e.type === 'HaltResumed') this.freezePasses();
     // a gate whose answer sends the run back is forgotten by the loop: what it answered is kept first
     const sentBack = e.type === 'LoopWentBack' ? this.core.insts.get(e.from)?.answer : undefined;
     applyCore(this.core, e);
@@ -264,36 +274,36 @@ export class RunFold {
         this.ended(e.inst, e.at);
         const lane = this.currentLane(e.inst);
         if (lane) lane.lastAt = e.at;
-        const id = haltItemId(e.seq, e.inst);
-        const step = this.stepName(e.inst);
-        const loop = e.loop !== undefined ? this.loopOf(e.inst, e.loop) : undefined;
-        const back = loop ? this.stepName(instId(parseInst(e.inst).scope, loop.to)) : undefined;
-        const retry: AnswerOption = {
-          id: HALT_RETRY,
-          label: 'Retry',
-          consequence: loop && back !== undefined ? `Back to ${back} · ${loop.max === 1 ? 'one more try' : `${String(loop.max)} more tries`}` : `Runs ${step} again`,
-        };
-        this.putItem(id, e, {
-          id,
+        const st = need(this.core.insts.get(e.inst), `The halted step ${e.inst}`);
+        const h = need(st.halt, `The halt of ${e.inst}`);
+        const ways = haltActions(this.core, st);
+        this.haltWays.set(h.id, ways);
+        this.putItem(h.id, e, {
+          id: h.id,
           rid: this.runId(),
           kind: 'halt',
           key: this.keyOf(e.inst),
-          step,
+          at: this.refOf(e.inst),
+          halt: h.kind,
+          step: this.stepName(e.inst),
           asks: 'the run',
           question: e.why,
-          answers: [retry, { id: HALT_ABANDON, label: 'Abandon…', needsComment: true, consequence: 'Ends the run for good' }],
+          answers: [...ways.map((w) => this.wayOn(st, w)), { id: HALT_ABANDON, label: 'Abandon…', needsComment: true, consequence: 'Ends the run for good' }],
           show: [],
           since: e.at,
         });
-        this.haltOf.set(e.inst, id);
+        this.haltOf.set(e.inst, h.id);
         this.milestone(e.at, 'halt', e.inst, [e.why]);
         break;
       }
+      case 'HaltResumed':
       case 'RetryPressed': {
-        const h = this.haltOf.get(e.inst);
+        const h = e.type === 'HaltResumed' ? e.halt : this.haltOf.get(e.inst);
         const it = h !== undefined ? this.items.get(h) : undefined;
-        if (it && !it.answered) it.answered = { answer: HALT_RETRY, label: 'Retry', ...(e.note !== undefined ? { comment: e.note } : {}), at: e.at, by: 'elsewhere' };
-        this.milestone(e.at, 'retry', e.inst, e.note !== undefined ? [e.note] : []);
+        const action = e.type === 'HaltResumed' ? e.action : HALT_RETRY;
+        const label = it?.item.answers.find((a) => a.id === action)?.label ?? 'Retry';
+        if (it && !it.answered) it.answered = { answer: action, label, ...(e.note !== undefined ? { comment: e.note } : {}), at: e.at, by: 'elsewhere' };
+        this.milestone(e.at, action === HALT_CONTINUE ? 'continue' : 'retry', e.inst, e.note !== undefined ? [e.note] : []);
         break;
       }
       case 'LoopWentBack': {
@@ -313,9 +323,11 @@ export class RunFold {
         this.requested(e.id, e.input, e.inst, e.at);
         break;
       case 'EffectDone':
+        this.closeCalls(e.at, e.id);
         if (live) this.effectDone(e);
         break;
       case 'EffectFailed':
+        this.closeCalls(e.at, e.id);
         if (live) {
           const lane = this.laneOfEffect(e.id);
           if (lane) {
@@ -341,14 +353,18 @@ export class RunFold {
         this.push({ at: e.at, kind: 'notice', text: 'The run was stopped.' });
         break;
       case 'Resumed':
+        // calls of a turn the engine lost in a crash never report their end
+        if (e.crash === true) this.closeCalls(e.at);
         this.push({ at: e.at, kind: 'notice', text: e.crash === true ? 'The engine restarted; the run goes on.' : 'The run goes on.' });
         break;
       case 'RunEnded':
+        this.closeCalls(e.at);
         this.endedAt = e.at;
         if (e.result === ABANDONED) this.abandoned(e);
         this.push({ at: e.at, kind: 'notice', text: e.notice });
         break;
       case 'RunFaulted':
+        this.closeCalls(e.at);
         this.endedAt ??= e.at;
         this.push({ at: e.at, kind: 'notice', text: `The engine stopped the run on a fault: ${e.why}` });
         break;
@@ -568,23 +584,40 @@ export class RunFold {
         this.merge = { effect: e.id, kind };
         return;
       }
-      case 'tool':
-        if (lane) {
-          lane.tools++;
-          lane.now = p.name;
+      case 'tool': {
+        if (lane) lane.now = p.name;
+        // a call reported from its start (engine 1.1) is one line, updated in place as it goes (ADR-0051)
+        const key = p.call !== undefined ? `${e.id}\u0000${p.call}` : undefined;
+        const open = key !== undefined ? this.calls.get(key) : undefined;
+        const running = p.status === 'pending' || p.status === 'running';
+        const ok = p.ok ?? (p.status === 'completed' ? true : p.status === 'failed' ? false : undefined);
+        const line: TranscriptLine = open ?? { at: e.at, kind: 'tool', text: p.name, ...by };
+        line.text = p.name;
+        // what the latest report shows, and nothing an earlier report showed that this one does not
+        if (p.tool !== undefined) line.tool = p.tool;
+        else delete line.tool;
+        if (p.act !== undefined) line.act = p.act;
+        else delete line.act;
+        if (p.error !== undefined) line.error = p.error;
+        else delete line.error;
+        if (p.paths !== undefined) line.paths = [...p.paths];
+        else delete line.paths;
+        if (ok !== undefined) line.ok = ok;
+        if (running) line.running = true;
+        else {
+          delete line.running;
+          if (open !== undefined) line.endedAt = e.at;
         }
-        this.push({
-          at: e.at,
-          kind: 'tool',
-          text: p.name,
-          ...(p.ok !== undefined ? { ok: p.ok } : {}),
-          ...(p.tool !== undefined ? { tool: p.tool } : {}),
-          ...(p.act !== undefined ? { act: p.act } : {}),
-          ...(p.paths !== undefined ? { paths: [...p.paths] } : {}),
-          ...(p.error !== undefined ? { error: p.error } : {}),
-          ...by,
-        });
+        if (open === undefined) {
+          if (lane) lane.tools++;
+          this.push(line);
+        }
+        if (key !== undefined && running && open === undefined) {
+          room(this.calls.size, this.limits.places, 'The tool calls still running');
+          this.calls.set(key, line);
+        } else if (key !== undefined && !running) this.calls.delete(key);
         return;
+      }
       case 'notice':
         this.push({ at: e.at, kind: 'notice', text: p.text, ...by });
         return;
@@ -603,6 +636,7 @@ export class RunFold {
           rid: this.runId(),
           kind: 'permission',
           key: this.keyOf(inst),
+          at: this.refOf(inst),
           step: this.stepName(inst),
           asks: ef?.input.kind === 'turn' ? ef.input.agent : this.stepName(inst),
           question: `Allow ${p.title}?`,
@@ -624,9 +658,10 @@ export class RunFold {
   private asked(e: Extract<EngineEvent, { type: 'AskedPerson' }>): void {
     const step = this.stepOf(e.inst);
     const lane = this.currentLane(e.inst)?.id;
-    const base = { id: e.item, rid: this.runId(), key: this.keyOf(e.inst), step: this.stepName(e.inst), question: e.question, show: shown(e.show), since: e.at };
+    const base = { id: e.item, rid: this.runId(), key: this.keyOf(e.inst), at: this.refOf(e.inst), step: this.stepName(e.inst), question: e.question, show: shown(e.show), since: e.at };
     if (e.kind === 'question') {
-      this.putItem(e.item, e, { ...base, kind: 'question', asks: step.kind === 'agent' ? step.agent : base.step, ...(lane !== undefined ? { lane } : {}), answers: [{ id: REPLY, label: 'Send', needsComment: true }] });
+      // one action, Answer: the person's words go back to the agent that asked (ADR-0051, runs (r))
+      this.putItem(e.item, e, { ...base, kind: 'question', asks: step.kind === 'agent' ? step.agent : base.step, ...(lane !== undefined ? { lane } : {}), answers: [{ id: REPLY, label: ANSWER_LABEL, needsComment: true }] });
     } else {
       const answers = e.answers.map((a): AnswerOption => {
         const c = step.kind === 'gate' ? this.consequence(e.inst, step.routes[a]) : undefined;
@@ -654,7 +689,7 @@ export class RunFold {
     const it = need(this.items.get(e.item), `The item ${e.item}`);
     const by = this.byOf(e.by);
     if (it.item.kind === 'question') {
-      it.answered = { answer: REPLY, label: 'Send', comment: e.comment ?? e.answer, at: e.at, by };
+      it.answered = { answer: REPLY, label: ANSWER_LABEL, comment: e.comment ?? e.answer, at: e.at, by };
       return;
     }
     const label = it.item.answers.find((a) => a.id === e.answer)?.label ?? answerLabel(e.answer);
@@ -717,6 +752,37 @@ export class RunFold {
     return `${sc.workflow}${sc.copy !== undefined ? `.${sc.copy}` : ''}.${p.step}${p.n !== undefined ? `.${String(p.n)}` : ''}`;
   }
 
+  /** Where an instance is, by ids (ADR-0051 item 4): its workflow, its step, the copy it is in, its item, its try. Links name these, never a position. */
+  private refOf(inst: InstanceId): StepRef {
+    const p = parseInst(inst);
+    const sc = need(this.scopes.get(p.scope), `The scope ${p.scope}`);
+    const attempt = this.core.insts.get(inst)?.attempt;
+    return { workflow: sc.workflow, step: p.step, ...(sc.copy !== undefined ? { copy: sc.copy } : {}), ...(p.n !== undefined ? { n: p.n } : {}), ...(attempt !== undefined ? { attempt } : {}) };
+  }
+
+  /** A way on from a halt as its button says it: what it does next, and whether it takes the note. */
+  private wayOn(st: InstState, w: HaltOption): AnswerOption {
+    const h = need(st.halt, `The halt of ${st.id}`);
+    const step = this.stepName(st.id);
+    const note = w.note === 'required' ? { needsComment: true } : w.note === 'optional' ? { takesNote: true as const } : {};
+    if (w.action === HALT_CONTINUE) {
+      const p = planStep(this.core, st.id);
+      return { id: HALT_CONTINUE, label: 'Continue', consequence: `Tells ${p?.kind === 'agent' ? p.agent : step} your note in its session`, ...note };
+    }
+    const target = haltTarget(this.core, st, h);
+    const to = this.stepName(target);
+    const loop = h.loop !== undefined ? this.loopOf(st.id, h.loop) : undefined;
+    const consequence =
+      loop !== undefined
+        ? `Back to ${to} · ${loop.max === 1 ? 'one more try' : `${String(loop.max)} more tries`}`
+        : h.kind === 'conflict'
+          ? `Does ${to} again on the run branch as it is now`
+          : planStep(this.core, target)?.kind === 'agent' && target === st.id
+            ? `Runs ${step} again from its brief`
+            : `Runs ${step} again`;
+    return { id: HALT_RETRY, label: 'Retry', consequence, ...note };
+  }
+
   private loopOf(inst: InstanceId, scopedKey: string): { to: string; max: number } | undefined {
     const key = scopedKey.slice(scopedKey.indexOf('|') + 1);
     const st = this.stepOf(inst);
@@ -734,6 +800,16 @@ export class RunFold {
     const key = this.keyOf(inst);
     const words = [verb, key, ...fields].map((a) => (/^[\w./:=,#-]+$/.test(a) ? a : `"${a.replace(/"/g, "'")}"`)).join(' ');
     this.push({ at, kind: 'milestone', text: words, verb, key, ...(fields.length ? { fields } : {}), ok: true });
+  }
+
+  /** Calls whose effect ended (or every call, with no effect) stop running: how they ended was not reported. */
+  private closeCalls(at: string, effect?: string): void {
+    for (const [key, line] of this.calls) {
+      if (effect !== undefined && !key.startsWith(`${effect}\u0000`)) continue;
+      delete line.running;
+      line.endedAt = at;
+      this.calls.delete(key);
+    }
   }
 
   private push(line: TranscriptLine): void {
@@ -772,9 +848,9 @@ export class RunFold {
 
   /**
    * The engine command a person's answer on an item becomes: a gate's, question's or permission's
-   * answer is `answer`; a halt's Retry is `retry` (the comment as its note), its Abandon is
-   * `abandon` (the comment as why). Undefined for an item the run never had, an answer the item
-   * does not offer, or an Abandon with no reason.
+   * answer is `answer`; a halt's way on is `resumeHalt` (ADR-0051: the halt's id, the action, the
+   * comment as its note), its Abandon is `abandon` (the comment as why). Undefined for an item the
+   * run never had, an answer the item does not offer, or an Abandon with no reason.
    */
   commandFor(itemId: string, answerId: string, comment?: string): EngineCommandFor | undefined {
     this.check();
@@ -783,7 +859,15 @@ export class RunFold {
     const said = comment !== undefined ? { comment } : {};
     switch (it.item.kind) {
       case 'halt':
-        if (answerId === HALT_RETRY) return { type: 'retry', body: { inst: it.inst, ...(comment !== undefined ? { note: comment } : {}) } };
+        if (answerId === HALT_RETRY || answerId === HALT_CONTINUE) {
+          // the same rule the engine holds: a way that takes no note gets none, one that needs a note has one
+          const way = this.haltWays.get(itemId)?.find((w) => w.action === answerId);
+          if (way === undefined) return undefined;
+          const written = comment !== undefined && comment.trim() !== '' ? comment : undefined;
+          if (way.note === 'required' && written === undefined) return undefined;
+          const note = written !== undefined && way.note !== 'none' ? { note: written } : {};
+          return { type: 'resumeHalt', body: { halt: itemId, action: answerId, ...note } };
+        }
         if (answerId === HALT_ABANDON && comment !== undefined && comment.trim() !== '') return { type: 'abandon', body: { why: comment } };
         return undefined;
       case 'question':
@@ -889,16 +973,16 @@ export class RunFold {
   private lane(l: LaneRec, asking: ReadonlySet<InstanceId>): Lane {
     const st = this.core.insts.get(l.inst);
     const current = st?.attempt === l.attempt;
-    const asks = current && asking.has(l.inst);
-    let state: Lane['state'];
-    if (asks) state = 'waiting';
-    else if (current && (st.status === 'ready' || st.status === 'waiting-slot' || st.status === 'working' || st.status === 'stopped')) state = 'running';
-    else if ((current && st.status === 'halted') || l.failed) state = 'failed';
-    else state = 'done';
+    const live = this.core.ended === undefined && this.core.faulted === undefined;
+    // the current try, while the run is live, is what the one table says of its step (a halt needs
+    // you, never failed); an earlier try, or any once the run is over, ended: failed only when its worker failed
+    const shown = current && live ? SHOWN[st.status].lane : undefined;
+    const state: Lane['state'] = current && live && asking.has(l.inst) ? 'waiting' : (shown ?? (l.failed ? 'failed' : 'done'));
     const tokens = sumTokens(l.turns.values());
     return {
       id: l.id,
       key: l.key,
+      at: { ...this.refOf(l.inst), attempt: l.attempt },
       kind: l.kind,
       who: l.who,
       ...(l.title !== undefined ? { title: l.title } : {}),
@@ -973,7 +1057,7 @@ export class RunFold {
     const status = st?.status === 'skipped' && this.jumpedFrom.has(inst) ? (this.failedScript(inst) ? 'failed' : 'done') : statusOf(st, this.failedScript(inst));
     // a run that ended (abandoned, failed, done) or faulted waits on nobody, whatever its steps' marks say
     const over = this.core.ended !== undefined || this.core.faulted !== undefined;
-    const waiting = !over && (st?.status === 'waiting-person' || st?.status === 'halted');
+    const waiting = !over && st !== undefined && SHOWN[st.status].needsYou;
     const rec = this.insts.get(inst);
     const tries = this.tries.get(inst);
     const outs = outputPaths(outputs, { run: this.core.runId, ...(n !== undefined ? { item: n } : {}), ...(copy !== undefined ? { copy } : {}) });
@@ -1063,25 +1147,8 @@ function outputsOf(p: PlanStep): string[] {
   return [];
 }
 
-/** The row status of an instance (RV table in docs/run-view-spec.md). */
+/** The row status of an instance: the one table (`SHOWN`), and a script or check that finished failing (it went on by its fail route) is failed. */
 export function statusOf(st: InstState | undefined, scriptFailed: boolean): StepStatus | undefined {
   if (!st) return undefined;
-  switch (st.status) {
-    case 'pending':
-      return undefined;
-    case 'ready':
-    case 'waiting-slot':
-    case 'working':
-    case 'stopped':
-    case 'waiting-person':
-      return 'start';
-    case 'halted':
-      return 'blocked';
-    // cancelled: join: first stopped it after it began; it ran, but its result is not wanted (V13)
-    case 'skipped':
-    case 'cancelled':
-      return 'skip';
-    case 'done':
-      return scriptFailed ? 'failed' : 'done';
-  }
+  return st.status === 'done' && scriptFailed ? 'failed' : SHOWN[st.status].step;
 }

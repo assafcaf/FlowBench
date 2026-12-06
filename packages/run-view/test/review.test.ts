@@ -1,7 +1,7 @@
 /** A look back at a run, from its engine log (docs/run-view-spec.md §Review, RR1–RR12). */
 import { describe, expect, it } from 'vitest';
 import type { EngineEvent, EngineEventBody, PlanGate, PlanRoute, RunPlanContract } from '@flowbench/contracts';
-import { ReviewFold, REVIEW_LIMITS, RunViewFault, durWord, haltInstOf, tokWord, type ReviewCheckId, type RunReview } from '../src/index.js';
+import { ReviewFold, REVIEW_LIMITS, RunViewFault, durWord, tokWord, type ReviewCheckId, type RunReview } from '../src/index.js';
 import { agent, askingAgent, drive, foldAll, golden, logOf, planOf, present, started, type Driven } from './support.js';
 
 const go: PlanRoute = { go: { skip: [] } };
@@ -24,7 +24,7 @@ async function toEnd(d: Driven): Promise<void> {
   for (let n = 0; n < 50; n++) {
     const it = foldAll(d.log).view().run.items.find((i) => !i.answered && !i.expired);
     if (!it) return;
-    if (it.kind === 'halt') await d.run.retry({ inst: present(haltInstOf(it.id), 'the halted step') });
+    if (it.kind === 'halt') await d.run.resumeHalt({ halt: it.id, action: 'retry' });
     else await d.run.answer({ item: it.id, answer: present(it.answers[0], 'an answer').id === 'reply' ? 'Go on' : present(it.answers[0], 'an answer').id });
     await d.settle();
   }
@@ -55,6 +55,22 @@ describe('RR1 the review takes the same log as the view, with the same refusals'
       g.apply({ type: 'Answered', item: 'nothing', answer: 'x', seq: 1, at: '2026-01-01T09:00:00.000Z' });
     }).toThrow(RunViewFault);
     expect(() => g.review()).toThrow(/broke this review/);
+  });
+
+  it('RR1, ADR-0055: a line of a type a newer engine added keeps its place in the review and changes nothing; an imported log is refused', async () => {
+    const d = await drive(reviewPlan());
+    const whole = new ReviewFold();
+    for (const e of d.log) whole.apply(e);
+    const f = new ReviewFold();
+    const [first, ...rest] = d.log;
+    f.apply(present(first, 'the first event'));
+    f.apply({ type: 'SomethingNewer', seq: 2, at: present(first, 'the first event').at });
+    for (const e of rest) f.apply({ ...e, seq: e.seq + 1 });
+    expect(f.seq).toBe(d.log.length + 1);
+    expect(f.review().checks).toEqual(whole.review().checks);
+    expect(() => {
+      new ReviewFold().apply({ type: 'RunImported', seq: 1, at: '2026-01-01T09:00:00.000Z' });
+    }).toThrow(/imported run/);
   });
 
   it('RR1: a review before RunStarted is refused by name', () => {
@@ -178,6 +194,23 @@ describe('RR8 each of the run\'s own steps as it ran', () => {
     expect(block.models).toEqual(['m-1']);
     expect(r.tokens).toBe(r.steps.reduce((n, s) => n + (s.tokens ?? 0), 0));
     expect(r.steps.every((s) => s.kind !== 'trigger')).toBe(true);
+  });
+
+  it('RR8: cache reads count among the tokens; the model the harness reports; the requested model, marked so, when it reports none (ADR-0051)', async () => {
+    const plan = planOf([agent('design'), agent('build', { model: 'gpt-x' })], [['design'], ['build']]);
+    const d = await drive(plan, {
+      answer: (i, _ctx, files) => {
+        if (i.kind !== 'turn') return undefined;
+        const hashes = Object.fromEntries(i.outputs.map((o) => [o, String(files.size + 1)]));
+        return i.inst === 'main:design'
+          ? { kind: 'turn', stopReason: 'end_turn', last: 'Done.', session: 's', hashes, tokens: { input: 10, output: 5, cacheRead: 100, cacheWrite: 1 }, model: 'opus-x' }
+          : { kind: 'turn', stopReason: 'end_turn', last: 'Done.', session: 's', hashes };
+      },
+    });
+    await toEnd(d);
+    const r = reviewOf(d.log);
+    expect(step(r, 'design')).toMatchObject({ tokens: 116, models: ['opus-x'] });
+    expect(step(r, 'build').models).toEqual(['gpt-x (requested)']);
   });
 
   it('RR8: a stop pauses the run\'s time and its steps\'; waits on a person are counted per step', () => {

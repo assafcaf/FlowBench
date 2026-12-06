@@ -1,5 +1,5 @@
 /**
- * The engine as the Gateway reaches it (`engine-api/1.9`, ADR-0024): every request with the service
+ * The engine as the Gateway reaches it (`engine-api/1.10`, ADR-0024): every request with the service
  * token and the contract header, every answer proven before it is used (R4). A refusal the engine
  * gives travels on as it is; an engine that does not answer is `unavailable`, naming its URL.
  */
@@ -7,10 +7,10 @@ import {
   CONTRACT_HEADER,
   CommandAnswer,
   ENGINE_API_CONTRACT,
+  ENGINE_CONTRACT,
   ENGINE_API_SERVICE,
   EngineAgent,
   EventPage,
-  HEALTH_PATHS,
   ImportAnswer,
   MachineReadiness,
   SetupView,
@@ -20,7 +20,8 @@ import {
   RepoReadAnswer,
   StartCheckAnswer,
   ServiceErrorSchema,
-  check,
+  readAnswer,
+  unreadable,
   fail,
   ok,
   type CommandRequest,
@@ -36,6 +37,7 @@ import {
   type SetupHarness,
 } from '@flowbench/contracts';
 import { z } from 'zod';
+import { probeService } from './probe.js';
 
 /** What the client sends: a method, maybe a body, headers and a stop signal. */
 interface Req {
@@ -49,6 +51,9 @@ const Welcome = z.object({ ok: z.literal(true), contract: z.string() });
 const Unwelcome = z.object({ ok: z.literal(false), error: ServiceErrorSchema });
 
 export class EngineClient {
+  /** The contract the engine last named on an answer (ADR-0055). */
+  private speaks: string | null = null;
+
   constructor(
     private readonly url: string,
     private readonly token: string,
@@ -65,7 +70,7 @@ export class EngineClient {
       return this.broken('hello', 'its answer is not JSON');
     }
     // a hello is answered with a welcome, or with why not (both in the hello's own shape)
-    const w = check(z.union([Welcome, Unwelcome]), body);
+    const w = readAnswer(z.union([Welcome, Unwelcome]), body);
     if (!w.ok) return this.broken('hello', w.error.message);
     return w.value.ok ? ok(w.value.contract) : fail(w.value.error.code, w.value.error.message);
   }
@@ -73,23 +78,23 @@ export class EngineClient {
   async command(req: CommandRequest): Promise<Result<z.infer<typeof CommandAnswer>>> {
     const r = await this.call('/v1/commands', { method: 'POST', body: JSON.stringify(req) });
     if (!r.ok) return r;
-    const a = check(CommandAnswer, r.value);
+    const a = readAnswer(CommandAnswer, r.value);
     return a.ok ? a : this.broken('a command', a.error.message);
   }
 
-  /** 1.7 (ADR-0056): the engine fetches the repository into its clone and answers what a dress reads at `at`. */
+  /** 1.10 (ADR-0056): the engine fetches the repository into its clone and answers what a dress reads at `at`. */
   async read(q: RepoReadInput): Promise<Result<RepoReadAnswer>> {
     const r = await this.call('/v1/repos/read', { method: 'POST', body: JSON.stringify(q) });
     if (!r.ok) return r;
-    const a = check(RepoReadAnswer, r.value);
+    const a = readAnswer(RepoReadAnswer, r.value);
     return a.ok ? a : this.broken('a repository read', a.error.message);
   }
 
-  /** 1.7 (ADR-0048 item 3): why the engine could not start this plan on this repository now (admission's own reasons). */
+  /** 1.10 (ADR-0048 item 3): why the engine could not start this plan on this repository now (admission's own reasons). */
   async check(q: StartCheckInput): Promise<Result<string[]>> {
     const r = await this.call('/v1/check', { method: 'POST', body: JSON.stringify(q) });
     if (!r.ok) return r;
-    const a = check(StartCheckAnswer, r.value);
+    const a = readAnswer(StartCheckAnswer, r.value);
     return a.ok ? ok(a.value.problems) : this.broken('a start check', a.error.message);
   }
 
@@ -97,7 +102,7 @@ export class EngineClient {
   async agent(): Promise<Result<EngineAgent>> {
     const r = await this.call('/v1/agent', { method: 'GET' });
     if (!r.ok) return r;
-    const a = check(EngineAgent, r.value);
+    const a = readAnswer(EngineAgent, r.value);
     return a.ok ? a : this.broken('its agent', a.error.message);
   }
 
@@ -105,7 +110,7 @@ export class EngineClient {
   async readiness(ask: ReadinessAsk): Promise<Result<MachineReadiness>> {
     const r = await this.call('/v1/readiness', { method: 'POST', body: JSON.stringify(ask) });
     if (!r.ok) return r;
-    const a = check(MachineReadiness, r.value);
+    const a = readAnswer(MachineReadiness, r.value);
     return a.ok ? a : this.broken('its readiness', a.error.message);
   }
 
@@ -122,7 +127,7 @@ export class EngineClient {
 
   private setupAnswer(r: Result<unknown>): Result<SetupView> {
     if (!r.ok) return r;
-    const a = check(SetupView, r.value);
+    const a = readAnswer(SetupView, r.value);
     return a.ok ? a : this.broken('its setup', a.error.message);
   }
 
@@ -131,14 +136,14 @@ export class EngineClient {
     if (runs.length === 0) return ok([]);
     const r = await this.call('/v1/runs/lookup', { method: 'POST', body: JSON.stringify({ runs }) });
     if (!r.ok) return r;
-    const a = check(RunLookupAnswer, r.value);
+    const a = readAnswer(RunLookupAnswer, r.value);
     return a.ok ? ok(a.value.runs) : this.broken('a lookup', a.error.message);
   }
 
   async events(run: string, after: number, limit: number): Promise<Result<EventPage>> {
     const r = await this.call(`/v1/runs/${encodeURIComponent(run)}/events?after=${String(after)}&limit=${String(limit)}`, { method: 'GET' });
     if (!r.ok) return r;
-    const a = check(EventPage, r.value);
+    const a = readAnswer(EventPage, r.value);
     return a.ok ? a : this.broken('an event page', a.error.message);
   }
 
@@ -147,7 +152,7 @@ export class EngineClient {
     const query = new URLSearchParams({ path: q.path, ...(q.after !== undefined ? { after: q.after } : {}) });
     const r = await this.call(`/v1/runs/${encodeURIComponent(run)}/files?${query.toString()}`, { method: 'GET' });
     if (!r.ok) return r;
-    const a = check(RunFilesAnswer, r.value);
+    const a = readAnswer(RunFilesAnswer, r.value);
     return a.ok ? a : this.broken('a run file', a.error.message);
   }
 
@@ -155,7 +160,7 @@ export class EngineClient {
   async importPart(body: EngineImport): Promise<Result<ImportAnswer>> {
     const r = await this.call('/v1/runs/import', { method: 'POST', body: JSON.stringify(body) });
     if (!r.ok) return r;
-    const a = check(ImportAnswer, r.value);
+    const a = readAnswer(ImportAnswer, r.value);
     return a.ok ? a : this.broken('an imported part', a.error.message);
   }
 
@@ -163,7 +168,7 @@ export class EngineClient {
   async remove(run: string, branches: boolean): Promise<Result<RunDeleted>> {
     const r = await this.call(`/v1/runs/${encodeURIComponent(run)}?branches=${String(branches)}`, { method: 'DELETE' });
     if (!r.ok) return r;
-    const a = check(RunDeleted, r.value);
+    const a = readAnswer(RunDeleted, r.value);
     return a.ok ? a : this.broken('a deleted run', a.error.message);
   }
 
@@ -175,14 +180,13 @@ export class EngineClient {
   }
 
   /** `/readyz` of the engine, as one of the Gateway's readiness checks. */
+  /**
+   * The engine's readiness as one of the Gateway's checks. It also compares the contracts the engine
+   * names on /readyz with the ones the Gateway speaks (ADR-0055), on every check, so an engine
+   * updated to another major is named in plain words, with what to restart.
+   */
   async ready(): Promise<Probe> {
-    try {
-      const res = await fetch(`${this.url}${HEALTH_PATHS.ready}`);
-      await res.body?.cancel();
-      return res.ok ? { name: 'engine', ok: true } : { name: 'engine', ok: false, reason: `The engine at ${this.url} is not ready (HTTP ${String(res.status)}).` };
-    } catch (e) {
-      return { name: 'engine', ok: false, reason: `The engine at ${this.url} does not answer: ${message(e)}` };
-    }
+    return probeService('engine', this.url, [ENGINE_API_CONTRACT, ENGINE_CONTRACT]);
   }
 
   private async call(path: string, init: Req): Promise<Result<unknown>> {
@@ -199,7 +203,9 @@ export class EngineClient {
 
   private async fetch(path: string, init: Req): Promise<Result<Response>> {
     try {
-      return ok(await fetch(`${this.url}${path}`, { ...init, headers: { ...init.headers, authorization: `Bearer ${this.token}`, [CONTRACT_HEADER]: ENGINE_API_CONTRACT } }));
+      const res = await fetch(`${this.url}${path}`, { ...init, headers: { ...init.headers, authorization: `Bearer ${this.token}`, [CONTRACT_HEADER]: ENGINE_API_CONTRACT } });
+      this.speaks = res.headers.get(CONTRACT_HEADER);
+      return ok(res);
     } catch (e) {
       return fail('unavailable', `The engine at ${this.url} does not answer: ${message(e)}. Try again.`);
     }
@@ -213,7 +219,7 @@ export class EngineClient {
     } catch {
       return this.broken(`HTTP ${String(res.status)}`, 'its answer is not JSON');
     }
-    const e = check(ServiceErrorSchema, body);
+    const e = readAnswer(ServiceErrorSchema, body);
     if (!e.ok) return this.broken(`HTTP ${String(res.status)}`, e.error.message);
     // the engine refuses the Gateway's token only when the two were given different ones: the Gateway's fault, not the person's
     if (res.status === 401) return fail('unavailable', 'The engine refused the Gateway\'s service token. The two must read the same token file; restart both after changing it.');
@@ -221,8 +227,9 @@ export class EngineClient {
     return { ok: false, error: details === undefined ? rest : { ...rest, details } };
   }
 
+  /** An answer the Gateway cannot read: another version of the engine, said in plain words (ADR-0055), or the engine's fault. */
   private broken(what: string, why: string): Result<never> {
-    return fail('unavailable', `The engine at ${this.url} answered ${what} with something ${ENGINE_API_CONTRACT} does not allow: ${why}.`);
+    return unreadable('gateway', ENGINE_API_CONTRACT, 'engine', this.speaks, fail('unavailable', `The engine at ${this.url} answered ${what} with something ${ENGINE_API_CONTRACT} does not allow: ${why}.`));
   }
 }
 

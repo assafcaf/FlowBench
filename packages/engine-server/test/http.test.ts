@@ -1,4 +1,4 @@
-import { ENGINE_API_CONTRACT, ENGINE_API_LIMITS, checkEvent, type EngineEvent } from '@flowbench/contracts';
+import { ENGINE_API_CONTRACT, ENGINE_API_LIMITS, ENGINE_CONTRACT, checkEvent, type EngineEvent } from '@flowbench/contracts';
 import { existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { TOKEN, agent, clone, command, engine, settled, startBody } from './support.js';
@@ -185,7 +185,9 @@ describe('the engine over HTTP', () => {
       expect(await fetch(`${e.url}/livez`).then((r) => r.status)).toBe(200);
       const r = await fetch(`${e.url}/readyz`);
       expect(r.status).toBe(503);
-      expect(await r.json()).toEqual({ service: 'engine', version: '0.1.0', ready: false, checks: [{ name: 'store', ok: true }, { name: 'runs', ok: true }, { name: 'runner', ok: false, reason: 'No agent is installed.' }] });
+      // ADR-0055: every answer names the contract it is in
+      expect(r.headers.get('flowbench-contract')).toBe(ENGINE_API_CONTRACT);
+      expect(await r.json()).toEqual({ service: 'engine', version: '0.1.0', ready: false, checks: [{ name: 'store', ok: true }, { name: 'runs', ok: true }, { name: 'runner', ok: false, reason: 'No agent is installed.' }], contracts: [ENGINE_API_CONTRACT, ENGINE_CONTRACT] });
     } finally {
       await e.close();
     }
@@ -228,6 +230,9 @@ describe('the engine over HTTP', () => {
       expect(await e.send(command('start', 'run1', 'nope'))).toMatchObject({ status: 400, body: { code: 'invalid', message: 'A start command body is an object.' } });
       expect(await e.send(command('start', 'run1', { ...startBody(e.clone.base), runId: 'other' }))).toMatchObject({ status: 400, body: { message: 'The body names run other, the command run run1.' } });
       expect(await e.send(command('start', 'bad id', {}))).toMatchObject({ status: 400 });
+      // ADR-0055: a command is read strictly: a field the engine does not know (a misspelt one) is refused, never dropped
+      expect(await e.send({ ...command('stop', 'run1', {}), idempotencyKeys: 'k' } as never)).toMatchObject({ status: 400, body: { code: 'invalid', message: expect.stringContaining('idempotencyKeys') as string } });
+      expect(await e.send(command('retry', 'run1', { inst: 'main:x', insts: 'main:y' }))).toMatchObject({ status: 400, body: { code: 'invalid', message: expect.stringContaining('insts') as string } });
       const big = await fetch(`${e.url}/v1/commands`, { method: 'POST', headers: { authorization: `Bearer ${TOKEN}`, 'flowbench-contract': ENGINE_API_CONTRACT }, body: 'x'.repeat(ENGINE_API_LIMITS.commandBytes + 1) });
       expect(big.status).toBe(413);
       const bad = await fetch(`${e.url}/v1/commands`, { method: 'POST', headers: { authorization: `Bearer ${TOKEN}`, 'flowbench-contract': ENGINE_API_CONTRACT }, body: '{nope' });

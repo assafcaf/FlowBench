@@ -18,7 +18,8 @@ import { sendsOnEnter } from './keys';
 import { copyName, defaultVoice, foldDone, holds, kidName, kidsOf, laneCounts, voiceGroups, voiceName, voicesOf, type Voice, type VoiceGroup } from './activity';
 import { cleanText } from './present';
 import { actionsWords, errorLine, groupActions, lede, readable, story, taskOf, type Action, type GateRow, type Section, type Tone } from './readable';
-import { agentHint, BLOCK_STATE, between, clock, isFinished, runVoiceName, stepWord } from './words';
+import { agentHint, BLOCK_STATE, between, clock, duration, isFinished, runVoiceName, stepWord } from './words';
+import { useNow } from './useNow';
 
 type Steps = Array<{ key: string; name: string; kind?: string }>;
 
@@ -44,11 +45,28 @@ const TONE: Record<Tone, { icon: IconName; cls: string; word: string }> = {
   ask: { icon: 'message', cls: 'is-needs-you', word: 'Asked' },
 };
 
-function Ok({ ok }: { ok?: boolean }) {
+/** How a tool call stands: running (since when), done, failed, or ended without saying how (its turn ended first). */
+function Ok({ line }: { line: Pick<TranscriptLine, 'ok' | 'running' | 'at' | 'endedAt'> }) {
+  if (line.running) return <Running since={line.at} />;
+  // a call reported from its start whose end never came: the turn ended first, so how it went is unknown
+  const unknown = line.ok === undefined && line.endedAt !== undefined;
+  const cls = unknown ? 'is-neutral' : line.ok === false ? 'is-failed' : 'is-done';
+  const word = unknown ? 'Ended before it said how it went' : line.ok === false ? 'Failed' : 'Done';
   return (
-    <span className={`x-ok ${ok === false ? 'is-failed' : 'is-done'}`}>
-      <Icon name={ok === false ? 'error' : 'check'} size={14} />
-      <span className="sr">{ok === false ? 'Failed' : 'Done'}</span>
+    <span className={`x-ok ${cls}`} title={unknown ? word : undefined}>
+      <Icon name={unknown ? 'idle' : line.ok === false ? 'error' : 'check'} size={14} />
+      <span className="sr">{word}</span>
+    </span>
+  );
+}
+
+/** A call at work: the glyph and how long it has run, ticking (ADR-0051: the page never shows less than the agent did). */
+function Running({ since }: { since: string }) {
+  const now = useNow(1000);
+  return (
+    <span className="x-ok is-running">
+      <Icon name="running" size={14} />
+      <span className="sr">Running</span> <span className="x-el">{duration(Math.max(0, now - Date.parse(since)))}</span>
     </span>
   );
 }
@@ -77,7 +95,7 @@ function Actions({ e }: { e: { at: string; actions: Action[] } }) {
       <li className="x-line is-tool">
         <span className="x-at">{clock(a.line.at)}</span>
         <span className="x-body" title={a.line.text}>
-          <Ok ok={a.line.ok} /> {a.text}
+          <Ok line={a.line} /> {a.text}
           {a.line.error ? <Err text={a.line.error} /> : null}
         </span>
       </li>
@@ -92,11 +110,22 @@ function Actions({ e }: { e: { at: string; actions: Action[] } }) {
           {/* What it did, in words; a call that failed and was tried again is shown in the list, not counted here. */}
           {actionsWords(e.actions)}
         </button>
+        {/* a call still at work shows while the stretch is folded */}
+        {!open
+          ? e.actions
+              .filter((a) => a.line.running)
+              .map((a, i) => (
+                <span key={i} className="x-now">
+                  {' '}
+                  <Ok line={a.line} /> {a.text}
+                </span>
+              ))
+          : null}
         {open ? (
           <ol className="x-alist">
             {groupActions(e.actions).map((g, i) => (
               <li key={i} title={g.items.map((a) => a.line.text).join('\n')}>
-                <Ok ok={g.items[0]!.line.ok} /> {g.text}
+                <Ok line={g.items[0]!.line} /> {g.text}
                 {g.items[0]!.line.error ? <Err text={g.items[0]!.line.error} /> : null}
               </li>
             ))}
@@ -136,7 +165,7 @@ export function Lines({ lines, onOpen, names, steps }: { lines: TranscriptLine[]
               </div>
             ) : l.kind === 'tool' ? (
               <span className="x-body">
-                <Ok ok={l.ok} />{' '}
+                <Ok line={l} />{' '}
                 {l.opens && names.has(l.opens) ? (
                   <button type="button" className="fb-link x-open" onClick={() => onOpen(l.opens!)} title={`Show what ${names.get(l.opens)} did`}>
                     <TypeIcon kind={{ entity: 'agent' }} size={14} />
@@ -247,7 +276,7 @@ function Agents({ lines, names, onOpen }: { lines: TranscriptLine[]; names: Map<
     <li className="x-line is-tool">
       <span className="x-at">{clock(lines[0]!.at)}</span>
       <span className="x-body">
-        <Ok ok={!failed} /> <TypeIcon kind={{ entity: 'agent' }} size={14} /> {one ? `${who[0]} · ` : null}
+        <Ok line={lines.find((l) => l.running) ?? { at: lines[0]!.at, ok: !failed }} /> <TypeIcon kind={{ entity: 'agent' }} size={14} /> {one ? `${who[0]} · ` : null}
         {named.map((x, i) => (
           <span key={i}>
             {i ? ', ' : null}

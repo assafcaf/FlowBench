@@ -7,7 +7,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import type { WorkflowFile } from '@flowbench/schema';
 import { createEditor, editor, installEditor } from '../../src/store/editor';
 import { changeSummary, exampleDoc } from '../../src/store/persist';
-import { registryClient } from '../../src/registry/client';
+import { fromDoc, registryClient } from '../../src/registry/client';
 import { LEGACY } from '../../src/registry/legacy';
 import * as P from '../../src/store/projects';
 import { openAsDraft, versions } from '../../src/store/versions';
@@ -86,14 +86,14 @@ describe('the draft', () => {
     await other.saveDraft('q1', now.revision, { ...(now.doc as unknown as WorkflowFile), harness: { ...(now.doc as unknown as WorkflowFile).harness, description: 'theirs' } });
     editor().getState().edit((d) => void (d.harness.description = 'mine'));
     await P.flushRegistry();
-    expect(describe_((await other.getDraft('q1')).doc as unknown as WorkflowFile)).toBe('theirs');
+    expect(describe_(fromDoc((await other.getDraft('q1')).doc))).toBe('theirs');
     expect(describe_(editor().getState().doc)).toBe('theirs');
     expect(editor().getState().draft).not.toBeNull();
     expect(toast()).toMatch(/changed somewhere else.*not saved/);
     // From the revision read again, the next change saves.
     editor().getState().edit((d) => void (d.harness.description = 'mine again'));
     await P.flushRegistry();
-    expect(describe_((await other.getDraft('q1')).doc as unknown as WorkflowFile)).toBe('mine again');
+    expect(describe_(fromDoc((await other.getDraft('q1')).doc))).toBe('mine again');
   });
 
   it('Discard draft resets the Registry draft to the newest version', async () => {
@@ -165,7 +165,7 @@ describe('the draft', () => {
     editor().getState().undo();
     expect(editor().getState().doc).toBe(base);
     await P.flushRegistry();
-    expect(describe_((await other.getDraft('q1')).doc as unknown as WorkflowFile)).toBe('v2');
+    expect(describe_(fromDoc((await other.getDraft('q1')).doc))).toBe('v2');
     expect(toast()).not.toMatch(/changed somewhere else/);
     editor().getState().discardDraft();
     await P.flushRegistry();
@@ -176,7 +176,9 @@ describe('projects', () => {
   let made = '';
   it('creates a blank project and opens it; switching back keeps both', async () => {
     made = (await P.createProject('Data pipeline'))!;
-    expect(made).toBe('data-pipeline');
+    // the id is the Registry's; the name stays as typed (ADR-0052)
+    expect(made).toMatch(/^[a-z0-9][a-z0-9-]*$/);
+    expect(P.projects.getState().items.find((p) => p.id === made)?.name).toBe('Data pipeline');
     expect(P.projects.getState().current).toBe(made);
     expect(editor().getState().doc.workflows.map((w) => w.id)).toEqual(['main']);
     expect(versions.getState().list.map((v) => v.n)).toEqual([1]);
@@ -186,14 +188,70 @@ describe('projects', () => {
     expect(P.projectDoc(made)?.harness.name).toBe('data-pipeline');
   });
 
-  it('refuses to switch while a draft is open, but opens another project\'s run', async () => {
-    editor().getState().startDraft();
-    expect(await P.openProject(made)).toBe(false);
+  it('a name in use is refused, offering the free one the Registry suggests', async () => {
+    expect(await P.createProject('data PIPELINE')).toBeUndefined();
+    const t = editor().getState().ui.toast!;
+    expect(t.text).toMatch(/"data PIPELINE" already exists/);
+    expect(t.action?.label).toBe('Use "data PIPELINE 2"');
     expect(P.projects.getState().current).toBe('q1');
-    void P.openProjectAt(made, { screen: 'run', rid: 'r-1' });
-    expect(P.projects.getState().current).toBe('q1');
-    expect(editor().getState().route).toMatchObject({ screen: 'run', rid: 'r-1' });
-    editor().getState().discardDraft();
+  });
+
+  it('a free-name create that keeps losing the name to another tab stops after a fixed number of tries', async () => {
+    const fresh = inProcess();
+    const rival = fresh.other();
+    let creates = 0;
+    // Another tab always takes the name this one is about to use, just before it does.
+    const racing: typeof fresh.transport = async (req, key) => {
+      if (req.type === 'project.create') {
+        creates++;
+        const b: unknown = req.body;
+        if (typeof b !== 'object' || b === null || !('name' in b) || typeof b.name !== 'string') throw new Error('project.create sent no name.');
+        await rival.createProject(undefined, b.name, exampleDoc(), 'theirs');
+      }
+      return fresh.transport(req, key);
+    };
+    P.setRegistryClient(registryClient(racing));
+    try {
+      expect(await P.createProject('Race', exampleDoc(), { freeName: true })).toBeUndefined();
+      expect(creates).toBe(P.FREE_NAME_TRIES);
+      expect(toast()).toMatch(/10 free names in a row were taken/);
+    } finally {
+      P.setRegistryClient(registryClient(r.transport));
+      await P.refreshProjects();
+    }
+  });
+
+  it('switching projects keeps the open draft: it is saved first and there again on return (authoring #25)', async () => {
+    const st = () => editor().getState();
+    st().startDraft();
+    st().edit((d) => void (d.harness.description = 'kept across a switch'));
+    expect(await P.openProject(made, { screen: 'run', rid: 'r-1' })).toBe(true);
+    expect(P.projects.getState().current).toBe(made);
+    expect(st().draft).toBeNull();
+    expect(st().route).toMatchObject({ screen: 'run', rid: 'r-1' });
+    expect(describe_(fromDoc((await other.getDraft('q1')).doc))).toBe('kept across a switch');
+    expect(await P.openProject('q1')).toBe(true);
+    expect(st().draft).not.toBeNull();
+    expect(describe_(st().doc)).toBe('kept across a switch');
+    st().discardDraft();
+    await P.flushRegistry();
+  });
+
+  it('a draft that could not be saved holds the switch, so nothing is left unsaved', async () => {
+    const st = () => editor().getState();
+    st().startDraft();
+    st().edit((d) => void (d.harness.description = 'not yet saved'));
+    r.down(true);
+    try {
+      expect(await P.openProject(made)).toBe(false);
+      expect(P.projects.getState().current).toBe('q1');
+      expect(toast()).toMatch(/could not be saved, so this project stays open/);
+    } finally {
+      r.down(false);
+    }
+    await P.flushRegistry();
+    st().discardDraft();
+    await P.flushRegistry();
   });
 
   it('deletes only a project that is not open', async () => {
@@ -203,6 +261,22 @@ describe('projects', () => {
     expect(P.projects.getState().items.map((p) => p.id)).toEqual(['q1']);
     expect(P.projectDoc(made)).toBeUndefined();
     await expect(other.getProject(made)).rejects.toThrow(/deleted/);
+  });
+
+  it('Save version of a workflow with no step saves it and says plainly that it will not run (F31)', async () => {
+    const st = editor().getState();
+    st.startDraft();
+    st.edit((d) => {
+      for (const w of d.workflows) {
+        w.steps = w.steps.filter((x) => x.kind === 'trigger' || x.kind === 'end');
+        w.connections = [];
+      }
+    });
+    update();
+    await P.flushRegistry();
+    const v = versions.getState().list[0];
+    expect(v?.n).toBe(4);
+    expect(toast()).toMatch(/^Saved v4\. It won't run yet: Add a first step to ".+"\.$/);
   });
 });
 
@@ -227,7 +301,7 @@ describe('when the Registry can\'t be reached', () => {
     r.down(false);
     t.action!.run();
     await P.flushRegistry();
-    expect(describe_((await other.getDraft('q1')).doc as unknown as WorkflowFile)).toBe('offline');
+    expect(describe_(fromDoc((await other.getDraft('q1')).doc))).toBe('offline');
     editor().getState().discardDraft();
     await P.flushRegistry();
   });

@@ -9,11 +9,11 @@
  * Nothing is kept beside the log: after a crash, `open` folds it again and appends `Resumed`,
  * which gives up what was in flight; the scheduler asks for it again.
  */
-import { Abandon, Answer, CommitWork, ContractError, RUN_LAYOUT, Resume, Stop, ENGINE_CONTRACT, Message, Progress, Retry, StartRun, check, checkResult, checkRunPlan, checkEvent, type RunLayout, type StartRunInput, type RunPlace, type RunPlanContract, type EffectInput, type EffectResult, type PlanRoute, type PlanStep, type EngineEvent, type EngineEventBody, type InstanceId, type ServiceError } from '@flowbench/contracts';
+import { Abandon, Answer, CommitWork, ContractError, RUN_LAYOUT, Resume, ResumeHalt, Retry, Stop, ENGINE_CONTRACT, Message, Progress, StartRun, check, checkResult, checkRunPlan, checkEvent, type RunLayout, type StartRunInput, type RunPlace, type RunPlanContract, type EffectInput, type EffectResult, type PlanStep, type EngineEvent, type EngineEventBody, type InstanceId, type ServiceError } from '@flowbench/contracts';
 import { decide, wentBack } from './decide.js';
 import { EngineFault, must } from './fault.js';
 import { parseInst } from './ids.js';
-import { STARTED_KINDS, apply, emptyState, inFlight, type RunState } from './state.js';
+import { STARTED_KINDS, apply, emptyState, haltActions, inFlight, loopOf, type RunState } from './state.js';
 
 /** Where a run's events are kept: append-only, in order. */
 export interface LogStore {
@@ -202,28 +202,54 @@ export class Run {
     await this.pumpNow();
   }
 
-  /** The person's Retry on a halted instance: it works again; a loop out of tries gets one more. */
-  retry(cmd: Retry): Promise<void> {
-    return this.serial(() => this.retryNow(cmd));
+  /**
+   * The one way on from a halt (ADR-0051): the halt by its id, how (`retry` or `continue`, as
+   * `haltActions` allows it), and the person's note for the next turn. A loop out of tries goes back
+   * once more; a conflict's item is done again; every kind takes its note the same way.
+   */
+  resumeHalt(cmd: ResumeHalt): Promise<void> {
+    return this.serial(() => this.resumeHaltNow(cmd));
   }
 
-  private async retryNow(cmd: Retry): Promise<void> {
-    const c = proven(check(Retry, cmd));
-    if (this.repeat(c.key, 'RetryPressed')) return;
+  /**
+   * Deprecated (engine-api/1.9, ADR-0051): `resumeHalt {action: 'retry'}` on the instance's open
+   * halt, on the same path; nothing of its own.
+   */
+  retry(cmd: Retry): Promise<void> {
+    return this.serial(() => {
+      const c = proven(check(Retry, cmd));
+      // a key it was sent with already: answered as the first time, as resumeHalt answers it
+      if (this.repeat(c.key, 'HaltResumed')) return Promise.resolve();
+      // refused in the order it was before 1.8: a run that is not running, then the step
+      this.running_();
+      const st = this.state.insts.get(c.inst);
+      if (!st) return refuse('not_found', `No step ${c.inst} in this run.`);
+      if (!st.halt) return refuse('conflict', 'Only a halted step can be retried.');
+      return this.resumeHaltNow({ halt: st.halt.id, action: 'retry', ...(c.note !== undefined ? { note: c.note } : {}), ...(c.key !== undefined ? { key: c.key } : {}) });
+    });
+  }
+
+  private async resumeHaltNow(cmd: ResumeHalt): Promise<void> {
+    const c = proven(check(ResumeHalt, cmd));
+    if (this.repeat(c.key, 'HaltResumed')) return;
     this.running_();
-    const st = this.state.insts.get(c.inst);
-    if (!st) return refuse('not_found', `No step ${c.inst} in this run.`);
-    if (st.status !== 'halted') refuse('conflict', 'Only a halted step can be retried.');
-    const evs: EngineEventBody[] = [{ type: 'RetryPressed', inst: c.inst, ...(c.note !== undefined ? { note: c.note } : {}), ...(c.key !== undefined ? { key: c.key } : {}) }];
-    const lk = st.halt?.loop;
+    const st = [...this.state.insts.values()].find((x) => x.halt?.id === c.halt);
+    if (!st?.halt) return refuse('not_found', `Nothing in this run waits on ${c.halt}: it went on already, or it never halted.`);
+    const way = haltActions(this.state, st).find((a) => a.action === c.action);
+    if (!way) refuse('invalid', `This halt goes on by ${haltActions(this.state, st).map((a) => a.action).join(' or ')}, not ${c.action}.`);
+    const note = c.note?.trim() ? c.note : undefined;
+    if (way.note === 'none' && note !== undefined) refuse('invalid', 'No agent works next here, so a note would reach nobody. Retry without one.');
+    if (way.note === 'required' && note === undefined) refuse('invalid', 'Continue tells the agent your note in its session: write what it should do.');
+    const evs: EngineEventBody[] = [{ type: 'HaltResumed', halt: c.halt, inst: st.id, action: c.action, ...(note !== undefined ? { note } : {}), ...(c.key !== undefined ? { key: c.key } : {}) }];
+    const lk = st.halt.loop;
     if (lk !== undefined) {
-      const p = parseInst(c.inst);
+      const p = parseInst(st.id);
       const sc = this.state.scopes.get(p.scope);
-      if (!sc) throw new EngineFault(this.runId, `${c.inst} halted on a loop, but its scope ${p.scope} is not open.`);
-      const step = this.state.plan.workflows[sc.workflow]?.steps[p.step];
-      const l = step ? loopsOf(step).find((x) => `${p.scope}|${x.key}` === lk) : undefined;
-      if (!l) throw new EngineFault(this.runId, `${c.inst} halted on the loop ${lk}, which its step does not have.`);
-      evs.push(wentBack(sc, l, lk, 1, c.inst, c.note));
+      if (!sc) throw new EngineFault(this.runId, `${st.id} halted on a loop, but its scope ${p.scope} is not open.`);
+      const l = loopOf(this.state, st.id, lk);
+      if (!l) throw new EngineFault(this.runId, `${st.id} halted on the loop ${lk}, which its step does not have.`);
+      // one more try; the note goes to the step it goes back to as every halt's does, not as the loop's feedback
+      evs.push(wentBack(sc, l, lk, 1, st.id, undefined));
     }
     await this.commit(evs);
     await this.pumpNow();
@@ -236,7 +262,7 @@ export class Run {
       if (this.repeat(c.key, 'Messaged')) return;
       this.running_();
       const take = this.steer.get(c.inst);
-      const notNow = 'It is not working now; your words can go with an answer or a Retry.';
+      const notNow = 'It is not working now; your words can go with an answer, or as the note when its halt goes on.';
       if (!take || this.state.insts.get(c.inst)?.status !== 'working') return refuse('conflict', notNow);
       // recorded first, then handed over (finding F12): the agent never acts on words the log lacks
       await this.commit([{ type: 'Messaged', inst: c.inst, text: c.text, ...(cmd.by ? { by: cmd.by } : {}), ...(c.key !== undefined ? { key: c.key } : {}) }]);
@@ -601,9 +627,4 @@ function stepOfInst(plan: RunPlanContract, root: string, id: string): boolean {
     wf = step?.kind === 'workflow' ? plan.workflows[step.workflow] : undefined;
   }
   return wf?.steps[p.step] !== undefined;
-}
-
-function loopsOf(step: PlanStep): Array<Extract<PlanRoute, { loop: unknown }>['loop']> {
-  const rs: PlanRoute[] = step.kind === 'gate' ? Object.values(step.routes) : step.kind === 'script' || step.kind === 'check' ? [step.pass, step.fail] : [];
-  return rs.flatMap((r) => ('loop' in r ? [r.loop] : []));
 }

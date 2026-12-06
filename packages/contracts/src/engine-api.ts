@@ -15,8 +15,9 @@ import { RunPlanSchema } from './runplan.js';
 
 // 1.7: RunStarted carries the run folder's layout (ADR-0049)
 // 1.8: readiness and the machine's setup (ADR-0046)
-// 1.9: /v1/repos/read, /v1/check and a start's dress (ADR-0048, ADR-0056)
-export const ENGINE_API_CONTRACT = 'engine-api/1.9';
+// 1.9: `resumeHalt`, one way on from every halt (ADR-0051); `retry` stays as its deprecated alias.
+// 1.10: /v1/repos/read, /v1/check and a start's dress (ADR-0048, ADR-0056)
+export const ENGINE_API_CONTRACT = 'engine-api/1.10';
 export const ENGINE_API_SERVICE = 'engine-api';
 
 /** The header every request names its contract in, and the one that carries the service token. */
@@ -81,7 +82,7 @@ export const CommandAnswer = z.strictObject({ runId: RunId, seq: z.number().int(
 export type CommandAnswer = z.infer<typeof CommandAnswer>;
 
 /** Where a run is, as a list shows it: the fold's own words (engine core), never a second guess. */
-/** 1.3: `halted`, a step halted and the run waits on the person's Retry or Abandon (it was `running`). */
+/** 1.3: `halted`, a step halted and the run waits on the person (`resumeHalt` or `abandon`; it was `running`). */
 export const RunStatus = z.enum(['running', 'halted', 'stopped', 'ended', 'faulted']);
 export type RunStatus = z.infer<typeof RunStatus>;
 

@@ -5,7 +5,7 @@ import { currentWorkflow, editor, useEditor } from '../store/editor';
 import { entityHref } from '../store/route';
 import { Segmented } from '../ui/controls';
 import { Icon } from '../ui/Icon';
-import { checkedLine, errorsOf, todosOf, useDiagnostics, warningsOf } from './diagnostics';
+import { checkedLine, errorsOf, todosOf, useDiagnostics, warningsOf, type Todo } from './diagnostics';
 import { ProblemList } from './ProblemList';
 import './validate.css';
 
@@ -60,7 +60,7 @@ export function ValidateDrawer() {
             {todos.map((t) => (
               <li key={t.text}>
                 <Icon name="todo" size={14} className="x-g" />
-                {t.agent ? <a href={entityHref('agent', t.agent, true)}>{t.text}</a> : t.text}
+                <TodoLink todo={t} />
               </li>
             ))}
           </ul>
@@ -68,5 +68,18 @@ export function ValidateDrawer() {
         <ProblemList items={items} showWorkflow={scope === 'all'} />
       </div>
     </section>
+  );
+}
+
+/** A to-do opens where it is done: the agent's page, the step (selected, inspector open), or the workflow. */
+function TodoLink({ todo }: { todo: Todo }) {
+  if (todo.agent) return <a href={entityHref('agent', todo.agent, true)}>{todo.text}</a>;
+  const { workflow, step } = todo;
+  if (!workflow) return <>{todo.text}</>;
+  const go = () => (step ? editor().getState().goToStep(workflow, step) : editor().getState().navigate({ screen: 'workflow', workflow }));
+  return (
+    <button type="button" className="fb-link" onClick={go}>
+      {todo.text}
+    </button>
   );
 }

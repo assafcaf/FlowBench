@@ -1,4 +1,4 @@
-/** Content rules: C24, F12, C4, F9 (item patterns), F13, F14, F15, F16, F19. */
+/** Content rules: C24, F12, C4, F9 (item patterns), F13, F14, F15, F16, F19, F31–F33 (required fields). */
 import type { DiagnosticTarget, Slug } from '@flowbench/schema';
 import type { WorkflowGraph } from '../graph/index.js';
 import { downstreamOf } from '../graph/index.js';
@@ -57,6 +57,7 @@ export function checkContent(ctx: Ctx): void {
 
   checkParams(ctx);
   checkAgentText(ctx);
+  checkRequired(ctx);
 
   // F9: an item pattern (artifact `items`) must be a regular expression a dispatch can split by.
   file.library.artifacts.forEach((art, i) => {
@@ -205,6 +206,31 @@ const PLUMBING = /(^|[^A-Za-z0-9_.-])(?:\.flowbench\/bin\/|fb\.sh\b|SCRIPT OK\b)
  * that itself goes looking for a tool, or stops. Plumbing in a user's text is an error, never
  * the user's intent.
  */
+/**
+ * Required fields (QA (p)): a workflow does some work, and an agent step says what. An empty
+ * stub compiles to a run that does nothing, so it is an error (not runnable). An agent with no
+ * role prompt still runs, from its task alone, so that is a warning.
+ */
+function checkRequired(ctx: Ctx): void {
+  for (const { wf, wi, g } of ctx.workflows()) {
+    // F31
+    if (!g.steps.some((s) => s.kind !== 'trigger' && s.kind !== 'end')) {
+      ctx.report('F31', { workflow: wf.id, pointer: `/workflows/${wi}/steps` }, `"${wf.name}" has no step between its Trigger and its End, so a run of it would do nothing. Add a block on the wire.`);
+    }
+    for (const s of g.steps) {
+      // F32
+      if (s.kind === 'agent' && !s.task.trim()) ctx.report('F32', stepAt(wf, wi, s, '/task'), `"${s.name}" has no task, so its agent is not told what to do. Write the task: what this step does.`);
+    }
+  }
+  // F33 (warning): once per agent some block runs, at its definition.
+  const used = new Set(ctx.file.workflows.flatMap((w) => w.steps.flatMap((s) => (s.kind === 'agent' ? [s.agent] : []))));
+  ctx.file.library.agents.forEach((a, i) => {
+    if (used.has(a.name) && !a.system.trim()) {
+      ctx.report('F33', { entity: { kind: 'agent', name: a.name }, pointer: `/library/agents/${String(i)}/system` }, `Agent "${a.name}" has no role prompt, so the blocks that run it work from their task alone. Write its role prompt in the Library.`);
+    }
+  });
+}
+
 function checkAgentText(ctx: Ctx): void {
   const lib = ctx.file.library;
   const fix = 'Say what the agent must do or never do, and leave how it is proven to the platform: put a check script in the rule\'s check field (the engine runs it after the turn), name a repository setting as {{name}}, and a run file by its path.';

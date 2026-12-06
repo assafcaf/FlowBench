@@ -2,6 +2,7 @@
  *  the project home is the landing page. This file also keeps the URL and the open project in
  *  step: a link to another project opens it, switching projects rewrites the URL, and an old
  *  unscoped hash is rewritten to its scoped form. */
+import { useProjectName } from './store/projects';
 import { useEffect } from 'react';
 import { WorkflowScreen } from './canvas/WorkflowScreen';
 import { DressExport } from './export';
@@ -12,13 +13,13 @@ import { AppShell } from './shell/AppShell';
 import type { MountProps } from './shell/mounts';
 import { currentWorkflow, editor, useEditor } from './store/editor';
 import { hasErrors } from '@flowbench/core';
-import { useDiagnostics } from './validate/diagnostics';
+import { useAllDiagnostics } from './validate/diagnostics';
 import { AgentSettings } from './settings/AgentSettings';
 import { ProjectPage, ProjectsPage } from './project/ProjectPage';
 import { href, parseLocation, setProjectScope } from './store/route';
 import { unknownWorkflow } from './shell/wfTree';
 import { locationOf, selectFromHash, syncSelectionUrl } from './canvas/route';
-import { openProjectAt, projects } from './store/projects';
+import { openProject, projects } from './store/projects';
 import { HomePage } from './home/HomePage';
 import { VersionPage, VersionsPage } from './versions/VersionsPage';
 import { RunsPage } from './runs/RunsPage';
@@ -41,7 +42,7 @@ function followLocation() {
   if (!project && route.screen === 'run') void openRunProject(route.rid);
   if (project && project !== projects.getState().current) {
     if (!projects.getState().items.some((p) => p.id === project)) st.toast(`No project "${project}" here: showing ${projects.getState().current}.`);
-    else void openProjectAt(project, route);
+    else void openProject(project, route);
   } else if (href(route) !== href(st.route)) st.navigate(route);
   // A block or connection in the hash (`…/step/<id>`, `…/wire/<id>`) opens selected.
   selectFromHash(editor(), asked);
@@ -63,7 +64,7 @@ async function openRunProject(rid: string) {
   const r = projects.getState();
   if (!p || p === r.current || !r.items.some((x) => x.id === p)) return;
   const at = editor().getState().route;
-  if (at.screen === 'run' && at.rid === rid) void openProjectAt(p, at);
+  if (at.screen === 'run' && at.rid === rid) void openProject(p, at);
 }
 
 // Registered when this module loads, so it runs before main.tsx's own hashchange listener (which
@@ -93,7 +94,7 @@ function useProjectUrls() {
 /** A hash nothing answers: the header says "Nothing here"; the page offers the way home. Inside
  *  a project it keeps the project's chrome. */
 function NotFound() {
-  const name = useEditor((s) => (s.draft ? s.draft.base : s.doc).harness.name);
+  const name = useProjectName();
   const scoped = useEditor((s) => s.route.screen !== 'notfound' || !!s.route.scoped);
   return (
     <div className="fb-mount fb-notfound">
@@ -108,7 +109,7 @@ function useMountProps(): MountProps {
   const doc = useEditor((s) => s.doc);
   const workflow = useEditor(currentWorkflow);
   const selection = useEditor((s) => s.ui.selection);
-  const diagnostics = useDiagnostics();
+  const diagnostics = useAllDiagnostics();
   return { doc, diagnostics, hasErrors: hasErrors(diagnostics), workflow, selection, goToStep: (w, s) => editor().getState().goToStep(w, s) };
 }
 

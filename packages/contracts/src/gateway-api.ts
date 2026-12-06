@@ -1,5 +1,5 @@
 /**
- * The Gateway's API, `gateway/1.7` (docs/engine-service-spec.md §6, ADR-0024): how a person's
+ * The Gateway's API, `gateway/1.8` (docs/engine-service-spec.md §6, ADR-0024): how a person's
  * client (the web app, the CLI, MCP) reaches FlowBench. A person signs in with an access token
  * issued to them and gets a session; every request after that carries the session. The Gateway
  * fills who acts, keeps each person to their own runs, starts a run from a published version,
@@ -10,15 +10,15 @@
  *
  * gateway/1.6 (ADR-0046, GW18): the machine's readiness and setup (`/v1/engine/readiness`,
  * `/v1/engine/setup…`), as the engine answers them.
- *
- * gateway/1.7 (ADR-0048, ADR-0056, GW17): `POST /v1/runs/preflight` and a start's `dress`.
  */
 import { z } from 'zod';
 import { Binding, EngineCommands, RunPlace, StartRun } from './engine.js';
 import { RepoAt, RunId, RunSummary, type EngineCommandType } from './engine-api.js';
 import { DressOptions } from './compiler.js';
 
-export const GATEWAY_CONTRACT = 'gateway/1.7';
+// 1.7: the run command `resumeHalt` (ADR-0051); `retry` stays as its deprecated alias.
+// 1.8: `POST /v1/runs/preflight` and a start's `dress` (ADR-0048, ADR-0056, GW19).
+export const GATEWAY_CONTRACT = 'gateway/1.8';
 export const GATEWAY_SERVICE = 'gateway';
 
 /** The header a request names its idempotency key in (every POST but sign-in, GW6). */
@@ -90,7 +90,7 @@ export const StartRequest = z.strictObject({
   restartOf: RunId.optional(),
   continues: StartRun.shape.continues,
   /**
-   * gateway/1.7 (ADR-0048, ADR-0056): how the harness is laid down on the run's branch. `set`: the
+   * gateway/1.8 (ADR-0048, ADR-0056): how the harness is laid down on the run's branch. `set`: the
    * repository settings written when the dress makes `.flowbench/config.env`; `replace`: run on the
    * harness's version of the person's files that conflict with it (theirs stay on their branch).
    */
@@ -99,7 +99,7 @@ export const StartRequest = z.strictObject({
 export type StartRequest = z.infer<typeof StartRequest>;
 
 /**
- * `POST /v1/runs/preflight` (gateway/1.7, ADR-0048 item 3): everything a start checks, with nothing
+ * `POST /v1/runs/preflight` (gateway/1.8, ADR-0048 item 3): everything a start checks, with nothing
  * written anywhere: the version's plan, whether the engine can run it on the repository with these
  * bindings (the start's own admission), and the dress of the base (`at`: a branch of the person's
  * repository, or a commit) planned by the Compiler. The start runs the same checks again.

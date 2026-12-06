@@ -90,3 +90,8 @@ export function present<T>(value: T | null | undefined, what: string): T {
   if (value === undefined || value === null) throw new Error(`expected ${what}, found none`);
   return value;
 }
+
+/** The id of the halt an instance waits on (ADR-0051), or a test failure naming it. */
+export function haltOf(state: { insts: ReadonlyMap<string, { halt?: { id: string } }> }, inst: string): string {
+  return present(state.insts.get(inst)?.halt?.id, `the halt of ${inst}`);
+}

@@ -41,22 +41,29 @@ export function quickStart(readme: string): string[] {
   return m[1]!.split('\n').filter((l) => l.trim() !== '');
 }
 
+/** The folder a `git clone <address> [folder]` line makes (git's default: the address's last part, without .git). */
+export function cloneOf(line: string): string | undefined {
+  const m = /^git clone (\S+)(?: (\S+))?\s*$/u.exec(line);
+  if (!m) return undefined;
+  return m[2] ?? m[1]!.replace(/\/+$/u, '').split('/').pop()!.replace(/\.git$/u, '');
+}
+
 /** The script to run: the clone becomes a copy of this checkout, the sign-in comment writes a key. */
 export function scriptOf(lines: string[], src: string): string {
   let cloned = false;
   let signedIn = false;
   const out = ['set -eu'];
   for (const l of lines) {
-    const clone = /^git clone \S+ (\S+)\s*$/u.exec(l);
-    if (clone) {
+    const clone = cloneOf(l);
+    if (clone !== undefined) {
       cloned = true;
-      out.push(`mkdir ${clone[1]!} && (cd '${src}' && git ls-files -z | tar --null -T - -cf -) | (cd ${clone[1]!} && tar xf -)`);
+      out.push(`mkdir ${clone} && (cd '${src}' && git ls-files -z | tar --null -T - -cf -) | (cd ${clone} && tar xf -)`);
     } else if (/^#.*in \.env:.*(CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_API_KEY)/u.test(l)) {
       signedIn = true;
       out.push("printf '\\nANTHROPIC_API_KEY=sk-ant-quickstart-not-a-real-key\\n' >> .env");
     } else out.push(l);
   }
-  if (!cloned) throw new Error('The quick start no longer starts with git clone <address> <folder>: update this test with it.');
+  if (!cloned) throw new Error('The quick start no longer clones the repository (git clone <address>): update this test with it.');
   if (!signedIn) throw new Error('The quick start no longer says where the sign-in goes in .env: update this test with it.');
   return out.join('\n');
 }
@@ -72,7 +79,7 @@ function main(): void {
     FLOWBENCH_GATEWAY_PUBLISH: GATEWAY_PORT,
     ...(process.env['FB_QUICKSTART_CA'] ? { FLOWBENCH_PROXY_CA: process.env['FB_QUICKSTART_CA'] } : {}),
   };
-  const dir = join(home, /^git clone \S+ (\S+)/mu.exec(lines.join('\n'))![1]!);
+  const dir = join(home, lines.map(cloneOf).find((x) => x !== undefined)!);
   const compose = (...args: string[]): string => execFileSync('docker', ['compose', ...args], { cwd: dir, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
   try {
     process.stdout.write(`\n── the README's quick start, in ${home}\n${script.split('\n').map((l) => `   $ ${l}`).join('\n')}\n`);

@@ -91,6 +91,13 @@ if [ -d "$REPOS" ] && [ "$(stat -c '%u' "$REPOS")" = 0 ] && [ -z "$(ls -A "$REPO
   chown "$uid:$gid" "$REPOS" 2> /dev/null || true
 fi
 
+# a folder this container writes that the user may not (a root-owned one on Linux): said at start,
+# with the fix, instead of a run failing later (the user is never root)
+if [ -d "$REPOS" ] && ! grep -qs " $REPOS [^ ]* ro[, ]" /proc/mounts && command -v setpriv > /dev/null 2>&1 \
+  && ! setpriv --reuid="$uid" --regid="$gid" --clear-groups test -w "$REPOS"; then
+  say warn "User $uid:$gid may not write in the repositories folder, so runs can't either. On this machine: sudo chown -R $uid:$gid <the folder FLOWBENCH_REPOS_DIR names>, or chown it to your own user and run docker compose up again."
+fi
+
 # 3. a proxy's certificate, trusted by everything in the container
 if [ -s "$CA" ]; then
   if command -v update-ca-certificates > /dev/null 2>&1; then

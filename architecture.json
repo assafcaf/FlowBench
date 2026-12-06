@@ -275,6 +275,7 @@
           "vitest"
         ],
         "builtins": [
+          "node:child_process",
           "node:fs",
           "node:http",
           "node:net",

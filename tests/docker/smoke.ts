@@ -57,8 +57,10 @@ git('commit', '-qm', 'first');
 const base = git('rev-parse', 'HEAD');
 mkdirSync(join(reposDir, '.mock'));
 writeFileSync(join(reposDir, '.mock', 'script.json'), JSON.stringify({ default: [{ say: 'Wrote the note.', write: 'outputs', usage: { inputTokens: 1200, outputTokens: 300 } }] }));
-// no chmod: the containers become the folder's owner (ADR-0054), whatever uid it is (a CI runner is 1001)
+// no chmod: the containers become the folder's owner (ADR-0054), whatever uid it is (a CI runner
+// is 1001). Only a test run as root needs one: a root-owned folder means the image's user, never root.
 const OWNER = `${String(process.getuid?.() ?? 1000)}:${String(process.getgid?.() ?? 1000)}`;
+if (OWNER.startsWith('0:')) execFileSync('chmod', ['-R', 'a+rwX', reposDir]);
 
 const agent = JSON.stringify({ command: 'node', args: ['/app/packages/testkit/src/acp/mock-agent.mjs'], env: { FB_MOCK_SCRIPT: '/repos/.mock/script.json' } });
 const env: NodeJS.ProcessEnv = {
@@ -139,7 +141,8 @@ async function runDialog(doc: unknown): Promise<string> {
   const list = (folders.json['folders'] ?? []) as Array<{ path?: string }>;
   check(folders.status === 200 && list.some((f) => f.path === '/repos/notes'), `the Run dialog lists the repository through the Gateway (${String(folders.status)} ${JSON.stringify(folders.json).slice(0, 300)})`);
   check(folders.json['canAdd'] === undefined, 'it offers no adding of folders from off the machine');
-  check(folders.json['into'] === '/repos', `it offers adding repositories in the repositories folder (ADR-0044) (${JSON.stringify(folders.json['into'])})`);
+  check(folders.json['into'] === reposDir, `it offers adding repositories in the repositories folder (ADR-0044), shown as the host's folder, not /repos (${JSON.stringify(folders.json['into'])})`);
+  check(list.some((f) => f.path === '/repos/notes' && (f as { shown?: string }).shown === join(reposDir, 'notes')), 'each repository is shown by its host path');
   const made = await dialog('POST', '/folders/create', { name: 'fresh' });
   check(made.status === 200 && made.json['ok'] === true, `a new repository is made in the repositories folder through the Gateway (${JSON.stringify(made.json).slice(0, 300)})`);
   const again = ((await dialog('GET', '/folders?project=mini')).json['folders'] ?? []) as Array<{ path?: string; git?: { repo?: boolean } }>;

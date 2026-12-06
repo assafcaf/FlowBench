@@ -1,7 +1,7 @@
 /**
  * One answer for a workflow that cannot run yet (QA phase 6, P6-1): a new workflow with no step
- * (F31) or a task not written (F32) is a to-do. The canvas status, the Problems drawer, Save
- * version and Run all quote that to-do and never call it an error.
+ * (F31) or a task not written (F32) is a to-do. The canvas status, the Problems drawer and Save
+ * version quote that to-do and never call it an error; Run quotes the Registry's verdict (P13-1).
  */
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -9,7 +9,7 @@ import { createEditor, installEditor } from '../../src/store/editor';
 import { blankProject } from '../../src/store/projects';
 import { runBlocker } from '../../src/runs/dialogModel';
 import { statusWords } from '../../src/ui/stateWords';
-import { createDiagFeed, installDiagFeed, notRunnableReason, runTodosOf, versionBlocker } from '../../src/validate/diagnostics';
+import { createDiagFeed, installDiagFeed, notRunnableReason, runTodosOf } from '../../src/validate/diagnostics';
 import { ValidateDrawer } from '../../src/validate/ValidateDrawer';
 
 describe('a workflow with a to-do', () => {
@@ -22,10 +22,9 @@ describe('a workflow with a to-do', () => {
     expect(notRunnableReason(doc)).toBe(todo);
   });
 
-  it('Run and the Run dialog quote it, as Save version does, and never say "has errors"', () => {
-    const said = runBlocker({ version: { n: 1, doc }, workflow: doc.root });
-    expect(said).toBe(`v1 won't run yet: ${todo}`);
-    expect(versionBlocker(1, doc)).toBe(said);
+  it('Run quotes the Registry\'s first problem for a saved version, never "has errors" (QA P13-1)', () => {
+    const said = runBlocker({ version: { n: 1, doc, verdict: { runnable: false, problems: [{ message: 'The compiler\'s words.' }] } }, workflow: doc.root });
+    expect(said).toBe("v1 won't run yet: The compiler's words.");
     expect(said).not.toMatch(/error/i);
   });
 

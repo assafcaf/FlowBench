@@ -24,7 +24,7 @@ import { findPython } from '@flowbench/engine-node';
 import { engineConfig, machineOf, startEngine, type RunningEngine } from '@flowbench/engine-server';
 import { gatewayConfig, issueToken, startGateway, type RunningGateway } from '@flowbench/gateway';
 import type { Definitions } from '@flowbench/registry';
-import { openFront, restoreNames, type Env } from './front.js';
+import { openFront, restoreNames, upgradeDrafts, type Env } from './front.js';
 import { secret, secretFile } from './keys.js';
 import { editorInstructions, editorProfile, editorServers } from './editor.js';
 import { readRepos } from './start.js';
@@ -166,6 +166,7 @@ export async function startApp(env: Env, deps: AppDeps = {}): Promise<RunningApp
   const now = (): string => new Date().toISOString();
   const front = openFront(env, { ...(deps.definitions ? { definitions: deps.definitions } : {}), report, now });
   await restoreNames(front, (line) => { report(line); }, report);
+  await upgradeDrafts(front, (line) => { report(line); }, report);
   const registry = front.registry;
   const library = front.library;
   const closers: Array<() => Promise<void>> = [

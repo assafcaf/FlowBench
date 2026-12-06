@@ -1,0 +1,444 @@
+{
+  "format": "flowbench.workflow/v1",
+  "harness": {
+    "name": "incident-triage",
+    "version": "0.1.0",
+    "description": "Two investigators look at an incident at once (each may ask the person), then each suspect is fixed in its own copy."
+  },
+  "params": [],
+  "library": {
+    "agents": [
+      {
+        "name": "logs",
+        "description": "Reads the logs",
+        "system": "You read logs and name what you see.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "metrics",
+        "description": "Reads the metrics",
+        "system": "You read metrics and name what you see.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "lead",
+        "description": "Leads the incident",
+        "system": "You list the suspects to fix, one per line.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "fixer",
+        "description": "Fixes one suspect",
+        "system": "You fix one suspect and say FIXED when it is.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write",
+          "Edit"
+        ]
+      }
+    ],
+    "skills": [],
+    "rules": [],
+    "artifacts": [
+      {
+        "name": "request",
+        "description": "The incident",
+        "format": "markdown",
+        "path": ".work/runs/{run}/request.md"
+      },
+      {
+        "name": "logview",
+        "description": "What the logs show",
+        "format": "markdown",
+        "path": ".work/runs/{run}/logview.md"
+      },
+      {
+        "name": "metricview",
+        "description": "What the metrics show",
+        "format": "markdown",
+        "path": ".work/runs/{run}/metricview.md"
+      },
+      {
+        "name": "suspects",
+        "description": "One suspect per line: `- <suspect>`",
+        "format": "markdown",
+        "path": ".work/runs/{run}/suspects.md",
+        "items": "^- "
+      },
+      {
+        "name": "fix",
+        "description": "The fix of one suspect",
+        "format": "markdown",
+        "path": ".work/runs/{run}/fix.md"
+      },
+      {
+        "name": "report",
+        "description": "Why a check failed",
+        "format": "markdown",
+        "path": ".work/runs/{run}/reports/{step}-{attempt}.md"
+      }
+    ],
+    "scripts": [
+      {
+        "name": "fixed",
+        "description": "Passes when the fix note says FIXED",
+        "runtime": "bash",
+        "body": "set -euo pipefail\nin=\"${1:?usage: fixed <fix> <report>}\"\nout=\"${2:?usage: fixed <fix> <report>}\"\nif grep -q \"FIXED\" \"$in\"; then exit 0; fi\nmkdir -p \"$(dirname \"$out\")\"\necho \"not-fixed: $(basename \"$in\") does not say FIXED\" >\"$out\"\nexit 1\n"
+      }
+    ]
+  },
+  "workflows": [
+    {
+      "id": "main",
+      "name": "Incident triage",
+      "description": "",
+      "steps": [
+        {
+          "id": "start",
+          "name": "Start",
+          "kind": "trigger",
+          "on": "manual",
+          "command": "incident-triage",
+          "outputs": [
+            {
+              "name": "request",
+              "artifact": "request"
+            }
+          ]
+        },
+        {
+          "id": "logs",
+          "name": "Read the logs",
+          "kind": "agent",
+          "agent": "logs",
+          "task": "TRIAGE-LOGS: say what the logs show about the incident.",
+          "inputs": [
+            {
+              "name": "request",
+              "artifact": "request"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "logview",
+              "artifact": "logview"
+            }
+          ],
+          "canAskHuman": true
+        },
+        {
+          "id": "metrics",
+          "name": "Read the metrics",
+          "kind": "agent",
+          "agent": "metrics",
+          "task": "TRIAGE-METRICS: say what the metrics show about the incident.",
+          "inputs": [
+            {
+              "name": "request",
+              "artifact": "request"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "metricview",
+              "artifact": "metricview"
+            }
+          ],
+          "canAskHuman": true
+        },
+        {
+          "id": "lead",
+          "name": "List suspects",
+          "kind": "agent",
+          "agent": "lead",
+          "task": "TRIAGE-LEAD: list the suspects from both views.",
+          "inputs": [
+            {
+              "name": "logview",
+              "artifact": "logview"
+            },
+            {
+              "name": "metricview",
+              "artifact": "metricview"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "suspects",
+              "artifact": "suspects"
+            }
+          ]
+        },
+        {
+          "id": "fixes",
+          "name": "Fix each suspect",
+          "kind": "workflow",
+          "workflow": "fix-one",
+          "inputs": [
+            {
+              "name": "suspects",
+              "artifact": "suspects"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "fix",
+              "artifact": "fix"
+            }
+          ]
+        },
+        {
+          "id": "close",
+          "name": "Close the incident?",
+          "kind": "gate",
+          "question": "Close the incident?",
+          "inputs": [
+            {
+              "name": "fix",
+              "artifact": "fix"
+            }
+          ]
+        },
+        {
+          "id": "done",
+          "name": "Closed",
+          "kind": "end",
+          "result": "success",
+          "inputs": [
+            {
+              "name": "fix",
+              "artifact": "fix"
+            }
+          ]
+        }
+      ],
+      "connections": [
+        {
+          "id": "i1",
+          "kind": "handoff",
+          "from": {
+            "step": "start",
+            "port": "request"
+          },
+          "to": {
+            "step": "logs",
+            "port": "request"
+          }
+        },
+        {
+          "id": "i2",
+          "kind": "handoff",
+          "from": {
+            "step": "start",
+            "port": "request"
+          },
+          "to": {
+            "step": "metrics",
+            "port": "request"
+          }
+        },
+        {
+          "id": "i3",
+          "kind": "handoff",
+          "from": {
+            "step": "logs",
+            "port": "logview"
+          },
+          "to": {
+            "step": "lead",
+            "port": "logview"
+          }
+        },
+        {
+          "id": "i4",
+          "kind": "handoff",
+          "from": {
+            "step": "metrics",
+            "port": "metricview"
+          },
+          "to": {
+            "step": "lead",
+            "port": "metricview"
+          }
+        },
+        {
+          "id": "i5",
+          "kind": "dispatch",
+          "from": {
+            "step": "lead",
+            "port": "suspects"
+          },
+          "to": {
+            "step": "fixes",
+            "port": "suspects"
+          },
+          "forEach": "suspects",
+          "fanOut": 2,
+          "join": "all"
+        },
+        {
+          "id": "i6",
+          "kind": "handoff",
+          "from": {
+            "step": "fixes",
+            "port": "fix"
+          },
+          "to": {
+            "step": "close",
+            "port": "fix"
+          }
+        },
+        {
+          "id": "i7",
+          "kind": "handoff",
+          "from": {
+            "step": "close",
+            "port": "approve"
+          },
+          "to": {
+            "step": "done",
+            "port": "fix"
+          }
+        },
+        {
+          "id": "i8",
+          "kind": "loop",
+          "from": {
+            "step": "close",
+            "port": "reject"
+          },
+          "to": {
+            "step": "lead",
+            "port": "logview"
+          },
+          "maxAttempts": 1
+        }
+      ]
+    },
+    {
+      "id": "fix-one",
+      "name": "Fix one suspect",
+      "description": "",
+      "steps": [
+        {
+          "id": "in",
+          "name": "Suspect",
+          "kind": "trigger",
+          "on": "called",
+          "outputs": [
+            {
+              "name": "suspects",
+              "artifact": "suspects"
+            }
+          ]
+        },
+        {
+          "id": "fix",
+          "name": "Fix it",
+          "kind": "agent",
+          "agent": "fixer",
+          "task": "TRIAGE-FIX: fix your suspect: {line}",
+          "inputs": [
+            {
+              "name": "suspects",
+              "artifact": "suspects"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "fix",
+              "artifact": "fix"
+            }
+          ]
+        },
+        {
+          "id": "verify",
+          "name": "Fixed?",
+          "kind": "check",
+          "script": "fixed",
+          "args": [
+            "{{in.in}}",
+            "{{out.fail}}"
+          ]
+        },
+        {
+          "id": "ok",
+          "name": "Fixed",
+          "kind": "end",
+          "result": "success",
+          "inputs": [
+            {
+              "name": "fix",
+              "artifact": "fix"
+            }
+          ]
+        }
+      ],
+      "connections": [
+        {
+          "id": "f1",
+          "kind": "handoff",
+          "from": {
+            "step": "in",
+            "port": "suspects"
+          },
+          "to": {
+            "step": "fix",
+            "port": "suspects"
+          }
+        },
+        {
+          "id": "f2",
+          "kind": "handoff",
+          "from": {
+            "step": "fix",
+            "port": "fix"
+          },
+          "to": {
+            "step": "verify",
+            "port": "in"
+          }
+        },
+        {
+          "id": "f3",
+          "kind": "handoff",
+          "from": {
+            "step": "verify",
+            "port": "pass"
+          },
+          "to": {
+            "step": "ok",
+            "port": "fix"
+          }
+        },
+        {
+          "id": "f4",
+          "kind": "loop",
+          "from": {
+            "step": "verify",
+            "port": "fail"
+          },
+          "to": {
+            "step": "fix",
+            "port": "suspects"
+          },
+          "maxAttempts": 2
+        }
+      ]
+    }
+  ],
+  "root": "main"
+}

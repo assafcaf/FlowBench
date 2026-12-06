@@ -36,7 +36,13 @@ export class DefinitionsFault extends Error {
  * (G6) are kept as the first ones and one more that says how many were left out.
  */
 export async function compileProven(definitions: Definitions, doc: WorkflowDocument): Promise<Compiled> {
-  const raw = await definitions.compile(doc);
+  let raw: unknown;
+  try {
+    raw = await definitions.compile(doc);
+  } catch (e) {
+    // a compiler that throws broke the port's contract: named as the compiler's fault, never as the database's
+    throw new DefinitionsFault(`The compiler ${definitions.compiler} failed on this workflow: ${e instanceof Error ? e.message : String(e)}`);
+  }
   const answer = Answer.safeParse(raw);
   if (!answer.success) throw new DefinitionsFault(`The compiler ${definitions.compiler} answered in a shape the Registry does not read: ${answer.error.issues.map((i) => `${i.path.map(String).join('.') || 'the answer'}: ${i.message}`).join('; ')}.`);
   const a = answer.data;

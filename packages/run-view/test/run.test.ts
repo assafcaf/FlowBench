@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { EngineEvent, PlanGate, PlanRoute, PlanScript, PlanStep, PlanWf, RunPlanContract } from '@flowbench/contracts';
 import type { NeedsItem, RunView } from '@flowbench/schema/runs';
 import type { RunFold} from '../src/index.js';
-import { haltInstOf } from '../src/index.js';
+import { endState, haltInstOf } from '../src/index.js';
 import { agent, askingAgent, askOnce, drive, foldAll, logOf, planOf, present, started, type Answer, type Driven } from './support.js';
 
 const go: PlanRoute = { go: { skip: [] } };
@@ -97,6 +97,20 @@ describe('RV6 the run state is worked out from its events', () => {
     const failed: PlanWf = { ...main, steps: { ...main.steps, end: { id: 'end', key: 'main.end', name: 'End', kind: 'end', result: 'failure' } } };
     const d = await drive({ ...p, workflows: { main: failed } });
     expect(viewOf(d).run.state).toBe('failed');
+  });
+
+  it('RV6: cancelled, never failed, when the root ended at a cancelled End (a stop the author chose)', async () => {
+    const p = planOf([agent('design')], [['design']]);
+    const main = present(p.workflows['main'], 'main');
+    const cancelled: PlanWf = { ...main, steps: { ...main.steps, end: { id: 'end', key: 'main.end', name: 'End', kind: 'end', result: 'cancelled' } } };
+    const d = await drive({ ...p, workflows: { main: cancelled } });
+    const v = viewOf(d).run;
+    expect(v.state).toBe('cancelled');
+    expect(v.endedAt).toBe(d.log.at(-1)?.at);
+    expect(v.current).toBeUndefined();
+    expect(endState('cancelled')).toBe('cancelled');
+    expect(endState('failure')).toBe('failed');
+    expect(endState('success')).toBe('done');
   });
 
   it('RV6: a fault fails the run, with the fault as its note', () => {
@@ -234,6 +248,26 @@ describe('RV10 a row status says where its step is', () => {
     expect(row(v.run, 'main.ok')).toMatchObject({ status: 'start', waiting: true });
     expect(row(v.run, 'main.ok').gate).toBeUndefined();
     expect(v.lines.some((l) => l.verb === 'step' && l.key === 'main.ok' && l.fields?.[0] === 'rejected')).toBe(true);
+  });
+  it('RV10: the step whose loop ran out and jumped on finished: an answered gate is done with its decision, a failed check is failed, never skipped', async () => {
+    const p = planOf([agent('design'), gate({ approve: go, 'needs-work': loop('design', 1, ['main.design'], 'build') }), agent('build')], [['design'], ['ok'], ['build']]);
+    const d = await drive(p);
+    await d.run.answer({ item: openItem(viewOf(d).run, 'gate').id, answer: 'needs-work', comment: 'Bigger buttons' });
+    await d.settle();
+    const last = openItem(viewOf(d).run, 'gate');
+    expect(last.answers.find((a) => a.id === 'needs-work')?.needsComment).toBeUndefined();
+    await d.run.answer({ item: last.id, answer: 'needs-work' });
+    await d.settle();
+    const v = viewOf(d);
+    expect(d.log.some((e) => e.type === 'Jumped' && e.from === 'main:ok')).toBe(true);
+    expect(row(v.run, 'main.ok')).toMatchObject({ status: 'done', gate: { decision: 'needs-work' } });
+    expect(row(v.run, 'main.build').status).toBe('done');
+    expect(v.lines.some((l) => l.verb === 'step' && l.key === 'main.ok' && l.fields?.[0] === 'done')).toBe(true);
+    const c = await drive(planOf([agent('design'), script('tests', 'check', go, loop('design', 1, ['main.design'], 'build')), agent('build')], [['design'], ['tests'], ['build']]), {
+      answer: (i) => (i.kind === 'script' ? { kind: 'script', passed: false, output: 'red' } : undefined),
+    });
+    expect(c.log.some((e) => e.type === 'Jumped' && e.from === 'main:tests')).toBe(true);
+    expect(row(viewOf(c).run, 'main.tests').status).toBe('failed');
   });
 });
 
@@ -388,13 +422,12 @@ describe('RV19 a gate asks the person with its answers and what each does', () =
     const it = openItem(viewOf(d).run, 'gate');
     expect(it.asks).toBeUndefined();
     expect(it.answers.map((a) => a.consequence)).toEqual([undefined, 'No tries left: on to Build', 'The run halts here']);
-    // out of tries, the loop jumps on: the gate is skipped, and the run goes on to Build
+    // out of tries, the loop jumps on: the answered gate is done, and the run goes on to Build
     await d.run.answer({ item: it.id, answer: 'needs-work', comment: 'y' });
     await d.settle();
     const v = viewOf(d);
-    expect(row(v.run, 'main.ok').status).toBe('skip');
+    expect(row(v.run, 'main.ok').status).toBe('done');
     expect(row(v.run, 'main.build').status).toBe('done');
-    expect(v.lines.some((l) => l.verb === 'step' && l.key === 'main.ok' && l.fields?.[0] === 'skip')).toBe(true);
   });
 });
 

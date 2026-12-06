@@ -283,7 +283,7 @@ const nameOf = (side: Side, key: string): string => {
 /** Why a run cannot continue now, from what it is (`working`: a turn or script of it is in flight); undefined when it can (the rest is `planContinue`'s). */
 export function whyNotContinue(run: { state: string; working: boolean; continuedAs?: string | undefined; version?: number | undefined; branch?: string | undefined }, to: number): string | undefined {
   if (run.working) return 'The run is working. Stop it first: the new run picks up from where it stopped.';
-  if (run.state === 'done' || run.state === 'failed' || run.state === 'abandoned') return 'The run is finished. Start a new run instead.';
+  if (run.state === 'done' || run.state === 'failed' || run.state === 'cancelled' || run.state === 'abandoned') return 'The run is finished. Start a new run instead.';
   if (run.continuedAs !== undefined) return 'This run was already continued on a newer version.';
   if (run.version === to) return 'The run already works with this version.';
   if (run.branch === undefined) return 'The run has no branch, so its work cannot come along. Restart it from scratch instead.';

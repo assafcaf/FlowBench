@@ -8,6 +8,9 @@ import { HOOK_EVENTS, KNOWN_TOOLS, MODEL_ALIASES, MODEL_ID_RE } from './rules.js
 import { stepAt, type Ctx } from './context.js';
 import { must } from '../fault.js';
 
+/** The variables an artifact path may name (`ArtifactType.path`): the compiler fills {step}, the engine the rest. */
+export const PATH_VARS: readonly string[] = ['{run}', '{step}', '{item}', '{attempt}'];
+
 export function checkContent(ctx: Ctx): void {
   const { file } = ctx;
 
@@ -80,6 +83,12 @@ export function checkContent(ctx: Ctx): void {
       ctx.report('F13', at, `Artifact "${art.name}" has path "${p}"; .claude/ belongs to the harness. Use a path such as ${example}.`);
     } else if (/^(\.\/)?\.work\/runs\//.test(p) && !p.includes('{run}')) {
       ctx.report('F13', at, `Artifact "${art.name}" lives under .work/runs/ but its path "${p}" has no {run}, so runs would overwrite each other. Add {run}.`);
+    } else {
+      const unknown = [...new Set([...p.matchAll(/\{[^{}]*\}/g)].map((m) => m[0]).filter((v) => !PATH_VARS.includes(v)))];
+      if (unknown.length) {
+        const copy = unknown.includes('{copy}') ? ' Each copy of a nested workflow keeps its files apart by itself, so its paths need no {copy}.' : '';
+        ctx.report('F13', at, `Artifact "${art.name}" has path "${p}", which names ${unknown.join(' and ')}. A path may name only ${PATH_VARS.join(', ')}.${copy}`);
+      }
     }
   });
 

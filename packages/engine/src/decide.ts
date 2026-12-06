@@ -207,6 +207,11 @@ function loop(s: RunState, sc: ScopeState, wf: PlanWf, l: PlanLoop, from: Instan
   return [{ type: 'Jumped', from, to, skipped }];
 }
 
+/** Whether `r` is a loop that still has a try: its answer goes back, carrying its words as feedback. */
+function sendsBack(s: RunState, sc: ScopeState, r: PlanRoute | undefined): boolean {
+  return r !== undefined && 'loop' in r && (s.loops.get(`${sc.id}|${r.loop.key}`) ?? 0) < r.loop.max;
+}
+
 export function wentBack(sc: ScopeState, l: PlanLoop, key: string, count: number, from: InstanceId, feedback: string | undefined): Ev {
   const resets = new Set<InstanceId>();
   for (const k of l.resets) {
@@ -496,7 +501,8 @@ function gate(s: RunState, sc: ScopeState, wf: PlanWf, p: PlanGate, st: InstStat
         kind: 'gate',
         question: p.question,
         answers: [...p.answers],
-        commentOn: [...p.commentOn],
+        // the words of a send-back travel as feedback; a loop with no tries left sends nothing back, so asks for none
+        commentOn: p.commentOn.filter((a) => sendsBack(s, sc, p.routes[a])),
         show: p.show.map((x) => filled(s, sc, x)),
       },
     ];

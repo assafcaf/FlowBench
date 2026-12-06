@@ -248,6 +248,26 @@ export function quickAfter(stepId: Slug | undefined, screen?: { x: number; y: nu
   useCanvasUi.getState().openQuick({ screen: sp, at, ...(from ? { from } : {}) });
 }
 
+/**
+ * "Connect to… › New block…" (authoring #21): the quick-add for a block that arrives wired to
+ * `origin`, after the block for an output, before it for an input. From a port, that port is the
+ * one wired; from a block, its first free output (or input).
+ */
+export function quickConnect(origin: { step: Slug; port?: string; dir: 'in' | 'out' }): void {
+  const st = editor().getState();
+  const wfId = currentWorkflow(st);
+  const wf = wfOf(st.doc, wfId);
+  if (!wf) return;
+  const ports = workflowPorts(wf, st.doc).get(origin.step);
+  const list = (origin.dir === 'out' ? ports?.outputs : ports?.inputs) ?? [];
+  const taken = (name: string) => wf.connections.some((c) => (origin.dir === 'out' ? c.from.step === origin.step && c.from.port === name : c.to.step === origin.step && c.to.port === name));
+  const port = origin.port !== undefined ? list.find((x) => x.name === origin.port) : list.find((x) => !taken(x.name));
+  const end = port ? { step: origin.step, port: port.name, ...(port.artifact ? { artifact: port.artifact } : {}) } : undefined;
+  const p = shown()[origin.step];
+  const at = p ? freeSpot(origin.dir === 'out' ? { x: p.x + sizeOf(origin.step).width + COL_GAP, y: p.y } : { x: p.x - CARD_W - COL_GAP, y: p.y }) : placeFor(wfId);
+  useCanvasUi.getState().openQuick({ screen: view.toScreen({ x: at.x, y: at.y + 20 }), at, ...(end ? (origin.dir === 'out' ? { from: end } : { to: end }) : {}) });
+}
+
 /** Opens the quick-add to put a block on a wire, anchored at the wire's middle unless told. */
 export function quickOnWire(connId: Slug, screen?: { x: number; y: number }): void {
   const st = editor().getState();

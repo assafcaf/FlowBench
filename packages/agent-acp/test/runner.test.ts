@@ -10,10 +10,10 @@ import { ctx, fake, type Script } from './fake.js';
 const agent = AgentCommand.parse({ command: 'my-agent', args: ['--as', '{agent}'], env: { WHO: '{agent}' }, meta: { harness: { options: { agent: '{agent}', role: '{roleFile}', at: '{cwd}' } } } });
 const servers = ServerDefs.parse({ tracker: { type: 'stdio', command: 'tracker-mcp', env: { TOKEN: '{param:token}' } }, web: { type: 'http', url: 'https://tools.example/mcp', headers: { authorization: 'Bearer {param:token}' } } });
 
-function options(f: ReturnType<typeof fake>, extra: Partial<AcpRunnerOptions> & { agents?: AgentCommands } = {}): AcpRunnerOptions {
-  const { agents, ...rest } = extra;
+function options(f: ReturnType<typeof fake>, extra: Partial<AcpRunnerOptions> & { agents?: AgentCommands; agent?: AgentCommand } = {}): AcpRunnerOptions {
+  const { agents, agent: first, ...rest } = extra;
   const env = { HOME: '/home/x', GONE: undefined };
-  return { setup: envSetup(agent, agents ?? {}, env), servers, secretsOf: () => new Map([['token', 's3cr3t']]), env, connect: f.connect, installed: () => Promise.resolve(true), ...rest };
+  return { setup: envSetup(first ?? agent, agents ?? {}, env), servers, secretsOf: () => new Map([['token', 's3cr3t']]), env, connect: f.connect, installed: () => Promise.resolve(true), ...rest };
 }
 
 function call(c: ReturnType<typeof ctx>, extra: Partial<TurnCall> = {}): TurnCall {
@@ -46,7 +46,14 @@ describe('one agent turn over ACP', () => {
     });
     const c = ctx();
     const end = await acpRunner(options(f)).run(call(c, { bindings: [{ capability: 'tracker', servers: ['tracker'] }] }));
-    expect(end).toEqual({ stopReason: 'end_turn', last: 'Done.', session: 's1', tokens: { input: 10, output: 5, cacheRead: 2 }, model: 'small' });
+    // a harness that declares no place where it reports its model: ACP's own session model state (ADR-0051, AC17)
+    expect(end).toEqual({
+      stopReason: 'end_turn',
+      last: 'Done.',
+      session: 's1',
+      tokens: { input: 10, output: 5, cacheRead: 2 },
+      model: 'small',
+    });
     expect(f.log.launches).toEqual([{ command: 'my-agent', args: ['--as', 'writer'], cwd: '/runs/r1/checkout', env: { HOME: '/home/x', WHO: 'writer' } }]);
     expect(f.log.news[0]).toMatchObject({
       cwd: '/runs/r1/checkout',
@@ -59,11 +66,37 @@ describe('one agent turn over ACP', () => {
       { kind: 'session', session: 's1' },
       { kind: 'text', text: 'Let me see.', thought: true },
       { kind: 'text', text: 'Reading first.' },
-      { kind: 'tool', name: 'Read notes.md', ok: true, act: 'read', paths: ['notes.md'] },
+      { kind: 'tool', name: 'Read notes.md', call: 't1', status: 'pending', act: 'read', paths: ['notes.md'] },
+      { kind: 'tool', name: 'Read notes.md', call: 't1', status: 'completed', ok: true, act: 'read', paths: ['notes.md'] },
       { kind: 'usage', used: 10, size: 100 },
       { kind: 'text', text: 'Done.' },
     ]);
     expect(f.log.closed).toBe(1);
+  });
+
+  it('a harness that declares where it reports its model is read only there: its session option may name an alias', async () => {
+    const declared = AgentCommand.parse({ ...agent, modelAt: ['_meta', 'reported/model'] });
+    const silent = fake({ options: [{ id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'default', options: [{ value: 'default', name: 'Default' }] }] });
+    expect((await acpRunner(options(silent, { agent: declared })).run(call(ctx()))).model).toBeUndefined();
+    const says = fake({
+      prompt: async ({ sessionId, client }) => {
+        const up = (update: unknown) => client.notify(methods.client.session.update, { sessionId, update: update as never });
+        await up({ sessionUpdate: 'usage_update', used: 1, size: 2, _meta: { 'reported/model': 'sonnet-x' } });
+        await up({ sessionUpdate: 'usage_update', used: 2, size: 2, _meta: { other: 1 } });
+        return 'end_turn';
+      },
+    });
+    expect((await acpRunner(options(says, { agent: declared })).run(call(ctx()))).model).toBe('sonnet-x');
+  });
+
+  it('ACP session model state follows a config_option_update during the turn', async () => {
+    const f = fake({
+      prompt: async ({ sessionId, client }) => {
+        await client.notify(methods.client.session.update, { sessionId, update: { sessionUpdate: 'config_option_update', configOptions: [{ id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'big', options: [] }] } as never });
+        return 'end_turn';
+      },
+    });
+    expect((await acpRunner(options(f)).run(call(ctx()))).model).toBe('big');
   });
 
   it('continues the session the engine names: resume, or load without replaying the history', async () => {

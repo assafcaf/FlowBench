@@ -16,16 +16,7 @@ import type { IconName } from '../ui/icons';
 import type { WorkflowFile } from '@flowbench/schema';
 import { ImportInto } from './ImportInto';
 
-/** A new project is made from outside the open one: refused while its draft is open. */
-const draftOpen = (): boolean => {
-  const st = editor().getState();
-  if (!st.draft) return false;
-  st.toast('Save or discard the open draft first.');
-  return true;
-};
-
 function loadExample() {
-  if (draftOpen()) return;
   const d = exampleDoc();
   void createProject(d.harness.name, d, { freeName: true }).then((id) => {
     if (!id) return;
@@ -79,7 +70,6 @@ export function ProjectSwitcher({ rail }: { rail: boolean }) {
           const r = await readFile(f);
           const st = editor().getState();
           if (!r.ok) return st.toast(r.message);
-          if (draftOpen()) return;
           const id = await createProject(r.doc.harness?.name || f.name.replace(/\..*$/, ''), r.doc, { freeName: true });
           if (!id) return;
           st.navigate({ screen: 'workflow', workflow: r.doc.root });

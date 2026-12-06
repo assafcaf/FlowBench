@@ -10,7 +10,7 @@ import { editor, useEditor } from '../store/editor';
 import { useVersions } from '../store/versions';
 import { Icon } from '../ui/Icon';
 import { useCopied } from '../ui/CopyButton';
-import { diagnose, errorsOf } from '../validate/diagnostics';
+import { blockersOf, diagnose } from '../validate/diagnostics';
 import { shortHash } from './compile';
 import './preview.css';
 
@@ -25,7 +25,7 @@ export interface OutputDoc {
 /** The doc to compile: the draft, or the saved version when the draft has errors and it has none. */
 export function outputDoc(doc: WorkflowFile, hasErrors: boolean, base: WorkflowFile | undefined): OutputDoc | null {
   if (!hasErrors) return { doc, fallback: false, draftErrors: 0 };
-  if (base && !errorsOf(diagnose(base)).length) return { doc: base, fallback: true, draftErrors: errorsOf(diagnose(doc)).length };
+  if (base && !blockersOf(diagnose(base)).length) return { doc: base, fallback: true, draftErrors: blockersOf(diagnose(doc)).length };
   return null;
 }
 

@@ -119,13 +119,12 @@ export class Machine implements MachineSetup {
     const seed = agentsByHarness(this.o.agent, this.o.agents);
     const out = new Map<string, AgentCommand>();
     const stored = this.o.store.harnesses();
-    for (const [h, a] of seed) out.set(h, stored.has(h) ? this.command(h, stored.get(h), a) : a);
-    for (const [h, def] of stored) if (!out.has(h)) out.set(h, this.command(h, def, undefined));
+    for (const [h, a] of seed) out.set(h, a);
+    for (const [h, def] of stored) out.set(h, this.command(h, def, seed.get(h)));
     return out;
   }
 
-  private command(harness: string, def: SetupHarness | undefined, seed: AgentCommand | undefined): AgentCommand {
-    if (def === undefined) throw new Error(`No agent for "${harness}".`);
+  private command(harness: string, def: SetupHarness, seed: AgentCommand | undefined): AgentCommand {
     // what the store does not say (session meta, options) is the seed's for the same harness
     return AgentCommand.parse({ ...(seed ?? {}), command: def.command, args: def.args, env: def.env, target: harness, ...(def.readiness !== undefined ? { readiness: def.readiness } : seed?.readiness !== undefined ? { readiness: seed.readiness } : {}) });
   }

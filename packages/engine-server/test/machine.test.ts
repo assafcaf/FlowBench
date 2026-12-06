@@ -87,6 +87,23 @@ describe('the machine (ADR-0046, ES29)', () => {
     expect(probes).toBe(1);
   });
 
+  it('a stored agent keeps the environment\'s readiness command unless it names its own, and the view shows which', () => {
+    const dir = tmp();
+    const m = new Machine({ agent: { ...AGENT, readiness: { command: 'claude-status', args: [] } }, agents: {}, env: {}, store: new SetupStore(':memory:', false), servers: [], probe: readyProbe, programFound: () => Promise.resolve(true), cwd: join(dir, 'readiness'), now: () => '2026-12-06T10:00:00.000Z' });
+    m.putHarness('claude', { command: 'claude-acp-2', args: [], env: {} });
+    m.putHarness('codex', { command: 'codex-acp', args: [], env: {}, readiness: { command: 'codex', args: ['login', 'status'] } });
+    expect(m.view().harnesses).toEqual([
+      { harness: 'claude', command: 'claude-acp-2', args: [], readiness: { command: 'claude-status', args: [] }, from: 'setup' },
+      { harness: 'codex', command: 'codex-acp', args: [], readiness: { command: 'codex', args: ['login', 'status'] }, from: 'setup' },
+    ]);
+  });
+
+  it('answers the programs and secrets it is asked about, and only its own when asked nothing', async () => {
+    const m = machine();
+    expect(await m.readiness({ secrets: [], programs: ['tracker-mcp'] })).toMatchObject({ programs: [{ command: 'tracker-mcp', found: true }], secrets: [] });
+    expect(await m.readiness({})).toMatchObject({ programs: [], secrets: [] });
+  });
+
   it('answers a secret from the setup over the environment, and an empty one as none', async () => {
     const m = machine();
     m.putSecret('FROM_ENV', 'mine');

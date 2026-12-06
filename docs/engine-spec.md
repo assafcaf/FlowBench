@@ -10,7 +10,7 @@ Code: `packages/contracts` (the API) and `packages/engine` (the engine). The eng
 |---|---|---|
 | The run plan | `checkRunPlan`: its shape, every reference, every bound (`PLAN_LIMITS`), no workflow that runs itself, and every placeholder in a field that may hold it (§8) | `start` is refused as `invalid` |
 | What a start pins | Every required need bound once, no binding for nothing, a secret only where the plan declares a secret param and never also plain | `start` is refused as `invalid` |
-| A command | Its contract schema (`StartRun`, `Answer`, `Retry`, `Message`) | Refused as `invalid` |
+| A command | Its contract schema (`StartRun`, `Answer`, `ResumeHalt`, `Message`) | Refused as `invalid` |
 | Each log line read back | `checkEvent`, plus seq numbers 1, 2, 3 with no gaps, `RunStarted` first and only once, and its plan proven again | `EngineFault` on `open`, and nothing is folded |
 | A worker's result | `checkResult`: the right shape, and the kind of the effect it answers | Recorded as `EffectFailed` ("broke its contract") |
 | A worker's progress report | The `Progress` schema | Thrown back to the worker, and nothing is recorded |
@@ -45,7 +45,7 @@ A copy's own id is its numbers joined: `2`, then `2-1` for a copy inside a copy.
 pending ──InstanceReady──▶ ready ──SlotTaken / EffectRequested──▶ working
 ready ──WaitingForSlot──▶ waiting-slot ──SlotTaken──▶ working
 working ──AskedPerson──▶ waiting-person ──Answered──▶ ready
-working ──Halted──▶ halted ──RetryPressed──▶ ready
+working ──Halted──▶ halted ──HaltResumed (retry | continue)──▶ ready
 working ──InstanceDone──▶ done
 working ──Stopped──▶ stopped ──Resumed──▶ working
 pending ──StepSkipped / Jumped──▶ skipped
@@ -68,8 +68,8 @@ any (reset by a loop) ──LoopWentBack──▶ pending
   1. Commit the run checkout, if the plan says so.
   2. Make a worktree, if the plan says so.
   3. Snapshot the outputs and the question file.
-  4. Take a turn. The first turn starts a fresh session from the brief, plus any loop feedback and the Retry note. The brief is the workflow's text with its placeholders filled (§8): the engine adds no words of its own. The item reaches the agent only where the brief names it (`{line}`, `{item}`, or a copy's own item file).
-  5. Judge the turn. If the stop reason is not `end_turn`, or the turn ended with an error, the step halts. If the agent wrote its question file anew (E3), the person is asked, the file shown beside the agent's reply, and the answer goes into the same session. If not and outputs are missing, the step halts, naming them; Retry with a note goes on in the same session. The engine never reads the reply for a "?". Then the checks run in order; a failed check sends its output back to the agent, and a failed check that printed nothing halts the step, naming the check.
+  4. Take a turn. The first turn starts a fresh session from the brief, plus any loop feedback and the note the person gave with Retry (held for that step's next fresh turn, whatever kind of halt it was, ADR-0051). The brief is the workflow's text with its placeholders filled (§8): the engine adds no words of its own. The item reaches the agent only where the brief names it (`{line}`, `{item}`, or a copy's own item file).
+  5. Judge the turn. If the stop reason is not `end_turn`, or the turn ended with an error, the step halts. If the agent wrote its question file anew (E3), the person is asked, the file shown beside the agent's reply, and the answer goes into the same session. If not and outputs are missing (absent, or unchanged since before the turn; an empty file the turn wrote is written, E4), the step halts, naming them; Continue with a note goes on in the same session, Retry starts again from the brief. The engine never reads the reply for a "?". Then the checks run in order; a failed check sends its output back to the agent, and a failed check that printed nothing halts the step, naming the check.
   6. Save the work, if it ran in a worktree.
   7. Integrate the work (one instance), or mark it done (an item).
 - **Items and copies:** at most `max` hold a place in their group at once. With `join: first`, once one is done, nothing new starts and whatever is already working finishes. A copy whose work all waits on the person gives up its place. It takes one again once something inside it can go on.
@@ -93,7 +93,7 @@ An effect is an intent recorded before it happens (`EffectRequested`), answered 
 - **Stop:** aborts the workers; a working instance is `stopped` until Resume. An answer that arrives after Stop is not recorded.
 - **Given up with its step:** an effect whose instance a loop resets, or a jump or `join: first` skips, is given up and its worker told to stop; its late answer is not recorded.
 - **Started:** a turn or a script is recorded as started (`EffectStarted`) before its worker gets it. From then on it may have done part of its work.
-- **Restart after a crash** (`Resumed` with `crash`): gives up what was in flight. A turn or a script that had started is never redone on its own: its step halts, saying it may have done part of its work, and Retry runs it again from its brief (decision D6, E11). Anything else in flight (never started, or a check, git work or a file read, which are safe to repeat) is asked for again.
+- **Restart after a crash** (`Resumed` with `crash`): gives up what was in flight. A turn or a script that had started is never redone on its own: its step halts, saying it may have done part of its work, and the person retries it from its brief or, for a turn that had a session, continues it there with a note (decision D6, E11, ADR-0051). Anything else in flight (never started, or a check, git work or a file read, which are safe to repeat) is asked for again.
 - **Resume after Stop** (`Resumed`): gives up what was in flight, and the scheduler asks for it again. A stopped turn starts a fresh session from its brief, and what it wrote stays.
 
 While it works, a worker reports progress (`EffectProgress`): the session id, text, tool calls, usage, plan and notices. This is the run page's live story, kept in the log in order. Progress never changes what the scheduler decides, with two exceptions:
@@ -106,17 +106,20 @@ The kinds of effect are `commit`, `worktree`, `snapshot`, `turn`, `check`, `scri
 
 ## 6. Commands
 
+**One way on from every halt (ADR-0051).** Every halt has an id (`halt<seq>`, the seq of its `Halted`) and a kind: `step` (a step's own halt: missing outputs, a failed check, an unfinished turn), `conflict` (its merge conflicted; Retry redoes the item), `loop` (a loop out of tries; Retry gives one more), `crash` (a turn or script was at work when the engine restarted), `worker` (its effect failed, such as an agent that could not start or sign in). `resumeHalt {halt, action, note?}` is the only command that goes on from one: `retry` runs the step (or the conflicting item, or the loop's target) again from its brief; `continue` tells the agent the note in its own session. A note goes to the step that works next and reaches its next fresh turn the same way for every kind. A log started at 1.0 holds `RetryPressed`; it still folds, as the retry or continue it meant then.
+
 | Command | Allowed when | Events |
 |---|---|---|
 | `start` | the run has not started; a restart (`restartOf`) or a continuation (`continues`), not both, never of itself, carrying only steps the plan has | `RunStarted`; later `InstanceCarried` for each carried step the scheduler reaches |
 | `answer` | the item is open; a gate's answer is one of its answers; a comment is given where required | `Answered` |
-| `retry` | the instance is halted | `RetryPressed` (+ `LoopWentBack` count 1 for a loop out of tries) |
+| `resumeHalt` | `halt` names an open halt and `action` is one it allows (`haltActions`: `retry` always; `continue` for an agent step's own halt with a session); a note only where an agent works next, and one required for `continue` | `HaltResumed` (+ `LoopWentBack` count 1 for a loop out of tries) |
+| `retry` | deprecated alias (engine-api/1.9): `resumeHalt {action: retry}` on the instance's open halt, the same checks; a key it was sent with already answers ok | `HaltResumed` |
 | `message` | the instance is working and has a worker that takes words | `Messaged`, written **before** the worker gets the words; `MessageNotTaken` when it could not take them (then refused) |
 | `stop` | the run is running | `Stopped` (open permissions expire) |
 | `resume` | the run is stopped | `Resumed` |
 | `abandon` | the run has started and not ended | `RunEnded` result `abandoned`, with `why` and `by`; work in flight is told to stop |
 
-Each command that acts on the run's work (`answer`, `retry`, `message`) also needs a run that has started, and that hasn't ended or faulted.
+Each command that acts on the run's work (`answer`, `resumeHalt`, `message`) also needs a run that has started, and that hasn't ended or faulted.
 
 **Keys.** Every command takes an optional idempotency `key`, recorded on the event it writes. The same command again with a key already in the log is answered ok and writes nothing; a key another command used is refused as a `conflict` (ADR-0017).
 
@@ -145,7 +148,7 @@ A refusal is a `ContractError` with one of these codes: `conflict`, `not_found`,
 | I15 | A turn or a script is answered only after it was recorded as started (decision D6). |
 | Termination | With nothing in flight, nothing asked and nothing halted, the run has ended. Anything else is "stuck" and fails. |
 
-The simulator drives real fixtures (`fixtures/pad-like`, `examples/dogfood/*`) and generated plans (`test/gen.ts`). Generated plans cover agents per item and in worktrees, checks, scripts and gates whose every branch takes every kind of route (go, loop, halt), loops that halt or jump, scripts, and nested workflows in place or as copies (with `join: first` and gather). The fake workers and the fake person answer in a random order. The simulator also presses Stop, Resume and Retry, and crashes the engine. Every choice comes from one seed, so a failure replays exactly.
+The simulator drives real fixtures (`fixtures/pad-like`, `examples/dogfood/*`) and generated plans (`test/gen.ts`). Generated plans cover agents per item and in worktrees, checks, scripts and gates whose every branch takes every kind of route (go, loop, halt), loops that halt or jump, scripts, and nested workflows in place or as copies (with `join: first` and gather). The fake workers and the fake person answer in a random order. The simulator also presses Stop, Resume and every way on from a halt, and crashes the engine. Every choice comes from one seed, so a failure replays exactly.
 
 ## 8. Placeholders (`checkRunPlan`, one expander `expand` in `text.ts`)
 

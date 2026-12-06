@@ -15,6 +15,8 @@ export interface Held {
   /** Crash: the engine and its workers go; a new engine opens the same log. */
   crash(): Promise<void>;
   open(): ReturnType<typeof openOf>;
+  /** The person resumes the halt `inst` waits on (ADR-0051): by `action` (default retry), with a note for the next turn. */
+  resume(inst: string, note?: string, action?: 'retry' | 'continue'): Promise<void>;
 }
 
 export async function hold(makeRun: MakeRun, c: Compiled, o: { seed?: number; trouble?: Trouble; items?: [number, number]; override?: (e: Effect, w: World) => EffectResult | Error | undefined; start?: boolean; runId?: string; plan?: RunPlanContract } = {}): Promise<Held> {
@@ -47,6 +49,10 @@ export async function hold(makeRun: MakeRun, c: Compiled, o: { seed?: number; tr
       await h.settle();
     },
     open: () => openOf(h.events()),
+    resume: (inst, note, action = 'retry') => {
+      const halt = openOf(h.events()).halts.find((x) => x.inst === inst)?.halt ?? `no-halt-on-${inst}`;
+      return h.run.resumeHalt({ halt, action, ...(note !== undefined ? { note } : {}) });
+    },
   };
   await h.run.open();
   if (o.start !== false) {

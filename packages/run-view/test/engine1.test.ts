@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import type { PlanGate, PlanRoute, RunPlanContract } from '@flowbench/contracts';
 import type { NeedsItem, RunView } from '@flowbench/schema/runs';
-import { haltInstOf, type RunFold } from '../src/index.js';
+import type { RunFold } from '../src/index.js';
 import { agent, askingAgent, askOnce, drive, foldAll, logOf, planOf, present, started, type Answer, type Driven } from './support.js';
 
 const go: PlanRoute = { go: { skip: [] } };
@@ -140,15 +140,21 @@ describe('RV31 where the page commands go', () => {
     expect(f.commandFor(q.id, 'reply', 'Blue')).toEqual({ type: 'answer', body: { item: q.id, answer: 'reply', comment: 'Blue' } });
   });
 
-  it('RV31: a halt Retry is retry with the comment as note; Abandon is abandon with the comment as why, and needs one', async () => {
+  it('RV31: a halt goes on by resumeHalt with its own id, the comment as note; Abandon is abandon with the comment as why, and needs one', async () => {
     const d = await drive(reviewPlan);
     await d.run.answer({ item: open(run(d), 'gate').id, answer: 'stop' });
     await d.settle();
     const f = fold(d);
     const h = open(f.view().run, 'halt');
-    const inst = present(haltInstOf(h.id), 'the halted step');
-    expect(f.commandFor(h.id, 'retry', 'Again')).toEqual({ type: 'retry', body: { inst, note: 'Again' } });
-    expect(f.commandFor(h.id, 'retry')).toEqual({ type: 'retry', body: { inst } });
+    expect(h.id).toMatch(/^halt\d+$/);
+    expect(f.commandFor(h.id, 'retry')).toEqual({ type: 'resumeHalt', body: { halt: h.id, action: 'retry' } });
+    expect(f.commandFor(h.id, 'retry', '  ')).toEqual({ type: 'resumeHalt', body: { halt: h.id, action: 'retry' } });
+    // a gate halts the run by its own route: no agent works next, so its Retry takes no note and there is no Continue
+    expect(h.answers.map((a) => [a.id, a.takesNote, a.needsComment])).toEqual([
+      ['retry', undefined, undefined],
+      ['abandon', undefined, true],
+    ]);
+    expect(f.commandFor(h.id, 'continue', 'x')).toBeUndefined();
     expect(f.commandFor(h.id, 'abandon', 'Wrong idea')).toEqual({ type: 'abandon', body: { why: 'Wrong idea' } });
     expect(f.commandFor(h.id, 'abandon', '  ')).toBeUndefined();
     expect(f.commandFor(h.id, 'abandon')).toBeUndefined();

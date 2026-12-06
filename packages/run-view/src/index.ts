@@ -1,5 +1,6 @@
 /** @flowbench/run-view: a run's page from its engine events (docs/run-view-spec.md). Pure. */
-export { RunFold, statusOf, haltItemId, haltInstOf, HALT_RETRY, HALT_ABANDON, REPLY, type RunFoldOptions, type EngineCommandFor } from './fold.js';
+export { RunFold, statusOf, HALT_RETRY, HALT_CONTINUE, HALT_ABANDON, REPLY, ANSWER_LABEL, type RunFoldOptions, type EngineCommandFor } from './fold.js';
+export { SHOWN, type Shown } from './states.js';
 export { endState } from './end.js';
 export { RunViewFault, VIEW_LIMITS, type RunViewFaultCode, type ViewLimits } from './fault.js';
 export { planContinue, whyNotContinue, type CarryInput, type CarryInst, type CarryPlan, type CarryRow, type CarrySide, type HarnessFile } from './carry.js';

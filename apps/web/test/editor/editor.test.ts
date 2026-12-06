@@ -350,6 +350,19 @@ describe('validate in the browser', () => {
     expect(diagnose(moved)).toBe(diagnose(doc));
   });
 
+  it('the feed shows the editor every finding but the to-dos, and keeps them for Compile', () => {
+    const d = structuredClone(doc);
+    const step = wfOf(d, 'ship')?.steps.find((x) => x.kind === 'agent');
+    if (step?.kind !== 'agent') throw new Error('ship has an agent step');
+    step.task = '';
+    const st = createEditor(d);
+    installEditor(st);
+    const feed = createDiagFeed(st, 0);
+    expect(feed.get().some((x) => x.rule === 'F32' && x.at.step === step.id)).toBe(true);
+    expect(feed.shown().some((x) => x.rule === 'F32')).toBe(false);
+    expect(feed.shown()).toBe(feed.shown());
+  });
+
   it('the feed follows the store (debounced) and a Fix button applies a pick', () => {
     const d = structuredClone(doc);
     const loop = wfOf(d, 'ship')!.connections.find((c) => c.kind === 'loop')!;

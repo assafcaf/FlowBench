@@ -60,6 +60,18 @@ export const stepWord = (s: Pick<StepRow, 'status' | 'waiting' | 'stopped' | 'ab
 /** A run whose work is over: nothing more will happen without a new run. */
 export const isFinished = (s: RunState): boolean => s === 'done' || s === 'failed' || s === 'cancelled' || s === 'abandoned';
 
+/**
+ * What an End block says, read from the one folded run state (runs (r)): never a guess of its own
+ * that could disagree with the run's header or its message box. `reached`: this End's own block is
+ * done; `nested`: it ends a nested workflow, not the run.
+ */
+export function endWord(state: RunState, reached: boolean, nested: boolean): string {
+  if (reached) return nested ? 'This workflow reached its end.' : 'The run reached its end.';
+  if (!isFinished(state)) return nested ? 'This workflow has not reached its end yet.' : 'The run has not reached its end yet.';
+  if (state === 'done') return nested ? 'This workflow ended at another end.' : 'The run finished at another end.';
+  return `The run ended without reaching it: ${RUN_STATE[state].word.toLowerCase()}.`;
+}
+
 /** "try 2 of 3" */
 export const triesWord = (t: { k: number; max: number }): string => `try ${t.k} of ${t.max}`;
 
@@ -99,10 +111,10 @@ export function count(n: number): string {
 }
 
 /**
- * "4.8k tokens in · 2.3k out", as the agent's harness reported them. Reads from the cache are left to the
- * tooltip: they are most of the count and little of the cost, so one total would mislead.
+ * "48k tokens in · 2.3k out", as the agent's harness reported them: every token in counts, new input,
+ * cache writes and cache reads alike (runs (k), ADR-0051); the tooltip breaks them down.
  */
-export const tokensWord = (t: Tokens): string => `${count(t.input + (t.cacheWrite ?? 0))} tokens in · ${count(t.output)} out`;
+export const tokensWord = (t: Tokens): string => `${count(t.input + (t.cacheWrite ?? 0) + (t.cacheRead ?? 0))} tokens in · ${count(t.output)} out`;
 
 /** The breakdown, for a tooltip: what was new input, written, read from the cache. */
 export function tokensTitle(t: Tokens, costUsd?: number, run = false): string {

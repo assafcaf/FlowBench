@@ -71,6 +71,7 @@ describe.skipIf(skip !== undefined)('a new person builds a fan-out workflow on s
     await ui.openWorkflow(project, 'main');
     const ed = new Editor(ui);
     await ed.insertOnWire('Start', 'Done', 'planner');
+    await ed.writeTask('planner', 'List the work as tasks, one per line.');
     await ed.insertOnWire('Planner', 'Done', 'Gate');
     // typing the planner's output carries on to the Gate it alone feeds
     await page.locator('.fb-block[data-step="planner"]').click();
@@ -85,7 +86,8 @@ describe.skipIf(skip !== undefined)('a new person builds a fan-out workflow on s
     await page.keyboard.type('Build each item');
     await page.keyboard.press('Enter');
     await page.locator('.fb-block[data-step="build-each-item"]').waitFor();
-    expect(await ed.problems()).toBe('No errors');
+    // the new sub-workflow has no step yet (F31): a to-do, not an error, while it is a draft
+    await expect.poll(() => ed.problems()).toBe('No errors');
 
     // its incoming wire: a dispatch, once per item of what the Gate approves, 2 at once
     await page.locator(`${SELECTORS.inspector} button[aria-label="From Approve tasks approve: open the connection"]`).click();
@@ -93,7 +95,7 @@ describe.skipIf(skip !== undefined)('a new person builds a fan-out workflow on s
     await page.locator('[role=menuitem]').filter({ hasText: /^\s*Dispatch/ }).click();
     await page.locator(`${SELECTORS.inspector} [role=radiogroup][aria-label="Items"] [role=radio]`).filter({ hasText: 'approve' }).click();
     await page.locator(`${SELECTORS.inspector} [aria-label="Runs at once"] button[aria-label="More"]`).click();
-    expect(await ed.problems()).toBe('No errors');
+    await expect.poll(() => ed.problems()).toBe('No errors');
     await ui.shot('main-built');
 
     // inside: renamed from its title (the block that runs it follows), a builder on its wire
@@ -103,9 +105,10 @@ describe.skipIf(skip !== undefined)('a new person builds a fan-out workflow on s
     await expect.poll(() => page.locator('.fb-ph h1').innerText()).toContain('Build one item');
     await ed.insertOnWire('Start', 'Done', 'builder');
     expect(await blocksOf(ed)).toEqual(['start', 'builder', 'done']);
+    await ed.writeTask('builder', 'Build the item you are given, with its tests.');
     await ui.openWorkflow(project, 'main');
     expect(await page.locator('.fb-block[data-step="build-each-item"]').innerText()).toContain('Build one item');
-    expect(await ed.problems()).toBe('No errors');
+    await expect.poll(() => ed.problems()).toBe('No errors');
     await ed.saveVersion();
 
     const run = await ui.startRun({ repo: s.repos['svc'] ?? '', inputs: ['Add refunds to the payments API'] });

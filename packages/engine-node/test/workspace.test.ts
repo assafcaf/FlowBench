@@ -30,13 +30,13 @@ describe('items of a list (W6)', () => {
 });
 
 describe('content hashes (E4)', () => {
-  it('a missing file, an empty file and a folder are not written work', () => {
+  it('a missing file and a folder are not written work; an empty file is (ADR-0051, runs (m))', () => {
     const d = tmp();
     writeFileSync(join(d, 'empty'), '');
     writeFileSync(join(d, 'full'), 'x');
     expect(hashOf(join(d, 'none'))).toBeNull();
     expect(hashOf(join(d, 'none', 'deeper'))).toBeNull();
-    expect(hashOf(join(d, 'empty'))).toBeNull();
+    expect(hashOf(join(d, 'empty'))).toBe('e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
     expect(hashOf(d)).toBeNull();
     expect(hashOf(join(d, 'full'))).toBe('2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881');
   });

@@ -17,7 +17,7 @@ import { client, methods, ndJsonStream, PROTOCOL_VERSION, type ClientApp, type C
 import type { HarnessReadiness, Probe, SignInState, ToolServers } from '@flowbench/contracts';
 import type { TurnCall, TurnEnd, TurnRunner } from '@flowbench/engine-node';
 import { agentEnv, envRefsOf, fillEnv, fillJson, fillParams, fillVars, harnessOf, usesRole, type AgentCommand, type MachineSetup, type ServerDefs, type TurnVars } from './config.js';
-import { Story, detailOf, modelOf, selectChoices, tokensOf } from './updates.js';
+import { Story, detailOf, ranOn, selectChoices, tokensOf } from './updates.js';
 
 /** P16: after Stop, the agent has 2 s to end its turn before its process is ended. */
 export const STOP_GRACE_MS = 2_000;
@@ -251,7 +251,7 @@ async function turn(o: AcpRunnerOptions, cmd: AgentCommand, connect: Connect, c:
   const fill = (t: string) => fillParams(t, secrets, false);
   const text = fill(c.text);
   const brief = fill(c.brief);
-  const story = new Story();
+  const story = new Story(cmd.modelAt);
   let sessionId: string | undefined;
   let replaying = false;
 
@@ -366,7 +366,8 @@ async function turn(o: AcpRunnerOptions, cmd: AgentCommand, connect: Connect, c:
     // a stopped turn is given up, whatever the agent answered to the cancel
     if (isStopped()) throw new Error('Stopped.');
     const tokens = tokensOf((done as { usage?: unknown }).usage);
-    const model = modelOf(options);
+    // ADR-0051, AC17: where the harness's configuration says it reports the model, else ACP's session model state
+    const model = ranOn(story.model(), cmd.modelAt !== undefined, story.optionsNow() ?? options);
     return {
       stopReason: done.stopReason,
       last: story.last(),

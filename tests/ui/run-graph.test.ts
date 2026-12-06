@@ -46,13 +46,17 @@ describe.skipIf(skip !== undefined)('the run graph', () => {
 
     // Kept after a reload; a double click gives back the usual height.
     const kept = await height();
-    await run.open();
+    await page.reload();
+    await page.locator(SELECTORS.runGraph).waitFor();
     expect(await height()).toBe(kept);
     await ui.shot('taller');
 
-    // A click on a block opens its panel, read only (no fields to type in); Escape closes it.
+    // A click on a block opens its panel (the pointer at the block, as a person clicks: a locator's
+    // click scrolls the page to the block first on its own), read only (no fields to type in); Escape closes it.
     const top = await page.locator(SELECTORS.runGraph).boundingBox();
-    await page.locator(`${SELECTORS.runGraph} .react-flow__node[data-id="write"]`).click();
+    const nb = await page.locator(`${SELECTORS.runGraph} .react-flow__node[data-id="write"]`).boundingBox();
+    if (!nb) throw new Error('The Write note block is not on the run graph.');
+    await page.mouse.click(nb.x + nb.width / 2, nb.y + nb.height / 2);
     const panel = page.locator(`${SELECTORS.runGraph} .fb-rinsp`);
     await panel.waitFor();
     expect(await panel.locator('h2').innerText()).toBeTruthy();

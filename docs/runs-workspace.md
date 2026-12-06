@@ -34,8 +34,7 @@ Fit); the list holds only the steps that ran or run.
   A click on a block also opens its panel over the graph's right side (`RunInspector.tsx`): the
   editor's own block details (`inspector/StepDetails`) for the run's pinned version, view only
   (`LockedCtx`), without the editor's findings, which are about its draft (`FindingsCtx`). × or
-  Escape closes it; the run state of the block stays in the columns below. Clicking a block keeps
-  the page where it is (`focusInPlace`).
+  Escape closes it; the run state of the block stays in the columns below.
   The band's bottom edge is a separator that makes the graph taller or shorter, as the Talk panel's
   left edge widens it (`bandHeight.ts`): drag it, or ↑ ↓ (⇧ for bigger steps), Home, End; a double
   click gives back the usual height. The height is a per-browser convenience kept with the other

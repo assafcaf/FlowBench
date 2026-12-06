@@ -9,7 +9,7 @@ import { Background, BackgroundVariant, ReactFlow, ReactFlowProvider, useNodesIn
 import '@xyflow/react/dist/base.css';
 import '../canvas/canvas.css';
 import '../canvas/workflow-screen.css';
-import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { BlockNode } from '../canvas/BlockNode';
 import { buildFlow, type BlockNode as BlockNodeT } from '../canvas/derive';
 import { CanvasModeContext, type CanvasMode, type RunMark } from '../canvas/mode';
@@ -79,7 +79,7 @@ function Inner({ doc, workflow, marks, selected, onPick, label, refit = 0 }: Run
 
   return (
     <CanvasModeContext.Provider value={mode}>
-      <div className="fb-canvas fb-runcanvas is-locked is-read" data-mode="run" aria-label={label} role="group" onMouseDownCapture={focusInPlace}>
+      <div className="fb-canvas fb-runcanvas is-locked is-read" data-mode="run" aria-label={label} role="group">
         <WireMarkers />
         <RoutesContext.Provider value={routes}>
           <ReactFlow<BlockNodeT>
@@ -122,15 +122,6 @@ function Inner({ doc, workflow, marks, selected, onPick, label, refit = 0 }: Run
       </div>
     </CanvasModeContext.Provider>
   );
-}
-
-/** A click on a block focuses it where it is: the browser's own focus would scroll the page to it
- * (a block is a tab stop), so the run page jumped under the pointer. */
-function focusInPlace(e: ReactMouseEvent<HTMLElement>): void {
-  const node = e.button === 0 ? (e.target as Element).closest<HTMLElement>('.react-flow__node') : null;
-  if (!node) return;
-  e.preventDefault();
-  node.focus({ preventScroll: true });
 }
 
 /** Only sizes come back from React Flow: nothing here moves or selects on its own. */

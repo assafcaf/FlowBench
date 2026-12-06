@@ -32,6 +32,8 @@ export const checkFolder =
   };
 
 export interface ProcessDeps {
+  /** The commit this process's image was built from (`FLOWBENCH_COMMIT`), named in `/readyz`. */
+  build?: string;
   token: string;
   runner: TurnRunner;
   /** Starts the configured agent and reads what it offers (AS18; `acpCheck` in `checkFolder`). */
@@ -85,7 +87,7 @@ export async function startAssistant(cfg: AssistantConfig, d: ProcessDeps): Prom
         return { name: 'store', ok: false, reason: `The Assistant database failed: ${e instanceof Error ? e.message : String(e)}` };
       }
     };
-    const server = createServer(assistantApi({ assistant, hub, token: d.token, report: d.report, probes: async () => [storeProbe(), await d.runnerReady()] }));
+    const server = createServer(assistantApi({ assistant, hub, token: d.token, report: d.report, probes: async () => [storeProbe(), await d.runnerReady()], ...(d.build !== undefined ? { build: d.build } : {}) }));
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);
       server.listen(cfg.port, cfg.host, () => {

@@ -5,6 +5,9 @@
  *
  * Before `up` and `dev` it checks the setup (`docker-setup.ts`): no `.env` stops it, a missing
  * repositories folder is made, a missing agent sign-in is said; after `up` it says where FlowBench is.
+ * Both always build, with this checkout's commit as `FLOWBENCH_COMMIT` (each image's label and
+ * `/readyz` build), and say first when the running FlowBench has older images or an older setup
+ * (ADR-0055): it is then started again from this checkout, never left running stale.
  *
  * Exit codes: docker's own, or 64 (`EX_USAGE`) for an unknown command, 69 (`EX_UNAVAILABLE`) when
  * docker cannot be started, 78 (`EX_CONFIG`) when the setup is not done.
@@ -13,7 +16,7 @@ import { spawn } from 'node:child_process';
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { planSetup, reposOf } from './docker-setup.ts';
-import { createPruner, danglingArgs, eventsArgs, idsOf, inspectArgs, parseCommand, pruneArgs, unlabelledFlowBench, USAGE } from './docker-images.ts';
+import { composeDeployment, createPruner, danglingArgs, eventsArgs, idsOf, inspectArgs, parseCommand, pruneArgs, runningArgs, runningInspectArgs, runningOf, staleNotes, unlabelledFlowBench, USAGE } from './docker-images.ts';
 
 interface Done {
   readonly code: number;
@@ -121,6 +124,35 @@ async function dev(compose: readonly string[]): Promise<number> {
   });
 }
 
+/** This checkout's commit, or undefined outside a git checkout. */
+function commitOf(dir: string): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    const child = spawn('git', ['rev-parse', 'HEAD'], { cwd: dir, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+    let out = '';
+    child.stdout.setEncoding('utf8').on('data', (d: string) => (out += d));
+    child.on('error', () => {
+      resolve(undefined);
+    });
+    child.on('close', (code) => {
+      resolve(code === 0 && /^[0-9a-f]{40}$/u.test(out.trim()) ? out.trim() : undefined);
+    });
+  });
+}
+
+/** Names this checkout's commit for the build, and says what is stale in the running FlowBench. */
+async function freshness(dev: boolean): Promise<void> {
+  const dir = process.cwd();
+  const commit = await commitOf(dir);
+  if (commit !== undefined) process.env['FLOWBENCH_COMMIT'] = commit;
+  const compose = await readFile(join(dir, 'compose.yaml'), 'utf8').catch(() => '');
+  const ids = await docker(runningArgs(process.env['COMPOSE_PROJECT_NAME'] ?? 'flowbench'), false);
+  const found = ids.code === 0 ? idsOf(ids.out) : [];
+  if (found.length === 0) return;
+  const inspected = await docker(runningInspectArgs(found), false);
+  if (inspected.code !== 0) return;
+  for (const note of staleNotes(runningOf(inspected.out), { commit, deployment: composeDeployment(compose) }, dev)) process.stdout.write(`[flowbench] ${note}\n`);
+}
+
 /** The setup checks before the stack starts; the web app's address, or undefined after saying why it cannot start. */
 async function setup(): Promise<string | undefined> {
   const dir = process.cwd();
@@ -153,6 +185,7 @@ async function main(): Promise<number> {
     case 'up': {
       const url = await setup();
       if (url === undefined) return 78;
+      await freshness(false);
       const up = await docker(command.compose, true);
       if (up.code !== 0) return up.code;
       const pruned = await prune();
@@ -162,6 +195,7 @@ async function main(): Promise<number> {
     case 'dev': {
       const url = await setup();
       if (url === undefined) return 78;
+      await freshness(true);
       process.stdout.write(`[flowbench] FlowBench will answer at ${url} once the services are up.\n`);
       return dev(command.compose);
     }

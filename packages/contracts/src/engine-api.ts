@@ -44,7 +44,7 @@ export const ENGINE_API_LIMITS = {
 } as const;
 
 /** A run's id: letters, digits, `-` and `_`, 1 to 200 long. It is a path segment and a database key, so nothing else. */
-export const RunId = z.string().regex(/^[A-Za-z0-9_-]{1,200}$/, 'a run id is 1 to 200 letters, digits, "-" or "_"');
+export const RunId = z.string().regex(/^[A-Za-z0-9_-]{1,200}$/, 'a run id is 1 to 200 letters, digits, "-" or "_"').meta({ direction: 'command' });
 
 export type EngineCommandType = keyof typeof EngineCommands;
 const COMMAND_TYPES = Object.keys(EngineCommands);
@@ -67,7 +67,7 @@ export const CommandRequest = z.strictObject({
   idempotencyKey: key,
   runId: RunId,
   body: z.unknown(),
-});
+}).meta({ direction: 'command' });
 export type CommandRequest = z.infer<typeof CommandRequest>;
 
 /** What a command answers when it is done: the run, and the last seq of its log once the command was recorded. */
@@ -95,12 +95,12 @@ export type RunSummary = z.infer<typeof RunSummary>;
 const limit = z.coerce.number().int().min(1).max(ENGINE_API_LIMITS.page).default(ENGINE_API_LIMITS.defaultPage);
 
 /** `GET /v1/runs`: runs by id after `after`, at most `limit`. Query values come as text and are proven as numbers. */
-export const RunPageQuery = z.strictObject({ after: RunId.optional(), limit });
+export const RunPageQuery = z.strictObject({ after: RunId.optional(), limit }).meta({ direction: 'command' });
 export const RunPage = z.strictObject({ runs: z.array(RunSummary).max(ENGINE_API_LIMITS.page), next: RunId.optional() });
 export type RunPage = z.infer<typeof RunPage>;
 
 /** `POST /v1/runs/lookup`: the summaries of the runs named (the Gateway's view of a person's own runs). A run with no log is left out. */
-export const RunLookup = z.strictObject({ runs: z.array(RunId).min(1).max(ENGINE_API_LIMITS.page) });
+export const RunLookup = z.strictObject({ runs: z.array(RunId).min(1).max(ENGINE_API_LIMITS.page) }).meta({ direction: 'command' });
 export type RunLookup = z.infer<typeof RunLookup>;
 export const RunLookupAnswer = z.strictObject({ runs: z.array(RunSummary).max(ENGINE_API_LIMITS.page) });
 export type RunLookupAnswer = z.infer<typeof RunLookupAnswer>;
@@ -123,7 +123,7 @@ export const EngineAgent = z.strictObject({
 export type EngineAgent = z.infer<typeof EngineAgent>;
 
 /** `GET /v1/runs/<id>/events`: events with seq above `after`, at most `limit`. */
-export const EventPageQuery = z.strictObject({ after: z.coerce.number().int().nonnegative().default(0), limit });
+export const EventPageQuery = z.strictObject({ after: z.coerce.number().int().nonnegative().default(0), limit }).meta({ direction: 'command' });
 export type EventPageQuery = z.infer<typeof EventPageQuery>;
 
 /**
@@ -144,7 +144,7 @@ export const RunFilePath = z
   .refine((p) => p === '' || (!p.startsWith('/') && !/^[A-Za-z]:/.test(p) && !p.includes('\\') && !p.includes('\0') && p.split('/').every((x) => x !== '' && x !== '.' && x !== '..')), 'a run file path is relative to the run\'s files, with "/" between parts and no empty, "." or ".." part');
 
 /** `GET /v1/runs/<id>/files?path=&after=`: a file of the run's own, or a folder's entries by path after `after`. */
-export const RunFilesQuery = z.strictObject({ path: RunFilePath.default(''), after: RunFilePath.optional() });
+export const RunFilesQuery = z.strictObject({ path: RunFilePath.default(''), after: RunFilePath.optional() }).meta({ direction: 'command' });
 export type RunFilesQuery = z.infer<typeof RunFilesQuery>;
 
 export const RunFileEntry = z.strictObject({ path: RunFilePath, kind: z.enum(['file', 'folder']), size: z.number().int().nonnegative(), mtime: z.iso.datetime({ offset: true }) });
@@ -161,7 +161,7 @@ export type RunFilesAnswer = z.infer<typeof RunFilesAnswer>;
  * Delete an ended run (ES26, 1.1): `branches=true` also deletes its branches in the clone (the run
  * branch and each attempt's), which hold its work; without it they are kept.
  */
-export const RunDeleteQuery = z.strictObject({ branches: z.enum(['true', 'false']).default('false').transform((v) => v === 'true') });
+export const RunDeleteQuery = z.strictObject({ branches: z.enum(['true', 'false']).default('false').transform((v) => v === 'true') }).meta({ direction: 'command' });
 export type RunDeleteQuery = z.infer<typeof RunDeleteQuery>;
 
 /** What a delete removed: the log's lines, whether the run had a folder, and the branches deleted. A run already gone removes nothing. */
@@ -172,7 +172,7 @@ export const RunDeleted = z.strictObject({
 export type RunDeleted = z.infer<typeof RunDeleted>;
 
 /** A stream's resume point: `Last-Event-ID` (the last seq the client has) or `?after=`. */
-export const StreamFrom = z.coerce.number().int().nonnegative();
+export const StreamFrom = z.coerce.number().int().nonnegative().meta({ direction: 'command' });
 
 /** The HTTP status of each error code (ES6). */
 export const HTTP_STATUS = { invalid: 400, incompatible: 400, not_found: 404, conflict: 409, refused: 422, unavailable: 503 } as const satisfies Record<ErrorCode, number>;

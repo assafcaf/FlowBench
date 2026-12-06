@@ -110,15 +110,17 @@ export const Readiness = z.object({
   ready: z.boolean(),
   checks: z.array(Probe),
   contracts: z.array(ContractVersion).optional(),
+  /** The commit the service's image was built from (ADR-0055 item 5); absent off containers. */
+  build: z.string().min(1).max(80).optional(),
 });
 export type Readiness = z.infer<typeof Readiness>;
 
 /**
  * Build the readiness answer. A service declares its checks in its failure model, and names the
  * contracts it speaks; the answer is ready when every check passes. Two checks with the same name are refused, because the
- * answer could not say which one failed.
+ * answer could not say which one failed. `build` is the commit the image was built from, when one is known.
  */
-export function readiness(service: string, version: string, checks: readonly Probe[], contracts: readonly string[]): Result<Readiness> {
+export function readiness(service: string, version: string, checks: readonly Probe[], contracts: readonly string[], build?: string): Result<Readiness> {
   const seen = new Set<string>();
   for (const c of checks) {
     if (seen.has(c.name)) return fail('invalid', `Two readiness checks are named "${c.name}". Give each check its own name.`);
@@ -126,5 +128,5 @@ export function readiness(service: string, version: string, checks: readonly Pro
   }
   const named = z.array(ContractVersion).min(1).safeParse(contracts);
   if (!named.success) return fail('invalid', `A service names at least one contract it speaks, each as <service>/<major>.<minor>; it named ${contracts.length === 0 ? 'none' : contracts.join(', ')}.`);
-  return ok({ service, version, ready: checks.every((c) => c.ok), checks: [...checks], contracts: named.data });
+  return ok({ service, version, ready: checks.every((c) => c.ok), checks: [...checks], contracts: named.data, ...(build !== undefined ? { build } : {}) });
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { contractShapes, type ContractShape, type Json } from '@flowbench/contracts';
 import { z } from 'zod';
-import { checkContracts, checkVersionRule, compareContract, readShapes, versionOf, writeShapes, type ContractsInput } from '../src/contracts.js';
+import { checkContracts, checkRequestDirections, checkVersionRule, compareContract, readShapes, REQUEST_DOORS, versionOf, writeShapes, type ContractsInput } from '../src/contracts.js';
 
 const js = (s: z.ZodType): Json => {
   const shape = readShapes(JSON.stringify({ f: { version: null, schemas: { s: z.toJSONSchema(s, { io: 'input', unrepresentable: 'any' }) } } }));
@@ -173,5 +173,22 @@ describe('checkContracts: the kept file, the listed files and main', () => {
     expect(readShapes(writeShapes(now))).toEqual(now);
     expect(writeShapes({ 'a.ts': { version: null, schemas: {} } })).toBe('{\n  "a.ts": {\n    "version": null,\n    "schemas": {}\n  }\n}\n');
     for (const bad of ['[]', 'null', '{"a":1}', '{"a":{"version":1,"schemas":{}}}', '{"a":{"version":null,"schemas":[]}}', '{"a":{"version":null}}']) expect(readShapes(bad)).toBeUndefined();
+  });
+});
+
+describe('every shape a service reads strictly at its door is a command (ADR-0055)', () => {
+  const shapes = { 'x.ts': contract('x/1.0', { Ask: z.strictObject({ a: z.string() }), Told: z.strictObject({ a: z.string() }).meta({ direction: 'command' }), Reply: z.strictObject({ r: z.string() }) }) };
+
+  it('names an unmarked request shape once, at its first strict read; marked ones and other names pass', () => {
+    const doors = [{ path: 'packages/x/src/http.ts', text: 'const a = check(Ask, body.json);\nconst b = check(Told, body.json);\nconst c = Ask.safeParse(raw);\nconst d = check(Local, body.json);\nconst e = readAnswer(Reply, json);' }];
+    expect(checkRequestDirections(doors, shapes)).toEqual([{ rule: 'A8', where: 'packages/x/src/http.ts:1', message: expect.stringContaining("reads Ask strictly, as what the service is asked, but Ask is not marked a command. Add .meta({ direction: 'command' })") as string }]);
+  });
+
+  it('the doors are the services\' HTTP routes, the live stream and the worker channel', () => {
+    expect(['packages/engine-server/src/http.ts', 'packages/gateway/src/live.ts', 'packages/engine-server/src/channel.ts', 'packages/gateway/src/engine.ts', 'packages/gateway/src/http/x.ts'].filter(REQUEST_DOORS)).toEqual([
+      'packages/engine-server/src/http.ts',
+      'packages/gateway/src/live.ts',
+      'packages/engine-server/src/channel.ts',
+    ]);
   });
 });

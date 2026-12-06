@@ -15,8 +15,8 @@ import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 import { checkRuntime } from '@flowbench/contracts';
-import { gatewayConfig, issueToken, startGateway } from '@flowbench/gateway';
-import { dropFirst, readSecretFile } from '@flowbench/service-node';
+import { DEFAULT_HOST, DEFAULT_PORT, GATEWAY_VERSION, gatewayConfig, issueToken, startGateway } from '@flowbench/gateway';
+import { deploymentOf, dropFirst, readSecretFile, refuseOldSetup } from '@flowbench/service-node';
 import { openFront } from './front.js';
 import { secret } from './keys.js';
 
@@ -40,6 +40,8 @@ const every = (ms: number, f: () => void): (() => void) => {
 async function main(): Promise<void> {
   // started as root in a container: become the user first, before anything is opened (ADR-0054)
   if (!dropFirst('Gateway')) return;
+  // ADR-0055: a setup older or newer than this code is refused before the configuration is read
+  if (await refuseOldSetup({ service: 'gateway', version: GATEWAY_VERSION, env: process.env, prefix: 'FLOWBENCH_GATEWAY_', host: DEFAULT_HOST, port: DEFAULT_PORT, log: (what) => { log('error', what); } })) return;
   const runtime = checkRuntime(process.versions.node);
   if (!runtime.ok) {
     log('error', runtime.error.message);
@@ -81,7 +83,9 @@ async function main(): Promise<void> {
     process.exitCode = EX_CONFIG;
     return;
   }
+  const build = deploymentOf(process.env).build;
   const gateway = await startGateway(cfg, {
+    ...(build !== undefined ? { build } : {}),
     engineToken,
     ...(assistantToken !== undefined ? { assistantToken } : {}),
     ...(launcherKey !== undefined ? { launcherKey } : {}),

@@ -1,7 +1,8 @@
-import { existsSync, lstatSync, readdirSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { TurnCall, TurnEnd } from '@flowbench/engine-node';
 import { SqliteLogStore } from '@flowbench/engine-node';
+import { DEPLOYMENT_VAR, refuseOldSetup } from '@flowbench/service-node';
 import { describe, expect, it } from 'vitest';
 import { REOPEN_LIMIT } from '../src/index.js';
 import { TestClock, type TestEngine, agent, clone, command, engine, reported, settled, sh, startBody, tmp, writingRunner } from './support.js';
@@ -93,6 +94,48 @@ describe('the runs an engine holds (ES2, ES8, ES11–ES16)', () => {
     try {
       await settled(b, 'run1');
       await retryHalted(b);
+    } finally {
+      await b.close();
+    }
+  });
+
+  it('an engine refused for another deployment touches no run: the runs wait as they were and go on when the right setup starts (ADR-0055 item 5)', async () => {
+    const held = heldRunner();
+    const data = tmp('fb-data-');
+    const c = clone();
+    const clock = new TestClock();
+    let ended: () => void = () => undefined;
+    const late = new Promise<void>((r) => (ended = r));
+    const runner = async (call: TurnCall): Promise<TurnEnd> => {
+      const end = await held.runner(call);
+      ended();
+      return end;
+    };
+    const a = await engine({ runner, dataDir: data, clone: c, clock });
+    await a.send(command('start', 'run1', startBody(c.base)));
+    await held.started;
+    // the stack is taken down for an update: the old engine gives its runs back (ES3)
+    await a.close();
+    held.go();
+    await late; // the old engine's last turn has finished writing
+    const files = (): Record<string, string> => Object.fromEntries(readdirSync(data, { recursive: true, encoding: 'utf8' }).filter((f) => lstatSync(join(data, f)).isFile()).sort().map((f) => [f, readFileSync(join(data, f)).toString('base64')]));
+    const before = files();
+    // it comes back under a compose file of another deployment: main.ts refuses before it opens anything
+    const said: string[] = [];
+    const refused = await refuseOldSetup({ service: 'engine', version: 'engine-api/1.0', env: { FLOWBENCH_OWN: '1', [DEPLOYMENT_VAR]: '0', FLOWBENCH_ENGINE_PORT: '0' }, prefix: 'FLOWBENCH_ENGINE_', host: '127.0.0.1', port: 0, log: (w) => said.push(w), until: Promise.resolve() });
+    expect(refused).toBe(true);
+    expect(said).toHaveLength(1);
+    expect(files()).toEqual(before);
+    // the right setup starts: the run is opened again, nothing was cancelled, and the turn that had begun waits for the person (D6)
+    const b = await engine({ dataDir: data, clone: c, clock, cfg: { instance: 'engine-B' } });
+    try {
+      await settled(b, 'run1');
+      await retryHalted(b);
+      const log = new SqliteLogStore(join(data, 'engine.db'));
+      const types = (await log.load('run1')).map((l) => (l as { type: string }).type);
+      log.close();
+      expect(types.filter((t) => /Stop|Cancel/u.test(t))).toEqual([]);
+      expect(types.at(-1)).toBe('RunEnded');
     } finally {
       await b.close();
     }

@@ -9,6 +9,10 @@
  * subscribed again stops its old reader before the new `subscribed` frame, so the frames of a topic
  * after its last `subscribed` all come from one reader, numbered from that frame's `after`.
  *
+ * A view (`view()`) is the same hub seen through one topic, in the source's own SSE form: the
+ * per-run `/v1/runs/<id>/stream` and the Assistant's conversation stream, kept for the CLI and MCP
+ * clients, are views, so there is one way a source is read, proven and bounded (ADR-0050).
+ *
  * Bounds (R5): `LIVE_LIMITS`. A stream whose client lets more than `backlogBytes` pile up unsent is
  * cut; the client reconnects and subscribes again from the seqs it holds. An idle stream gets a
  * comment every `HEARTBEAT_MS`.
@@ -56,7 +60,11 @@ interface Stream {
   topics: Map<string, AbortController>;
   /** It ended: nothing more is written or subscribed. */
   closed: boolean;
+  /** A view of one topic, written in the source's own form, with `refuse` for a source that refused before it opened. */
+  view?: { started: boolean; refuse: (error: ServiceError) => void };
 }
+
+const SSE_HEAD = { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', connection: 'keep-alive', 'x-accel-buffering': 'no' } as const;
 
 /** What one SSE event of a source becomes: a frame, nothing (a kind the topic does not carry), or a broken source. */
 type Mapped = { frame: LiveFrame; seq?: number } | { skip: true } | { broken: string };
@@ -71,7 +79,7 @@ export class LiveHub {
     heartbeatMs: number = HEARTBEAT_MS,
   ) {
     this.beat = setInterval(() => {
-      for (const s of this.streams.values()) s.res.write(': ping\n\n');
+      for (const s of this.streams.values()) if (s.view?.started !== false) s.res.write(': ping\n\n');
     }, heartbeatMs);
     this.beat.unref();
   }
@@ -79,7 +87,7 @@ export class LiveHub {
   /** How many live streams the person holds now. */
   count(person: string): number {
     let n = 0;
-    for (const s of this.streams.values()) if (s.person === person) n++;
+    for (const s of this.streams.values()) if (s.person === person && s.view === undefined) n++;
     return n;
   }
 
@@ -89,7 +97,7 @@ export class LiveHub {
    */
   open(person: string, res: ServerResponse): Result<string> {
     if (this.count(person) >= LIVE_LIMITS.streamsPerPerson) {
-      return fail('refused', `You already hold ${String(LIVE_LIMITS.streamsPerPerson)} live streams. A browser needs one for all its tabs: close the other clients, or wait for their streams to end.`);
+      return fail('refused', `Too many live connections for you (${String(LIVE_LIMITS.streamsPerPerson)}): close some FlowBench tabs or windows, then try again.`);
     }
     const id = randomBytes(16).toString('base64url');
     const s: Stream = { id, person, res, topics: new Map(), closed: false };
@@ -97,7 +105,7 @@ export class LiveHub {
     res.on('close', () => {
       this.drop(s);
     });
-    res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', connection: 'keep-alive', 'x-accel-buffering': 'no' });
+    res.writeHead(200, SSE_HEAD);
     res.write(`event: ${LIVE_EVENTS.hello}\ndata: ${JSON.stringify({ stream: id })}\n\n`);
     return ok(id);
   }
@@ -134,12 +142,35 @@ export class LiveHub {
     return ok({ topics: [...s.topics.keys()] });
   }
 
+  /**
+   * One topic, from `after`, on `res` in its source's own SSE form (`id:` = seq, `event: engine`, or
+   * `event: assistant` / `event: delta`): the per-run and conversation streams of the CLI and MCP
+   * clients. Its headers wait for the source to open, so a refusal is answered as one (`refuse`);
+   * once open, the response ends when the topic ends, and the client resumes with `Last-Event-ID`.
+   */
+  view(person: string, topic: string, after: number, res: ServerResponse, refuse: (error: ServiceError) => void): void {
+    const of = parseTopic(topic);
+    if (of === undefined || of.kind === 'launch') {
+      refuse(fail('not_found', `There is no stream of ${topic}.`).error);
+      return;
+    }
+    const s: Stream = { id: randomBytes(16).toString('base64url'), person, res, topics: new Map(), closed: false, view: { started: false, refuse } };
+    this.streams.set(s.id, s);
+    res.on('close', () => {
+      this.drop(s);
+    });
+    const ctl = new AbortController();
+    s.topics.set(topic, ctl);
+    void this.read(s, topic, of, after, ctl);
+  }
+
   /** Ends every stream (shutdown). */
   close(): void {
     clearInterval(this.beat);
     for (const s of [...this.streams.values()]) {
       this.drop(s);
-      s.res.end();
+      if (s.view?.started === false) s.view.refuse(fail('unavailable', 'The Gateway is shutting down. Try again.').error);
+      else s.res.end();
     }
   }
 
@@ -162,6 +193,10 @@ export class LiveHub {
     if (body === null) {
       this.end(s, topic, ctl, fail('unavailable', `The source of ${topic} opened its stream with no body. Subscribe again.`).error);
       return;
+    }
+    if (s.view !== undefined && !s.closed) {
+      s.view.started = true;
+      s.res.writeHead(200, SSE_HEAD);
     }
     const parser = new SseParser();
     const text = new TextDecoder();
@@ -224,7 +259,33 @@ export class LiveHub {
 
   private write(s: Stream, frame: LiveFrame): void {
     if (s.closed || s.res.writableEnded || s.res.destroyed) return;
+    if (s.view !== undefined) {
+      this.writeView(s, s.view, frame);
+      return;
+    }
     s.res.write(`event: ${LIVE_EVENTS.frame}\ndata: ${JSON.stringify(frame)}\n\n`);
+    this.cut(s);
+  }
+
+  /** A view's frame in its source's own form; its topic's end ends the response (or refuses it, before it opened). */
+  private writeView(s: Stream, view: NonNullable<Stream['view']>, frame: LiveFrame): void {
+    if (frame.kind === 'subscribed') return;
+    if (frame.kind === 'ended') {
+      this.drop(s);
+      if (view.started) s.res.end();
+      else {
+        const { details, ...error } = frame.error;
+        view.refuse(details !== undefined ? { ...error, details } : error);
+      }
+      return;
+    }
+    const type = frame.kind === 'live' ? 'delta' : parseTopic(frame.topic)?.kind === 'run' ? 'engine' : 'assistant';
+    const id = frame.kind === 'event' ? `id: ${String(frame.seq)}\n` : '';
+    s.res.write(`${id}event: ${type}\ndata: ${JSON.stringify(frame.event)}\n\n`);
+    this.cut(s);
+  }
+
+  private cut(s: Stream): void {
     // a client too far behind is cut; it reconnects and subscribes again from what it holds
     if (s.res.writableLength > LIVE_LIMITS.backlogBytes) {
       this.drop(s);

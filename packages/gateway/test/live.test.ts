@@ -198,7 +198,7 @@ describe('the live stream (GW17)', () => {
     for (let i = 0; i < LIVE_LIMITS.streamsPerPerson; i++) open.push(await Live.open(w, s));
     const over = await fetch(`${w.gw.url}${LIVE_PATH}`, { headers: { [CONTRACT_HEADER]: GATEWAY_CONTRACT, authorization: `Bearer ${s}` } });
     expect(over.status).toBe(429);
-    expect(await over.json()).toMatchObject({ code: 'refused', message: expect.stringContaining('A browser needs one for all its tabs') as unknown });
+    expect(await over.json()).toMatchObject({ code: 'refused', message: expect.stringContaining('close some FlowBench tabs or windows') as unknown });
     // another person still gets one
     const d = await Live.open(w, await w.signIn('dana'));
     const first = open[0];
@@ -461,5 +461,35 @@ describe('the live hub and its sources (GW17)', () => {
     res.close();
     expect(hub.count('assaf')).toBe(0);
     hub.close();
+  });
+  it('a single-topic stream is a view of the hub: the source\'s own form, a refusal before it opens, the end of its topic ends it', async () => {
+    const bytes = (t: string): Response => new Response(new ReadableStream<Uint8Array>({ start: (c) => { c.enqueue(new TextEncoder().encode(t)); c.close(); } }));
+    const delta = { conversation: 'c1', turn: 't1', text: 'hi', thought: false };
+    const sources = {
+      run: (_p: string, runId: string): Promise<Result<Response>> => (runId === 'gone' ? Promise.resolve({ ok: false as const, error: { code: 'not_found' as const, message: 'No run gone.', retryable: false, details: { run: 'gone' } } }) : new Promise<Result<Response>>(() => undefined)),
+      assistant: (): Promise<Result<Response>> => Promise.resolve(ok(bytes(`event: delta\ndata: ${JSON.stringify(delta)}\n\n`))),
+    };
+    const hub = new LiveHub(sources, () => undefined, 1_000_000);
+    const refused: unknown[] = [];
+    const refuse = (e: unknown): void => {
+      refused.push(e);
+    };
+    // a launch is no stream of its own, and a run that is not the person's is refused before anything is sent
+    hub.view('assaf', 'launch', 0, sink().as, refuse);
+    const gone = sink();
+    hub.view('assaf', runTopic('gone'), 0, gone.as, refuse);
+    await gone.until(() => refused.length === 2);
+    expect(refused).toEqual([expect.objectContaining({ code: 'not_found' }), { code: 'not_found', message: 'No run gone.', retryable: false, details: { run: 'gone' } }]);
+    expect(gone.text()).toBe('');
+    // an Assistant's live words go out as its own deltas, and the response ends with the topic
+    const talk = sink();
+    hub.view('assaf', assistantTopic('c1'), 0, talk.as, refuse);
+    await talk.until(() => (talk.as as unknown as { writableEnded: boolean }).writableEnded);
+    expect(talk.text()).toBe(`event: delta\ndata: ${JSON.stringify(delta)}\n\n`);
+    // a view is not one of the person's live streams; shutdown refuses one whose source never opened
+    hub.view('assaf', runTopic('slow'), 0, sink().as, refuse);
+    expect(hub.count('assaf')).toBe(0);
+    hub.close();
+    expect(refused.at(-1)).toMatchObject({ code: 'unavailable', message: expect.stringContaining('shutting down') as unknown });
   });
 });

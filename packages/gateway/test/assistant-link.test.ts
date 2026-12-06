@@ -81,7 +81,7 @@ describe('the Gateway\'s link to the Assistant', () => {
     await r.text().catch(() => '');
     // the Gateway notices the break when it reads on; wait for its report
     while (reported.length === 0) await new Promise<void>((resolve) => setImmediate(resolve));
-    expect(reported.splice(0).map((x) => x.what)).toEqual(['A stream from the Assistant broke']);
+    expect(reported.splice(0).map((x) => x.what)).toEqual(['The source of assistant:c1 broke']);
   });
 
   it('an Assistant that does not answer is unavailable, named by its URL', async () => {
@@ -100,7 +100,7 @@ describe('the Gateway\'s link to the Assistant', () => {
 
   it('opens a conversation\'s stream for the live stream, and names every refusal by whose it is', async () => {
     const url = await fake();
-    const link = new AssistantLink(url, 'token', () => undefined, () => 'grant');
+    const link = new AssistantLink(url, 'token', () => 'grant');
     const signal = new AbortController().signal;
     expect(await link.open('assaf', 'c3', 0, signal)).toMatchObject({ ok: false, error: { code: 'unavailable', message: expect.stringContaining('is not JSON') as unknown } });
     expect(await link.open('assaf', 'c4', 0, signal)).toMatchObject({ ok: false, error: { code: 'unavailable', message: expect.stringContaining('HTTP 500') as unknown } });
@@ -109,7 +109,7 @@ describe('the Gateway\'s link to the Assistant', () => {
     const up = await link.open('assaf', 'c1', 0, signal);
     expect(up.ok).toBe(true);
     if (up.ok) await up.value.body?.cancel();
-    const down = new AssistantLink('http://127.0.0.1:1', 'token', () => undefined, () => 'grant');
+    const down = new AssistantLink('http://127.0.0.1:1', 'token', () => 'grant');
     expect(await down.open('assaf', 'c1', 0, signal)).toMatchObject({ ok: false, error: { code: 'unavailable', message: expect.stringContaining('does not answer') as unknown } });
   });
 });

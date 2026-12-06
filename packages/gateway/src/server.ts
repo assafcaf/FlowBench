@@ -70,9 +70,8 @@ export async function startGateway(cfg: GatewayConfig, d: GatewayDeps): Promise<
         return { name: 'store', ok: false, reason: `The Gateway database failed: ${e instanceof Error ? e.message : String(e)}` };
       }
     };
-    const streams = new Set<AbortController>();
     if (cfg.assistant !== undefined && d.assistantToken === undefined) throw new Error('The configuration names an Assistant, and no Assistant service token was passed in.');
-    const assistant = cfg.assistant !== undefined && d.assistantToken !== undefined ? new AssistantLink(cfg.assistant.url, d.assistantToken, d.report, (p) => gateway.mintGrant(p)) : undefined;
+    const assistant = cfg.assistant !== undefined && d.assistantToken !== undefined ? new AssistantLink(cfg.assistant.url, d.assistantToken, (p) => gateway.mintGrant(p)) : undefined;
     if (cfg.launcher !== undefined && d.launcherKey === undefined) throw new Error('The configuration names a launcher, and no launch key was passed in.');
     const launcherKey = d.launcherKey;
     const launcher = cfg.launcher !== undefined && launcherKey !== undefined ? new LauncherLink(cfg.launcher.url, (c) => mintLaunchGrant(launcherKey, c, d.now())) : undefined;
@@ -88,7 +87,6 @@ export async function startGateway(cfg: GatewayConfig, d: GatewayDeps): Promise<
     const server = createServer(
       gatewayApi({
         gateway,
-        streams,
         live,
         report: d.report,
         ...(assistant !== undefined ? { assistant } : {}),
@@ -123,7 +121,6 @@ export async function startGateway(cfg: GatewayConfig, d: GatewayDeps): Promise<
               resolve();
             });
           });
-          for (const s of streams) s.abort();
           live.close();
           server.closeAllConnections();
           await stopped;

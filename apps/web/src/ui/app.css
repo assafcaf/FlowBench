@@ -626,3 +626,5 @@ select.fb-input { padding-right: var(--sp-1); }
 .fb-meta { margin: 0; color: var(--fg-2); font: var(--text-body); }
 .fb-meta-hash { font: var(--text-code); color: var(--fg-2); }
 .fb-meta-n { color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.fb-namefield .x-why { flex-basis: 100%; margin: var(--sp-1) 0 0; font-size: var(--fs-sm); color: var(--failed-fg); }
+.fb-addrow.fb-namefield { flex-wrap: wrap; }

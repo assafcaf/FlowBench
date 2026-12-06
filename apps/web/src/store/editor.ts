@@ -25,6 +25,8 @@ export interface PickerRequest {
   steps?: Slug[];
   /** Offer "New … in the Library" at the bottom. */
   allowNew?: boolean;
+  /** For kind "step": offer "New block…" last, which runs this instead of picking (authoring #21). */
+  newBlock?: () => void;
   onPick: (name: string) => void;
 }
 

@@ -66,7 +66,7 @@ async function toEnd(c: Compiled, crashAt?: number, between = false): Promise<{ 
     const halt = o.halted[0];
     if (halt !== undefined) {
       retried.push(halt);
-      await h.run.retry({ inst: halt });
+      await h.resume(halt);
       await h.settle();
       continue;
     }

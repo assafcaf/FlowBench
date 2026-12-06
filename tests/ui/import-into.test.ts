@@ -26,7 +26,7 @@ describe.skipIf(skip !== undefined)('import a workflow into the open project', (
     await page.goto(`${ui.base}#/p/${project}/workflow/main`);
     await page.locator(SELECTORS.projectSwitcher).click();
     await page.locator(SELECTORS.projectImportInto).setInputFiles(file);
-    const dialog = page.locator('[role=dialog]').filter({ hasText: 'Import other.json into this project' });
+    const dialog = page.locator('dialog[open]').filter({ hasText: 'Import other.json into this project' });
     await dialog.waitFor();
     const go = dialog.locator('button').filter({ hasText: /^Import$/ });
     expect(await go.isDisabled()).toBe(true);

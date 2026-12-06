@@ -218,6 +218,20 @@ function PickerDialog({ req }: { req: PickerRequest }) {
             </div>
           </div>
         ) : null}
+        {req.kind === 'step' && req.newBlock ? (
+          <footer>
+            <Button
+              kind="quiet"
+              onClick={() => {
+                const run = req.newBlock;
+                close();
+                run?.();
+              }}
+            >
+              <Icon name="add" size={14} /> New block…
+            </Button>
+          </footer>
+        ) : null}
         {req.allowNew && (isEntityKind(req.kind) || req.kind === 'workflow') ? (
           <footer>
             <Button kind="quiet" onClick={createNew}>

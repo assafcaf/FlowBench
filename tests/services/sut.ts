@@ -40,14 +40,14 @@ export interface EngineModule {
     open(): Promise<void>;
     start(cmd: Record<string, unknown>): Promise<void>;
     answer(cmd: { item: string; answer: string; comment?: string; by?: string }): Promise<void>;
-    retry(cmd: { inst: string; note?: string }): Promise<void>;
+    resumeHalt(cmd: { halt: string; action: 'retry' | 'continue'; note?: string }): Promise<void>;
     stop(): Promise<void>;
     resume(): Promise<void>;
     message?(cmd: { inst: string; text: string; by?: string }): Promise<void>;
     close(): void;
     pump(): Promise<void>;
     settled(): Promise<void>;
-    readonly state: { insts: Map<string, { status: string; attempt?: number }>; seq: number; ended?: { result: string; notice: string } };
+    readonly state: { insts: Map<string, { status: string; attempt?: number; halt?: { id: string } }>; seq: number; ended?: { result: string; notice: string } };
     readonly events: readonly unknown[];
   };
   fold(events: Iterable<unknown>): { insts: Map<string, { status: string }>; seq: number; ended?: unknown };

@@ -212,7 +212,7 @@ export async function gatewayRuns(ctx: any, st: GatewayState): Promise<void> {
       else if (type === 'message') await r.run.message({ ...b, by: st.person });
       else if (type === 'stop') await r.run.stop(b);
       else if (type === 'resume') await r.run.resume(b);
-      else if (type === 'retry') await r.run.retry(b);
+      else if (type === 'resumeHalt') await r.run.resumeHalt(b);
       await r.settle();
       return json({ runId: r.runId, seq: r.log.length });
     }

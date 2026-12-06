@@ -36,7 +36,7 @@ export interface EngineRun {
   open(): Promise<void>;
   start(cmd: Omit<StartRunInput, 'runId'>): Promise<void>;
   answer(cmd: { item: string; answer: string; comment?: string; by?: string }): Promise<void>;
-  retry(cmd: { inst: string; note?: string }): Promise<void>;
+  resumeHalt(cmd: { halt: string; action: 'retry' | 'continue'; note?: string }): Promise<void>;
   stop(): Promise<void>;
   resume(): Promise<void>;
   close(): void;

@@ -40,6 +40,8 @@ describe('commands as the host proves and does them (ES5, ES8)', () => {
       [command('start', 'r1', { plan: 1 }), ''],
       [command('answer', 'r1', {}), ''],
       [command('retry', 'r1', {}), ''],
+      [command('resumeHalt', 'r1', {}), ''],
+      [command('resumeHalt', 'r1', { halt: 'halt1', action: 'redo' }), ''],
       [command('message', 'r1', { inst: 'x' }), ''],
       [command('stop', 'r1', 7), ''],
       [command('resume', 'r1', 7), ''],
@@ -57,6 +59,7 @@ describe('commands as the host proves and does them (ES5, ES8)', () => {
     expect(await h.command(command('start', 'r1', { ...startBody(BASE), runId: 'r1' }))).toMatchObject({ ok: true, value: { runId: 'r1' } });
     expect(await h.command(command('answer', 'r1', { item: 'q9', answer: 'yes' }))).toMatchObject({ ok: false, error: { code: 'not_found', message: 'Nothing asks q9.' } });
     expect(await h.command(command('retry', 'r1', { inst: 'main:nope' }))).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    expect(await h.command(command('resumeHalt', 'r1', { halt: 'halt99', action: 'retry' }))).toMatchObject({ ok: false, error: { code: 'not_found' } });
     expect(await h.command(command('message', 'r1', { inst: 'main:write', text: 'left' }))).toMatchObject({ ok: false });
     expect(await h.command(command('resume', 'r1', {}))).toMatchObject({ ok: false, error: { code: 'conflict', message: 'The run is not stopped.' } });
     expect(await h.command(command('stop', 'r1', {}))).toMatchObject({ ok: true });

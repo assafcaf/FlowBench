@@ -57,7 +57,7 @@ export function cardView(item: NeedsItem, now: number = Date.now(), primary = tr
           : `${item.step ?? item.key ?? 'A gate'} · you decide`;
   // a halt's note goes to the agent that works next: Continue needs one, Retry takes one only when an agent works next (ADR-0051)
   const continues = item.answers.some((a) => a.id === 'continue');
-  const commentLabel = item.kind === 'question' ? 'Your reply' : item.kind === 'halt' ? (continues ? 'Note for the agent: what to do differently' : 'Note for the retry (optional): what to do differently') : 'Comment';
+  const commentLabel = item.kind === 'question' ? 'Your reply' : item.kind === 'halt' ? (continues ? 'Note for Retry or Continue: what to do differently (Continue needs one)' : 'Note for the retry (optional): what to do differently') : 'Comment';
   if (item.answered || item.expired) {
     const a = item.answered;
     let outcome: string;

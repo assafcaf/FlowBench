@@ -46,6 +46,7 @@ import {
   levelWords,
   listedSteps,
   nextOf,
+  openHalt,
   placeOf,
   scopeAt,
   settlePath,
@@ -608,7 +609,7 @@ function Middle(p: MiddleProps) {
           </div>
         </div>
       )}
-      <Compose run={run} to={to} onParent={(l) => p.onLane(l.id)} onAsk={() => p.onAsk({})} />
+      <Compose run={run} to={step && openHalt(items) ? { kind: 'halted', step: shownName(step) } : to} onParent={(l) => p.onLane(l.id)} onRun={() => p.onSel({ voice: 'run' })} onAsk={() => p.onAsk({})} />
     </section>
   );
 }
@@ -741,7 +742,7 @@ function EndView({ scope, step }: { scope: Scope; step: Step }) {
 
 /* ─────────── the one message box ─────────── */
 
-type Recipient = { kind: 'run'; why?: string } | { kind: 'lane'; lane: Lane; name: string } | { kind: 'view'; parent: Lane; name: string };
+type Recipient = { kind: 'run'; why?: string } | { kind: 'lane'; lane: Lane; name: string } | { kind: 'view'; parent: Lane; name: string } | { kind: 'halted'; step: string };
 
 /** Message or Ask: the two ways to talk from the one box. Ask opens a side question that has its own context and never interrupts the run. */
 function Mode({ ask, who, onMessage, onAsk }: { ask: boolean; who?: string | undefined; onMessage?: (() => void) | undefined; onAsk?: (() => void) | undefined }) {
@@ -759,7 +760,7 @@ function Mode({ ask, who, onMessage, onAsk }: { ask: boolean; who?: string | und
   );
 }
 
-function Compose({ run, to, onParent, onAsk }: { run: RunView; to: Recipient; onParent: (l: Lane) => void; onAsk: () => void }) {
+function Compose({ run, to, onParent, onRun, onAsk }: { run: RunView; to: Recipient; onParent: (l: Lane) => void; onRun: () => void; onAsk: () => void }) {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [receipt, setReceipt] = useState<{ tone: 'ok' | 'wait' | 'failed'; text: string; at: string } | undefined>();
@@ -777,6 +778,19 @@ function Compose({ run, to, onParent, onAsk }: { run: RunView; to: Recipient; on
         <span className="x-acts">
           <Button size="md" onClick={() => onParent(to.parent)}>
             Message {to.name}
+          </Button>
+          <Mode ask={false} onAsk={onAsk} />
+        </span>
+      </div>
+    );
+  // A halt's card holds the one text field: the note that goes with the way on you pick.
+  if (to.kind === 'halted')
+    return (
+      <div className="x-tcompose is-view">
+        <span className="x-hint">{to.step} halted. What you write goes in the note on its card, with the way on you pick. To message the run, open its conversation.</span>
+        <span className="x-acts">
+          <Button size="md" onClick={onRun}>
+            The run&rsquo;s conversation
           </Button>
           <Mode ask={false} onAsk={onAsk} />
         </span>

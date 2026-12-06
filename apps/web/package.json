@@ -10,7 +10,7 @@
     "build": "tsc -p tsconfig.json && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "typecheck": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json && tsc -p server",
     "lint": "eslint src && node scripts/check-css.mjs",
     "lint:css": "node scripts/check-css.mjs",
     "shots": "node test/editor/shots.mjs"

@@ -24,6 +24,8 @@ export interface EditorSetup {
   gatewayUrl: string;
   /** Absolute folders a turn may read without asking. */
   readDirs: readonly string[];
+  /** The tools as built JavaScript (`packages/stack/dist/draft.mjs`, the images: docker/build.mjs), not their sources through tsx. */
+  built?: boolean;
 }
 
 /** `FLOWBENCH_ASSISTANT_SERVERS`: the workflow tools, started per turn on the conversation's project. */
@@ -32,7 +34,7 @@ export function editorServers(s: EditorSetup): Record<string, unknown> {
     [TOOLS_SERVER]: {
       type: 'stdio',
       command: process.execPath,
-      args: [join(s.root, 'node_modules', 'tsx', 'dist', 'cli.mjs'), join(s.root, 'packages', 'mcp', 'src', 'draft-main.ts'), '--project', '{param:ref}', '--grant-file', '{param:grantFile}', '--mode-file', '{param:modeFile}'],
+      args: [...(s.built ? [join(s.root, 'packages', 'stack', 'dist', 'draft.mjs')] : [join(s.root, 'node_modules', 'tsx', 'dist', 'cli.mjs'), join(s.root, 'packages', 'mcp', 'src', 'draft-main.ts')]), '--project', '{param:ref}', '--grant-file', '{param:grantFile}', '--mode-file', '{param:modeFile}'],
       env: { FLOWBENCH_TOOLS_GATEWAY_URL: s.gatewayUrl },
     },
   };

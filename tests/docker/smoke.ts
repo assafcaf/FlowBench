@@ -5,7 +5,8 @@
  * 1. A fresh git repository and the mock ACP agent's behaviour file go in a folder that becomes
  *    FLOWBENCH_REPOS_DIR; the engine and the Assistant run the mock agent (no model, no cost).
  * 2. `docker compose up --build --wait`: every service healthy, each running as the repositories
- *    folder's owner (no chmod), and none's environment readable by that user (ADR-0040, ADR-0054).
+ *    folder's owner (no chmod), none's environment readable by that user (ADR-0040, ADR-0054), and
+ *    no process but compose's init left as root (the images run built JavaScript).
  * 3. Through the published Gateway: sign in with the web token the Gateway issued, create the mini
  *    project (the Compiler compiles it inside the Gateway), start v1 on the repository, follow
  *    the events (answering the gate) until the run ends; it must end in success.
@@ -77,7 +78,10 @@ const env: NodeJS.ProcessEnv = {
 const compose = (...args: string[]): string => execFileSync('docker', ['compose', '-f', join(ROOT, 'compose.yaml'), ...args], { cwd: ROOT, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 64 * 1024 * 1024 });
 
 /** As the service's user: tries to read the service process's environment (the agents' view). */
-const ENVIRON_CHECK = `for p in /proc/[0-9]*; do pid=\${p#/proc/}; [ "$pid" = "$$" ] && continue; [ "$(stat -c %U $p 2>/dev/null)" = node ] || continue; tr '\\0' ' ' < $p/cmdline | grep -q '^node --import tsx' || continue; if cat $p/environ > /dev/null 2>&1; then echo "readable pid $pid"; else echo "not readable pid $pid"; fi; break; done`;
+const ENVIRON_CHECK = `for p in /proc/[0-9]*; do pid=\${p#/proc/}; [ "$pid" = "$$" ] && continue; [ "$(stat -c %U $p 2>/dev/null)" = node ] || continue; tr '\\0' ' ' < $p/cmdline | grep -q '^node packages/stack/dist/' || continue; if cat $p/environ > /dev/null 2>&1; then echo "readable pid $pid"; else echo "not readable pid $pid"; fi; break; done`;
+
+/** Every process but PID 1 (compose's init) that is not the image's user: "pid command" lines. */
+const ROOT_PROCS = `for p in /proc/[0-9]*; do pid=\${p#/proc/}; [ "$pid" = 1 ] && continue; u=$(stat -c %U $p 2>/dev/null) || continue; [ "$u" = node ] && continue; echo "$pid $(tr '\\0' ' ' < $p/cmdline 2>/dev/null)"; done`;
 
 /** How long the published port may take to reach the Gateway after compose says it is healthy. */
 const PUBLISH_LIMIT_MS = 60_000;
@@ -189,6 +193,9 @@ async function main(): Promise<void> {
       check(want === undefined || ids === want, `${svc} runs as the repositories folder's owner (${ids})`);
       const seen = compose('exec', '-T', '-u', 'node', svc, 'sh', '-c', ENVIRON_CHECK).trim();
       check(/^not readable pid \d+$/.test(seen), `${svc}'s environment is not readable by its own user (${seen})`);
+      // the images run built JavaScript: nothing (no tsx, esbuild or Vite) stays root after the drop
+      const root = compose('exec', '-T', '-u', 'node', svc, 'sh', '-c', ROOT_PROCS).trim();
+      check(root === '', `every process in ${svc} but its init runs as its user${root ? ` (root: ${root})` : ''}`);
     }
 
     step('3. one run end to end through the Gateway');

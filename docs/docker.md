@@ -166,7 +166,10 @@ npm run docker:dev
 ```
 
 (`docker compose -f compose.yaml -f compose.dev.yaml up --watch`, plus removing the old images each
-rebuild leaves: see "Old images"). Same services, images and volumes, but:
+rebuild leaves: see "Old images"). Same services, images and volumes, but the services run from
+their sources instead of the built JavaScript the images carry (`docker/build.mjs` bundles each
+service at image build; the web image serves the built app, so no tsx, esbuild or Vite runs in a
+plain `up`):
 
 - `docker compose watch` copies every file you change under `packages/`, `apps/`, `skills/` and
   `examples/` into the running containers. It watches on your machine, so it works on Windows,

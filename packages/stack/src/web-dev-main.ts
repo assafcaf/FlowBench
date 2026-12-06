@@ -1,6 +1,6 @@
 /**
- * The web app's process in a container (ADR-0032, the `web` image): the web app's server (Vite)
- * in apps/web, its door on the Gateway (`FLOWBENCH_GATEWAY_URL`, `FLOWBENCH_WEB_TOKEN_FILE`), on
+ * The web app's process in dev mode (compose.dev.yaml): Vite's dev server in apps/web, which
+ * hot-reloads the page. The image itself serves the built app (apps/web/server/main.ts). Vite's server its door on the Gateway (`FLOWBENCH_GATEWAY_URL`, `FLOWBENCH_WEB_TOKEN_FILE`), on
  * `FLOWBENCH_WEB_HOST`:`FLOWBENCH_WEB_PORT` (default 0.0.0.0:5173: the container's own network;
  * the compose file publishes it on the host's loopback only). The folders runs start in are the
  * engine's repositories (`FLOWBENCH_ENGINE_REPOS`), as in `startApp`, and those in the

@@ -164,18 +164,20 @@ function actionable(steps: LaunchStep[]): void {
 }
 
 describe('POST /runs/launch/plan', { timeout: 60_000 }, () => { // real compiles and git: slow on Windows CI
-  it('plans a clean repo in three stages through the Gateway preflight, and writes nothing', async () => {
+  it('plans a clean repo in four stages through the Gateway preflight, and writes nothing', async () => {
     const d = repo();
     const { launcher, asked, calls } = setup([d]);
     const before = untouched(d);
     const p = await launcher.plan(body(d));
-    expect(p.steps.map((s) => s.stage)).toEqual(['compile', 'check', 'start']);
+    expect(p.steps.map((s) => s.stage)).toEqual(['compile', 'agents', 'check', 'start']);
     expect(p.ok).toBe(true);
     expect(p.command).toBe('/mini');
     expect(p.workflowName).toBe('Mini');
     expect(p.inputs.map((i) => i.port)).toEqual(['request']);
     expect(p.base).toBe(headOf(d));
     expect(stage(p, 'compile')).toMatchObject({ state: 'done', text: `v4 compiles (#${p.harness.hash.slice(0, 8)})` });
+    // no engine reader to ask about the machine's agents: the stage is skipped
+    expect(stage(p, 'agents')).toMatchObject({ state: 'skip', text: 'No engine to ask' });
     expect(stage(p, 'check')).toMatchObject({ state: 'done', text: `${basename(d)} · main at ${headOf(d).slice(0, 8)}` });
     expect(stage(p, 'start')).toMatchObject({ state: 'todo', text: 'Starts /mini on a new branch · the harness laid on its branch (2 files)', output: 'create .claude/agents/writer.md\ncreate .flowbench/config.env' });
     expect(p.files).toEqual(LAID);
@@ -188,7 +190,7 @@ describe('POST /runs/launch/plan', { timeout: 60_000 }, () => { // real compiles
 
   it('checks the version against the machine\'s readiness, by the compiler\'s rules (ADR-0046)', async () => {
     const d = repo();
-    const { runs, preflight } = setup([d]);
+    const { runs, preflight, asked: preAsked } = setup([d]);
     const before = untouched(d);
     const at = '2026-12-06T10:00:00.000Z';
     const h = (harness: string, o: Partial<HarnessReadiness> = {}): HarnessReadiness => ({ harness, command: `${harness}-acp`, found: true, started: true, transports: { http: true, sse: true }, authMethods: [], signIn: 'signed-in', signInBy: 'agent', from: 'environment', checkedAt: at, ...o });
@@ -203,19 +205,56 @@ describe('POST /runs/launch/plan', { timeout: 60_000 }, () => { // real compiles
     });
     const asked = (harnesses: HarnessReadiness[]) => createLauncher(runs, { start: fakeStart().start, preflight, engine: reader(() => Promise.resolve({ harnesses, secrets: [], programs: [], servers: [], checkedAt: at })) }).plan(body(d));
     // MINI's agents run on Claude Code
-    expect(stage(await asked([h('claude')]), 'compile').state).toBe('done');
+    const fine = await asked([h('claude')]);
+    expect(stage(fine, 'compile').state).toBe('done');
+    expect(stage(fine, 'agents')).toMatchObject({ state: 'done', text: 'Claude Code is set up and signed in' });
     expect(asks[0]).toEqual({ secrets: [], programs: [], harnesses: ['claude'], fresh: false });
     const none = await asked([h('codex')]);
     expect(none.ok).toBe(false);
-    expect(stage(none, 'compile')).toMatchObject({ state: 'failed', text: 'v4 cannot run on this machine yet', fix: { text: 'Set it up in Settings › Runs.', act: 'settings' }, output: 'This workflow runs agents on Claude Code, and this machine runs no Claude Code agent. Add it in Settings › Runs (or FLOWBENCH_ENGINE_AGENTS).' });
+    expect(stage(none, 'compile').state).toBe('done');
+    expect(stage(none, 'agents')).toMatchObject({ state: 'failed', text: "v4's agents cannot run on this machine yet", fix: { text: 'Set it up in Settings › Runs.', act: 'settings' }, output: 'This workflow runs agents on Claude Code, and this machine runs no Claude Code agent. Add it in Settings › Runs (or FLOWBENCH_ENGINE_AGENTS).' });
+    // one read, one row: a gap Agents ready shows stops the plan there, so Check never asks the preflight (which would name it again)
+    expect(stage(none, 'check').state).toBe('todo');
+    expect(preAsked).toHaveLength(1);
     const out = await asked([h('claude', { signIn: 'signed-out' }), h('codex')]);
-    expect(stage(out, 'compile')).toMatchObject({ state: 'failed', output: 'Claude Code is not signed in where FlowBench runs it. Sign it in (docs/docker.md, "Sign in"), then check again in Settings › Runs.' });
+    expect(stage(out, 'agents')).toMatchObject({ state: 'failed', output: 'Claude Code is not signed in where FlowBench runs it. Sign it in (docs/docker.md, "Sign in"), then check again in Settings › Runs.' });
     // an agent that cannot say is a note, never "ready"; a harness this version does not use stops nothing
     const unknown = await asked([h('claude', { signIn: 'unknown', signInBy: 'none' }), h('codex', { signIn: 'signed-out' })]);
-    expect(stage(unknown, 'compile')).toMatchObject({ state: 'done', note: "FlowBench can't tell if Claude Code is signed in. If it is not, its first step stops. Give it a readiness command in Settings › Runs to check." });
+    expect(stage(unknown, 'agents')).toMatchObject({ state: 'done', text: 'Claude Code is set up', note: "FlowBench can't tell if Claude Code is signed in. If it is not, its first step stops. Give it a readiness command in Settings › Runs to check." });
     const down = await createLauncher(runs, { start: fakeStart().start, preflight, engine: reader(() => Promise.reject(new Error('The Gateway does not answer.'))) }).plan(body(d));
-    expect(stage(down, 'compile')).toMatchObject({ state: 'failed', text: 'FlowBench could not check the machine it runs on: The Gateway does not answer.', fix: { act: 'look' } });
+    expect(stage(down, 'agents')).toMatchObject({ state: 'failed', text: 'FlowBench could not check the machine it runs on: The Gateway does not answer.', fix: { act: 'look' } });
     expect(untouched(d)).toBe(before);
+  });
+
+  it('a gap the preflight reads after Agents ready said ready shows on Agents ready, and Check stops there (the newer read wins)', async () => {
+    const d = repo();
+    const at = '2026-12-06T10:00:00.000Z';
+    const signedOut = 'Claude Code is not signed in where FlowBench runs it. Sign it in (docs/docker.md, "Sign in"), then check again in Settings › Runs.';
+    const claude = (signIn: HarnessReadiness['signIn']): MachineReadiness => ({ harnesses: [{ harness: 'claude', command: 'claude-acp', found: true, started: true, transports: { http: true, sse: true }, authMethods: [], signIn, signInBy: 'agent', from: 'environment', checkedAt: at }], secrets: [], programs: [], servers: [], checkedAt: at });
+    // signed in at the first read, signed out by the preflight's
+    const reads: ReadinessAsk[] = [];
+    const engine: EngineReader = {
+      run: () => Promise.reject(new Error('unused')),
+      version: () => Promise.reject(new Error('unused')),
+      readiness: (ask) => {
+        reads.push(ask);
+        return Promise.resolve(claude(reads.length === 1 ? 'signed-in' : 'signed-out'));
+      },
+    };
+    const plan = (problems: string[]) => {
+      reads.length = 0;
+      const { runs, preflight } = setup([d], { answer: () => ({ problems }) });
+      return createLauncher(runs, { start: fakeStart().start, preflight, engine }).plan(body(d));
+    };
+    const p = await plan([signedOut]);
+    expect(p.ok).toBe(false);
+    expect(stage(p, 'agents')).toMatchObject({ state: 'failed', text: "v4's agents cannot run on this machine yet", fix: { act: 'settings' }, output: signedOut });
+    expect(stage(p, 'check')).toMatchObject({ state: 'skip', text: 'Stopped at Agents ready' });
+    expect(reads.map((r) => r.fresh)).toEqual([false, true]);
+    // anything else the preflight says stays on Check, once
+    const both = await plan([signedOut, 'The secret JIRA_TOKEN is not set on this machine.']);
+    expect(stage(both, 'agents')).toMatchObject({ state: 'failed', output: signedOut });
+    expect(stage(both, 'check')).toMatchObject({ state: 'failed', text: 'The secret JIRA_TOKEN is not set on this machine.' });
   });
 
   it('fails the stage that cannot pass, with its fix and the action that does it (QA P5-4)', async () => {
@@ -494,12 +533,12 @@ describe('the MCP run tools', { timeout: 60_000 }, () => {
     r = await tool('start_run', { repo: basename(d), input: 'tea' });
     expect(r).toMatchObject({ ok: false, error: expect.stringContaining('saved version of a project') });
 
-    // dry run: the three stages, nothing written
+    // dry run: the four stages, nothing written
     const before = status(d);
     r = await tool('start_run', { repo: d, file: 'mini.workflow.json', dryRun: true });
     // a file is not a published version: it plans, but only a saved project version starts on the engine
     expect(r).toMatchObject({ ok: false, command: '/mini', inputs: [{ port: 'request' }], missing: ['request (request)'] });
-    expect(r.stages).toHaveLength(3);
+    expect(r.stages).toHaveLength(4);
     expect(r.stages.at(-1)).toContain('start: failed · Only a published version of a project can run.');
     expect(status(d)).toBe(before);
 

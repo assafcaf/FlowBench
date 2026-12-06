@@ -226,6 +226,37 @@ describe('POST /runs/launch/plan', { timeout: 60_000 }, () => { // real compiles
     expect(untouched(d)).toBe(before);
   });
 
+  it('a gap the preflight reads after Agents ready said ready shows on Agents ready, and Check stops there (the newer read wins)', async () => {
+    const d = repo();
+    const at = '2026-12-06T10:00:00.000Z';
+    const signedOut = 'Claude Code is not signed in where FlowBench runs it. Sign it in (docs/docker.md, "Sign in"), then check again in Settings › Runs.';
+    const claude = (signIn: HarnessReadiness['signIn']): MachineReadiness => ({ harnesses: [{ harness: 'claude', command: 'claude-acp', found: true, started: true, transports: { http: true, sse: true }, authMethods: [], signIn, signInBy: 'agent', from: 'environment', checkedAt: at }], secrets: [], programs: [], servers: [], checkedAt: at });
+    // signed in at the first read, signed out by the preflight's
+    const reads: ReadinessAsk[] = [];
+    const engine: EngineReader = {
+      run: () => Promise.reject(new Error('unused')),
+      version: () => Promise.reject(new Error('unused')),
+      readiness: (ask) => {
+        reads.push(ask);
+        return Promise.resolve(claude(reads.length === 1 ? 'signed-in' : 'signed-out'));
+      },
+    };
+    const plan = (problems: string[]) => {
+      reads.length = 0;
+      const { runs, preflight } = setup([d], { answer: () => ({ problems }) });
+      return createLauncher(runs, { start: fakeStart().start, preflight, engine }).plan(body(d));
+    };
+    const p = await plan([signedOut]);
+    expect(p.ok).toBe(false);
+    expect(stage(p, 'agents')).toMatchObject({ state: 'failed', text: "v4's agents cannot run on this machine yet", fix: { act: 'settings' }, output: signedOut });
+    expect(stage(p, 'check')).toMatchObject({ state: 'skip', text: 'Stopped at Agents ready' });
+    expect(reads.map((r) => r.fresh)).toEqual([false, true]);
+    // anything else the preflight says stays on Check, once
+    const both = await plan([signedOut, 'The secret JIRA_TOKEN is not set on this machine.']);
+    expect(stage(both, 'agents')).toMatchObject({ state: 'failed', output: signedOut });
+    expect(stage(both, 'check')).toMatchObject({ state: 'failed', text: 'The secret JIRA_TOKEN is not set on this machine.' });
+  });
+
   it('fails the stage that cannot pass, with its fix and the action that does it (QA P5-4)', async () => {
     // not a git repository
     const plain = repo({ git: false });

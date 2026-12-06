@@ -353,7 +353,24 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
       if (d.replaced !== undefined) plan.replaced = d.replaced;
     }
     if (body.replace) plan.replace = true;
-    if (pre.problems.length > 0) fail('check', pre.problems.length === 1 ? pre.problems[0]! : `${plural(pre.problems.length, 'thing')} stop this run here`, fixOf('Set it up in Settings › Runs.', 'settings'), { output: pre.problems.join('\n') });
+    // a gap with the run's agents shows where it belongs, not where it was read: the preflight named
+    // one Agents ready did not (the machine changed between the reads), so Agents ready turns failed
+    // with it, the newer read winning, and Check stops there; the rest stay on Check
+    let problems = pre.problems;
+    if (problems.length > 0 && at('agents').state === 'done') {
+      const now = await machineOf(doc, true);
+      const gaps = now === undefined || 'error' in now ? [] : validate(doc, { targets, machine: { readiness: now } }).filter((x) => x.rule.startsWith('M') && x.level === 'error').map((x) => x.message);
+      const moved = problems.filter((p) => gaps.includes(p));
+      if (moved.length > 0) {
+        Object.assign(at('agents'), { state: 'failed', text: `${v}'s agents cannot run on this machine yet`, fix: fixOf('Set it up in Settings › Runs.', 'settings'), output: moved.join('\n') });
+        delete at('agents').note;
+        problems = problems.filter((p) => !moved.includes(p));
+        if (problems.length === 0) Object.assign(at('check'), { state: 'skip', text: 'Stopped at Agents ready' });
+      }
+    }
+    if (at('check').state === 'skip') {
+      // stopped at Agents ready: nothing more to say here
+    } else if (problems.length > 0) fail('check', problems.length === 1 ? problems[0]! : `${plural(problems.length, 'thing')} stop this run here`, fixOf('Set it up in Settings › Runs.', 'settings'), { output: problems.join('\n') });
     else if (d !== undefined && d.conflicts.length > 0) {
       const ps = d.conflicts.map((c) => c.path);
       // the harness's version can stand in for the person's files on the run's branch; theirs stay as they are
@@ -383,10 +400,10 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
    * The machine's readiness (ADR-0046), asked of the engine through the Gateway each time, the
    * version's harnesses checked now. No engine: no check here, the start stage refuses.
    */
-  async function machineOf(doc: WorkflowFile): Promise<Machine> {
+  async function machineOf(doc: WorkflowFile, fresh = false): Promise<Machine> {
     if (!o.engine) return undefined;
     try {
-      return await o.engine.readiness(askFor(doc));
+      return await o.engine.readiness({ ...askFor(doc), fresh });
     } catch (e) {
       return { error: e instanceof Error ? e.message : String(e) };
     }

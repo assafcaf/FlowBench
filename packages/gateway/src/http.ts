@@ -18,6 +18,9 @@ import {
   Hello,
   IDEMPOTENCY_HEADER,
   LAUNCH_PREFIX,
+  LIVE_PATH,
+  LiveChange,
+  LiveStreamId,
   MyRunPageQuery,
   RegistryCall,
   RunCommand,
@@ -40,6 +43,7 @@ import { ANSWERED, bearer, error, header, query, readBody, send, wrongMethod, ty
 import { ASSISTANT_PREFIX, type AssistantLink } from './assistant.js';
 import { GRANT_CALLS, type Acting, type Gateway } from './gateway.js';
 import type { LauncherLink } from './launcher.js';
+import type { LiveHub } from './live.js';
 
 export const GATEWAY_VERSION = '0.1.0';
 
@@ -57,6 +61,8 @@ export interface ApiOptions {
   assistant?: AssistantLink;
   /** The launcher, when this Gateway passes the Run dialog on (GW14, ADR-0033). */
   launcher?: LauncherLink;
+  /** The live streams (GW17, ADR-0050). */
+  live: LiveHub;
 }
 
 /** The request handler for `http.createServer`. */
@@ -173,7 +179,24 @@ async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse):
   // GW14: the Run dialog's repository work, as the person, through a grant for that one request
   if (path === LAUNCH_PREFIX || path.startsWith(`${LAUNCH_PREFIX}/`)) {
     if (o.launcher === undefined) return error(res, fail('not_found', 'This Gateway has no launcher: set FLOWBENCH_GATEWAY_LAUNCHER_URL and FLOWBENCH_GATEWAY_LAUNCHER_KEY_FILE to the web app\'s server and its launch key.').error);
-    return o.launcher.forward(req, res, person, url, o.streams);
+    return o.launcher.forward(req, res, person, url);
+  }
+
+  // GW17: the live stream, one per client, split by topic (ADR-0050)
+  if (path === LIVE_PATH) {
+    if (method !== 'GET') return wrongMethod(res, 'GET');
+    const opened = o.live.open(person, res);
+    return opened.ok ? ANSWERED : send(res, 429, opened.error);
+  }
+  if (path.startsWith(`${LIVE_PATH}/`)) {
+    if (method !== 'POST') return wrongMethod(res, 'POST');
+    const id = check(LiveStreamId, decodeURIComponent(path.slice(LIVE_PATH.length + 1)));
+    if (!id.ok) return error(res, id.error);
+    const body = await readBody(req, res, GATEWAY_LIMITS.bodyBytes);
+    if (body === ANSWERED) return body;
+    const change = check(LiveChange, body.json);
+    if (!change.ok) return error(res, change.error);
+    return reply(res, o.live.change(person, id.value, change.value));
   }
 
   if (path === '/v1/runs') {

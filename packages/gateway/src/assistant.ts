@@ -28,7 +28,9 @@ import {
   TurnAnswer,
   check,
   fail,
+  ok,
   type Probe,
+  type Result,
   type ServiceError,
 } from '@flowbench/contracts';
 import { ANSWERED, error, header, readBody, send, wrongMethod, type Answered } from '@flowbench/service-node';
@@ -128,6 +130,32 @@ export class AssistantLink {
     const a = check(schema, json);
     if (!a.ok) return error(res, this.broken(`${method} ${rest}`, a.error.message));
     return send(res, 200, a.value);
+  }
+
+  /**
+   * A conversation's stream for the live stream (GW17): opened as the person from `after`, as the
+   * Assistant answers it. A refusal comes back as the Assistant's error; the stream itself is read
+   * and proven by the live hub.
+   */
+  async open(person: string, conversation: string, after: number, signal: AbortSignal): Promise<Result<Response>> {
+    const headers: Record<string, string> = { authorization: `Bearer ${this.token}`, [CONTRACT_HEADER]: ASSISTANT_CONTRACT, [PERSON_HEADER]: person, 'last-event-id': String(after), accept: 'text/event-stream' };
+    let up: Response;
+    try {
+      up = await fetch(`${this.url}/v1/conversations/${encodeURIComponent(conversation)}/stream`, { method: 'GET', headers, signal });
+    } catch (e) {
+      return fail('unavailable', `The Assistant at ${this.url} does not answer: ${message(e)}.`);
+    }
+    if (up.ok) return ok(up);
+    let json: unknown;
+    try {
+      json = await up.json();
+    } catch {
+      return { ok: false, error: this.broken(`HTTP ${String(up.status)}`, 'its answer is not JSON') };
+    }
+    const e = check(ServiceErrorSchema, json);
+    if (!e.ok) return { ok: false, error: this.broken(`HTTP ${String(up.status)}`, e.error.message) };
+    if (up.status === 401) return fail('unavailable', 'The Assistant refused the Gateway\'s service token. The two must read the same token file; restart both after changing it.');
+    return { ok: false, error: { code: e.value.code, message: e.value.message, retryable: e.value.retryable, ...(e.value.details !== undefined ? { details: e.value.details } : {}) } };
   }
 
   private async stream(res: ServerResponse, up: Response, ctl: AbortController, streams: Set<AbortController>): Promise<Answered> {

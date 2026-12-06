@@ -5,6 +5,7 @@
 import { createServer, type Server } from 'node:http';
 import { urlOf } from '@flowbench/service-node';
 import { afterEach, describe, expect, it } from 'vitest';
+import { AssistantLink } from '../src/assistant.js';
 import { reported, world, type World } from './support.js';
 
 const servers: Server[] = [];
@@ -34,6 +35,10 @@ async function fake(): Promise<string> {
     if (path === '/v1/conversations') { json(200, '{"weird":1}'); return; }
     if (path === '/v1/conversations/c1') { json(418, '{"no":"shape"}'); return; }
     if (path === '/v1/conversations/c2') { json(409, '{"code":"conflict","message":"Busy.","retryable":false}'); return; }
+    if (path === '/v1/conversations/c3/stream') { json(500, 'not json'); return; }
+    if (path === '/v1/conversations/c4/stream') { json(500, '{"no":"shape"}'); return; }
+    if (path === '/v1/conversations/c5/stream') { json(401, '{"code":"refused","message":"Bad token.","retryable":false}'); return; }
+    if (path === '/v1/conversations/c6/stream') { json(409, '{"code":"conflict","message":"Busy.","retryable":false,"details":{"x":1}}'); return; }
     if (path === '/v1/conversations/c1/stream') {
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       res.flushHeaders();
@@ -91,5 +96,20 @@ describe('the Gateway\'s link to the Assistant', () => {
 
   it('needs the Assistant\'s token when the configuration names an Assistant', async () => {
     await expect(world({ gateway: { assistant: { url: 'http://127.0.0.1:1', tokenFile: '/unused' } } })).rejects.toThrow(/no Assistant service token/);
+  });
+
+  it('opens a conversation\'s stream for the live stream, and names every refusal by whose it is', async () => {
+    const url = await fake();
+    const link = new AssistantLink(url, 'token', () => undefined, () => 'grant');
+    const signal = new AbortController().signal;
+    expect(await link.open('assaf', 'c3', 0, signal)).toMatchObject({ ok: false, error: { code: 'unavailable', message: expect.stringContaining('is not JSON') as unknown } });
+    expect(await link.open('assaf', 'c4', 0, signal)).toMatchObject({ ok: false, error: { code: 'unavailable', message: expect.stringContaining('HTTP 500') as unknown } });
+    expect(await link.open('assaf', 'c5', 0, signal)).toMatchObject({ ok: false, error: { code: 'unavailable', message: expect.stringContaining('service token') as unknown } });
+    expect(await link.open('assaf', 'c6', 0, signal)).toEqual({ ok: false, error: { code: 'conflict', message: 'Busy.', retryable: false, details: { x: 1 } } });
+    const up = await link.open('assaf', 'c1', 0, signal);
+    expect(up.ok).toBe(true);
+    if (up.ok) await up.value.body?.cancel();
+    const down = new AssistantLink('http://127.0.0.1:1', 'token', () => undefined, () => 'grant');
+    expect(await down.open('assaf', 'c1', 0, signal)).toMatchObject({ ok: false, error: { code: 'unavailable', message: expect.stringContaining('does not answer') as unknown } });
   });
 });

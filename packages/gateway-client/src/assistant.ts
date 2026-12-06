@@ -35,7 +35,8 @@ import {
 } from '@flowbench/contracts';
 import { z } from 'zod';
 import type { ClientOptions, Fetch } from './client.js';
-import { SseParser } from './sse.js';
+import { SseParser, assistantTopic } from '@flowbench/contracts';
+import { liveFrames, type Subscribe } from './live.js';
 
 /** Where the Gateway serves the Assistant. */
 export const ASSISTANT_PATH = '/v1/assistant';
@@ -130,6 +131,7 @@ export class AssistantClient {
    * the stored text that follows it is what counts). A refusal ends it.
    */
   async *stream(id: string, after: number, signal: AbortSignal, retryMs: (attempt: number) => Promise<void> = () => Promise.resolve()): AsyncGenerator<AssistantItem, Result<null>> {
+    if (this.o.live !== undefined) return yield* this.liveStream(this.o.live, id, after, signal);
     let last = after;
     let attempt = 0;
     const stopped = (): boolean => signal.aborted;
@@ -186,6 +188,29 @@ export class AssistantClient {
       await retryMs(++attempt);
     }
     return ok(null);
+  }
+
+  /** GW17: the conversation's topic on the shared live stream, proven as its stream is. */
+  private async *liveStream(live: Subscribe, id: string, after: number, signal: AbortSignal): AsyncGenerator<AssistantItem, Result<null>> {
+    const it = liveFrames(live, assistantTopic(id), after, signal);
+    let last = after;
+    for (;;) {
+      const n = await it.next();
+      if (n.done === true) return n.value === undefined ? ok(null) : { ok: false, error: n.value };
+      const f = n.value;
+      if (f.kind === 'live') {
+        const d = check(AssistantDelta, f.event);
+        if (!d.ok) return this.broken(`a delta of ${id}: ${d.error.message}`);
+        yield { kind: 'delta', delta: d.value };
+        continue;
+      }
+      if (f.kind !== 'event') continue;
+      const e = check(AssistantEvent, f.event);
+      if (!e.ok) return this.broken(`an event of ${id}: ${e.error.message}`);
+      if (e.value.seq !== last + 1 || f.seq !== e.value.seq) return this.broken(`the stream of ${id} sent event ${String(e.value.seq)} after ${String(last)}`);
+      last = e.value.seq;
+      yield { kind: 'event', event: e.value };
+    }
   }
 
   private headers(key?: string): Record<string, string> {

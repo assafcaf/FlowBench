@@ -5,7 +5,8 @@
  * 1. `docker compose -f compose.yaml -f compose.dev.yaml watch`, on the mock agent; the Gateway answers.
  * 2. A comment is appended to a Gateway source file: `watch` copies it into the containers, and
  *    `tsx watch` restarts the Gateway (it says `listening` once more) and it answers again.
- * 3. The web app's container has the edited file too (Vite serves what is there).
+ * 3. The web app's container has the edited file too (Vite serves what is there), and the next
+ *    request through its Gateway door loads its server-side code again (ADR-0055).
  * 4. The file is put back; everything stops and its volumes are removed.
  *
  * Run: npx tsx tests/docker/dev-smoke.ts. Each wait is bounded and names what it waited for.
@@ -77,6 +78,17 @@ try {
   await until('the Gateway answers in dev mode', START_LIMIT_MS, answers);
   check(true, 'every service started; the Gateway answers');
   await until('compose watch is watching', 60_000, () => Promise.resolve(compose('ps', '--format', '{{.Service}}').includes('web')));
+  // the web app starts last: an edit made before its server has loaded its door (and so is watching
+  // the sources) is not one it can see, so the edit waits for the door to answer
+  await until('the web app\'s Gateway door answers', START_LIMIT_MS, async () => {
+    try {
+      const r = await fetch(`http://127.0.0.1:${WEB_PORT}/__flowbench/gateway/v1/me`, { signal: AbortSignal.timeout(5000) });
+      return (r.headers.get('content-type') ?? '').includes('json');
+    } catch {
+      return false;
+    }
+  });
+  check(true, 'the web app answers through its Gateway door');
 
   step('2. an edit restarts the Gateway, with no rebuild');
   const before = listened();
@@ -87,8 +99,20 @@ try {
   await until('the Gateway answers after its restart', RELOAD_LIMIT_MS, answers);
   check(true, 'the Gateway answers again');
 
-  step('3. the web app has the edit too');
+  step('3. the web app has the edit too, and its server code is loaded again (ADR-0055)');
   check(compose('exec', '-T', 'web', 'cat', '/app/packages/gateway/src/index.ts').includes(stamp), 'the edited file is in the web container');
+  const reloaded = (): number => compose('logs', '--no-color', 'web').split('\n').filter((l) => l.includes('server code changed; loaded it again')).length;
+  const loads = reloaded();
+  // the next request through the web app's Gateway door finds its server code stale and loads it again
+  await until('the web app loaded its server code again', RELOAD_LIMIT_MS, async () => {
+    try {
+      await fetch(`http://127.0.0.1:${WEB_PORT}/__flowbench/gateway/v1/me`, { signal: AbortSignal.timeout(5000) });
+    } catch {
+      /* the door may refuse while the Gateway restarts; the log says whether the code was loaded */
+    }
+    return reloaded() > loads;
+  });
+  check(true, 'the web app\'s server-side code (Gateway door, Run dialog) runs the edit, with no restart by hand');
 } catch (e) {
   failed = true;
   process.stderr.write(`\n${e instanceof Error ? e.message : String(e)}\n`);

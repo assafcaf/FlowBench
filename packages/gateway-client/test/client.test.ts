@@ -180,9 +180,34 @@ describe('GatewayClient (GC1–GC6)', () => {
   });
 
   it('GC4: an event page holding a line that is not an event is unavailable', async () => {
-    const { f } = fake(() => json(200, { runId: 'run-1', events: [{ type: 'Nope', seq: 1, at: AT }], last: 1 }));
+    const { f } = fake(() => json(200, { runId: 'run-1', events: [{ seq: 1, at: AT }], last: 1 }));
     const r = await new GatewayClient({ url: 'http://g', client: 'web', fetch: f }).events('run-1');
     expect(!r.ok && r.error.message).toMatch(/an event of run-1/);
+  });
+
+  it('ADR-0055: a line of a type a newer engine added keeps its place; a known one with a new field is read without it', async () => {
+    const { f } = fake(() => json(200, { runId: 'run-1', events: [{ type: 'Stopped', seq: 1, at: AT, fromTheFuture: 1 }, { type: 'Nope', seq: 2, at: AT, x: 1 }], last: 2, more: true }));
+    const r = await new GatewayClient({ url: 'http://g', client: 'web', fetch: f }).events('run-1');
+    expect(r).toEqual({ ok: true, value: { events: [{ type: 'Stopped', seq: 1, at: AT }, { unknownType: 'Nope', seq: 2, at: AT }], last: 2 } });
+  });
+
+  it('ADR-0055: an answer it cannot read from a Gateway of another major is said in plain words, never as a parse error', async () => {
+    const named = (contract: string) => fake(() => new Response(JSON.stringify({ harnesses: ['claude-code'] }), { status: 200, headers: { 'content-type': 'application/json', 'flowbench-contract': contract } })).f;
+    expect(await new GatewayClient({ url: 'http://g', client: 'web', fetch: named('gateway/2.0') }).engineAgent()).toEqual({
+      ok: false,
+      error: { code: 'incompatible', message: 'The web app speaks gateway 1, the Gateway speaks 2: restart the web app so both run the same FlowBench version.', retryable: false, details: { wants: GATEWAY_CONTRACT, speaks: ['gateway/2.0'] } },
+    });
+    // the same major: the Gateway broke its own contract, and that is what is said
+    const same = await new GatewayClient({ url: 'http://g', client: 'web', fetch: named(GATEWAY_CONTRACT) }).engineAgent();
+    expect(!same.ok && same.error).toMatchObject({ code: 'unavailable', message: expect.stringMatching(/broke gateway\/1\.\d+: its answer to GET \/v1\/engine\/agent breaks/) as string });
+  });
+
+  it('ADR-0055: an answer with a field a newer Gateway added is read (the Run dialog\'s engine agent)', async () => {
+    const { f } = fake(() => json(200, { target: 'claude-code', harnesses: ['claude-code'], signIn: [{ harness: 'claude-code', state: 'signed-in' }], newer: { anything: true } }));
+    const r = await new GatewayClient({ url: 'http://g', client: 'web', fetch: f }).engineAgent();
+    expect(r).toEqual({ ok: true, value: { target: 'claude-code', harnesses: ['claude-code'] } });
+    const { f: refusing } = fake(() => json(409, { code: 'conflict', message: 'Answered already.', retryable: false, hint: 'new in a later minor' }));
+    expect(await new GatewayClient({ url: 'http://g', client: 'web', fetch: refusing }).me()).toEqual({ ok: false, error: { code: 'conflict', message: 'Answered already.', retryable: false } });
   });
 });
 

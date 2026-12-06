@@ -2,6 +2,7 @@
  * Reading the repository for the checks: the only file I/O in this package. Every file read from
  * the tree is proven before a check sees it (R4), and every walk is bounded (R5).
  */
+import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import ts from 'typescript';
@@ -135,4 +136,29 @@ export function decisionFiles(root: string): { file: string; text: string }[] {
     .filter((f) => f.endsWith('.md') && f !== 'README.md')
     .sort()
     .map((file) => ({ file, text: readFileSync(join(dir, file), 'utf8') }));
+}
+
+/** The `.ts` files directly in a folder. */
+export function tsFiles(root: string, dir: string): string[] {
+  const full = join(root, dir);
+  return existsSync(full) ? readdirSync(full).filter((f) => f.endsWith('.ts')).sort() : [];
+}
+
+/**
+ * A file as main has it, at the commit this tree branched from. `FLOWBENCH_CONTRACTS_BASE` names
+ * another base (a branch or commit). CI fetches main with the checkout (fetch-depth 0).
+ */
+export function fileOnMain(root: string, path: string, base: string): { text: string } | { absent: true } | { unreadable: string } {
+  const git = (args: string[]): string => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 32 * 1024 * 1024 });
+  let at: string;
+  try {
+    at = git(['merge-base', 'HEAD', base]).trim();
+  } catch {
+    return { unreadable: `git cannot find ${base} in this checkout. Fetch it (git fetch origin main), or name another base in FLOWBENCH_CONTRACTS_BASE.` };
+  }
+  try {
+    return { text: git(['show', `${at}:${path}`]) };
+  } catch {
+    return { absent: true };
+  }
 }

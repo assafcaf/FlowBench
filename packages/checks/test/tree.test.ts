@@ -10,7 +10,8 @@ import { NODE_MINIMUM } from '@flowbench/contracts';
 import { CheckFault, formatFindings } from '../src/findings.js';
 import { checkJoined } from '../src/joined.js';
 import { main } from '../src/main.js';
-import { WALK_LIMITS, decisionFiles, sourceFiles, workspaceDirs } from '../src/tree.js';
+import { WALK_LIMITS, decisionFiles, fileOnMain, sourceFiles, tsFiles, workspaceDirs } from '../src/tree.js';
+import { contracts } from '../src/run.js';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -74,7 +75,7 @@ function run(args: string[], root: string): { code: number; out: string; err: st
 describe('the checks on a whole tree', () => {
   it('pass a clean tree and say so', () => {
     const r = run([], cleanRepo());
-    expect(r).toEqual({ code: 0, out: 'architecture: clean\ndecisions: clean\nstack: clean\noverlays: clean\nwaiting for assaf: 0 decisions and 0 assumptions.\n', err: '' });
+    expect(r).toEqual({ code: 0, out: 'architecture: clean\ncontracts: clean\ndecisions: clean\nstack: clean\noverlays: clean\nwaiting for assaf: 0 decisions and 0 assumptions.\n', err: '' });
   });
 
   it('report findings and exit 1', () => {
@@ -87,6 +88,24 @@ describe('the checks on a whole tree', () => {
     expect(r.out).toMatch(/architecture: 1 finding\nA3 {2}packages\/a\/src\/index\.ts: imports node:fs/);
     expect(r.out).toMatch(/stack: 2 findings/);
     expect(r.out).toMatch(/a range/);
+  });
+
+  it('contracts --write hands the shapes file to the caller, and needs a place to write it', () => {
+    let written = '';
+    const code = main(['contracts', '--write'], cleanRepo(), { out: () => undefined, err: () => undefined, writeShapes: (t) => (written = t) });
+    expect(code).toBe(0);
+    expect(written).toMatch(/^\{\n {2}"assistant-api\.ts": \{\n {4}"version": "assistant-api\/1\./);
+    expect(run(['contracts', '--write'], cleanRepo())).toMatchObject({ code: 2, err: expect.stringMatching(/needs a place to write/) as unknown });
+  });
+
+  it('the contracts check reads the real tree: its kept shapes against main, through git', () => {
+    const real = join(import.meta.dirname, '..', '..', '..');
+    expect(tsFiles(real, 'packages/contracts/src')).toContain('readers.ts');
+    expect(tsFiles(real, 'packages/nothing-here')).toEqual([]);
+    expect(fileOnMain(real, 'packages/contracts/package.json', 'HEAD')).toMatchObject({ text: expect.stringMatching(/@flowbench\/contracts/) as unknown });
+    expect(fileOnMain(real, 'no/such/file', 'HEAD')).toEqual({ absent: true });
+    expect(fileOnMain(real, 'packages/contracts/package.json', 'no-such-ref-anywhere')).toMatchObject({ unreadable: expect.stringMatching(/cannot find no-such-ref-anywhere/) as unknown });
+    expect(contracts(real, 'HEAD').filter((f) => f.rule !== 'A8' || !/differs|is missing/.test(f.message))).toEqual([]);
   });
 
   it('refuses an unknown check with exit 2', () => {

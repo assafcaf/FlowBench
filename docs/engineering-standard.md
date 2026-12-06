@@ -2,7 +2,7 @@
 
 The bar is that an engineer who reviews flight software would approve every line, and every design, architecture and stack decision behind it (assaf, 2026-12-02). Any rule that a tool can check is checked by a tool in `npm run gate`. A rule that relies on goodwill isn't a rule. Where no tool can check a rule, the rule says exactly what the second reader checks.
 
-The rules come in five groups: **code** (R1–R12), **design** (D1–D7), **architecture** (A1–A7), **security** (SE1–SE4) and **tech stack** (TS1–TS5). Rule ids are their own: scenarios are S01–S45, and assumptions have their own letters in `docs/assumptions.md`.
+The rules come in five groups: **code** (R1–R12), **design** (D1–D7), **architecture** (A1–A8), **security** (SE1–SE4) and **tech stack** (TS1–TS5). Rule ids are their own: scenarios are S01–S45, and assumptions have their own letters in `docs/assumptions.md`.
 
 It applies now to the services built from first principles: `packages/contracts`, `packages/engine`, `packages/engine-node`, the Registry, `packages/registry`, the Library, `packages/library`, the Compiler service, `packages/compiler`, and the run view the app draws runs from, `packages/run-view`; to the compiler core, `packages/core`, and the workflow file's contract it reads, `packages/schema`; and to the tools that check it, `packages/checks`. The list lives in `architecture.json`. Each later service comes under it when it is built. Older code comes under it when it moves behind a contract. Nothing joins the list without meeting every rule.
 
@@ -59,6 +59,7 @@ It applies now to the services built from first principles: `packages/contracts`
 | A5 | **Every service proves its environment at startup and reports its health.** It checks the Node version (`checkRuntime`), reads its configuration from the environment under its own prefix and proves it (`readConfig`: a misspelt variable is refused, no value is ever echoed), and answers `/livez` and `/readyz` (`HEALTH_PATHS`, `readiness`). It refuses to serve when any check fails. | Contract tests (`packages/contracts/test/service.test.ts`), plus the service conformance tests |
 | A6 | **Every service has a failure model.** Before a service joins, `docs/failure-modes/<service>.md` says what happens when it crashes, restarts, runs twice on one store, loses a dependency (partition), or its store is full, and which of those are built. A service with several kinds of worker has one model per kind. | Review |
 | A7 | **Every service has a budget, and is measured against it.** Each service states how fast it answers and how much it holds (for example: a command answered within its budget at the declared load), and a load test proves it. Code on a serving path does no blocking I/O (`*Sync` calls). | The load test of each service, and a lint rule against `*Sync` calls in serving code. **Open:** both are added when the first service process lands (P4); engine-node's `spawnSync` git calls are the first to change |
+| A8 | **Contracts evolve by the version rule (ADR-0055).** A service reads a command strictly; a client reads another service's answer, event or stream tolerantly (`readAnswer`, `readEvent`, `readEngineEvent` from `packages/contracts`), dropping fields and skipping event types of an open union it does not know. A change an older reader accepts (a new optional field, a new event type of an open union, a new shape) bumps the contract's minor; any other change bumps its major. Every service names its contracts on `/readyz`. | `check:standard contracts`: `packages/contracts/shapes.json` equals the contracts (`npm run contracts:shapes` writes it), every contract file is listed, and each contract's version follows its changes since main (`FLOWBENCH_CONTRACTS_BASE` names another base); `packages/contracts/test/readers.test.ts` and a test per client (an extra answer field read) and per service (an unknown command field refused) |
 
 ## Security rules
 
@@ -98,6 +99,7 @@ It applies now to the services built from first principles: `packages/contracts`
 | The code rules' tools | `tsconfig.strict.json`, `eslint.config.js` (`STANDARD_FILES`), each package's `vitest.config.ts` |
 | The architecture policy | `architecture.json` |
 | The checks of the whole tree | `packages/checks` (`npm run check:standard`, first step of `npm run gate`) |
+| The kept shapes of every contract (A8) | `packages/contracts/shapes.json`, written by `npm run contracts:shapes` |
 | Decisions | `docs/decisions/` |
 | The stack register | `docs/stack.md` |
 | Failure modes | `docs/failure-modes/` |

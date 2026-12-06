@@ -65,6 +65,8 @@ export interface ApiOptions {
 export function assistantApi(o: ApiOptions): (req: IncomingMessage, res: ServerResponse) => void {
   const want = digest(o.token);
   return (req, res) => {
+    // ADR-0055: every answer names the contract it is in, so a reader that cannot read it says why
+    res.setHeader(CONTRACT_HEADER, ASSISTANT_CONTRACT);
     handle(o, want, req, res).catch((e: unknown) => {
       o.report(`${req.method ?? '?'} ${req.url ?? '?'}`, e);
       if (!res.headersSent) send(res, 500, { code: 'unavailable', message: 'The Assistant failed while answering. It is in the Assistant log; try again.', retryable: true });
@@ -81,7 +83,7 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
   // the probes need no token and no contract
   if (path === HEALTH_PATHS.live && method === 'GET') return send(res, 200, { live: true });
   if (path === HEALTH_PATHS.ready && method === 'GET') {
-    const r = readiness('assistant', ASSISTANT_VERSION, await o.probes());
+    const r = readiness('assistant', ASSISTANT_VERSION, await o.probes(), [ASSISTANT_CONTRACT]);
     if (!r.ok) throw new Error(r.error.message);
     return send(res, r.value.ready ? 200 : 503, r.value);
   }
@@ -90,7 +92,7 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
 
   const contract = header(req, CONTRACT_HEADER);
   if (contract === undefined) return error(res, fail('incompatible', `Name your contract in the ${CONTRACT_HEADER} header; this Assistant speaks ${ASSISTANT_CONTRACT}.`).error);
-  const hello = welcome({ service: ASSISTANT_SERVICE, contract, client: 'a client', capabilities: [] }, ASSISTANT_CONTRACT);
+  const hello = welcome({ service: ASSISTANT_SERVICE, contract, client: 'gateway' /* only the Gateway holds the token */, capabilities: [] }, ASSISTANT_CONTRACT);
   if (!hello.ok) return error(res, hello.error);
 
   if (path === '/v1/hello') {

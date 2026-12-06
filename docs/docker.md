@@ -183,12 +183,21 @@ plain `up`):
 - The engine, the Assistant and the Gateway run under `tsx watch`: a change to a file one of them
   imports restarts just that service (a few seconds). The engine's runs survive its restart, as
   they survive any engine restart (leases and its volume).
-- The web app is Vite's dev server: the page hot-reloads.
+- The web app is Vite's dev server: the page hot-reloads, and its server-side code (the Gateway
+  door, the Run dialog, the agent panel) is loaded again before the next request after any package
+  source changes, so it never runs code older than the services it talks to (ADR-0055). It waits
+  while a run's turn is in flight in the studio.
 - A change to `package.json` or `package-lock.json` rebuilds the images (new dependencies).
 - `git pull` is an edit like any other: the changed files are copied and the services restart.
 
 Needs Docker Desktop 4.24 or later (compose 2.22+). `npm run docker:dev-smoke` proves it: an edit
-to a Gateway file restarts the Gateway and reaches the web container, with no rebuild. CI runs it.
+to a Gateway file restarts the Gateway, reaches the web container and is loaded by the web app's
+server code, with no rebuild. CI runs it.
+
+Services may still run different versions for a moment (one restarts before another). That is
+safe within a contract's major: a reader drops fields and skips event types it does not know, and
+`/readyz` names each service's contracts, so another major is reported in plain words with what to
+restart (ADR-0055).
 
 ## Old images
 

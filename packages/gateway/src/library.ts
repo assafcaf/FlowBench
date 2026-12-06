@@ -7,7 +7,7 @@
  * Every answer is proven against the Library's contract before it is passed on (R4): an answer in
  * another shape is the Library's fault, named, never a person's.
  */
-import { LibraryAnswers, check, fail, type Probe, type Readiness, type RequestEnvelope, type Result } from '@flowbench/contracts';
+import { LibraryAnswers, fail, readAnswer, type Probe, type Readiness, type RequestEnvelope, type Result } from '@flowbench/contracts';
 import type { z } from 'zod';
 
 export interface LibraryPort {
@@ -28,7 +28,7 @@ export async function askLibrary(library: LibraryPort, request: RequestEnvelope)
   const answer = await library.handle(request);
   if (!answer.ok) return answer;
   if (schema === undefined) return fail('unavailable', `The Library answered "${request.type}", which library/1.0 has no answer for. Nothing was passed on.`);
-  const p = check(schema, answer.value);
+  const p = readAnswer(schema, answer.value);
   return p.ok ? p : fail('unavailable', `The Library answered "${request.type}" with something library/1.0 does not allow: ${p.error.message}`);
 }
 

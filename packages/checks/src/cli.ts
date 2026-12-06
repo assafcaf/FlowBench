@@ -1,9 +1,10 @@
 /**
- * Entry point: `npm run check:standard [architecture|decisions|stack|overlays]` (see main.ts). The repository
+ * Entry point: `npm run check:standard [architecture|contracts|decisions|stack|overlays]` (see main.ts). The repository
  * root is found from this file's place, never from the caller's working directory. This file only
  * wires the process to `main`, so it is the one file of the package left out of coverage.
  */
-import { resolve } from 'node:path';
+import { writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { CheckFault } from './findings.js';
 import { main } from './main.js';
 
@@ -16,6 +17,10 @@ try {
     err: (t) => {
       process.stderr.write(t);
     },
+    writeShapes: (t) => {
+      writeFileSync(join(root, 'packages', 'contracts', 'shapes.json'), t);
+    },
+    ...(process.env['FLOWBENCH_CONTRACTS_BASE'] ? { base: process.env['FLOWBENCH_CONTRACTS_BASE'] } : {}),
   });
 } catch (e) {
   if (!(e instanceof CheckFault)) throw e;

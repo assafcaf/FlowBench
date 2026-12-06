@@ -14,7 +14,7 @@
  *
  * Nothing here decides anything about a run or a conversation: it carries frames and proves them.
  */
-import { CLIENT_HEADER, CONTRACT_HEADER, GATEWAY_CONTRACT, LIVE_EVENTS, LIVE_PATH, LiveFrame, LiveHello, LiveTopics, ServiceErrorSchema, SseParser, check, type LiveChange, type ServiceError } from '@flowbench/contracts';
+import { CLIENT_HEADER, CONTRACT_HEADER, GATEWAY_CONTRACT, LIVE_EVENTS, LIVE_PATH, LiveFrame, LiveHello, LiveTopics, ServiceErrorSchema, SseParser, isSkipped, readAnswer, readEvent, type LiveChange, type ServiceError } from '@flowbench/contracts';
 import type { Fetch } from './client.js';
 
 /** What a reader of one topic hears. */
@@ -139,7 +139,7 @@ export class LiveLink {
             return hello; // a broken stream: open a new one
           }
           if (ev.type === LIVE_EVENTS.hello) {
-            const h = check(LiveHello, json);
+            const h = readAnswer(LiveHello, json);
             if (!h.ok) return hello;
             hello = true;
             this.stream = h.value.stream;
@@ -148,9 +148,10 @@ export class LiveLink {
             continue;
           }
           if (ev.type !== LIVE_EVENTS.frame) continue;
-          const f = check(LiveFrame, json);
+          // ADR-0055: a kind of frame a newer Gateway added is left out; a known one is read tolerantly
+          const f = readEvent(LiveFrame, json);
           if (!f.ok) return hello;
-          this.frame(f.value);
+          if (!isSkipped(f.value)) this.frame(f.value);
         }
       }
     } catch {
@@ -251,10 +252,10 @@ export class LiveLink {
       json = undefined;
     }
     if (res.ok) {
-      if (!check(LiveTopics, json).ok) this.refuse(body, { code: 'unavailable', message: `The Gateway at ${this.o.url} answered a live change outside ${GATEWAY_CONTRACT}.`, retryable: true });
+      if (!readAnswer(LiveTopics, json).ok) this.refuse(body, { code: 'unavailable', message: `The Gateway at ${this.o.url} answered a live change outside ${GATEWAY_CONTRACT}.`, retryable: true });
       return;
     }
-    const e = check(ServiceErrorSchema, json);
+    const e = readAnswer(ServiceErrorSchema, json);
     const error: ServiceError = e.ok ? serviceError(e.value) : { code: 'unavailable', message: `The Gateway answered a live change with HTTP ${String(res.status)}.`, retryable: true };
     // the stream ended under it: the new one subscribes to every topic again
     if (error.code === 'not_found') return;

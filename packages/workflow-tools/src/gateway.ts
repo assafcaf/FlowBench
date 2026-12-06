@@ -12,7 +12,7 @@ import {
   IDEMPOTENCY_HEADER,
   type RegistryCall,
   ServiceErrorSchema,
-  check,
+  readAnswer,
   fail,
   ok,
   type Result,
@@ -59,14 +59,14 @@ export function gatewayDrafts(o: GatewayDraftsOptions): Drafts {
     async read(project: string): Promise<Result<DraftRead>> {
       const r = await call(o, { type: 'draft.get', v: 1, body: { project } }, {});
       if (!r.ok) return r;
-      const a = check(DraftAnswer, r.value);
+      const a = readAnswer(DraftAnswer, r.value);
       return a.ok ? ok({ doc: a.value.doc, revision: a.value.revision }) : broken(o.url, 'a draft', a.error.message);
     },
 
     async save(project: string, doc: Doc, expectedRevision: number, idempotencyKey: string): Promise<Result<{ revision: number }>> {
       const r = await call(o, { type: 'draft.save', v: 1, body: { project, expectedRevision, doc } }, { [IDEMPOTENCY_HEADER]: idempotencyKey });
       if (!r.ok) return r;
-      const a = check(SaveAnswer, r.value);
+      const a = readAnswer(SaveAnswer, r.value);
       return a.ok ? ok({ revision: a.value.revision }) : broken(o.url, 'a save', a.error.message);
     },
   };
@@ -125,7 +125,7 @@ async function bounded(res: Response): Promise<Result<string>> {
 
 /** The Gateway's own refusal, proven; anything else is its fault, named. */
 function refusal(url: string, status: number, body: unknown): Result<never> {
-  const e = check(ServiceErrorSchema, body);
+  const e = readAnswer(ServiceErrorSchema, body);
   if (!e.ok) return broken(url, `HTTP ${String(status)}`, e.error.message);
   // WT11: the grant itself was refused: it ended or was revoked; the person must start again
   if (status === 401) return fail('refused', 'The Gateway refused this conversation\'s grant: it has ended or was revoked. Tell the person; a new conversation gets a new grant.');

@@ -149,6 +149,9 @@ function setAgentModel(e: AgentDef, id: TargetId, v: string) {
   else delete e.models;
 }
 
+/** What an agent with no model of its own runs on (authoring #23): never a pinned model. */
+const DEFAULT_MODEL = "Default (the harness's)";
+
 const WORKSPACE = { shared: 'Shared', worktree: 'Own worktree', readonly: 'Read-only' } as const;
 
 function AgentDefs({ a, edit, more, showMore }: { a: AgentDef; edit: boolean; more: boolean; showMore: () => void }) {
@@ -190,7 +193,7 @@ function AgentDefs({ a, edit, more, showMore }: { a: AgentDef; edit: boolean; mo
               value={alias ? model : 'custom'}
               onChange={(v) => ed((e) => (v === 'custom' ? (e.model = 'claude-') : v === 'inherit' ? delete e.model : (e.model = v)))}
               options={[
-                { value: 'inherit', label: 'Inherit the model' },
+                { value: 'inherit', label: DEFAULT_MODEL },
                 { value: 'sonnet', label: 'Sonnet' },
                 { value: 'opus', label: 'Opus' },
                 { value: 'haiku', label: 'Haiku' },
@@ -200,7 +203,7 @@ function AgentDefs({ a, edit, more, showMore }: { a: AgentDef; edit: boolean; mo
             {!alias ? <TextInput mono value={model} ariaLabel="Model id" onChange={(v) => ed((e) => (e.model = v), 'model')} /> : null}
           </span>
         ) : (
-          <code>{model}</code>
+          a.model === undefined ? <span>{DEFAULT_MODEL}</span> : <code>{model}</code>
         )}
         {multi
           ? targets.map((t) => {

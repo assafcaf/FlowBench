@@ -12,6 +12,7 @@ import { trailTo } from '../store/ops';
 import { workflowHref } from '../store/route';
 import { useDiagnostics } from '../validate/diagnostics';
 import { Icon, TypeIcon } from '../ui/Icon';
+import { Popover } from '../ui/layer';
 import { errorsWord, warningsWord } from '../ui/stateWords';
 import { problemsByWorkflow, trailFor, isStarted, workflowForest, type ForestNode } from './wfTree';
 
@@ -157,8 +158,6 @@ export function WorkflowFlyout() {
   const trail = useTrail();
   const [open, setOpen] = useState(false);
   const btn = useRef<HTMLButtonElement>(null);
-  const pop = useRef<HTMLDivElement>(null);
-  const [top, setTop] = useState(0);
   const probs = problemsByWorkflow(useDiagnostics());
   const errs = [...probs.values()].reduce((a, p) => a + p.errors, 0);
   const onWf = route.screen === 'workflow';
@@ -166,26 +165,6 @@ export function WorkflowFlyout() {
   const label = `Workflows${onWf && cur ? `: ${trail.map((id) => doc.workflows.find((w) => w.id === id)?.name ?? id).join(' › ')}` : ''}${errs ? ` · ${errorsWord(errs)}` : ''}`;
 
   useEffect(() => setOpen(false), [route]);
-  useEffect(() => {
-    if (!open) return;
-    const r = btn.current?.getBoundingClientRect();
-    if (r) setTop(Math.max(8, Math.min(r.top, window.innerHeight - 360)));
-    const down = (e: PointerEvent) => {
-      if (!pop.current?.contains(e.target as Node) && !btn.current?.contains(e.target as Node)) setOpen(false);
-    };
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      e.stopPropagation();
-      setOpen(false);
-      btn.current?.focus();
-    };
-    document.addEventListener('pointerdown', down);
-    window.addEventListener('keydown', key, true);
-    return () => {
-      document.removeEventListener('pointerdown', down);
-      window.removeEventListener('keydown', key, true);
-    };
-  }, [open]);
 
   return (
     <div className="x-group">
@@ -203,26 +182,26 @@ export function WorkflowFlyout() {
         {errs ? <span className="x-dot" aria-hidden /> : null}
       </button>
       {open ? (
-        <div ref={pop} className="fb-wfpop" role="dialog" aria-label="Workflows" style={{ top }}>
+        <Popover anchor={btn} place={{ side: 'right', gap: 4 }} onDismiss={() => setOpen(false)} className="fb-wfpop" role="dialog" aria-label="Workflows">
           <div className="x-ph">Workflows</div>
           <Tree onPick={() => setOpen(false)} autoFocus />
-        </div>
+        </Popover>
       ) : null}
     </div>
   );
 }
 
-/** Tooltip for the folded sidebar's icons: shows on hover and on keyboard focus. */
+/** Tooltip for the folded sidebar's icons: shows on hover and on keyboard focus, in the top
+ *  layer beside the icon (a popover that takes no input: it never closes another). */
 export function RailTip({ nav }: { nav: RefObject<HTMLElement | null> }) {
-  const [tip, setTip] = useState<{ text: string; top: number; left: number } | null>(null);
+  const [tip, setTip] = useState<{ text: string; at: HTMLElement } | null>(null);
   useEffect(() => {
     const el = nav.current;
     if (!el) return;
     const show = (e: Event) => {
       const t = (e.target as HTMLElement).closest<HTMLElement>('[data-tip]');
       if (!t || !el.contains(t)) return setTip(null);
-      const r = t.getBoundingClientRect();
-      setTip({ text: t.dataset.tip!, top: r.top + r.height / 2, left: r.right + 8 });
+      setTip({ text: t.dataset.tip ?? '', at: t });
     };
     const hide = () => setTip(null);
     el.addEventListener('pointerover', show);
@@ -240,8 +219,8 @@ export function RailTip({ nav }: { nav: RefObject<HTMLElement | null> }) {
   }, [nav]);
   if (!tip) return null;
   return (
-    <div className="fb-railtip" role="tooltip" style={{ top: tip.top, left: tip.left }}>
+    <Popover anchor={{ current: tip.at }} place={{ side: 'right', align: 'center', gap: 8 }} className="fb-railtip" role="tooltip">
       {tip.text}
-    </div>
+    </Popover>
   );
 }

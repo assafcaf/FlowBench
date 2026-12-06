@@ -3,11 +3,13 @@
  * popup of actions. Opening moves focus to the first item; ↑/↓ move (wrapping), Home/End jump,
  * a letter jumps to the next item starting with it, Escape or Tab close and return focus to the
  * trigger; a click outside closes. Items that would destroy something carry `danger` and come last.
+ * The popup is a `Popover` (ui/layer.tsx): it opens in the browser's top layer, above every panel.
  *
  * Other folders adopt it next: `<Menu label items />` for a ⋯ menu, or `useMenuKeys` for a popup
  * that keeps its own markup.
  */
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { Popover } from './layer';
 import { Button, type ButtonKind, type ButtonSize } from './controls';
 import { Icon } from './Icon';
 import type { IconName } from './icons';
@@ -79,14 +81,10 @@ export function Menu({
 }) {
   const [open, setOpen] = useState(false);
   const btn = useRef<HTMLButtonElement>(null);
-  const box = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLElement>(null);
   const id = useId();
   useEffect(() => {
-    if (!open) return;
-    box.current?.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)')?.focus();
-    const away = (e: PointerEvent) => !box.current?.contains(e.target as Node) && !btn.current?.contains(e.target as Node) && setOpen(false);
-    document.addEventListener('pointerdown', away);
-    return () => document.removeEventListener('pointerdown', away);
+    if (open) box.current?.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)')?.focus();
   }, [open]);
   const close = () => {
     setOpen(false);
@@ -110,7 +108,7 @@ export function Menu({
         {children ?? <Icon name={icon} size={16} />}
       </Button>
       {open ? (
-        <div ref={box} id={id} role="menu" aria-label={label} className={`x-menu is-${align}`} onKeyDown={keys}>
+        <Popover ref={box} anchor={btn} place={{ align }} onDismiss={() => setOpen(false)} id={id} role="menu" aria-label={label} className="x-menu" onKeyDown={keys}>
           {items.map((it) => (
             <button
               key={it.label}
@@ -134,7 +132,7 @@ export function Menu({
               {it.label}
             </button>
           ))}
-        </div>
+        </Popover>
       ) : null}
     </span>
   );

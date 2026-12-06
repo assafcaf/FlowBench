@@ -1,5 +1,5 @@
 /**
- * The command line of the checks: `npm run check:standard [architecture|contracts|decisions|stack]`: runs the named checks (all of them when
+ * The command line of the checks: `npm run check:standard [architecture|contracts|decisions|stack|overlays]`: runs the named checks (all of them when
  * none is named); `contracts --write` keeps packages/contracts/shapes.json from the repository root, prints every finding, and exits 1 when there is one.
  * A fault in the checker exits 2 (it is thrown as a CheckFault and caught in cli.ts), so a broken checker is never read as a clean tree.
  */

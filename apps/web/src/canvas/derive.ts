@@ -9,7 +9,7 @@ import type { Edge, Node } from '@xyflow/react';
 import { connectionArtifact, entityOf } from '../store/ops';
 import type { RefKind } from '../ui/types';
 import { CTL_IN, CTL_IN_B, CTL_IN_T, CTL_OUT, CTL_OUT_B, CTL_OUT_T, IN, OUT } from './connect';
-import { CARD, estimateSize, hasRefLine, outcomeCount, placeNear, tidy, type Frame, type Size } from './layout';
+import { CARD, FLOW_Z, estimateSize, hasRefLine, outcomeCount, placeNear, tidy, type Frame, type Size } from './layout';
 import { STEP, WIRE } from '../ui/types';
 import { asShown } from '../store/names';
 
@@ -344,7 +344,7 @@ export function buildFlow(raw: WorkflowFile, wfId: Slug, diags: Diagnostic[], fr
           ...(c.id === toEnd ? { intoEnd: true } : {}),
           ...(c.kind !== 'loop' && wf.connections.some((o) => o.kind === 'loop' && o.from.step === c.from.step) ? { loopOut: true } : {}),
         },
-        zIndex: 0,
+        zIndex: FLOW_Z.wire,
       };
     });
 

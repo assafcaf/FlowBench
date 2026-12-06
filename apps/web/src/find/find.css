@@ -2,7 +2,7 @@
 .fb-findrow .x-kbd { margin-left: auto; font: var(--text-label); color: var(--fg-3); font-family: var(--mono); }
 .fb-side.is-rail .fb-findrow .x-kbd { display: none; }
 
-.fb-overlay.fb-find-wrap { padding-top: 14vh; z-index: 90; }
+.fb-dialog.fb-find { margin-top: 14vh; }
 .fb-find { width: 640px; max-width: calc(100vw - 32px); max-height: 72vh; display: flex; flex-direction: column; background: var(--bg-raised); border-radius: var(--r-lg); box-shadow: var(--shadow-float); overflow: hidden; }
 .fb-find .x-field { display: flex; align-items: center; gap: var(--sp-3); padding: 0 var(--sp-4); min-height: 56px; color: var(--fg-3); border-bottom: 1px solid var(--line); }
 .fb-find .x-field input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--fg); font-size: 18px; line-height: 24px; padding: var(--sp-3) 0; }
@@ -42,4 +42,4 @@
 
 .fb-find .x-keys { display: flex; gap: var(--sp-4); padding: var(--sp-2) var(--sp-4); border-top: 1px solid var(--line); font-size: var(--fs-xs); color: var(--fg-3); }
 .fb-find kbd { font-family: var(--mono); font-size: var(--fs-xs); padding: 0 4px; margin-right: 2px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--bg-sunken); color: var(--fg-2); }
-@media (max-width: 600px) { .fb-find .x-keys, .fb-find .x-enter { display: none; } .fb-overlay.fb-find-wrap { padding-top: 8vh; } }
+@media (max-width: 600px) { .fb-find .x-keys, .fb-find .x-enter { display: none; } .fb-dialog.fb-find { margin-top: 8vh; } }

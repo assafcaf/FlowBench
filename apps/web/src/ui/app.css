@@ -14,11 +14,6 @@ h1, h2, h3, h4 { margin: 0; font-weight: var(--fw-strong); }
 /* ───────── shell ───────── */
 .fb-app { display: grid; grid-template-columns: 208px minmax(0, 1fr); height: 100vh; overflow: hidden; }
 .fb-app.has-rail { grid-template-columns: 52px minmax(0, 1fr); }
-/* the rail's menus open over the canvas: the rail may not clip them and sits above the column */
-.fb-side { position: relative; z-index: 50; }
-.fb-side.is-rail, .fb-side:has(.fb-pswitch .x-menu) { overflow: visible; }
-/* the project menu floats over the canvas as wide as its names (up to a max), and scrolls in a short window */
-.fb-pswitch .x-menu { max-height: calc(100vh - 64px); overflow-y: auto; }
 .fb-col { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .fb-content { flex: 1; min-height: 0; overflow: auto; position: relative; }
 
@@ -69,10 +64,10 @@ h1, h2, h3, h4 { margin: 0; font-weight: var(--fw-strong); }
 .fb-side.is-rail .fb-wfbtn { height: var(--h-lg); }
 .fb-side .fb-wfbtn.is-open { background: var(--bg-selected); }
 .fb-side .fb-wfbtn .x-dot { position: absolute; top: 4px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--failed-solid); box-shadow: 0 0 0 2px var(--bg-sunken); }
-.fb-wfpop { position: fixed; left: 56px; z-index: 60; width: 280px; max-height: 360px; overflow: auto; background: var(--bg-raised); border-radius: var(--r-lg); box-shadow: var(--shadow-float); padding: var(--sp-2); }
+.fb-wfpop { width: 280px; max-height: 360px; overflow: auto; background: var(--bg-raised); border-radius: var(--r-lg); box-shadow: var(--shadow-float); padding: var(--sp-2); }
 .fb-wfpop .x-ph { font: var(--text-caption); font-weight: var(--fw-medium); color: var(--fg-3); padding: var(--sp-1) var(--sp-2) var(--sp-2); }
 .fb-wfpop .x-wi.is-shared { filter: drop-shadow(1.5px 1.5px 0 var(--bg-raised)) drop-shadow(.5px .5px 0 var(--fg-3)); }
-.fb-railtip { position: fixed; z-index: 70; transform: translateY(-50%); background: var(--bg-inverse); color: var(--fg-inverse); font-size: var(--fs-sm); padding: var(--sp-1) var(--sp-2); border-radius: var(--r-md); white-space: nowrap; pointer-events: none; max-width: 360px; overflow: hidden; text-overflow: ellipsis; }
+.fb-railtip { background: var(--bg-inverse); color: var(--fg-inverse); font-size: var(--fs-sm); padding: var(--sp-1) var(--sp-2); border-radius: var(--r-md); white-space: nowrap; pointer-events: none; max-width: 360px; overflow: hidden; text-overflow: ellipsis; }
 
 .fb-head { height: 52px; flex: none; display: flex; align-items: center; gap: var(--sp-4); padding: 0 var(--sp-4); border-bottom: 1px solid var(--line); background: var(--bg); }
 .fb-head .x-title { display: flex; align-items: baseline; gap: var(--sp-3); min-width: 0; }
@@ -108,9 +103,7 @@ h1, h2, h3, h4 { margin: 0; font-weight: var(--fw-strong); }
 
 /* the one menu (ui/Menu.tsx): a floating list of 28px items under its trigger */
 .fb-menu { position: relative; display: inline-flex; flex: none; }
-.fb-menu > .x-menu { position: absolute; top: calc(100% + var(--sp-1)); z-index: 30; min-width: 180px; padding: var(--sp-1); background: var(--bg-raised); border: 1px solid var(--line-strong); border-radius: var(--r-lg); box-shadow: var(--shadow-float); display: flex; flex-direction: column; }
-.fb-menu > .x-menu.is-end { right: 0; }
-.fb-menu > .x-menu.is-start { left: 0; }
+.fb-menu > .x-menu { min-width: 180px; padding: var(--sp-1); background: var(--bg-raised); border: 1px solid var(--line-strong); border-radius: var(--r-lg); box-shadow: var(--shadow-float); display: flex; flex-direction: column; }
 .fb-menu [role="menuitem"] { height: var(--h-md); padding: 0 var(--sp-2); border: 0; border-radius: var(--r-md); background: none; color: var(--fg); text-align: left; cursor: pointer; white-space: nowrap; }
 .fb-menu [role="menuitem"]:hover:not(:disabled), .fb-menu [role="menuitem"]:focus-visible { background: var(--bg-hover); outline: none; }
 .fb-menu [role="menuitem"]:focus-visible { box-shadow: inset 0 0 0 2px var(--focus); }
@@ -203,10 +196,20 @@ select.fb-input { padding-right: var(--sp-1); }
 .fb-pill { display: inline-flex; align-items: center; gap: var(--sp-2); height: var(--h-md); padding: 0 var(--sp-3); border-radius: var(--r-full); border: 0; cursor: pointer; font-size: var(--fs-sm); font-weight: var(--fw-strong); white-space: nowrap; }
 .fb-pill.is-ok { background: var(--done-bg); color: var(--done-fg); }
 .fb-pill.is-err { background: var(--failed-bg); color: var(--failed-fg); }
-.fb-toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-4); background: var(--bg-inverse); color: var(--fg-inverse); border-radius: var(--r-lg); box-shadow: var(--shadow-float); z-index: 50; max-width: 560px; }
+.fb-toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-4); background: var(--bg-inverse); color: var(--fg-inverse); border-radius: var(--r-lg); box-shadow: var(--shadow-float); max-width: 560px; }
 .fb-toast button { border: 0; background: none; color: var(--fg-inverse); cursor: pointer; font-weight: var(--fw-strong); padding: var(--sp-1) var(--sp-2); border-radius: var(--r-sm); }
 .fb-toast button:hover { background: rgba(127,127,127,.25); }
-.fb-overlay { position: fixed; inset: 0; background: rgba(9,9,11,.32); display: grid; place-items: start center; padding-top: 12vh; z-index: 40; }
+/* ───────── the top layer (ui/layer.tsx, ADR-0053): popovers and dialogs. The browser draws them
+   above the page in the order they opened, so none sets a z-index or a position here: a popover
+   is placed beside its anchor by place(), a dialog is centred. The UA's popover box is reset; each
+   overlay's own rule draws its surface. Closed ones never show, whatever display their rule sets. */
+:where([popover]) { position: fixed; inset: auto; margin: 0; padding: 0; border: 0; color: inherit; background: none; overflow: visible; }
+[popover]:not(:popover-open), dialog:not([open]) { display: none !important; }
+.fb-dialog { margin: 12vh auto auto; padding: 0; border: 0; max-width: calc(100vw - 32px); color: var(--fg); background: var(--bg-raised); border-radius: var(--r-lg); box-shadow: var(--shadow-float); overflow: hidden; }
+.fb-dialog::backdrop { background: rgba(9,9,11,.32); }
+/* beside a point (a quick-add at the pointer): placed by place(), over a clear backdrop */
+.fb-dialog.is-at { position: fixed; inset: auto; margin: 0; }
+.fb-dialog.is-at::backdrop { background: none; }
 .fb-picker { width: 520px; max-width: calc(100vw - 32px); max-height: 70vh; display: flex; flex-direction: column; background: var(--bg-raised); border-radius: var(--r-lg); box-shadow: var(--shadow-float); overflow: hidden; }
 .fb-picker header { padding: var(--sp-4) var(--sp-4) var(--sp-3); display: flex; flex-direction: column; gap: var(--sp-3); border-bottom: 1px solid var(--line); }
 .fb-picker h2 { font: var(--text-heading); }
@@ -234,9 +237,7 @@ select.fb-input { padding-right: var(--sp-1); }
 .fb-canvas { position: relative; min-width: 0; min-height: 0; background: var(--bg-sunken); overflow: hidden; }
 .fb-canvas .react-flow { background: transparent; }
 .fb-canvas .react-flow__pane { cursor: default; }
-.fb-cbar { position: absolute; left: 0; right: 0; display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3); pointer-events: none; z-index: 5; }
-/* A bar's open menu floats over the Problems drawer (z-index 6) instead of opening behind it. */
-.fb-cbar:has([role="menu"]) { z-index: 7; }
+.fb-cbar { position: absolute; left: 0; right: 0; display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3); pointer-events: none; z-index: var(--z-bar); }
 .fb-cbar > * { pointer-events: auto; }
 .fb-cbar.is-top { top: 0; flex-wrap: wrap; row-gap: var(--sp-2); }
 .fb-cbar.is-bottom { bottom: 0; justify-content: space-between; }
@@ -271,7 +272,7 @@ select.fb-input { padding-right: var(--sp-1); }
 .fb-block .x-name { padding: 0 var(--sp-3); font-size: var(--fs-md); font-weight: var(--fw-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fb-block .x-more { font-size: var(--fs-sm); color: var(--fg-3); align-self: center; padding: 0 var(--sp-0); }
 .fb-block .x-row { position: relative; display: grid; grid-template-columns: 1fr 1fr; height: 20px; align-items: center; }
-.fb-block .x-badge { position: absolute; top: -9px; right: -9px; height: 20px; padding: 0 var(--sp-2); display: inline-flex; align-items: center; border-radius: var(--r-lg); font-size: var(--fs-xs); font-weight: var(--fw-strong); z-index: 2; border: 2px solid var(--bg-sunken); }
+.fb-block .x-badge { position: absolute; top: -9px; right: -9px; height: 20px; padding: 0 var(--sp-2); display: inline-flex; align-items: center; border-radius: var(--r-lg); font-size: var(--fs-xs); font-weight: var(--fw-strong); z-index: var(--z-lift); border: 2px solid var(--bg-sunken); }
 .fb-block.k-trigger, .fb-block.k-end { border-radius: var(--r-full); }
 
 /* handles */
@@ -296,7 +297,7 @@ select.fb-input { padding-right: var(--sp-1); }
 .fb-canvas .react-flow__edge-path.fb-wire.w-dispatch.is-sel { stroke-width: 4; }
 .fb-canvas .react-flow__edge:hover .react-flow__edge-path.fb-wire { stroke: var(--wire-strong); }
 .fb-canvas .react-flow__edge.selected .react-flow__edge-path.fb-wire { stroke: var(--fg); }
-.fb-wlabel { position: absolute; display: flex; align-items: center; gap: var(--sp-1); pointer-events: all; z-index: 3; }
+.fb-wlabel { position: absolute; display: flex; align-items: center; gap: var(--sp-1); pointer-events: all; z-index: var(--z-label); }
 .fb-wlabel.is-sel .fb-chip { border-color: var(--fg); }
 .fb-wlabel .x-loop { height: 20px; display: inline-flex; align-items: center; padding: 0 var(--sp-2); background: var(--bg-raised); border: 1px dashed var(--wire-strong); border-radius: var(--r-lg); color: var(--fg-2); font-size: var(--fs-sm); white-space: nowrap; }
 .fb-wlabel .x-loop.is-err { border-color: var(--failed-solid); color: var(--failed-fg); }
@@ -310,7 +311,7 @@ select.fb-input { padding-right: var(--sp-1); }
 .fb-minimap { background: var(--bg-raised) !important; border-radius: var(--r-md); }
 
 /* Validate drawer */
-.fb-drawer { position: absolute; left: 12px; right: 12px; bottom: 52px; max-height: 320px; overflow: hidden; display: flex; flex-direction: column; background: var(--bg-raised); border: 1px solid var(--line-strong); border-radius: var(--r-lg); box-shadow: var(--shadow-float); z-index: 6; }
+.fb-drawer { position: absolute; left: 12px; right: 12px; bottom: 52px; max-height: 320px; overflow: hidden; display: flex; flex-direction: column; background: var(--bg-raised); border: 1px solid var(--line-strong); border-radius: var(--r-lg); box-shadow: var(--shadow-float); z-index: var(--z-drawer); }
 .fb-drawer > header { display: flex; align-items: center; gap: var(--sp-4); min-height: 44px; padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-4); border-bottom: 1px solid var(--line); background: var(--bg-raised); }
 .fb-drawer h2 { font: var(--text-heading); }
 .fb-drawer .x-sum { display: flex; gap: var(--sp-3); align-items: center; font-size: var(--fs-sm); font-weight: var(--fw-strong); flex: 1; min-width: 0; }
@@ -456,7 +457,7 @@ select.fb-input { padding-right: var(--sp-1); }
 
 /* History menu */
 .fb-claude .x-hist { position: relative; }
-.fb-claude .x-menu { position: absolute; right: 0; top: 34px; z-index: 20; list-style: none; margin: 0; padding: var(--sp-1); width: 300px; max-height: 360px; overflow: auto; background: var(--bg-raised); border: 1px solid var(--line-strong); border-radius: var(--r-lg); box-shadow: var(--shadow-float); }
+.fb-claude .x-menu { list-style: none; margin: 0; padding: var(--sp-1); width: 300px; max-height: 360px; overflow: auto; background: var(--bg-raised); border: 1px solid var(--line-strong); border-radius: var(--r-lg); box-shadow: var(--shadow-float); }
 .fb-claude .x-menu button { width: 100%; display: grid; gap: var(--sp-0); text-align: left; padding: var(--sp-2) var(--sp-2); border: 0; border-radius: var(--r-md); background: none; color: var(--fg); cursor: pointer; font: inherit; font-size: var(--fs-md); }
 .fb-claude .x-menu button:hover { background: var(--bg-hover); }
 .fb-claude .x-menu .x-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -525,7 +526,8 @@ select.fb-input { padding-right: var(--sp-1); }
 .fb-pswitch .x-cur .x-t { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.2; }
 .fb-pswitch .x-n { font-weight: var(--fw-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fb-pswitch .x-g { width: 18px; text-align: center; color: var(--fg-2); }
-.fb-pswitch .x-menu { position: absolute; z-index: 30; left: 0; top: calc(100% + 4px); width: max-content; min-width: 240px; max-width: min(360px, calc(100vw - 16px)); list-style: none; margin: 0; padding: var(--sp-1); background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--shadow-float); }
+/* as wide as its names (up to a max); scrolls in a short window */
+.fb-pswitch .x-menu { max-height: calc(100vh - 64px); overflow-y: auto; width: max-content; min-width: 240px; max-width: min(360px, calc(100vw - 16px)); list-style: none; margin: 0; padding: var(--sp-1); background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--shadow-float); }
 .fb-pswitch .x-menu button, .fb-pswitch .x-menu a { display: flex; gap: var(--sp-2); width: 100%; padding: var(--sp-2) var(--sp-2); border: 0; border-radius: var(--r-md); background: none; color: var(--fg); font: inherit; text-align: left; text-decoration: none; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fb-pswitch .x-menu button:hover, .fb-pswitch .x-menu a:hover { background: var(--bg-hover); }
 .fb-pswitch .x-menu .x-sep { border-top: 1px solid var(--line); margin-top: 4px; padding-top: var(--sp-1); }

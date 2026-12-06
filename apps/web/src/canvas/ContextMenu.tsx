@@ -2,6 +2,8 @@
  *  Writes open the draft when the project is locked (editThen), like every write button. */
 import { PICKED_KINDS, type Slug } from '@flowbench/schema';
 import { useEffect, useRef } from 'react';
+import { Popover } from '../ui/layer';
+import { useMenuKeys } from '../ui/Menu';
 import { currentWorkflow, editor, useEditor } from '../store/editor';
 import { wfOf } from '../store/ops';
 import { editThen } from '../ui/editGate';
@@ -32,7 +34,7 @@ function Menu() {
   const doc = useEditor((s) => s.doc);
   const wfId = useEditor(currentWorkflow);
   const trail = useTrail();
-  const ref = useRef<HTMLDivElement>(null);
+  const ref = useRef<HTMLElement>(null);
   const close = () => useCanvasUi.getState().openMenu(null);
   const wf = wfOf(doc, wfId);
   const t = menu.target;
@@ -78,28 +80,11 @@ function Menu() {
 
   useEffect(() => {
     ref.current?.querySelector<HTMLElement>('[role="menuitem"], [role="menuitemradio"]')?.focus();
-    const away = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && close();
-    window.addEventListener('mousedown', away, true);
-    return () => window.removeEventListener('mousedown', away, true);
   }, []);
+  const onKey = useMenuKeys(close);
 
-  const onKey = (e: React.KeyboardEvent) => {
-    const all = [...(ref.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? [])];
-    const i = all.indexOf(document.activeElement as HTMLElement);
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault();
-      all[(i + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length]?.focus();
-    } else if (e.key === 'Escape' || e.key === 'Tab') {
-      e.preventDefault();
-      e.stopPropagation();
-      close();
-    }
-  };
-
-  const left = Math.min(menu.x, innerWidth - 248);
-  const top = Math.min(menu.y, innerHeight - 40 - items.flat().length * 32);
   return (
-    <div className="fb-cmenu" role="menu" aria-label="Canvas actions" ref={ref} style={{ left, top }} onKeyDown={onKey} onContextMenu={(e) => e.preventDefault()}>
+    <Popover anchor={{ x: menu.x, y: menu.y }} place={{ gap: 0 }} onDismiss={close} className="fb-cmenu" role="menu" aria-label="Canvas actions" ref={ref} onKeyDown={onKey} onContextMenu={(e) => e.preventDefault()}>
       {items
         .filter((g) => g.length)
         .map((g, gi) => (
@@ -126,7 +111,7 @@ function Menu() {
             ))}
           </div>
         ))}
-    </div>
+    </Popover>
   );
 }
 

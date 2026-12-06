@@ -5,7 +5,7 @@
  * becomes. What it points at (skills, rules, a validator) is in its definition list.
  */
 import type { Diagnostic, Slug, Step, WorkflowFile } from '@flowbench/schema';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { compileDoc } from '../preview/compile';
 import { editor, useEditor } from '../store/editor';
 import { addStep, entityOf, usagesOf, wfOf, type Usage } from '../store/ops';
@@ -14,6 +14,7 @@ import { Chip, StepChip } from '../ui/Chip';
 import { Button } from '../ui/controls';
 import { editThen } from '../ui/editGate';
 import { Icon, TypeIcon } from '../ui/Icon';
+import { Popover } from '../ui/layer';
 import { STEP, type EntityKind } from '../ui/types';
 import { scriptTarget } from './content';
 
@@ -130,6 +131,7 @@ export function layersOf(doc: WorkflowFile, wf: Slug): Step[][] {
 /** Add an unused agent or script to a workflow as a block, then show it on the canvas. */
 function AddToWorkflow({ kind, name }: { kind: 'agent' | 'script'; name: Slug }) {
   const [open, setOpen] = useState(false);
+  const btn = useRef<HTMLButtonElement>(null);
   const workflows = useEditor((s) => s.doc.workflows);
   const stepKind = kind === 'agent' ? 'agent' : 'script';
   const add = (wfId: Slug) =>
@@ -147,11 +149,11 @@ function AddToWorkflow({ kind, name }: { kind: 'agent' | 'script'; name: Slug })
     });
   return (
     <div className="x-addto">
-      <Button small onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+      <Button ref={btn} small onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-haspopup="menu">
         <Icon name="add" size={14} /> Add to a workflow <Icon name="menu" size={14} />
       </Button>
       {open ? (
-        <ul className="x-menu" role="menu">
+        <Popover as="ul" anchor={btn} onDismiss={() => setOpen(false)} className="x-menu" role="menu">
           {workflows.map((w) => (
             <li key={w.id} role="none">
               <button type="button" role="menuitem" onClick={() => add(w.id)}>
@@ -161,7 +163,7 @@ function AddToWorkflow({ kind, name }: { kind: 'agent' | 'script'; name: Slug })
               </button>
             </li>
           ))}
-        </ul>
+        </Popover>
       ) : null}
     </div>
   );

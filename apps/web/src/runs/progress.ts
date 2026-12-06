@@ -11,6 +11,7 @@ import type { Slug, Step, Workflow } from '@flowbench/schema';
 import type { RunView, StepRow } from './api';
 import { inStageOrder, type BlockRun, type BlockState } from './graph';
 import { ORDERING_KINDS } from '@flowbench/core';
+import { shownName } from '@flowbench/core';
 
 export interface ProgressStep {
   step: Step;
@@ -77,7 +78,12 @@ export function phasesOf(wf: Workflow, states: Map<Slug, BlockRun>, run: Pick<Ru
     const row = { step: s, checks: checks.get(s.id) ?? [] };
     if (s.kind === 'workflow') {
       close();
-      phases.push({ id: `${wf.id}.${s.id}`, name: s.name, steps: [row], workflow: s.workflow });
+      phases.push({
+        id: `${wf.id}.${s.id}`,
+        name: shownName(s),
+        steps: [row],
+        workflow: s.workflow,
+      });
       continue;
     }
     cur.push(row);
@@ -88,7 +94,7 @@ export function phasesOf(wf: Workflow, states: Map<Slug, BlockRun>, run: Pick<Ru
 }
 
 /** A phase is named by its first agent's work ("Write spec"), else by its first step. */
-const phaseName = (steps: ProgressStep[]): string => (steps.find((s) => s.step.kind === 'agent') ?? steps[0]!).step.name;
+const phaseName = (steps: ProgressStep[]): string => shownName((steps.find((s) => s.step.kind === 'agent') ?? steps[0]!).step);
 
 /** The order states win in for a phase or a check mark: what needs you first, then trouble, then work. */
 const RANK: BlockState[] = ['needs-you', 'abandoned', 'failed', 'rejected', 'blocked', 'stopped', 'running'];
@@ -119,7 +125,8 @@ export function retryWord(wf: Workflow, rows: StepRow[], state: BlockState): str
   const t = rows.find((r) => r.tries)?.tries;
   if (!t || t.k < 2) return undefined;
   const conn = wf.connections.find((c) => `${wf.id}.${c.id}` === t.loop || c.id === t.loop);
-  const by = conn ? wf.steps.find((s) => s.id === conn.from.step)?.name : undefined;
+  const sender = conn ? wf.steps.find((s) => s.id === conn.from.step) : undefined;
+  const by = sender ? shownName(sender) : undefined;
   const head = state === 'done' ? `took ${t.k} tries` : `try ${t.k} of ${t.max}`;
   return by ? `${head} · sent back by ${by}` : head;
 }

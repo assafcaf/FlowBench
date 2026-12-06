@@ -22,7 +22,7 @@ const working = (runId: string) =>
   logOf([startedOf(runId), { type: 'InstanceReady', inst: 'main:design', attempt: 1 }, { type: 'EffectRequested', id: 'e1', inst: 'main:design', input: { kind: 'turn', inst: 'main:design', agent: 'a-design', step: 'main.design', fresh: true, prompt: 'Do design.', outputs: [] } }]);
 
 /** A Gateway holding these logs; `later` is appended to a run's log once its stream is opened. */
-const feature = { format: 'flowbench.workflow/v1', harness: { name: 'Feature' }, library: {}, root: 'main', workflows: [{ id: 'main', name: 'Ship a feature', description: 'Plan, build and ship a small feature.', steps: [{ id: 'start', kind: 'trigger', name: 'Start', command: 'feature' }, { id: 'end', kind: 'end', name: 'End' }], connections: [] }] };
+const feature = { format: 'flowbench.workflow/v1', harness: { name: 'Feature' }, library: { agents: [], skills: [], rules: [], artifacts: [], scripts: [] }, root: 'main', workflows: [{ id: 'main', name: 'Ship a feature', description: 'Plan, build and ship a small feature.', steps: [{ id: 'start', kind: 'trigger', name: 'Start', command: 'feature' }, { id: 'end', kind: 'end', name: 'End' }], connections: [] }] };
 type Catalog = Array<{ project: string; name: string; version: number; doc: unknown }>;
 
 /** A Gateway holding these logs; `later` is appended to a run's log once its stream is opened. */

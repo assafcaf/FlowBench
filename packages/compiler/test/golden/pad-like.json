@@ -1,7 +1,7 @@
 {
   "compiler": "@flowbench/core 0.1.0 · kit 0.7.0",
-  "harness": "sha256:84f0bed215a7779477756d5787d148a2b0cac4b55b1b20d3044d31ceb6266354",
-  "source": "sha256:2b2f7547351c9b9429e2471336f2e3f690734f1623d050f8530450160b8ccc99",
+  "harness": "sha256:0312606aaf060ebd7da9c58aa547cec732668fe4670a53d18f66f8909f249105",
+  "source": "sha256:b482670f473ce0c4a43d550f07dd1ce07f33c0548d330beee46ac2086108fd93",
   "targets": [
     "claude"
   ],
@@ -34,13 +34,13 @@
       "path": "harness.json",
       "policy": "harness-only",
       "mode": "644",
-      "sha256": "bd8bc57b75b579c13d772cf208ab52f118d09c9f20e52649657d12c50ea54c39"
+      "sha256": "8aef0bd676749f9067f187a524daf764da4da9924b0c49f397d56a8bb21d9291"
     },
     {
       "path": "harness.lock.json",
       "policy": "harness-only",
       "mode": "644",
-      "sha256": "ba660f31f0e7bcd39421a0f5ecb6857db6cd917e13721132cfaa0b0f5a73b7b2"
+      "sha256": "c5087ebed6bf772ec2ba053ad6730cc3e5b8af701b41cdb490acd88b1cddc23c"
     },
     {
       "path": "install.sh",
@@ -52,13 +52,13 @@
       "path": "manifest.json",
       "policy": "harness-only",
       "mode": "644",
-      "sha256": "4269aa9536dab7b63f7662a8a23cfdc426b4caf69672e6d09778ebc3bff7c685"
+      "sha256": "b45b518be430562ce8710a2918f15dd7583c256fa34d405032e61c8f684d6cff"
     },
     {
       "path": "origins.json",
       "policy": "harness-only",
       "mode": "644",
-      "sha256": "b6dbd0f7fbf61430d29de46e2f6b44647f84e80eef9f952ec20fcd08b8e84f58"
+      "sha256": "60bbf031c1c267a3901394809380006a61df04581007f85b5a294c35d1b9ec86"
     },
     {
       "path": "payload/claude/agents/owner.md",
@@ -128,7 +128,7 @@
       "target": ".flowbench/manifest.json",
       "policy": "managed",
       "mode": "644",
-      "sha256": "4269aa9536dab7b63f7662a8a23cfdc426b4caf69672e6d09778ebc3bff7c685"
+      "sha256": "b45b518be430562ce8710a2918f15dd7583c256fa34d405032e61c8f684d6cff"
     },
     {
       "path": "payload/flowbench/rules/no-main-push.md",
@@ -177,7 +177,7 @@
       "target": ".flowbench/workflow.json",
       "policy": "managed",
       "mode": "644",
-      "sha256": "bd8bc57b75b579c13d772cf208ab52f118d09c9f20e52649657d12c50ea54c39"
+      "sha256": "8aef0bd676749f9067f187a524daf764da4da9924b0c49f397d56a8bb21d9291"
     },
     {
       "path": "payload/gitattributes.lines",

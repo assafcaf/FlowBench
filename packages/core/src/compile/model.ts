@@ -32,6 +32,8 @@ import {
   reachable,
   reaching,
   stagesOf,
+  filePorts,
+  withStepNames,
   workflowPorts,
   type FileGraph,
   type Stages,
@@ -116,7 +118,13 @@ export class Model {
   /** Workflows that run as copies of a dispatched workflow block (and the ones they run in place). */
   readonly copyWfs = new Set<Slug>();
 
-  constructor(readonly file: WorkflowFile) {
+  /** The workflow file with every block named (`withStepNames`): the harness and the run plan
+   *  carry the names blocks show, and the engine never derives one (ADR-0052, ADR-0007). */
+  readonly file: WorkflowFile;
+
+  constructor(input: WorkflowFile) {
+    const file = withStepNames(input);
+    this.file = file;
     const lib = file.library;
     this.ns = file.harness.namespace ?? '';
     this.agents = firstBy(lib.agents);
@@ -144,13 +152,14 @@ export class Model {
       this.needParams.set(n.key, n);
     }
     this.fg = fileGraph(file);
+    const ports = filePorts(file);
     for (const [id, wf] of this.fg.workflows) {
       const g = must(this.fg.graphs.get(id), 'this.fg.graphs.get(id)');
       const info: WfInfo = {
         wf,
         g,
         st: stagesOf(g),
-        ports: workflowPorts(wf, lib),
+        ports: ports.get(id) ?? workflowPorts(wf, file),
         depth: must(this.fg.depth.get(id), 'this.fg.depth.get(id)'),
         skill: `${this.ns}${id}-run`,
         isRoot: g.steps.some((s) => s.kind === 'trigger' && s.on !== 'called'),

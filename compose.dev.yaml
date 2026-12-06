@@ -6,8 +6,8 @@
 #
 # `docker compose watch` copies each changed file into the running containers (it watches on this
 # machine, so it works where file events do not cross a bind mount, as on Windows). Inside, each
-# service runs under `tsx watch`, which restarts it when a file it imported changes; the web app's
-# server is Vite's, which hot-reloads the page. A change to package.json or package-lock.json
+# service runs from its sources under `tsx watch` (the images run built JavaScript), which restarts
+# it when a file it imported changes; the web app's server is Vite's, which hot-reloads the page. A change to package.json or package-lock.json
 # rebuilds the images (new dependencies). node_modules is never synced: each image keeps its own,
 # installed for Linux.
 
@@ -37,6 +37,9 @@ services:
     develop: { watch: *dev-watch }
 
   assistant:
+    environment:
+      # the workflow tools from their sources, so an edit reaches them (the image runs the built ones)
+      FLOWBENCH_ASSISTANT_SERVERS: ${FLOWBENCH_ASSISTANT_SERVERS:-{"flowbench":{"type":"stdio","command":"/usr/local/bin/node","args":["/app/node_modules/tsx/dist/cli.mjs","/app/packages/mcp/src/draft-main.ts","--project","{param:ref}","--grant-file","{param:grantFile}","--mode-file","{param:modeFile}"],"env":{"FLOWBENCH_TOOLS_GATEWAY_URL":"http://gateway:7430"}}}}
     # the editor's instructions first, as compose.yaml does
     command: ["sh", "-c", "node --import tsx packages/stack/src/editor-main.ts /data/assistant/editor.md /repos && exec node node_modules/tsx/dist/cli.mjs watch --clear-screen=false packages/assistant/src/main.ts"]
     develop: { watch: *dev-watch }
@@ -46,5 +49,7 @@ services:
     develop: { watch: *dev-watch }
 
   web:
-    # Vite reloads the page itself; its server-side code (the door, the studio) reloads on change
+    # Vite's dev server (the image serves the built app instead): it reloads the page itself, and
+    # its server-side code (the door, the studio) reloads on change
+    command: ["node", "--import", "tsx", "packages/stack/src/web-dev-main.ts"]
     develop: { watch: *dev-watch }

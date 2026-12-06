@@ -3,6 +3,7 @@
  * precedence, progress counts, the default selection, the one pulse, and the summary line.
  * Fixture: fixtures/pad-like (ship › build, where build dispatches Implement per task, fanOut 3).
  */
+import { asShown } from '../../src/store/names';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { WorkflowFile } from '@flowbench/schema';
@@ -12,7 +13,8 @@ import { BLOCK_STATE } from '../../src/runs/words';
 import { askTime, blockLanes, blockTime } from '../../src/runs/graph';
 import type { NeedsItem, StepRow } from '../../src/runs/api';
 
-const doc = JSON.parse(readFileSync(join(__dirname, '../../../../fixtures/pad-like/workflow.json'), 'utf8')) as WorkflowFile;
+// as the run page draws it: named and with nested ports (ADR-0052)
+const doc = asShown(JSON.parse(readFileSync(join(__dirname, '../../../../fixtures/pad-like/workflow.json'), 'utf8')) as WorkflowFile);
 const ship = workflowOf(doc, 'ship')!;
 
 const T = (m: number) => new Date(Date.UTC(2026, 10, 30, 7, m)).toISOString();

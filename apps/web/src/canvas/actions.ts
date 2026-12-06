@@ -1,5 +1,6 @@
 /** Canvas actions shared by the palette, the quick-add, the context menu, keys and the Validate
  *  drawer. Every write goes through one `edit()` (one undo step). */
+import { nameNow, nameOf as stepNameOf } from '../store/names';
 import { workflowPorts } from '@flowbench/core';
 import type { Connection, Slug, StepKind, WorkflowFile } from '@flowbench/schema';
 import { currentWorkflow, editor, LOCKED } from '../store/editor';
@@ -84,7 +85,7 @@ export function freeOutput(wfId: Slug, stepId: Slug): WireEnd | undefined {
   const wf = wfOf(st.doc, wfId);
   const s = wf?.steps.find((x) => x.id === stepId);
   if (!wf || !s || !canGive(s.kind)) return undefined;
-  const outs = workflowPorts(wf, st.doc.library).get(stepId)?.outputs ?? [];
+  const outs = workflowPorts(wf, st.doc).get(stepId)?.outputs ?? [];
   const free = outs.find((p) => !wf.connections.some((c) => c.from.step === stepId && c.from.port === p.name));
   return free ? { step: stepId, port: free.name, ...(free.artifact ? { artifact: free.artifact } : {}) } : undefined;
 }
@@ -127,7 +128,7 @@ export function placeBlock(kind: StepKind, opts: NewStepOpts, req: Omit<QuickReq
       // by the new card; every block keeps its row, nothing else moves.
       const s = wf.steps.find((x) => x.id === id);
       if (at && s && at.x > (shown()[c.from.step]?.x ?? -Infinity)) {
-        const sz = estimateSize(s);
+        const sz = estimateSize({ ...s, name: nameNow(d, wfId, id) });
         for (const x of wf.steps) {
           const p = wf.layout?.positions[x.id];
           if (p && x.id !== id && x.id !== c.from.step && p.x >= at.x - 1) setPosition(wf, x.id, { x: p.x + sz.width + COL_GAP, y: p.y });
@@ -148,7 +149,11 @@ export function placeBlock(kind: StepKind, opts: NewStepOpts, req: Omit<QuickReq
   land(wfId, id);
   const s = stepOf(editor().getState().doc, wfId, id);
   const back = loopTo && stepOf(editor().getState().doc, wfId, loopTo);
-  if (back && s) st.toast(`Added "${s.name}". ${kind === 'gate' ? 'Reject' : 'Fail'} goes back to "${back.name}", at most 3 tries.`, true);
+  if (back && s)
+    st.toast(
+      `Added "${stepNameOf(editor().getState().doc, wfId, s.id)}". ${kind === 'gate' ? 'Reject' : 'Fail'} goes back to "${stepNameOf(editor().getState().doc, wfId, back.id)}", at most 3 tries.`,
+      true,
+    );
 }
 
 /**
@@ -182,9 +187,18 @@ export function spliceOwn(d: WorkflowFile, wfId: Slug, c: Connection, kind: Step
   wf.connections = wf.connections.filter((x) => x.id !== c.id);
   const id = addStep(d, wfId, kind, opts);
   const s = wf.steps.find((x) => x.id === id)!;
-  const inPort = inputFor(wf, s, { step: c.from.step, port: c.from.port, ...(art ? { artifact: art } : {}) });
-  if (inPort) addConnection(wf, { kind: c.kind === 'loop' ? 'handoff' : c.kind, from: { step: c.from.step, port: c.from.port }, to: { step: id, port: inPort } });
-  const outs = workflowPorts(wf, d.library).get(id)?.outputs ?? [];
+  const inPort = inputFor(d, wf, s, {
+    step: c.from.step,
+    port: c.from.port,
+    ...(art ? { artifact: art } : {}),
+  });
+  if (inPort)
+    addConnection(wf, {
+      kind: c.kind === 'loop' ? 'handoff' : c.kind,
+      from: { step: c.from.step, port: c.from.port },
+      to: { step: id, port: inPort },
+    });
+  const outs = workflowPorts(wf, d).get(id)?.outputs ?? [];
   const same = outs.find((p) => art && p.artifact === art);
   if (same) {
     addConnection(wf, { kind: 'handoff', from: { step: id, port: same.name }, to: { step: target.id, port: c.to.port } });
@@ -194,7 +208,7 @@ export function spliceOwn(d: WorkflowFile, wfId: Slug, c: Connection, kind: Step
   } else {
     const own = outs[0]!;
     if (target.kind === 'end' && !wf.connections.some((x) => x.to.step === target.id && x.to.port === c.to.port)) target.inputs = (target.inputs ?? []).filter((p) => p.name !== c.to.port);
-    const port = inputFor(wf, target, { step: id, port: own.name, ...(own.artifact ? { artifact: own.artifact } : {}) });
+    const port = inputFor(d, wf, target, { step: id, port: own.name, ...(own.artifact ? { artifact: own.artifact } : {}) });
     if (port) addConnection(wf, { kind: 'handoff', from: { step: id, port: own.name }, to: { step: target.id, port } });
   }
   return { id };
@@ -271,7 +285,7 @@ export function deleteStep(id: Slug): void {
     joined = removeStepJoining(d, wfId, id);
   });
   if (st.ui.selection?.id === id) st.select(null);
-  st.toast(`Deleted ${STEP[s.kind].word.toLowerCase()} "${s.name}"${joined ? `; "${joined.from}" now goes to "${joined.to}"` : ''}`, true);
+  st.toast(`Deleted ${STEP[s.kind].word.toLowerCase()} "${stepNameOf(st.doc, wfId, s.id)}"${joined ? `; "${joined.from}" now goes to "${joined.to}"` : ''}`, true);
 }
 
 /** Deletes one connection, with an Undo toast. */
@@ -304,7 +318,7 @@ export function copyStep(id: Slug): void {
   clipboard.clip = copySteps(wf, [id], shown());
   clipboard.from = wfId;
   clipboard.pastes = 0;
-  st.toast(`Copied "${s.name}". Paste with ${MOD}V.`);
+  st.toast(`Copied "${stepNameOf(st.doc, wfId, s.id)}". Paste with ${MOD}V.`);
 }
 
 /** Paste: the clipboard at the pointer (or next to the selection), selected. */

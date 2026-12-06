@@ -402,7 +402,7 @@ export const TOOLS: ToolDef[] = [
       file,
       workflow,
       kind: z.enum(['trigger', 'agent', 'script', 'check', 'gate', 'workflow', 'end']),
-      name: z.string().describe('Display name; the id is its slug unless id is given.'),
+      name: z.string().optional().describe('The block\'s own name. Leave it out and the block shows the name it gets from what it runs (its agent, script or workflow; a gate: "Approve <what it decides on>"). The id is the slug of the name, else of what it runs, unless id is given.'),
       id: z.string().optional(),
       description: z.string().optional(),
       agent: z.string().optional().describe('agent: Library agent name.'),
@@ -429,7 +429,7 @@ export const TOOLS: ToolDef[] = [
           wf,
           {
             kind: a.kind as Step['kind'],
-            name: str(a, 'name'),
+            ...(typeof a.name === 'string' ? { name: a.name } : {}),
             ...(a.id ? { id: str(a, 'id') } : {}),
             fields,
             ...(a.position ? { position: a.position as { x: number; y: number } } : {}),

@@ -6,6 +6,7 @@
  */
 import type { Diagnostic, Slug, Step, Workflow, WorkflowFile } from '@flowbench/schema';
 import { STARTING_KINDS } from '@flowbench/core';
+import { nameOf } from '../store/names';
 
 const STARTS = STARTING_KINDS;
 
@@ -42,8 +43,12 @@ function emptyRolePrompts(doc: WorkflowFile): Diagnostic[] {
   return [...uses].map(([agent, at]) => ({
     rule: 'W3',
     level: 'warning' as const,
-    message: `Agent ${q(agent)} has no role prompt, so ${list(at.map((x) => q(x.s.name)))} ${at.length === 1 ? 'runs' : 'run'} with only the task. Write its role prompt in the Library.`,
-    at: { workflow: at[0]!.wf.id, step: at[0]!.s.id, entity: { kind: 'agent' as const, name: agent } },
+    message: `Agent ${q(agent)} has no role prompt, so ${list(at.map((x) => q(nameOf(doc, x.wf.id, x.s.id))))} ${at.length === 1 ? 'runs' : 'run'} with only the task. Write its role prompt in the Library.`,
+    at: {
+      workflow: at[0]!.wf.id,
+      step: at[0]!.s.id,
+      entity: { kind: 'agent' as const, name: agent },
+    },
   }));
 }
 
@@ -55,8 +60,7 @@ export function usedEmptyAgents(doc: WorkflowFile): Set<string> {
 export function webChecks(doc: WorkflowFile): Diagnostic[] {
   const out: Diagnostic[] = [];
   for (const wf of doc.workflows) {
-    const names = new Map(wf.steps.map((s) => [s.id, s.name || s.id]));
-    const name = (id: Slug) => names.get(id) ?? id;
+    const name = (id: Slug) => nameOf(doc, wf.id, id);
     out.push(...triggerToEnd(wf, name));
   }
   out.push(...emptyRolePrompts(doc));

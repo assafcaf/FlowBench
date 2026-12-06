@@ -1,3 +1,4 @@
+import { shownName } from '@flowbench/core';
 /**
  * The run as a workspace (docs/runs-workspace.md): the band with the run's own graph, then three
  * columns. Left: the steps that ran or run, in order, of any kind, with the agents at work under it
@@ -289,12 +290,12 @@ function StepTree(t: TreeProps) {
             return (
               <li key={x.id} className={`x-step is-wf is-${state}`} data-key={own}>
                 <div className="x-wfrow">
-                  <button type="button" className="x-car" aria-expanded={open} aria-label={open ? `Fold ${x.name}` : `Show the steps of ${x.name}`} onClick={() => toggle(k, open)}>
+                  <button type="button" className="x-car" aria-expanded={open} aria-label={open ? `Fold ${shownName(x)}` : `Show the steps of ${shownName(x)}`} onClick={() => toggle(k, open)}>
                     <Icon name="caret" size={14} />
                   </button>
                   <button type="button" className="x-row" onClick={() => t.onOpen(inner)} title={`${STEP.workflow.word} · ${BLOCK_STATE[state].word}`}>
                     <TypeIcon kind={{ step: x.kind }} size={14} />
-                    <span className="x-n">{x.name}</span>
+                    <span className="x-n">{shownName(x)}</span>
                     {tag ? <span className={`x-tag${state === 'needs-you' ? ' is-needs' : ''}`}>{tag}</span> : <StateMark state={state} />}
                   </button>
                 </div>
@@ -342,7 +343,7 @@ function StepTree(t: TreeProps) {
             <li key={x.id} className={`x-step is-${state}`} data-key={own}>
               <button type="button" className={`x-row${on ? ' is-on' : ''}`} aria-current={on ? 'true' : undefined} onClick={() => t.onPick(lv, x.id)} title={`${STEP[x.kind].word} · ${BLOCK_STATE[state].word}`}>
                 <TypeIcon kind={{ step: x.kind }} size={14} />
-                <span className="x-n">{x.name}</span>
+                <span className="x-n">{shownName(x)}</span>
                 {tag ? <span className={`x-tag${state === 'needs-you' ? ' is-needs' : ''}`}>{tag}</span> : <StateMark state={state} />}
               </button>
               {showLanes ? <ol className="x-lanes">{laneRows(s, lv, tree.filter((n) => n.lane.kind === 'agent'), 0, x.id, x.id)}</ol> : null}
@@ -517,7 +518,7 @@ function Middle(p: MiddleProps) {
     body = (
       <>
         <div className="fb-lhead">
-          <TaskHead who={[...up].reverse().concat(lane).map((x) => nameOf(x, run.lanes)).join(' › ')} step={step.name} line={lane.title} />
+          <TaskHead who={[...up].reverse().concat(lane).map((x) => nameOf(x, run.lanes)).join(' › ')} step={shownName(step)} line={lane.title} />
           <Segmented label="Show" small value={view} onChange={setView} options={[{ value: 'chat', label: 'Conversation' }, { value: 'report', label: 'Report' }]} />
         </div>
         {view === 'report' ? (
@@ -560,7 +561,7 @@ function Middle(p: MiddleProps) {
     body = (
       <>
         <Cards items={items} {...p} />
-        <ul className="fb-ragents" aria-label={`Who works in ${step.name}`}>
+        <ul className="fb-ragents" aria-label={`Who works in ${shownName(step)}`}>
           {tree.map((n) => (
             <AgentRow key={n.lane.id} n={n} now={now} onPick={() => p.onSel({ step: step.id, lane: n.lane.id })} />
           ))}
@@ -601,7 +602,7 @@ function Middle(p: MiddleProps) {
         </Frame>
       ) : (
         <div className="x-frame">
-          <div className="x-scroll" tabIndex={0} aria-label={step?.name}>
+          <div className="x-scroll" tabIndex={0} aria-label={step ? shownName(step) : undefined}>
             {body}
           </div>
         </div>
@@ -668,7 +669,7 @@ function ScriptView({ scope, step, now }: { scope: Scope; step: Step; now: numbe
   return (
     <div className="fb-rscript">
       <p className="x-cmd">
-        <TypeIcon kind={{ step: step.kind }} size={14} /> {step.name}
+        <TypeIcon kind={{ step: step.kind }} size={14} /> {shownName(step)}
         {cmd ? <code> · {cmd}</code> : null}
       </p>
       {tail.some((l) => l.trim()) ? (
@@ -690,7 +691,7 @@ function GateView({ scope, step, items, ...p }: { scope: Scope; step: Step; item
   if (items.length) return <Cards items={items} {...p} />;
   return (
     <div className="fb-rgate">
-      <p className="x-q">{'question' in step ? step.question : step.name}</p>
+      <p className="x-q">{'question' in step ? step.question : shownName(step)}</p>
       {row?.gate ? (
         <p className="x-dec">
           <Icon name="check" size={14} /> {row.gate.decision}
@@ -991,13 +992,13 @@ function Status({ scope, step, now, onFile, onPick }: { scope: Scope; step: Step
   const tries = b?.rows.find((r) => r.tries)?.tries;
   const next = nextOf(scope.wf, step.id);
   return (
-    <aside className="fb-rstat" aria-label={`${step.name}: its status`}>
+    <aside className="fb-rstat" aria-label={`${shownName(step)}: its status`}>
       <p className="x-kind">{STEP[step.kind].word}</p>
       <h2 className="x-name">
         <span className={`x-g is-${w.tone}`} title={w.word}>
           <Icon name={w.icon} size={14} />
         </span>
-        {step.name}
+        {shownName(step)}
       </h2>
       <p className="x-quiet">{[w.word, timeLine(b, items, now), tries ? triesWord(tries) : ''].filter(Boolean).join(' · ')}</p>
       {script?.tally ? (
@@ -1057,7 +1058,7 @@ function Status({ scope, step, now, onFile, onPick }: { scope: Scope; step: Step
               return (
                 <li key={j.id}>
                   <button type="button" className="fb-link" onClick={() => onPick(j.id)}>
-                    <Icon name={jw.icon} size={14} className={`x-g is-${jw.tone}`} /> {j.name}
+                    <Icon name={jw.icon} size={14} className={`x-g is-${jw.tone}`} /> {shownName(j)}
                   </button>
                 </li>
               );
@@ -1093,7 +1094,7 @@ function Status({ scope, step, now, onFile, onPick }: { scope: Scope; step: Step
             {next.map((n) => (
               <li key={`${n.step.id}${n.loop ? ':loop' : ''}`}>
                 <button type="button" className="fb-link" onClick={() => onPick(n.step.id)}>
-                  <TypeIcon kind={{ step: n.step.kind }} size={14} /> {n.loop ? `on ${n.loop.when ?? 'fail'}, back to ${n.step.name}${n.loop.max ? ` (at most ${n.loop.max} tries)` : ''}` : n.step.name}
+                  <TypeIcon kind={{ step: n.step.kind }} size={14} /> {n.loop ? `on ${n.loop.when ?? 'fail'}, back to ${shownName(n.step)}${n.loop.max ? ` (at most ${n.loop.max} tries)` : ''}` : shownName(n.step)}
                 </button>
               </li>
             ))}

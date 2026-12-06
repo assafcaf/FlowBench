@@ -4,12 +4,14 @@
  * run per item, deleting a block rejoins its neighbours, a removed decision takes its wires with
  * it, a new Library entity takes the name typed, and a workflow rename carries to its blocks.
  */
-import { validate } from '@flowbench/core';
+import { validate, workflowPorts } from '@flowbench/core';
 import type { Step, WorkflowFile } from '@flowbench/schema';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { cannotCarry, spliceOwn } from '../../src/canvas/actions';
 import { carriedPort } from '../../src/canvas/QuickAdd';
-import { addStep, addWorkflow, newEntity, removeStepJoining, renameWorkflow, setDecisions, spliceStep, typeOnward, wfOf } from '../../src/store/ops';
+import { addStep, addWorkflow, newEntity, removeStepJoining, renameWorkflow, setDecisions, spliceStep, wfOf } from '../../src/store/ops';
+import { buildFlow } from '../../src/canvas/derive';
+import { nameNow } from '../../src/store/names';
 import { exampleDoc } from '../../src/store/persist';
 
 let doc: WorkflowFile;
@@ -56,7 +58,7 @@ describe('a sub-workflow put on a wire', () => {
 });
 
 describe('types and fan-out', () => {
-  it('typing an output types the inputs it alone feeds, on through a Gate, and stops at an agent', () => {
+  it('typing an output types the inputs it feeds, on through a Gate, without writing them (ADR-0052)', () => {
     const a = addStep(doc, wf, 'agent', { agent: 'planner' });
     const w = wfOf(doc, wf)!;
     const agent = stepOf(doc, wf, a);
@@ -75,9 +77,14 @@ describe('types and fan-out', () => {
     const into = w.connections.find((c) => c.from.step === g.id && c.from.port === 'approve')!;
     into.to = { step: fix, port: 'items' };
     agent.outputs[0]!.artifact = 'tasks';
-    expect(typeOnward(doc, wf, a, 'out', 'tasks')).toEqual([stepOf(doc, wf, g.id).name, fixer.name]);
-    expect(stepOf(doc, wf, g.id).inputs?.[0]?.artifact).toBe('tasks');
-    expect(fixer.inputs[0]?.artifact).toBe('tasks');
+    const ports = workflowPorts(w, doc);
+    expect(ports.get(g.id)?.inputs[0]).toMatchObject({ artifact: 'tasks', derived: true });
+    expect(ports.get(g.id)?.outputs.find((p) => p.name === 'approve')?.artifact).toBe('tasks');
+    expect(ports.get(fix)?.inputs[0]).toMatchObject({ name: 'items', artifact: 'tasks', derived: true });
+    // derived, never stored: the person's file keeps the input as they left it
+    expect(fixer.inputs[0]?.artifact).toBeUndefined();
+    agent.outputs[0]!.artifact = 'plan';
+    expect(workflowPorts(w, doc).get(fix)?.inputs[0]?.artifact).toBe('plan');
   });
 
   it('a dispatch out of a Gate can run once per item of what the Gate passes on (core accepts it)', () => {
@@ -121,7 +128,7 @@ describe('editing without breaking the flow', () => {
     expect(wfOf(doc, wf)!.connections.some((c) => c.from.step === g.id && c.from.port === 'approve')).toBe(false);
     expect(here(doc).filter((x) => x.rule === 'F1')).toEqual([]);
     // three decisions: the message guesses no direction
-    expect(here(doc).find((x) => x.rule === 'C22' && x.at.port === 'fix')?.message).toBe(`Decision "fix" of "${gate.name}" is not connected. Connect it to the step it leads to, or an End.`);
+    expect(here(doc).find((x) => x.rule === 'C22' && x.at.port === 'fix')?.message).toBe(`Decision "fix" of "${nameNow(doc, wf, g.id)}" is not connected. Connect it to the step it leads to, or an End.`);
   });
 
   it('a wire from a port that is gone offers Remove', () => {
@@ -138,18 +145,25 @@ describe('names', () => {
     expect(newEntity(doc, 'agent')).toBe('new-agent');
   });
 
-  it('a script block is named after its script', () => {
+  it('a script block shows its script\'s name without storing one (ADR-0052)', () => {
     const id = addStep(doc, wf, 'check', { script: 'run-tests' });
-    expect(stepOf(doc, wf, id).name).toBe('Run tests');
+    expect(id).toBe('run-tests');
+    expect(stepOf(doc, wf, id).name).toBeUndefined();
+    expect(nameNow(doc, wf, id)).toBe('Run tests');
   });
 
-  it('renaming a workflow renames the blocks that still carry its old name, not ones named on purpose', () => {
+  it('renaming a workflow renames the blocks that show its name, not ones named on purpose', () => {
     const nested = addWorkflow(doc, 'New workflow');
     const a = addStep(doc, wf, 'workflow', { workflow: nested });
     const b = addStep(doc, wf, 'workflow', { workflow: nested, name: 'Each item' });
     renameWorkflow(doc, nested, 'Build each item');
     expect(wfOf(doc, nested)!.name).toBe('Build each item');
-    expect(stepOf(doc, wf, a).name).toBe('Build each item');
-    expect(stepOf(doc, wf, b).name).toBe('Each item');
+    expect(nameNow(doc, wf, a)).toBe('Build each item');
+    expect(stepOf(doc, wf, a).name).toBeUndefined();
+    expect(nameNow(doc, wf, b)).toBe('Each item');
+    // the canvas draws what the block shows, with nothing stored on it
+    const labels = buildFlow(doc, wf, []).nodes.map((n) => n.ariaLabel ?? '');
+    expect(labels.some((l) => l.includes('Build each item'))).toBe(true);
+    expect(labels.some((l) => l.includes('Each item,') || l.endsWith('Each item'))).toBe(true);
   });
 });

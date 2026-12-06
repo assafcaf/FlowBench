@@ -1,28 +1,36 @@
 /**
  * Blocks in a workflow: a new block's starting fields, removing a block and every reference to
- * it, and the ports of a Workflow block (from the nested workflow). Pure; the functions that
+ * it, and the ports of a Workflow block (derived from the nested workflow). Pure; the functions that
  * change the file mutate the draft they are given.
  */
 import type { Port, Slug, Step, StepKind, Workflow, WorkflowFile } from '@flowbench/schema';
+import { callPorts, type EffectivePort } from '../graph/index.js';
 
 /** The fields a new block of `kind` starts with, in types.ts key order. A Trigger of the root
  *  workflow starts "manual" (a slash command), any other "called" (runs as a block). */
-export function blankStep(kind: StepKind, id: Slug, name: string, o: { root?: boolean; agent?: Slug; script?: Slug; workflow?: Slug } = {}): Step {
+export function blankStep(kind: StepKind, id: Slug, name: string | undefined, o: { root?: boolean; agent?: Slug; script?: Slug; workflow?: Slug } = {}): Step {
+  const step = blank(kind, id, o);
+  // ADR-0052: a block stores a name only when the person chose one; otherwise it shows a derived one.
+  if (name !== undefined) step.name = name;
+  return step;
+}
+
+function blank(kind: StepKind, id: Slug, o: { root?: boolean; agent?: Slug; script?: Slug; workflow?: Slug }): Step {
   switch (kind) {
     case 'trigger':
-      return { id, kind, name, on: o.root ? 'manual' : 'called', outputs: [] };
+      return { id, kind, on: o.root ? 'manual' : 'called', outputs: [] };
     case 'agent':
-      return { id, kind, name, agent: o.agent ?? '', task: '', inputs: [], outputs: [] };
+      return { id, kind, agent: o.agent ?? '', task: '', inputs: [], outputs: [] };
     case 'script':
-      return { id, kind, name, script: o.script ?? '', inputs: [], outputs: [] };
+      return { id, kind, script: o.script ?? '', inputs: [], outputs: [] };
     case 'check':
-      return { id, kind, name, script: o.script ?? '' };
+      return { id, kind, script: o.script ?? '' };
     case 'gate':
-      return { id, kind, name, question: 'Go ahead?', inputs: [] };
+      return { id, kind, question: 'Go ahead?', inputs: [] };
     case 'workflow':
-      return { id, kind, name, workflow: o.workflow ?? '' };
+      return { id, kind, workflow: o.workflow ?? '' };
     case 'end':
-      return { id, kind, name, inputs: [] };
+      return { id, kind, inputs: [] };
   }
 }
 
@@ -43,39 +51,12 @@ export function removeStep(wf: Workflow, id: Slug): Slug[] {
   return gone;
 }
 
-const strip = (p: Port): Port => ({ name: p.name, ...(p.artifact ? { artifact: p.artifact } : {}) });
+const portOf = (p: EffectivePort): Port => ({ name: p.name, ...(p.artifact !== undefined ? { artifact: p.artifact } : {}) });
 
-/** Ports a Workflow block must have: the nested Trigger's outputs and its Ends' inputs (each
- *  name once). Undefined when there is no such workflow. */
+/** The ports a Workflow block running `nestedId` has (its Trigger's outputs in, its Ends' inputs
+ *  out), as `callPorts` derives them; undefined when there is no such workflow. Nothing stores
+ *  them on the block (ADR-0052). */
 export function nestedPorts(doc: WorkflowFile, nestedId: Slug): { inputs: Port[]; outputs: Port[] } | undefined {
-  const nested = doc.workflows.find((w) => w.id === nestedId);
-  if (!nested) return undefined;
-  const trigger = nested.steps.find((s) => s.kind === 'trigger');
-  const outputs: Port[] = [];
-  for (const s of nested.steps) if (s.kind === 'end') for (const p of s.inputs ?? []) if (!outputs.some((o) => o.name === p.name)) outputs.push(strip(p));
-  return { inputs: (trigger?.outputs ?? []).map(strip), outputs };
-}
-
-/** Sets a Workflow block's ports from its nested workflow (nothing for other kinds, or when the
- *  nested workflow is missing). */
-export function syncWorkflowPorts(doc: WorkflowFile, s: Step | undefined): void {
-  if (!s || s.kind !== 'workflow') return;
-  const ports = nestedPorts(doc, s.workflow);
-  if (!ports) return;
-  s.inputs = ports.inputs;
-  s.outputs = ports.outputs;
-}
-
-/** Re-syncs every Workflow block that runs `nestedId` (after its Trigger or Ends changed). */
-export function resyncCallers(doc: WorkflowFile, nestedId: Slug): void {
-  for (const w of doc.workflows) for (const s of w.steps) if (s.kind === 'workflow' && s.workflow === nestedId) syncWorkflowPorts(doc, s);
-}
-
-/** True when a Workflow block's ports differ from what its nested workflow defines. */
-export function workflowPortsStale(doc: WorkflowFile, s: Step): boolean {
-  if (s.kind !== 'workflow') return false;
-  const want = nestedPorts(doc, s.workflow);
-  if (!want) return false;
-  const key = (ps: Port[] | undefined) => JSON.stringify((ps ?? []).map((p) => [p.name, p.artifact ?? '']));
-  return key(want.inputs) !== key(s.inputs) || key(want.outputs) !== key(s.outputs);
+  const ports = callPorts(doc, nestedId);
+  return ports ? { inputs: ports.inputs.map(portOf), outputs: ports.outputs.map(portOf) } : undefined;
 }

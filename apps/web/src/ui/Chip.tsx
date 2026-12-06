@@ -8,7 +8,8 @@
  */
 import type { Slug, Step, StepKind } from '@flowbench/schema';
 import type { MouseEvent, ReactNode } from 'react';
-import { editor } from '../store/editor';
+import { editor, useEditor } from '../store/editor';
+import { nameOf } from '../store/names';
 import { entityHref, workflowHref } from '../store/route';
 import { GlyphIcon, Icon, TypeIcon, type TypeIconKind } from './Icon';
 import type { IconName } from './icons';
@@ -59,8 +60,16 @@ function Face({ icon, text, missing, added, compact, detail, trailing, picks }: 
 
 const iconOf = (kind: RefKind): TypeIconKind => (kind === 'step' ? { step: 'agent' } : { entity: kind as EntityKind | 'workflow' });
 
-const chipClass = (kind: string, o: { missing?: boolean; added?: boolean; compact?: boolean; inert?: boolean; className?: string }) =>
-  ['fb-chip', `t-${kind}`, o.missing ? 'is-missing' : '', o.added ? 'is-added' : '', o.compact ? 'is-compact' : '', o.inert ? 'is-static' : '', o.className ?? ''].filter(Boolean).join(' ');
+const chipClass = (
+  kind: string,
+  o: {
+    missing?: boolean;
+    added?: boolean;
+    compact?: boolean;
+    inert?: boolean;
+    className?: string;
+  },
+) => ['fb-chip', `t-${kind}`, o.missing ? 'is-missing' : '', o.added ? 'is-added' : '', o.compact ? 'is-compact' : '', o.inert ? 'is-static' : '', o.className ?? ''].filter(Boolean).join(' ');
 
 export function Chip({ kind, name, label, missing, added, id, compact, inert, title, onClick, className, trailing, picks, 'aria-label': ariaLabel }: ChipProps) {
   const meta = kind === 'step' ? STEP.agent : ENTITY[kind as EntityKind | 'workflow'];
@@ -114,9 +123,12 @@ export function StepChip({
   'aria-label'?: string;
 }) {
   const kind: StepKind = step.kind;
-  const tip = title ?? `${STEP[kind].word} "${step.name}"`;
+  const doc = useEditor((s) => s.doc);
+  // The name the block shows (ADR-0052); a name passed in (a block that is gone) is used as given.
+  const name = step.name ?? nameOf(doc, workflow, step.id);
+  const tip = title ?? `${STEP[kind].word} "${name}"`;
   const cls = chipClass('step', { compact, inert, className });
-  const body = <Face icon={{ step: kind }} text={step.name} compact={compact} detail={port} picks={picks} />;
+  const body = <Face icon={{ step: kind }} text={name} compact={compact} detail={port} picks={picks} />;
   if (inert)
     return (
       <span className={cls} title={tip}>

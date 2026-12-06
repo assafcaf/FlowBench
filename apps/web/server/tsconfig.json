@@ -1,0 +1,5 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "//": "The image's web server: Node, not the page (no DOM). docker/build.mjs bundles main.ts.",
+  "include": ["."]
+}

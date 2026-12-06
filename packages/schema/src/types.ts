@@ -314,8 +314,10 @@ interface StepBase {
   /** Unique inside its workflow, stable across versions; used in file names and counters. */
   id: Slug;
   kind: StepKind;
-  /** Human name shown on the canvas and in prose. */
-  name: string;
+  /** The person's own name for the block. Absent: the name is derived from what the block uses
+   *  (its workflow, agent or script; a gate from what it decides on), see `stepName` in core
+   *  (ADR-0052). */
+  name?: string;
   description?: string;
   inputs?: Port[];
   outputs?: Port[];

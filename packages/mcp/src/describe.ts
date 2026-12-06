@@ -86,7 +86,7 @@ export function describe(doc: WorkflowFile, diags: Diagnostic[]): string {
   L.push(...structureLines(doc));
   for (const wf of doc.workflows) {
     L.push(`Workflow ${wf.id} "${wf.name}"${wf.id === doc.root ? ' (root)' : ''}`);
-    const ps = workflowPorts(wf, lib);
+    const ps = workflowPorts(wf, doc);
     L.push('  steps:');
     for (const s of wf.steps) {
       const p = ps.get(s.id);

@@ -14,6 +14,8 @@ export interface TargetCtx {
   perms: Perms;
   /** This target as configured (model alias map, effort map). */
   target: ResolvedTarget;
+  /** Who gives agents their plugins' servers (CompileOptions.servers): `engine` leaves `.mcp.json` out. */
+  servers: 'harness' | 'engine';
 }
 
 export interface TargetAdapter {

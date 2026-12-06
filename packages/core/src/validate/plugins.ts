@@ -1,13 +1,12 @@
 /**
- * Plugins: F22 (a server can be reached), F23 (no credential in the file), T8 (targets that
- * do not carry plugins yet). A plugin says how to reach a system (Jira, GitHub…), never with
- * what key: credentials are named as `${NAME}` and set where the coding agent runs, or the
+ * Plugins: F22 (a server can be reached), F23 (no credential in the file). A harness that
+ * cannot take tool servers is T9 (targets.ts, by capability, ADR-0047). A plugin says how to
+ * reach a system (Jira, GitHub…), never with what key: credentials are named as `${NAME}` and set where the coding agent runs, or the
  * server signs the user in itself (OAuth, `/mcp` in Claude Code). Patterns: n8n credentials
  * (kept apart from workflows), GitHub Actions `${{ secrets.X }}`, Claude Code `.mcp.json` env
  * expansion.
  */
 import type { McpServerDef, PluginDef } from '@flowbench/schema';
-import { resolveTargets } from '../compile/targets/config.js';
 import { needKey, needOf, providersOf } from '../needs/index.js';
 import { stepAt, type Ctx } from './context.js';
 import { must } from '../fault.js';
@@ -36,7 +35,7 @@ const TOKEN_SHAPES: RegExp[] = [
 /** Environment variables a plugin reads (the `${NAME}`s in its servers), in order of use. */
 export function pluginEnv(p: PluginDef): string[] {
   const out: string[] = [];
-  for (const v of serverValues(p.servers)) for (const m of v.value.matchAll(REF)) if (m[1] !== 'CLAUDE_PROJECT_DIR' && !out.includes(must(m[1], 'm[1]'))) out.push(must(m[1], 'm[1]'));
+  for (const v of serverValues(p.servers)) for (const m of v.value.matchAll(REF)) if (m[1] !== 'CLAUDE_PROJECT_DIR' && m[1] !== 'FLOWBENCH_STEP_DIR' && !out.includes(must(m[1], 'm[1]'))) out.push(must(m[1], 'm[1]'));
   return out;
 }
 
@@ -99,21 +98,6 @@ export function checkPlugins(ctx: Ctx): void {
       );
     }
   });
-  checkPluginTargets(ctx);
-}
-
-/** T8: only Claude Code gets plugins in this version. */
-function checkPluginTargets(ctx: Ctx): void {
-  const used = new Set<string>();
-  for (const { g } of ctx.workflows()) for (const s of g.steps) if (s.kind === 'agent') used.add(s.agent);
-  const agents = ctx.file.library.agents.map((a, i) => ({ a, i })).filter(({ a }) => used.has(a.name) && a.plugins?.length);
-  if (!agents.length) return;
-  for (const t of resolveTargets(ctx.file, ctx.targetIds)) {
-    if (t.id === 'claude') continue;
-    const on = t.id === 'codex' ? 'Codex' : 'Pi';
-    for (const { a, i } of agents)
-      ctx.report('T8', { entity: { kind: 'agent', name: a.name }, pointer: `/library/agents/${i}/plugins` }, `Agent "${a.name}" uses ${must(a.plugins, 'a.plugins').map((x) => `"${x}"`).join(', ')}, which ${on} does not get in this version: there it runs without those tools. Accept it, or leave ${on} out of the targets.`);
-  }
 }
 
 /**

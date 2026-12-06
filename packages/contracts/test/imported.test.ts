@@ -34,6 +34,8 @@ describe('import/0 (CONV3)', () => {
     expect(checkImported([{ ...run, seq: 1, at: AT }]).ok).toBe(false);
     expect(checkImported([{ ...run, runId: 'a b', seq: 1, at: AT }]).ok).toBe(false);
     expect(isImportedStart(run)).toBe(true);
+    // a log written at import/0, before plans pinned tool servers, stays readable (ADR-0047)
+    expect(checkImported([{ ...run, contract: 'import/0', seq: 1, at: AT }, { ...chunk, seq: 2, at: AT }]).ok).toBe(true);
   });
 
   it('CONV3: a part names its run and where it starts, within the bounds', () => {

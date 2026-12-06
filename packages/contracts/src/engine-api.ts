@@ -14,7 +14,8 @@ import { EngineCommands } from './engine.js';
 // 1.7: RunStarted carries the run folder's layout (ADR-0049)
 // 1.8: readiness and the machine's setup (ADR-0046)
 // 1.9: `resumeHalt`, one way on from every halt (ADR-0051); `retry` stays as its deprecated alias.
-export const ENGINE_API_CONTRACT = 'engine-api/1.9';
+// 1.10: a harness's readiness says what tool servers it takes and its folder slots; plans pin tool servers (ADR-0047)
+export const ENGINE_API_CONTRACT = 'engine-api/1.10';
 export const ENGINE_API_SERVICE = 'engine-api';
 
 /** The header every request names its contract in, and the one that carries the service token. */

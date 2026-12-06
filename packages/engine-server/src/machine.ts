@@ -126,7 +126,7 @@ export class Machine implements MachineSetup {
 
   private command(harness: string, def: SetupHarness, seed: AgentCommand | undefined): AgentCommand {
     // what the store does not say (session meta, options) is the seed's for the same harness
-    return AgentCommand.parse({ ...(seed ?? {}), command: def.command, args: def.args, env: def.env, target: harness, ...(def.readiness !== undefined ? { readiness: def.readiness } : seed?.readiness !== undefined ? { readiness: seed.readiness } : {}) });
+    return AgentCommand.parse({ ...(seed ?? {}), command: def.command, args: def.args, env: def.env, target: harness, ...(def.readiness !== undefined ? { readiness: def.readiness } : seed?.readiness !== undefined ? { readiness: seed.readiness } : {}), ...(def.toolServers !== undefined ? { toolServers: def.toolServers } : seed?.toolServers !== undefined ? { toolServers: seed.toolServers } : {}), ...(def.folderSlots !== undefined ? { folderSlots: def.folderSlots } : seed?.folderSlots !== undefined ? { folderSlots: seed.folderSlots } : {}) });
   }
 
   /** A secret value: the store's, else the environment's; an empty value is none. */
@@ -138,7 +138,7 @@ export class Machine implements MachineSetup {
   /** What the machine is set up with, without a secret's value. */
   view(): SetupView {
     const stored = this.o.store.harnesses();
-    const harnesses = [...this.agents()].map(([harness, a]) => ({ harness, command: a.command, args: a.args, ...(a.readiness !== undefined ? { readiness: a.readiness } : {}), from: stored.has(harness) ? ('setup' as const) : ('environment' as const) }));
+    const harnesses = [...this.agents()].map(([harness, a]) => ({ harness, command: a.command, args: a.args, ...(a.readiness !== undefined ? { readiness: a.readiness } : {}), ...(a.toolServers !== undefined ? { toolServers: a.toolServers } : {}), ...(a.folderSlots !== undefined ? { folderSlots: a.folderSlots } : {}), from: stored.has(harness) ? ('setup' as const) : ('environment' as const) }));
     return { harnesses, secrets: this.o.store.secretNames().map((name) => ({ name, from: 'setup' as const })) };
   }
 

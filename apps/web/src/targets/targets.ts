@@ -78,7 +78,7 @@ export const FROM_WORDS: Record<ModelFrom, string> = {
   session: "the main session's model (inherit)",
 };
 
-/** What each target cannot carry: its T-rule findings (T1–T8), validated for that target alone. */
+/** What each target cannot carry: its T-rule findings (T rules), validated for that target alone. */
 export function degrades(doc: WorkflowFile, ids: TargetId[] = targetIds(doc)): Record<string, Diagnostic[]> {
   const out: Record<string, Diagnostic[]> = {};
   for (const id of ids) out[id] = validate(doc, { targets: [id] }).filter((d) => /^T\d/.test(d.rule));

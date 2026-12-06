@@ -82,6 +82,8 @@ const Agent = z.strictObject({
   startedBy: id.optional(),
   talksTo: z.array(id),
   needs: z.array(z.strictObject({ capability: z.string().min(1), optional: z.boolean() })).optional(),
+  /** The tool servers of its agent's own plugins, by name in the plan's `servers` (ADR-0047): the engine gives every turn of the step these, on every harness. */
+  servers: z.array(z.string().min(1)).optional(),
   /**
    * Its message connections (ADR-0019): when its turn wrote `file` anew, the engine delivers it to
    * `to` (an agent step of the same workflow) if that step is working then; else it is dropped. A
@@ -152,11 +154,27 @@ const Workflow = z.strictObject({
   isRoot: z.boolean(),
 });
 
+/** A server's name as plugins name it (and its tools: `mcp__<name>__…`). */
+export const ServerName = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, 'a server name is letters, digits, "-" or "_"');
+
+/**
+ * One tool server as the Library's plugin defines it (ADR-0047), pinned with the version: how to
+ * reach it, with each credential only as a `${NAME}` slot the engine fills when a turn starts.
+ */
+export const PlanServer = z.discriminatedUnion('transport', [
+  z.strictObject({ transport: z.literal('stdio'), command: z.string().min(1), args: z.array(text), env: z.record(z.string().min(1), text) }),
+  z.strictObject({ transport: z.literal('http'), url: z.string().min(1), headers: z.record(z.string().min(1), text) }),
+  z.strictObject({ transport: z.literal('sse'), url: z.string().min(1), headers: z.record(z.string().min(1), text) }),
+]);
+export type PlanServer = z.infer<typeof PlanServer>;
+
 export const RunPlanSchema = z.strictObject({
   format: z.literal(RUN_PLAN_FORMAT),
   workflows: z.record(id, Workflow),
   entries: z.array(z.strictObject({ command: z.string().min(1), workflow: id, trigger: id })),
   policy: z.strictObject({ checkTries: count(PLAN_LIMITS.policyMax).optional(), sameAsks: count(PLAN_LIMITS.policyMax).optional() }).optional(),
+  /** Every tool server the version's plugins define, by name (ADR-0047): a binding and an agent step name them here. Absent in plans made before it. */
+  servers: z.record(ServerName, PlanServer).optional(),
 });
 
 export type RunPlanContract = z.infer<typeof RunPlanSchema>;
@@ -219,6 +237,7 @@ export function checkRunPlan(input: unknown, root: string): Result<RunPlanContra
       }
       if (s.kind === 'workflow' && !(s.workflow in plan.workflows)) problems.push(`${where} runs the workflow ${s.workflow}, which is not in the plan`);
       if (s.kind === 'agent' && s.startedBy !== undefined) step(s.startedBy, `${where} startedBy`);
+      for (const server of s.kind === 'agent' ? (s.servers ?? []) : []) if (!(server in (plan.servers ?? {}))) problems.push(`${where} uses the tool server ${server}, which is not in the plan's servers`);
       for (const m of s.kind === 'agent' ? (s.sends ?? []) : []) {
         const to = wf.steps[m.to];
         if (to?.kind !== 'agent' || to.items !== undefined || m.to === sKey) problems.push(`${where} sends a message to ${m.to}, which is not another agent step of its workflow run once`);

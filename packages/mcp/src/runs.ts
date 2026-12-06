@@ -35,7 +35,7 @@ export const DOOR = '/__flowbench/gateway';
 /** How often `wait_for_run` without a run looks at the list again (there is no stream of every run). */
 export const LIST_EVERY_MS = 3000;
 export const PORTS = [5173, 5174, 5175, 5176, 5177, 5178, 5179];
-const FINISHED: RunState[] = ['done', 'failed', 'abandoned'];
+const FINISHED: RunState[] = ['done', 'failed', 'cancelled', 'abandoned'];
 const TEXT_MAX = 600;
 /** How much of a run file one read_run_file answers. */
 const FILE_CUT = 20_000;
@@ -410,7 +410,7 @@ export const RUN_TOOLS: RunToolDef[] = [
     description:
       'Runs, newest first, one short row each: rid, #n and title, workflow, repo, state (running, needs-you, stopped, done, failed, abandoned), the step it is at, how many things wait on a person. Filter by state, or search words (the same search as the app: title, workflow, repo, branch, command; is:failed names a state).',
     input: {
-      state: z.enum(['running', 'needs-you', 'stopped', 'done', 'failed', 'abandoned', 'unfinished']).optional().describe('Only runs in this state; "unfinished" = running, needs-you or stopped.'),
+      state: z.enum(['running', 'needs-you', 'stopped', 'done', 'failed', 'cancelled', 'abandoned', 'unfinished']).optional().describe('Only runs in this state; "unfinished" = running, needs-you or stopped.'),
       q: z.string().optional().describe('Search words, as in the app.'),
       project: z.string().optional().describe("The app's project id: its runs plus runs that belong to none."),
       limit: z.number().int().min(1).max(100).optional().describe('Default 20.'),

@@ -19,6 +19,7 @@ export const RUN_STATE: Record<RunState, StateWord> = {
   stopped: { icon: 'stop', word: 'Stopped', tone: 'neutral' },
   done: { icon: 'check', word: 'Done', tone: 'done' },
   failed: { icon: 'error', word: 'Failed', tone: 'failed' },
+  cancelled: { icon: 'stop', word: 'Cancelled', tone: 'neutral' },
   abandoned: { icon: 'blocked', word: 'Abandoned', tone: 'neutral' },
 };
 
@@ -57,7 +58,7 @@ export const BLOCK_STATE: Record<BlockState, StateWord> = {
 export const stepWord = (s: Pick<StepRow, 'status' | 'waiting' | 'stopped' | 'abandoned'>): StateWord => (s.waiting ? RUN_STATE['needs-you'] : s.abandoned ? ABANDONED_STEP : s.stopped ? STOPPED_STEP : STEP_STATUS[s.status ?? 'none']);
 
 /** A run whose work is over: nothing more will happen without a new run. */
-export const isFinished = (s: RunState): boolean => s === 'done' || s === 'failed' || s === 'abandoned';
+export const isFinished = (s: RunState): boolean => s === 'done' || s === 'failed' || s === 'cancelled' || s === 'abandoned';
 
 /** "try 2 of 3" */
 export const triesWord = (t: { k: number; max: number }): string => `try ${t.k} of ${t.max}`;

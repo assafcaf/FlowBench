@@ -15,6 +15,7 @@
  */
 import { checkEvent, checkRunPlan, type EngineEvent, type InstanceId, type PlanStep, type PlanWf, type RunPlanContract } from '@flowbench/contracts';
 import { EngineFault, TERMINAL, apply as applyCore, emptyState, instId, openerOf, parseInst, scopeChain, type RunState as CoreState } from '@flowbench/engine';
+import { endState } from './end.js';
 import { RunViewFault, VIEW_LIMITS, room } from './fault.js';
 
 /** Where a line of the review points: one of the run's own steps (the root workflow's), and when. */
@@ -74,7 +75,7 @@ export interface ReviewNote {
 }
 
 /** How the run ended, as far as the log says. */
-export type ReviewEnd = 'running' | 'stopped' | 'done' | 'failed' | 'abandoned' | 'faulted';
+export type ReviewEnd = 'running' | 'stopped' | 'done' | 'failed' | 'cancelled' | 'abandoned' | 'faulted';
 
 export interface RunReview {
   runId: string;
@@ -532,7 +533,7 @@ export class ReviewFold {
         this.paused.clear();
         break;
       case 'RunEnded':
-        this.end = { kind: e.result === 'abandoned' ? 'abandoned' : FAILED.test(e.result) ? 'failed' : 'done', at: e.at, result: e.result, ...(e.why !== undefined ? { why: e.why } : {}) };
+        this.end = { kind: e.result === 'abandoned' ? 'abandoned' : endState(e.result), at: e.at, result: e.result, ...(e.why !== undefined ? { why: e.why } : {}) };
         this.closeAll(e.at);
         break;
       case 'RunFaulted':
@@ -755,7 +756,7 @@ export class ReviewFold {
     if (end && end.kind !== 'done') {
       const at = steps.find((x) => x.state === 'unfinished' || x.state === 'halted');
       const title = end.kind === 'abandoned' ? 'The run was abandoned' : end.kind === 'stopped' ? 'The run is stopped' : end.kind === 'faulted' ? 'The engine stopped the run on a fault' : `The run ended ${end.result ?? 'failed'}`;
-      const why = end.why ?? (end.result !== undefined && end.kind === 'failed' ? `Its workflow ended with ${end.result}.` : undefined);
+      const why = end.why ?? (end.result !== undefined && (end.kind === 'failed' || end.kind === 'cancelled') ? `Its workflow ended with ${end.result}.` : undefined);
       notes.push({ id: 'ended', kind: 'ended', title, refs: [{ text: `${at ? `At ${at.name}` : 'After its last step'}${why !== undefined ? `: ${cut(oneLine(why), 300)}` : ''}`, ...(at ? { step: at.id } : {}), at: end.at }] });
     }
     return notes;
@@ -771,8 +772,6 @@ export class ReviewFold {
   }
 }
 
-/** A result the workflow ends with that says it did not go well (as the run view reads it, V8). */
-const FAILED = /fail|cancel/i;
 
 /** Every loop a workflow's routes name. */
 function loopsOf(wf: PlanWf): Array<{ key: string; max: number; to: string }> {

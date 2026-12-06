@@ -51,25 +51,43 @@ const pending = new Map();
 let nextId = 1;
 let sessionN = 0;
 
-/** Sessions outlive the process, as a real agent's do: kept beside the record (when there is one). */
-const sessionsFile = script.record ? `${script.record}.sessions.json` : undefined;
-const readStore = () => {
+/**
+ * Sessions outlive the process, as a real agent's do: kept beside the record (when there is one),
+ * one file per session (only the process that holds a session writes it), so agent processes that
+ * run at once never write over each other's state.
+ */
+const sessionsDir = script.record ? `${script.record}.sessions` : undefined;
+const sessionFile = (id) => join(sessionsDir, `${encodeURIComponent(id)}.json`);
+const storedSession = (id) => {
+  if (!sessionsDir) return {};
   try {
-    return sessionsFile ? JSON.parse(readFileSync(sessionsFile, 'utf8')) : {};
+    const v = JSON.parse(readFileSync(sessionFile(id), 'utf8'));
+    return v && typeof v.n === 'number' ? { n: v.n, first: v.first, rule: v.rule } : {};
   } catch {
     return {};
   }
 };
-const storedSession = (id) => {
-  const v = readStore()[id];
-  return v && typeof v.n === 'number' ? { n: v.n, first: v.first, rule: v.rule } : {};
-};
 const saveSession = (id, s) => {
-  if (!sessionsFile) return;
-  const all = readStore();
-  all[id] = { n: s.n, first: s.first, rule: s.rule };
-  mkdirSync(dirname(sessionsFile), { recursive: true });
-  writeFileSync(sessionsFile, JSON.stringify(all));
+  if (!sessionsDir) return;
+  mkdirSync(sessionsDir, { recursive: true });
+  writeFileSync(sessionFile(id), JSON.stringify({ n: s.n, first: s.first, rule: s.rule }));
+};
+/**
+ * Takes one of the `times` sessions rule `i` may serve, across processes: each use is a file made
+ * with O_EXCL, so two processes that ask at once never both get the last one.
+ */
+const takeUse = (i, times) => {
+  if (!sessionsDir) return true;
+  mkdirSync(sessionsDir, { recursive: true });
+  for (let k = 0; k < times; k++) {
+    try {
+      writeFileSync(join(sessionsDir, `rule-${i}-${k}`), '', { flag: 'wx' });
+      return true;
+    } catch (e) {
+      if (e?.code !== 'EEXIST') throw e;
+    }
+  }
+  return false;
 };
 const send = (m) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...m })}\n`);
 const record = (entry) => {
@@ -117,16 +135,10 @@ export function outputsOf(brief) {
  */
 function ruleFor(first) {
   const rules = script.rules ?? [];
-  const used = readStore().__rules ?? {};
   for (let i = 0; i < rules.length; i++) {
     const r = rules[i];
     if (!new RegExp(r.match, 's').test(first)) continue;
-    if (r.times !== undefined && (used[i] ?? 0) >= r.times) continue;
-    if (r.times !== undefined && sessionsFile) {
-      const all = readStore();
-      all.__rules = { ...(all.__rules ?? {}), [i]: (used[i] ?? 0) + 1 };
-      writeFileSync(sessionsFile, JSON.stringify(all));
-    }
+    if (r.times !== undefined && !takeUse(i, r.times)) continue;
     return i;
   }
   return -1;

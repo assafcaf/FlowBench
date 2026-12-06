@@ -11,6 +11,7 @@
 import { checkEvent, checkRunPlan, type EffectInput, type EngineEvent, type InstanceId, type PlanStep, type PlanWf, type RunPlanContract, type ScopeId } from '@flowbench/contracts';
 import { EngineFault, apply as applyCore, childScope, emptyState, inFlight, instId, label, parseInst, type InstState, type RunState as CoreState } from '@flowbench/engine';
 import type { AnswerOption, CopyMerge, CopyPass, CopyRow, CopySet, Lane, NeedsItem, PlanEntry, RunState, RunSummary, RunView, StepRow, StepStatus, TranscriptLine } from '@flowbench/schema/runs';
+import { endState } from './end.js';
 import { LIMIT_NAMES, RunViewFault, VIEW_LIMITS, need, room, type ViewLimits } from './fault.js';
 import { answerLabel, copyLabel, firstLine, itemTitle, outputPaths, short, shown, sumTokens, type RawTokens } from './words.js';
 
@@ -28,6 +29,7 @@ export const HALT_ABANDON = 'abandon';
 export const REPLY = 'reply';
 /** The result a run given up ends with (the engine's `abandon` command). */
 const ABANDONED = 'abandoned';
+
 
 /** The engine command a person's answer on the run page becomes (`commandFor`). */
 export type EngineCommandFor =
@@ -794,7 +796,7 @@ export class RunFold {
     const { steps, copies } = this.stepRows();
     const items = this.itemList();
     const summary = this.summaryOf(steps, items);
-    const finished = summary.state === 'done' || summary.state === 'failed' || summary.state === 'abandoned';
+    const finished = summary.state === 'done' || summary.state === 'failed' || summary.state === 'cancelled' || summary.state === 'abandoned';
     const turning = !finished && !this.core.stopped && inFlight(this.core).some((ef) => ef.input.kind === 'turn');
     const request = this.request();
     const run: RunView = {
@@ -823,11 +825,11 @@ export class RunFold {
     let state: RunState;
     if (this.core.faulted !== undefined) state = 'failed';
     else if (this.core.ended?.result === ABANDONED) state = 'abandoned';
-    else if (this.core.ended) state = /failure|cancel/i.test(this.core.ended.result) ? 'failed' : 'done';
+    else if (this.core.ended) state = endState(this.core.ended.result);
     else if (this.core.stopped) state = 'stopped';
     else if (open.length) state = 'needs-you';
     else state = 'running';
-    const finished = state === 'done' || state === 'failed' || state === 'abandoned';
+    const finished = state === 'done' || state === 'failed' || state === 'cancelled' || state === 'abandoned';
     const note = this.core.faulted ?? (state === 'abandoned' ? this.core.ended?.why : undefined) ?? (finished ? undefined : halt?.item.question);
     const current = finished ? undefined : steps.find((s) => s.status === 'start')?.name;
     const entry = this.plan().entries.find((x) => x.workflow === this.core.workflow);

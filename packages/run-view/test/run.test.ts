@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { EngineEvent, PlanGate, PlanRoute, PlanScript, PlanStep, PlanWf, RunPlanContract } from '@flowbench/contracts';
 import type { NeedsItem, RunView } from '@flowbench/schema/runs';
 import type { RunFold} from '../src/index.js';
-import { haltInstOf } from '../src/index.js';
+import { endState, haltInstOf } from '../src/index.js';
 import { agent, askingAgent, askOnce, drive, foldAll, logOf, planOf, present, started, type Answer, type Driven } from './support.js';
 
 const go: PlanRoute = { go: { skip: [] } };
@@ -97,6 +97,20 @@ describe('RV6 the run state is worked out from its events', () => {
     const failed: PlanWf = { ...main, steps: { ...main.steps, end: { id: 'end', key: 'main.end', name: 'End', kind: 'end', result: 'failure' } } };
     const d = await drive({ ...p, workflows: { main: failed } });
     expect(viewOf(d).run.state).toBe('failed');
+  });
+
+  it('RV6: cancelled, never failed, when the root ended at a cancelled End (the author\'s own stop)', async () => {
+    const p = planOf([agent('design')], [['design']]);
+    const main = present(p.workflows['main'], 'main');
+    const cancelled: PlanWf = { ...main, steps: { ...main.steps, end: { id: 'end', key: 'main.end', name: 'End', kind: 'end', result: 'cancelled' } } };
+    const d = await drive({ ...p, workflows: { main: cancelled } });
+    const v = viewOf(d).run;
+    expect(v.state).toBe('cancelled');
+    expect(v.endedAt).toBe(d.log.at(-1)?.at);
+    expect(v.current).toBeUndefined();
+    expect(endState('cancelled')).toBe('cancelled');
+    expect(endState('failure')).toBe('failed');
+    expect(endState('success')).toBe('done');
   });
 
   it('RV6: a fault fails the run, with the fault as its note', () => {

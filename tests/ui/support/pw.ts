@@ -38,6 +38,8 @@ export interface Page {
   on(event: 'console', fn: (m: { type(): string; text(): string }) => void): void;
   on(event: 'response', fn: (r: { status(): number; url(): string; request(): { method(): string }; text(): Promise<string> }) => void): void;
   keyboard: { press(key: string): Promise<void>; type(text: string): Promise<void> };
+  /** HTTP in the page's own session (its cookies): only support/log.ts uses it, to read facts. */
+  request: { get(url: string, o?: { headers?: Record<string, string> }): Promise<{ ok(): boolean; status(): number; text(): Promise<string>; json(): Promise<unknown> }> };
   close(): Promise<void>;
 }
 

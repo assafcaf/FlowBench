@@ -3,7 +3,8 @@
  * with. One definition for the server (packages/studio), the app (apps/web) and the MCP tools
  * (packages/mcp), which import them as types. Server-only state (the run record) stays in studio.
  */
-export type RunState = 'running' | 'needs-you' | 'stopped' | 'done' | 'failed' | 'abandoned';
+/** `cancelled`: the workflow itself ended at an End whose result is cancelled (a deliberate stop the author defined), never a failure. */
+export type RunState = 'running' | 'needs-you' | 'stopped' | 'done' | 'failed' | 'cancelled' | 'abandoned';
 export type StepStatus = 'start' | 'done' | 'failed' | 'rejected' | 'blocked' | 'skip';
 
 export interface StepRow {

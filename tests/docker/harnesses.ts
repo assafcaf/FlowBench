@@ -206,6 +206,16 @@ async function main(): Promise<void> {
     compose(['up', '-d', '--build', '--wait', '--wait-timeout', '600']);
     check(true, 'every service is healthy (the engine found codex-acp and pi-acp)');
 
+    step('2a. the tool-server launchers run as the user the engine became (AC22)');
+    // the engine starts as root and drops to its user in-process (ADR-0054): read that user from the
+    // running process, not from the image, and run each launcher as it
+    const uid = compose(['exec', '-T', 'engine', 'awk', '/^Uid:/ { print $3 }', '/proc/1/status']).trim();
+    check(/^[1-9][0-9]*$/.test(uid), `the engine runs as a user that is not root (uid ${uid})`);
+    for (const launcher of ['uvx', 'npx']) {
+      const version = compose(['exec', '-T', '-u', uid, 'engine', launcher, '--version']).trim();
+      check(version.length > 0, `${launcher} --version runs as uid ${uid} (${version})`);
+    }
+
     step('2b. Codex signs in with the key in .env, as docs/docker.md says (AC21)');
     // the premise, in the image's own codex-acp: a set key signs nothing in until the client asks
     const bare = compose(['exec', '-T', '-u', 'node', '-e', 'CODEX_HOME=/tmp/codex-bare', 'engine', 'sh', '-c', 'mkdir -p "$CODEX_HOME" && exec env -u OPENAI_API_KEY -u CODEX_API_KEY node -e "$1"', 'bare', ACP_NEW_SESSION]).trim();

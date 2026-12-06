@@ -13,7 +13,7 @@ The reason for the engine copy was credentials (ADR-0040). Credentials are value
 
 ## Decision
 
-1. **The Library plugin is the one definition** of each of its servers. Secrets appear in it only as `${NAME}` slots. The version pins the definitions with everything else, and a run's bindings carry the definitions, not names.
+1. **The Library plugin is the one definition** of each of its servers. Secrets appear in it only as `${NAME}` slots. The plan pins the definitions (`plan.servers`, part of the version and so of its hash); bindings and agent steps name them. A run's start carries no definitions.
 2. **The engine supplies only values**: it fills `${NAME}` from its secret store (ADR-0046) when a turn starts, as ADR-0040 already does, and keeps them out of agents' reach as ADR-0040 says. `FLOWBENCH_ENGINE_SERVERS` stays only as a per-machine override (a local path to a program) and is reported as such in readiness.
 3. **Every tool server reaches a turn through ACP `mcpServers`**, the step's needs and the agent's own plugins alike, for every harness. In engine runs the harness carries no server entries in `.mcp.json`; the compiler's engine target leaves them out. `.mcp.json` stays for a harness installed in a repository for use outside FlowBench (ADR-0048).
 4. **Compile against a target** (ADR-0046) reports a server whose transport the harness does not take, a missing secret, or a missing program, on the plugin page and in the Run dialog, before a run is tried.
@@ -21,7 +21,7 @@ The reason for the engine copy was credentials (ADR-0040). Credentials are value
 ## Consequences
 
 - A new user adds a plugin once and types its token once, in Settings.
-- T8's warning for Codex and Pi agent plugins goes away: they get the same servers as Claude Code.
+- T8 is deleted: Codex agents get the same servers as Claude Code. An agent with plugins, or a step with needs, on a harness that takes no tool servers is an error (T9), decided by capability (the machine's readiness `toolServers`, else the harness's declared default: Pi none), never by the harness's name.
 - A plugin's stdio command runs on the engine machine. That is the same trust a workflow's scripts already have; the engine runs only programs that exist there, and readiness names any that don't.
 
 ## Alternatives considered

@@ -14,8 +14,9 @@ import { EffectInput, EffectResult, Progress, RunLayout, RunPlace } from './engi
 
 // 1.1: `perform.pinned` carries the run folder's layout (ADR-0049)
 // 1.2: a tool call's progress carries its id and status from its start (`call`, `status`; ADR-0051)
-// 1.3: `perform.pinned.layout` may be 3 (ADR-0049 amendment 1).
-export const WORKER_CONTRACT = 'worker/1.3';
+// 1.3: a turn effect names its tool servers with their pinned definitions (ADR-0047)
+// 1.4: `perform.pinned.layout` may be 3 (ADR-0049 amendment 1).
+export const WORKER_CONTRACT = 'worker/1.4';
 export const WORKER_SERVICE = 'worker';
 
 /** A call's id: the engine's effect id. */

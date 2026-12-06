@@ -1,7 +1,7 @@
 /** Target rules T1–T7 (docs/research/harness-targets.md §3.4). */
 import { TARGET_IDS, type AgentDef } from '@flowbench/schema';
 import { CODEX_BUILTIN_SKILLS, CODEX_HOOK_EVENTS, EXEC_REPLACED_TOOLS, PI_BUILTIN_COMMANDS, PI_HOOK_EVENTS, PI_TOOLS } from '../compile/targets/caps.js';
-import { DEFAULT_ORCHESTRATION, harnessOfAgent, isTargetId, resolveTargets, targetConfigs, type ResolvedTarget } from '../compile/targets/config.js';
+import { DEFAULT_ORCHESTRATION, harnessOfAgent, toolServersOn, isTargetId, resolveTargets, targetConfigs, type ResolvedTarget } from '../compile/targets/config.js';
 import { bashPrefix, modelFor } from '../compile/targets/exec.js';
 import { stagesOf } from '../graph/index.js';
 import { needsOf } from '../needs/index.js';
@@ -47,20 +47,24 @@ export function checkTargets(ctx: Ctx): void {
   checkHarnessNeeds(ctx);
 }
 
-/** Harnesses whose ACP adapter takes no tool servers in a session (pi-acp 0.0.35 drops them). */
-const NO_TOOL_SERVERS: readonly string[] = ['pi'];
-
-/** T9: a step that needs a kind of tool runs on a harness that can be given its servers. */
+/**
+ * T9 (ADR-0047): an agent step is given tool servers (its needs', its agent's plugins') only on a
+ * harness that takes them. What a harness takes is a capability, never its name: the machine's
+ * readiness when checked against one, else the harness's declared default (`TOOL_SERVERS`).
+ */
 function checkHarnessNeeds(ctx: Ctx): void {
   for (const { wf, wi, g } of ctx.workflows())
     for (const s of g.steps) {
-      const needs = needsOf(s);
-      if (s.kind !== 'agent' || !needs.length) continue;
+      if (s.kind !== 'agent') continue;
       const a = ctx.agents.get(s.agent);
       if (!a) continue; // F1 names it
       const h = harnessOfAgent(ctx.file, a, ctx.targetIds);
-      if (!NO_TOOL_SERVERS.includes(h)) continue;
-      ctx.report('T9', stepAt(wf, wi, s, '/needs'), `"${s.name}" needs ${needs.map((n) => `a ${n.capability}`).join(' and ')}, but its agent "${a.name}" runs on ${isTargetId(h) ? NAME[h] : h}, which cannot be given tool servers yet. Run "${a.name}" on Claude Code or Codex, or take the needs off the step.`);
+      if (toolServersOn(h, ctx.machineToolServers) !== 'none') continue;
+      const on = isTargetId(h) ? NAME[h] : h;
+      const needs = needsOf(s);
+      if (needs.length) ctx.report('T9', stepAt(wf, wi, s, '/needs'), `"${s.name}" needs ${needs.map((n) => `a ${n.capability}`).join(' and ')}, but its agent "${a.name}" runs on ${on}, which takes no tool servers. Run "${a.name}" on a harness that does, or take the needs off the step.`);
+      const plugins = a.plugins ?? [];
+      if (plugins.length) ctx.report('T9', stepAt(wf, wi, s, '/agent'), `"${s.name}" runs agent "${a.name}", which uses ${plugins.map((x) => `"${x}"`).join(', ')}, on ${on}, which takes no tool servers: the step would run without them. Run "${a.name}" on a harness that does, or take the plugins off it.`);
     }
 }
 

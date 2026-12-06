@@ -7,7 +7,7 @@
  * state between turns: the session to continue comes in the effect, from the run's log.
  */
 import { isAbsolute, relative, resolve } from 'node:path';
-import type { Binding, EffectInput, EffectResult, Need } from '@flowbench/contracts';
+import type { Binding, EffectInput, EffectResult, Need, PlanServer } from '@flowbench/contracts';
 import type { WorkerCtx } from '@flowbench/engine';
 import { filesInCheckout, type RunPlace, type Workspace } from './workspace.js';
 
@@ -33,6 +33,8 @@ export interface TurnCall {
   needs?: Need[];
   /** The servers the run bound to those needs (RunStarted): the runner gives the agent exactly these. */
   bindings?: Binding[];
+  /** Every tool server the turn is given (ADR-0047): by session name, its server, the plan's definition when pinned. */
+  servers?: Array<{ as: string; server: string; def?: PlanServer | undefined }>;
   /** `{param:<name>}` left in the text and brief, to fill from the secret store under `secret`; never logged. */
   secrets?: Array<{ param: string; secret: string }>;
   /** Folders the agent may read besides its own (the run's files live in the main checkout). */
@@ -109,6 +111,7 @@ export async function runTurn(ws: Workspace, runner: TurnRunner, e: Extract<Effe
     ...(e.item !== undefined ? { item: e.item } : {}),
     ...(e.needs !== undefined && e.needs.length > 0 ? { needs: e.needs } : {}),
     ...(e.bindings !== undefined && e.bindings.length > 0 ? { bindings: e.bindings } : {}),
+    ...(e.servers !== undefined && e.servers.length > 0 ? { servers: e.servers } : {}),
     ...(e.secrets !== undefined && e.secrets.length > 0 ? { secrets: e.secrets } : {}),
     readDirs,
     env: ws.kitEnv,

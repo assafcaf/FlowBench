@@ -189,4 +189,79 @@ describe('a dressed harness runs end to end on the engine', { timeout: 180_000 }
     expect(git(repo, 'rev-parse', '--abbrev-ref', 'HEAD').trim()).toBe('main');
     expect(readdirSync(repo).includes('.work')).toBe(false);
   });
+
+  it('a Library plugin\'s server needs no engine configuration: the plan names its missing secret, and once it is set the turn gets the server (ADR-0047, QA P5-6)', async () => {
+    // the picked tracker is an HTTP server with a token, defined only in the workflow's Library
+    const doc = JSON.parse(readFileSync(WF, 'utf8')) as WorkflowFile;
+    const URL_ = 'http://127.0.0.1:9/mcp';
+    for (const p of doc.library.plugins ?? []) if (p.name === TRACKER) p.servers = [{ name: 'tickets-b-mcp', transport: 'http', url: URL_, headers: { Authorization: 'Bearer ${TICKETS_TOKEN}' } }];
+    const wf = join(tmp('library-server-wf'), 'workflow.json');
+    writeFileSync(wf, JSON.stringify(doc));
+    const repo = tmp('library-server-repo');
+    sh(repo, 'git', ['init', '-q', '-b', 'main']);
+    git(repo, 'config', 'user.name', 'e2e');
+    git(repo, 'config', 'user.email', 'e2e@example.invalid');
+    commit(repo, 'start');
+    const dressed = fb('dress', wf, repo, '--apply', '--set', `test_command=${TEST_COMMAND}`, '--set', `use_tracker=${TRACKER}`);
+    expect(dressed.code, dressed.out + dressed.err).toBe(0);
+    commit(repo, 'dress');
+
+    const m = mockScript({
+      rules: [
+        { match: 'Write the spec', turns: [{ write: 'outputs', text: '# Spec\n' }] },
+        { match: 'Write the code', turns: [{ write: 'outputs', text: 'export const flag = true;\n' }] },
+      ],
+      default: [{ say: 'No rule for this step.', write: false }],
+    });
+    const data = tmp('library-server-data');
+    const bash: Record<string, string> = process.platform === 'win32' ? { FLOWBENCH_ENGINE_BASH: process.env['FLOWBENCH_BASH'] ?? 'C:\\Program Files\\Git\\bin\\bash.exe' } : {};
+    // no FLOWBENCH_ENGINE_SERVERS and no TICKETS_TOKEN: the engine knows nothing of the plugin but its pinned definition
+    const running = await app({
+      ...bash,
+      FLOWBENCH_ENGINE_DATA_DIR: join(data, 'engine'),
+      FLOWBENCH_GATEWAY_DATA_DIR: join(data, 'gateway'),
+      FLOWBENCH_REGISTRY_DATA_DIR: join(data, 'registry'),
+      FLOWBENCH_LIBRARY_DATA_DIR: join(data, 'library'),
+      FLOWBENCH_ENGINE_REPOS: JSON.stringify({ shop: repo }),
+      FLOWBENCH_ENGINE_AGENT: JSON.stringify({ command: process.execPath, args: [MOCK_AGENT], env: { FB_MOCK_SCRIPT: m.path } }),
+      FLOWBENCH_WEB_PORT: '0',
+      // the studio is on: it is the Run dialog's planner (its Claude panel is never asked here)
+    });
+    stops.push(running.stop);
+    const web = running.web;
+    const headers = { 'flowbench-client': 'web', 'content-type': 'application/json' };
+    const made = await fetch(`${web}/__flowbench/gateway/v1/registry`, { method: 'POST', headers: { ...headers, 'idempotency-key': 'k-create-lib' }, body: JSON.stringify({ type: 'project.create', v: 1, body: { project: 'lib-server', name: 'Library server', doc, note: '' } }) });
+    expect(made.status, await made.clone().text()).toBe(200);
+
+    interface Plan { ok: boolean; token: string; steps: Array<{ stage: string; state: string; text: string; output?: string }> }
+    const planOf = async (): Promise<Plan> => {
+      const r = await fetch(`${web}/__flowbench/gateway/v1/launch/launch/plan`, { method: 'POST', headers, body: JSON.stringify({ project: 'lib-server', workflow: 'main', version: 1, doc, folder: repo }) });
+      const text = await r.text();
+      expect(r.status, text).toBe(200);
+      return (JSON.parse(text) as { plan: Plan }).plan;
+    };
+    // the token is missing: the plan says so, by name, and offers no start
+    const before = await planOf();
+    expect(before.ok).toBe(false);
+    expect(before.steps.filter((x) => x.state === 'failed').map((x) => `${x.text}\n${x.output ?? ''}`).join('\n')).toContain('TICKETS_TOKEN');
+
+    // the person sets it in Settings › Runs; the next plan is clear, and the run starts
+    const put = await fetch(`${web}/__flowbench/gateway/v1/engine/setup/secrets/TICKETS_TOKEN`, { method: 'PUT', headers, body: JSON.stringify({ value: 's3cr3t-token' }) });
+    expect(put.status, await put.clone().text()).toBe(200);
+    const after = await planOf();
+    expect(after.steps.filter((x) => x.state === 'failed')).toEqual([]);
+    expect(after.ok).toBe(true);
+    const launched = await fetch(`${web}/__flowbench/gateway/v1/launch/launch`, { method: 'POST', headers, body: JSON.stringify({ token: after.token, inputs: { request: REQUEST } }) });
+    const out = (await launched.json()) as { ok: boolean; rid?: string; error?: string };
+    expect(out.ok, JSON.stringify(out)).toBe(true);
+    const evs = await follow(web, String(out.rid));
+    expect(evs.find((e) => e.type === 'RunEnded')?.['result']).toBe('success');
+
+    // the coder's turn got the Library's server, its token filled by the engine, named for the need
+    const sessions = readFileSync(m.record, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as { kind: string; prompt?: string; mcpServers?: unknown[] }).filter((r) => r.kind === 'prompt');
+    const coder = sessions.filter((r) => r.prompt?.includes('Write the code') === true);
+    expect(coder.length).toBeGreaterThan(0);
+    for (const r of coder) expect(r.mcpServers).toEqual([{ type: 'http', name: 'tracker', url: URL_, headers: [{ name: 'Authorization', value: 'Bearer s3cr3t-token' }] }]);
+  });
 });
+

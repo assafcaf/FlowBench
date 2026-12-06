@@ -4,7 +4,7 @@
  * secrets tool servers read as `${NAME}`. The engine keeps all of it; a secret's value is sent
  * once and never read back. `harnessRow` is the pure part the page draws.
  */
-import { harnessName, type HarnessReadiness, type MachineReadiness, type SetupHarness, type SetupView } from '@flowbench/contracts';
+import { harnessName, type HarnessReadiness, type MachineReadiness, type ServerFacts, type SetupHarness, type SetupView } from '@flowbench/contracts';
 import { GatewayClient } from '@flowbench/gateway-client';
 import { DOOR } from '../runs/api';
 import { value } from '../runs/talks';
@@ -16,7 +16,9 @@ export type MachinePort = Pick<GatewayClient, 'engineReadiness' | 'engineSetup' 
 let client: GatewayClient | undefined;
 const gateway = (): MachinePort => (client ??= new GatewayClient({ url: DOOR, client: 'web' }));
 
-export const readReadiness = (fresh: boolean, port: MachinePort = gateway()): Promise<MachineReadiness> => value(port.engineReadiness({ fresh }));
+/** The machine's readiness, also answering for the secrets and programs of the servers given (the open project's Library plugins). */
+export const readReadiness = (fresh: boolean, servers: readonly ServerFacts[] = [], port: MachinePort = gateway()): Promise<MachineReadiness> =>
+  value(port.engineReadiness({ fresh, secrets: [...new Set(servers.flatMap((x) => x.secrets))], programs: [...new Set(servers.flatMap((x) => (x.program === undefined ? [] : [x.program])))] }));
 export const readSetup = (port: MachinePort = gateway()): Promise<SetupView> => value(port.engineSetup());
 export const saveHarness = (harness: string, def: SetupHarness, port: MachinePort = gateway()): Promise<SetupView> => value(port.putHarness(harness, def));
 export const resetHarness = (harness: string, port: MachinePort = gateway()): Promise<SetupView> => value(port.removeHarness(harness));
@@ -44,4 +46,31 @@ export function harnessRow(h: HarnessReadiness): HarnessRow {
   if (h.signIn === 'signed-in') return { ...base, state: 'Signed in', tone: 'done' };
   if (h.signIn === 'signed-out') return { ...base, state: 'Not signed in', tone: 'failed', todo: `Sign ${name} in where FlowBench runs it (docs/docker.md, "Sign in"), then check again.` };
   return { ...base, state: "Can't tell", tone: 'neutral', todo: h.signInBy === 'none' ? `${name}'s agent does not say whether it is signed in. Give it a readiness command (one that exits 0 when signed in) to check.` : (h.reason ?? `${name}'s check did not say.`) };
+}
+
+/** One tool server as the page shows it (ADR-0047): how it is reached, each secret it reads set or not, its program found or not. */
+export interface ServerRow {
+  server: string;
+  plugin: string;
+  transport: string;
+  secrets: Array<{ name: string; set: boolean }>;
+  program?: { command: string; found: boolean };
+  /** This machine's own definition replaces the Library's (FLOWBENCH_ENGINE_SERVERS). */
+  overridden: boolean;
+  state: string;
+  tone: BadgeTone;
+}
+
+const TRANSPORT: Readonly<Record<ServerFacts['transport'], string>> = { stdio: 'Local program', http: 'Remote (HTTP)', sse: 'Remote (SSE)' };
+
+export function serverRow(lib: ServerFacts & { plugin: string }, r: MachineReadiness): ServerRow {
+  // a machine's own definition by the same name is the one its runs use
+  const own = r.servers.find((s) => s.name === lib.name);
+  const x = own ?? lib;
+  const present = new Map(r.secrets.map((s) => [s.name, s.present]));
+  const found = new Map(r.programs.map((p) => [p.command, p.found]));
+  const secrets = x.secrets.map((name) => ({ name, set: present.get(name) === true }));
+  const program = x.program === undefined ? undefined : { command: x.program, found: found.get(x.program) === true };
+  const missing = secrets.filter((s) => !s.set).length + (program !== undefined && !program.found ? 1 : 0);
+  return { server: x.name, plugin: lib.plugin, transport: TRANSPORT[x.transport], secrets, ...(program !== undefined ? { program } : {}), overridden: own !== undefined, state: missing === 0 ? 'Ready' : 'Missing something', tone: missing === 0 ? 'done' : 'failed' };
 }

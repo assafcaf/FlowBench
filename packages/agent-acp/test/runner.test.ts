@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { methods, RequestError } from '@agentclientprotocol/sdk';
 import type { TurnCall } from '@flowbench/engine-node';
 import { describe, expect, it } from 'vitest';
-import { AUTH_REQUIRED_CODE, AgentCommand, AgentCommands, ServerDefs, acpRunner, agentEnv, bindingDemand, envSetup, agentsByHarness, harnessClash, canSteer, envRefsOf, fillVars, harnessOf, pickChoice, execExit, probeHarness, serverFacts, serversFor, turnError, type Exec, usesRole, type AcpRunnerOptions } from '../src/index.js';
+import { AUTH_REQUIRED_CODE, AgentCommand, AgentCommands, ServerDefs, acpRunner, agentEnv, envSetup, toolServersOf, agentsByHarness, harnessClash, canSteer, envRefsOf, fillVars, harnessOf, pickChoice, execExit, probeHarness, serverFacts, serversFor, turnError, type Exec, usesRole, type AcpRunnerOptions } from '../src/index.js';
 import { ctx, fake, type Script } from './fake.js';
 
 const agent = AgentCommand.parse({ command: 'my-agent', args: ['--as', '{agent}'], env: { WHO: '{agent}' }, meta: { harness: { options: { agent: '{agent}', role: '{roleFile}', at: '{cwd}' } } } });
@@ -329,17 +329,37 @@ describe('the tool servers of a turn', () => {
     ]);
   });
 
-  it('says what a run\'s bindings ask of the machine: each bound server\'s transport, secrets, program and harnesses, and each it has no definition for', () => {
-    const defs = ServerDefs.parse({ gh: { type: 'stdio', command: 'gh-mcp', env: { GH_TOKEN: '${GH_TOKEN}', MODE: 'read' } }, jira: { type: 'http', url: 'https://j.example/mcp', headers: { a: 'Bearer ${A}', b: '${B} ${A}' } } });
-    expect(bindingDemand(defs, [], () => [])).toEqual({ servers: [], undefinedServers: [] });
-    const of = (cap: string) => (cap === 'tracker' ? ['claude', 'codex'] : ['pi']);
-    expect(bindingDemand(defs, [{ capability: 'tracker', servers: ['gh', 'nope'] }, { capability: 'docs', servers: ['jira'] }], of)).toEqual({
-      servers: [
-        { server: 'gh', usedBy: "the run's tracker", transport: 'stdio', harnesses: ['claude', 'codex'], secrets: ['GH_TOKEN'], program: 'gh-mcp' },
-        { server: 'jira', usedBy: "the run's docs", transport: 'http', harnesses: ['pi'], secrets: ['A', 'B'] },
-      ],
-      undefinedServers: ['The tracker this run binds is the tool server "nope", and this engine has none by that name. Add it to FLOWBENCH_ENGINE_SERVERS.'],
-    });
+  it('gives the servers the turn names, each as the plan pins it unless the machine overrides it by name, every transport and ${NAME:-default} included (ADR-0047)', () => {
+    const pinned = {
+      jira: { transport: 'http' as const, url: 'https://${JIRA_HOST:-jira.example}/mcp', headers: { Authorization: 'Bearer ${JIRA_TOKEN}' } },
+      docs: { transport: 'sse' as const, url: 'https://docs.example/sse', headers: {} },
+      fs: { transport: 'stdio' as const, command: 'fs-mcp', args: ['${FLOWBENCH_STEP_DIR}', '${CLAUDE_PROJECT_DIR}'], env: {} },
+    };
+    // the engine fills its own folder slot; Claude Code's spelling only where that harness's configuration maps it (ADR-0026)
+    const c = { cwd: '/work/r1', agent: { folderSlots: ['CLAUDE_PROJECT_DIR'] }, servers: [{ as: 'tracker', server: 'jira', def: pinned.jira }, { as: 'docs', server: 'docs', def: pinned.docs }, { as: 'fs', server: 'fs', def: pinned.fs }, { as: 'web', server: 'web' }] };
+    const sse = { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true, sse: true } } };
+    expect(serversFor(servers, c, sse, secrets, (n) => (n === 'JIRA_TOKEN' ? 't' : undefined))).toEqual([
+      { type: 'http', name: 'tracker', url: 'https://jira.example/mcp', headers: [{ name: 'Authorization', value: 'Bearer t' }] },
+      { type: 'sse', name: 'docs', url: 'https://docs.example/sse', headers: [] },
+      { name: 'fs', command: 'fs-mcp', args: ['/work/r1', '/work/r1'], env: [] },
+      // the machine defines "web" itself: its definition, not a pinned one
+      { type: 'http', name: 'web', url: 'https://tools.example/mcp', headers: [{ name: 'authorization', value: 'Bearer s3cr3t' }] },
+    ]);
+    expect(() => serversFor(servers, { servers: [{ as: 'docs', server: 'docs', def: pinned.docs }] }, init(true), secrets, () => undefined)).toThrow('reached over SSE, and this agent takes only local servers');
+    expect(() => serversFor({}, { servers: [{ as: 'x', server: 'gone' }] }, init(true), secrets, () => undefined)).toThrow('The run gives the tool server "gone", and neither its workflow version nor this machine defines it.');
+    // another harness does not map Claude Code's spelling: it is a secret there like any other
+    expect(() => serversFor({}, { cwd: '/work/r1', servers: [{ as: 'fs', server: 'fs', def: pinned.fs }] }, init(true), secrets, () => undefined)).toThrow('needs CLAUDE_PROJECT_DIR');
+    // a harness declared to take only local servers gets no remote one, whatever it announces
+    expect(() => serversFor({}, { agent: { toolServers: 'stdio' }, servers: [{ as: 'tracker', server: 'jira', def: pinned.jira }] }, sse, secrets, () => 't')).toThrow('takes only local servers');
+  });
+
+  it('takes what ACP promises: stdio plus what initialize announces; a configuration may declare less, never more (ADR-0047)', () => {
+    expect(toolServersOf({ toolServers: 'none' }, { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true } } })).toBe('none');
+    expect(toolServersOf({ toolServers: 'stdio' }, { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true } } })).toBe('stdio');
+    expect(toolServersOf({ toolServers: 'http' }, { protocolVersion: 1 })).toBe('stdio');
+    expect(toolServersOf({}, { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true } } })).toBe('http');
+    expect(toolServersOf({}, { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { sse: true } } })).toBe('http');
+    expect(toolServersOf({}, { protocolVersion: 1 })).toBe('stdio');
   });
 
   it('names a server for the capability whichever plugin the repo picked, so the harness\'s mcp__<capability>__* tools are the ones it gets', () => {
@@ -347,7 +367,7 @@ describe('the tool servers of a turn', () => {
   });
 
   it('refuses a server it does not have, one the agent cannot reach, and one whose secret the step does not name', () => {
-    expect(() => serversFor(servers, { bindings: [{ capability: 'a', servers: ['nope'] }] }, init(true), secrets, () => undefined)).toThrow('this engine has none by that name');
+    expect(() => serversFor(servers, { bindings: [{ capability: 'a', servers: ['nope'] }] }, init(true), secrets, () => undefined)).toThrow('neither its workflow version nor this machine defines it');
     expect(() => serversFor(servers, { bindings: [{ capability: 'a', servers: ['web'] }] }, init(false), secrets, () => undefined)).toThrow('takes only local servers');
     expect(() => serversFor(servers, { bindings: [{ capability: 'a', servers: ['tracker'] }] }, init(true), new Map(), () => undefined)).toThrow('needs the secret param "token"');
   });
@@ -366,12 +386,13 @@ describe('the tool servers of a turn', () => {
     expect(serversFor(defs, { bindings: [{ capability: 'c', servers: ['gh'] }] }, init(true), new Map([['token', '${GH_TOKEN}']]), (n) => env[n as keyof typeof env])[0]).toMatchObject({ headers: [{ value: 'Bearer ghp_x' }, { value: 'ana:${GH_TOKEN}' }] });
     for (const bad of [undefined, '']) expect(() => serversFor(defs, { bindings: [{ capability: 'c', servers: ['local'] }] }, init(true), secrets, () => bad)).toThrow('The tool server "local" needs GH_TOKEN, and this machine has no value for it. Set GH_TOKEN in Settings › Runs.');
     expect(envRefsOf(defs)).toEqual(new Set(['GH_TOKEN', 'GH_USER']));
+    expect(envRefsOf({}, [{ transport: 'http', url: 'https://x/${HOST:-h}', headers: { a: '${PLAN_TOKEN}' } }, undefined])).toEqual(new Set(['PLAN_TOKEN']));
   });
 
   it('an agent inherits the engine\'s environment without the engine\'s own variables or the servers\' secret ones', () => {
     const defs = ServerDefs.parse({ gh: { type: 'http', url: 'https://gh.example/mcp', headers: { Authorization: 'Bearer ${GH_TOKEN}' } } });
     const machine = { PATH: '/bin', HOME: '/home/x', CLAUDE_CODE_OAUTH_TOKEN: 'agent-own', GH_TOKEN: 'ghp_x', FLOWBENCH_ENGINE_SERVERS: '{"gh":{"headers":{"Authorization":"Bearer literal"}}}', FLOWBENCH_ENGINE_TOKEN_FILE: '/k', flowbench_other: 'x', GONE: undefined };
-    expect(agentEnv(machine, defs)).toEqual({ PATH: '/bin', HOME: '/home/x', CLAUDE_CODE_OAUTH_TOKEN: 'agent-own' });
+    expect(agentEnv(machine, envRefsOf(defs))).toEqual({ PATH: '/bin', HOME: '/home/x', CLAUDE_CODE_OAUTH_TOKEN: 'agent-own' });
   });
 
   it('reads steering support from the agent\'s own words only', () => {
@@ -386,7 +407,7 @@ describe('one harness\'s agent checked now (ADR-0046)', () => {
 
   it('says what the agent said in initialize, and its own answer to auth/status, asked with no session and no prompt', async () => {
     const out = fake({ auth: 'unauthenticated', caps: { http: true } });
-    expect(await probeHarness(options(out), 'claude', agent, out.connect, '/data/sign-in')).toEqual({ harness: 'claude', command: 'my-agent', found: true, started: true, transports: { http: true, sse: false }, authMethods: [], signIn: 'signed-out', signInBy: 'agent' });
+    expect(await probeHarness(options(out), 'claude', agent, out.connect, '/data/sign-in')).toEqual({ harness: 'claude', command: 'my-agent', found: true, started: true, transports: { http: true, sse: false }, toolServers: 'http', authMethods: [], signIn: 'signed-out', signInBy: 'agent' });
     expect(out.log.launches).toEqual([{ command: 'my-agent', args: ['--as', ''], cwd: '/data/sign-in', env: { HOME: '/home/x', WHO: '' } }]);
     expect(out.log.news).toEqual([]);
     expect(out.log.prompts).toEqual([]);

@@ -231,3 +231,16 @@ describe('checkRunPlan: placeholders (finding F13)', () => {
     });
   });
 });
+
+describe('checkRunPlan: tool servers (ADR-0047)', () => {
+  it('passes an agent step naming a pinned server and refuses one naming a server the plan lacks', () => {
+    const p = base();
+    const w = p.workflows['main'];
+    if (w === undefined) throw new Error('the base plan has main');
+    w.steps['a'] = { id: 'a', key: 'main.a', name: 'A', kind: 'agent', agent: 'x', me: 'a', canAsk: false, worktree: false, commit: false, brief: { text: 'Do it.', outputs: [], checks: [], params: [] }, talksTo: [], servers: ['tracker'] };
+    w.stages.splice(1, 0, ['a']);
+    expect(refused(p)).toMatch(/tool server tracker, which is not in the plan's servers/);
+    p.servers = { tracker: { transport: 'stdio', command: 'tracker-mcp', args: [], env: { TOKEN: '${TRACKER_TOKEN}' } } };
+    expect(refused(p)).toBe('');
+  });
+});

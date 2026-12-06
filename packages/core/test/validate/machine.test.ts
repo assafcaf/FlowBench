@@ -1,7 +1,7 @@
 import type { HarnessReadiness, MachineReadiness } from '@flowbench/contracts';
 import type { WorkflowFile } from '@flowbench/schema';
 import { describe, expect, it } from 'vitest';
-import { machineDemand, validate } from '../../src/index.js';
+import { libraryServers, machineDemand, validate } from '../../src/index.js';
 import { load } from './helpers.js';
 
 const at = '2026-12-06T10:00:00.000Z';
@@ -62,5 +62,13 @@ describe('a version checked against the machine it runs on (M1–M6, ADR-0046)',
     wf.connections = wf.connections.filter((c) => c.id !== 'c4');
     const out = validate(f, { machine: { readiness: ready({ harnesses: [] }) } });
     expect(out.some((d) => d.rule.startsWith('M'))).toBe(false);
+  });
+});
+
+describe('the Library\'s servers as facts (ADR-0047, Settings › Runs)', () => {
+  it('names each server once, with its plugin, its transport and the secrets it reads', () => {
+    const f = file();
+    expect(libraryServers(f)).toEqual([{ name: 'atlassian', plugin: f.library.plugins?.[0]?.name, transport: 'http', secrets: ['JIRA_TOKEN'] }]);
+    expect(libraryServers({ ...f, library: { ...f.library, plugins: [] } })).toEqual([]);
   });
 });

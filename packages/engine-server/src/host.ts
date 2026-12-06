@@ -7,7 +7,7 @@
  * The host keeps nothing a restart needs: the log and the leases are in the store (R11). Its maps
  * are only which `Run` objects are open now.
  */
-import { ContractError, EngineCommands, StartRun, checkEvent, check, fail, ok, type CommandRequest, type EngineCommandType, type EngineEvent, type Probe, type ImportAnswer, type ImportPart, type Result, type RunDeleted, type RunSummary, type StartDress, RunImported, checkImported } from '@flowbench/contracts';
+import { ContractError, EngineCommands, StartRun, checkEvent, check, fail, ok, type CommandRequest, type EngineCommandType, type EngineEvent, type Probe, type ImportAnswer, type ImportPart, type Result, type RunDeleted, type RunLayout, type RunSummary, type StartDress, RunImported, checkImported } from '@flowbench/contracts';
 import { EngineFault, Run, type Workers } from '@flowbench/engine';
 import { LeaseLost, type RunHead, type SqliteLogStore } from '@flowbench/engine-node';
 import type { CommandResult } from './commands.js';
@@ -48,6 +48,10 @@ export interface HostOptions {
   clear: (runId: string, repo: string | undefined, branches: readonly string[]) => Promise<{ files: boolean; branches: string[] }>;
   /** A run was deleted: its streams end. */
   onDeleted?: (runId: string) => void;
+  /** Where a run's own folder is on this engine's disk, by the layout its RunStarted records (ADR-0049): shown to an operator. */
+  folderOf: (runId: string, layout: RunLayout | undefined) => string;
+  /** What an operator should know that is not an error (a run taken up again, and where): the process log. */
+  info?: (what: string) => void;
 }
 
 /** A run that could not be opened again: left closed, named on /readyz (ES15). */
@@ -85,7 +89,9 @@ export class RunHost {
     for (const id of ids) {
       if (this.runs.has(id) || this.broken.has(id)) continue;
       if (this.openFailed.has(id) && !this.mayReopen(id)) continue;
-      await this.take(id);
+      const run = await this.take(id);
+      // an operator finds a run taken up again on its disk (ADR-0049: the folder's name does not say which run it is)
+      if (run !== undefined) this.o.info?.(`Run ${id} goes on in ${this.o.folderOf(id, run.state.layout)}`);
     }
   }
 
@@ -390,7 +396,7 @@ export class RunHost {
     // whatever came after, a run held elsewhere only by its last event
     const halted = held !== undefined ? [...held.state.insts.values()].some((st) => st.status === 'halted') : h.lastType === 'Halted';
     const status = h.lastType === 'RunEnded' ? 'ended' : h.lastType === 'RunFaulted' ? 'faulted' : held?.state.stopped === true || h.lastType === 'Stopped' ? 'stopped' : halted ? 'halted' : 'running';
-    return { runId: h.run, status, seq: h.seq, workflow: first.value.workflow, project: first.value.project, startedAt: first.value.at };
+    return { runId: h.run, status, seq: h.seq, workflow: first.value.workflow, project: first.value.project, startedAt: first.value.at, folder: this.o.folderOf(h.run, first.value.layout) };
   }
 
   /** The run's events after `after`, at most `limit`, as stored. */

@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { WorkerCtx } from '@flowbench/engine';
 import { describe, expect, it } from 'vitest';
-import { RUN_KIT_PATH, RUN_KIT_SH, Workspace, makeRunPlace, readDirsOf, nodeWorkers, runScript, runTurn, scriptEnv, type RunPlace, type TurnCall } from '../src/index.js';
+import { RUN_KIT_PATH, RUN_KIT_SH, Workspace, makeRunPlace, readDirsOf, nodeWorkers, runFolder, runScript, runTurn, scriptEnv, type RunPlace, type TurnCall } from '../src/index.js';
 import { BASH, TOOLS, dress, present, sh, tmp } from './support.js';
 
 /** The entry point every dressed harness holds (packages/kit), which hands its calls to the run kit. */
@@ -71,7 +71,7 @@ const ctxOf = (place: RunPlace, branch: string): WorkerCtx => ({
 async function run(from?: (c: { dir: string; base: string }) => { base: string; baseRef?: string }): Promise<{ c: { dir: string; base: string }; place: RunPlace; ws: Workspace }> {
   const c = clone();
   const pin = from?.(c) ?? { base: c.base };
-  const place = await makeRunPlace(c.dir, join(tmp('fb-kit-data-'), 'runs', 'run-1'), 'run-1', { base: pin.base, branch: 'flowbench/run-1', layout: RUN_LAYOUT });
+  const place = await makeRunPlace(c.dir, runFolder(tmp('fb-kit-data-'), 'run-1', RUN_LAYOUT), 'run-1', { base: pin.base, branch: 'flowbench/run-1', layout: RUN_LAYOUT });
   const ws = new Workspace(place);
   ws.prepareKit(KIT, { repo: 'shop', branch: 'flowbench/run-1', base: pin.base, ...(pin.baseRef !== undefined ? { baseRef: pin.baseRef } : {}) });
   return { c, place, ws };
@@ -209,7 +209,7 @@ describe('the run kit (ADR-0035)', () => {
 
   it('the workers put it in place before the first effect, and every agent turn is told where the run is', async () => {
     const c = clone();
-    const place = await makeRunPlace(c.dir, join(tmp('fb-kit-data-'), 'runs', 'run-1'), 'run-1', { base: c.base, branch: 'flowbench/run-1', layout: RUN_LAYOUT });
+    const place = await makeRunPlace(c.dir, runFolder(tmp('fb-kit-data-'), 'run-1', RUN_LAYOUT), 'run-1', { base: c.base, branch: 'flowbench/run-1', layout: RUN_LAYOUT });
     const calls: TurnCall[] = [];
     const w = nodeWorkers({
       place,

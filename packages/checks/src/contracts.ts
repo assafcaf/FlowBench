@@ -16,6 +16,9 @@
  * - Either way: a new exported shape is additive; a shape removed, or a type, bound or pattern
  *   changed, is breaking. A string constant that becomes a pattern its old value still matches (a
  *   version literal opened to its major, `sameMajor`) is additive.
+ * - Either way, a new value of a **must-understand** field (`mustUnderstand()` in contracts) is
+ *   additive: older readers refuse the record in plain words by design, never read it wrongly
+ *   (ADR-0055 item 1).
  *
  * Pure: the shapes come in as JSON (`contractShapes()` now, `shapes.json` on main), findings go out.
  */
@@ -47,6 +50,7 @@ const WALKED = new Set(['properties', 'required', 'anyOf', 'oneOf', '$defs', 'it
 /** Compare one node of an old and a new JSON Schema, adding each change found under `at`. */
 export function compareSchema(old: Json, now: Json, at: string, out: Change[], dir: Direction = 'answer'): void {
   if (same(old, now)) return;
+  if (mustUnderstandGrew(old, now, at, out)) return;
   if (!isObj(old) || !isObj(now)) {
     out.push({ kind: 'breaking', what: `${at} changed` });
     return;
@@ -108,6 +112,32 @@ function compareEnum(old: Obj, now: Obj, at: string, out: Change[], dir: Directi
     out.push(dir === 'command' ? { kind: 'breaking', what: `${at} no longer accepts ${gone.join(', ')}` } : { kind: 'additive', what: `${at} is no longer ${gone.join(', ')}` });
 }
 
+/** The keys a field of constants is drawn with: its values, its JSON type and words. */
+const VALUE_KEYS = new Set(['$schema', 'const', 'enum', 'type', 'description', 'mustUnderstand']);
+
+/** A field's values, when it is nothing but constants (`const` or `enum`); otherwise undefined. */
+function valuesOf(n: Json): Set<string> | undefined {
+  if (!isObj(n) || Object.keys(n).some((k) => !VALUE_KEYS.has(k))) return undefined;
+  if (n['const'] !== undefined) return new Set([JSON.stringify(n['const'])]);
+  const e = n['enum'];
+  return Array.isArray(e) ? new Set(e.map((v) => JSON.stringify(v))) : undefined;
+}
+
+/**
+ * A must-understand field (ADR-0055 item 1) that only gained values: additive, each new value named.
+ * An older reader refuses a record holding one, in plain words, by design. Anything else about the
+ * field (a value lost, another type) is compared as usual.
+ */
+function mustUnderstandGrew(old: Json, now: Json, at: string, out: Change[]): boolean {
+  if (!isObj(now) || now['mustUnderstand'] !== true) return false;
+  const was = valuesOf(old);
+  const is = valuesOf(now);
+  if (was === undefined || is === undefined || [...was].some((v) => !is.has(v))) return false;
+  if (isObj(old) && old['type'] !== now['type']) return false;
+  for (const v of is) if (!was.has(v)) out.push({ kind: 'additive', what: `${at} has a new value ${v}, which older readers refuse by name (must-understand)` });
+  return true;
+}
+
 function compareObject(old: Obj, now: Obj, at: string, out: Change[], dir: Direction): void {
   const was = isObj(old['properties']) ? old['properties'] : {};
   const is = isObj(now['properties']) ? now['properties'] : {};
@@ -131,11 +161,16 @@ function compareObject(old: Obj, now: Obj, at: string, out: Change[], dir: Direc
   }
 }
 
-/** What names an option of a union: its discriminating constants (`type=RunStarted`), else its place. */
+/**
+ * What names an option of a union: its discriminating constants (`type=RunStarted`), else its place.
+ * Only a required field discriminates: an optional constant (a field a minor adds) is part of the
+ * option, compared with it, never what names it.
+ */
 function optionKey(o: Json, i: number): string {
   if (isObj(o) && isObj(o['properties'])) {
+    const required = names(o['required']);
     const consts = Object.entries(o['properties'])
-      .filter(([, p]) => isObj(p) && p['const'] !== undefined)
+      .filter(([k, p]) => required.has(k) && isObj(p) && p['const'] !== undefined)
       .map(([k, p]) => `${k}=${isObj(p) ? JSON.stringify(p['const']) : ''}`);
     if (consts.length > 0) return consts.sort().join(',');
   }

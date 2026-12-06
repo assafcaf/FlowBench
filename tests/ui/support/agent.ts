@@ -61,6 +61,8 @@ export interface MockRecord {
   sessionId: string;
   n?: number;
   cwd?: string | null;
+  /** A new session's additional allowed folders, as the engine asked for them. */
+  dirs?: string[];
   prompt?: string;
   files?: string[];
 }
@@ -88,6 +90,11 @@ export class MockAgent {
       .filter((l) => l.trim() !== '')
       .map((l): unknown => JSON.parse(l))
       .filter(isRecord);
+  }
+
+  /** Every folder an agent session was shown: its cwd and its additional folders. */
+  shownFolders(): string[] {
+    return this.records().flatMap((r) => (r.kind === 'session' ? [...(r.cwd ? [r.cwd] : []), ...(r.dirs ?? [])] : []));
   }
 
   /** The prompts sent, each with the session's number of the prompt. */

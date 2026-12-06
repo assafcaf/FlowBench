@@ -12,7 +12,7 @@ import { fail, ok, type RequestEnvelope, type Result, type RunPlanContract, type
 import { KIT } from '@flowbench/kit';
 import { describe, expect, it } from 'vitest';
 import { overlay, type CompilerPort, type RunnableVersion } from '../src/index.js';
-import { TableRegistry, V1, clone, newKey, world, type World } from './support.js';
+import { TableRegistry, V1, clone, folderOf, newKey, world, type World } from './support.js';
 
 const git = (cwd: string, ...args: string[]): string => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8' }).trim();
 
@@ -91,7 +91,7 @@ describe('the dress of a run (ADR-0056, GW19)', () => {
       expect(ran.dress?.hash).toMatch(/^sha256:[0-9a-f]{64}$/);
       // the run branch is the base: the harness is in the run's checkout only, where git does not see it
       expect(git(repo.dir, 'rev-parse', branch)).toBe(repo.base);
-      const checkout = join(w.engineData, 'runs', (r.body as { runId: string }).runId, 'checkout');
+      const checkout = join(await folderOf(w, s, (r.body as { runId: string }).runId), 'checkout');
       expect(readFileSync(join(checkout, '.flowbench', 'lock.json'), 'utf8')).toContain('"mini"');
       expect(git(checkout, 'status', '--porcelain', '--untracked-files=all').split('\n').filter((l) => l !== '' && !l.includes('.work/'))).toEqual([]);
       expect(look(repo.dir)).toEqual(before);
@@ -134,7 +134,7 @@ describe('the dress of a run (ADR-0056, GW19)', () => {
       const r = await w.call('/v1/runs', { method: 'POST', session: s, key: newKey(), body: { project: 'p1', version: 1, place: { repo: 'demo', base, branch: 'flowbench/yes' }, dress: { replace: true, set: { note: 'x' } } } });
       expect(r.status, JSON.stringify(r.body)).toBe(200);
       // the run works on the harness's version; theirs stays in every history, the run branch's too
-      expect(readFileSync(join(w.engineData, 'runs', (r.body as { runId: string }).runId, 'checkout', owned), 'utf8')).not.toBe('theirs\n');
+      expect(readFileSync(join(await folderOf(w, s, (r.body as { runId: string }).runId), 'checkout', owned), 'utf8')).not.toBe('theirs\n');
       expect(git(repo.dir, 'show', `flowbench/yes:${owned}`)).toBe('theirs');
       expect(git(repo.dir, 'show', `main:${owned}`)).toBe('theirs');
     } finally {
@@ -168,7 +168,7 @@ describe('the dress of a run (ADR-0056, GW19)', () => {
       const base = git(repo.dir, 'rev-parse', 'main');
       const r2 = await w.call('/v1/runs', { method: 'POST', session: s, key: newKey(), body: { project: 'p2', version: 1, place: { repo: 'demo', base, branch: 'flowbench/two' } } });
       expect(r2.status, JSON.stringify(r2.body)).toBe(200);
-      const lock = readFileSync(join(w.engineData, 'runs', (r2.body as { runId: string }).runId, 'checkout', '.flowbench', 'lock.json'), 'utf8');
+      const lock = readFileSync(join(await folderOf(w, s, (r2.body as { runId: string }).runId), 'checkout', '.flowbench', 'lock.json'), 'utf8');
       expect(lock).toContain('"other-mini"');
       expect(lock).not.toContain('"name": "mini"');
       expect(git(repo.dir, 'rev-parse', 'flowbench/two')).toBe(base);

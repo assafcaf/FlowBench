@@ -19,6 +19,7 @@ interface Opts {
 
 function host(o: Opts): RunHost {
   return new RunHost({
+    folderOf: (runId) => `/data/places/${runId}`,
     store: o.store,
     workers: () => o.workers ?? { perform: () => new Promise<never>(() => undefined) },
     clear: o.clear ?? (() => Promise.resolve({ files: false, branches: [] })),

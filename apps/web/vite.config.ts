@@ -3,7 +3,6 @@ import { defineConfig, type Plugin, type ViteDevServer } from 'vite';
 import react from '@vitejs/plugin-react';
 import { fileURLToPath } from 'node:url';
 import { watchDirs } from './vite-watch';
-import type { EngineReader, LaunchGrants } from '@flowbench/studio';
 
 /**
  * The Claude panel's local server (packages/studio) on the dev server. It is loaded through
@@ -37,10 +36,7 @@ function claudePanel(): Plugin {
           server.environments?.ssr?.moduleGraph.invalidateAll();
           server.config.logger.info('flowbench: server code changed; reloaded the agent panel\'s server.', { timestamp: true });
         }
-        handler ??= server.ssrLoadModule('@flowbench/studio').then(async (m) => {
-          const wired = servicesOn() ? await services(server) : undefined;
-          return m.claudeMiddleware({ ...(model ? { model } : {}), ...(wired ? { start: wired.start, engine: wired.engine, ...(wired.grants ? { grants: wired.grants } : {}) } : {}) });
-        });
+        handler ??= wire(server).then(async (m) => m.claudeHandler({ ...(model ? { model } : {}), ...(m.servicesOn() ? { wired: await services(server) } : {}) }));
         handler.then((h) => h(req, res, next)).catch(next);
       });
     },
@@ -48,42 +44,25 @@ function claudePanel(): Plugin {
 }
 
 /**
- * The web app on the services (docs/cutover-spec.md): with FLOWBENCH_GATEWAY_URL and
- * FLOWBENCH_WEB_TOKEN_FILE set, `/__flowbench/gateway/*` is passed to the Gateway with the person's
- * session, which only this server holds, and the Run dialog's start goes to the engine through the
- * Gateway (FLOWBENCH_ENGINE_REPOS names the repositories). Loaded through Vite like the panel.
+ * The web app on the services (docs/cutover-spec.md): the door to the Gateway and the engine's
+ * start, wired in server/wire.ts (the image's server, server/main.ts, wires the same). Loaded
+ * through Vite like the panel, so a source change reloads it.
  */
-type Middleware = (req: unknown, res: unknown, next: (e?: unknown) => void) => void;
-type Wired = {
-  door: Middleware;
-  start: (s: { dir: string; project: string; version: number; inputs: Record<string, string>; params: Record<string, string>; bindings: Array<{ capability: string; servers: string[] }>; continues?: { run: string; commit: string; carry: string[]; base: string } }) => Promise<string>;
-  /** What continuing a run reads through the Gateway (docs/runs-update.md). */
-  engine: EngineReader;
-  /** ADR-0033: the Run dialog's routes passed on by the Gateway, with FLOWBENCH_WEB_LAUNCHER_KEY_FILE. */
-  grants?: LaunchGrants;
+type Mw = (req: unknown, res: unknown, next: (e?: unknown) => void) => void;
+/** server/wire.ts as this config sees it (its own types live in server/, which compiles for Node, not the page). */
+type Wire = {
+  servicesOn: () => boolean;
+  wireServices: (report: (what: string, e: unknown) => void) => { door: Mw };
+  claudeHandler: (o: { model?: string; wired?: { door: Mw } }) => (req: unknown, res: unknown, next: (e?: unknown) => void) => Promise<void>;
 };
-const servicesOn = (): boolean => !!process.env.FLOWBENCH_GATEWAY_URL && !!process.env.FLOWBENCH_WEB_TOKEN_FILE;
-let wired: Promise<Wired> | undefined;
-function services(server: ViteDevServer): Promise<Wired> {
-  return (wired ??= Promise.all([server.ssrLoadModule('@flowbench/stack'), server.ssrLoadModule('@flowbench/service-node'), import('node:crypto')]).then(([stack, node, crypto]) => {
-    const gateway = String(process.env.FLOWBENCH_GATEWAY_URL).replace(/\/$/, '');
-    const tokenFile = String(process.env.FLOWBENCH_WEB_TOKEN_FILE);
-    const token = () => node.readSecretFile(tokenFile, process.platform !== 'win32');
-    const keeper = stack.sessionKeeper({ gateway, token });
-    const repos = stack.readRepos(process.env.FLOWBENCH_ENGINE_REPOS);
-    // ADR-0044: the repositories folder; its git repositories are known by their folders' names
-    const root = process.env.FLOWBENCH_REPOS_ROOT ? { root: process.env.FLOWBENCH_REPOS_ROOT } : {};
-    const report = (what: string, e: unknown) => server.config.logger.error(`flowbench door: ${what}: ${e instanceof Error ? e.message : String(e)}`);
-    const keyFile = process.env.FLOWBENCH_WEB_LAUNCHER_KEY_FILE;
-    const grants: LaunchGrants | undefined = keyFile ? { key: () => node.readSecretFile(keyFile, process.platform !== 'win32'), person: stack.sessionPerson({ gateway, keeper }) } : undefined;
-    return {
-      ...(grants ? { grants } : {}),
-      door: stack.gatewayDoor({ prefix: '/__flowbench/gateway', gateway, token, keeper, report }),
-      start: stack.engineStart({ gateway, keeper, repos, ...root, random: () => crypto.randomBytes(6).toString('hex'), key: () => crypto.randomUUID() }),
-      engine: stack.engineRuns({ gateway, keeper, repos, ...root }),
-    };
-  }));
+const WIRE = fileURLToPath(new URL('./server/wire.ts', import.meta.url));
+const wire = (server: ViteDevServer): Promise<Wire> => server.ssrLoadModule(WIRE) as unknown as Promise<Wire>;
+let wired: { door: Mw } | undefined;
+async function services(server: ViteDevServer): Promise<{ door: Mw }> {
+  const m = await wire(server);
+  return (wired ??= m.wireServices((what, e) => server.config.logger.error(`flowbench door: ${what}: ${e instanceof Error ? e.message : String(e)}`)));
 }
+const servicesOn = (): boolean => !!process.env.FLOWBENCH_GATEWAY_URL && !!process.env.FLOWBENCH_WEB_TOKEN_FILE;
 
 function gatewayDoor(): Plugin {
   return {

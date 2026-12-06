@@ -3,8 +3,10 @@
 # its workers and their tools: git, bash, Python, the ACP agents), assistant, web. `keys` is the
 # gateway image running the service-token job. Build one: docker build --target engine .
 #
-# Every image runs the TypeScript sources with tsx, as the dev previews do (the workspace packages
-# export their sources), with nothing written outside /data/<service> and /tmp. Every image starts
+# Every image runs built JavaScript: each service's main bundled with the workspace packages it
+# imports (docker/build.mjs → packages/stack/dist/<service>.mjs) and the web app built by Vite
+# (apps/web/dist). No tsx, esbuild or Vite runs in a container (dev mode, compose.dev.yaml, does),
+# and nothing is written outside /data/<service> and /tmp. Every image starts
 # with docker/entrypoint.sh as root (ADR-0054): it works out the user (the owner of the repositories
 # folder, or `node`), renumbers `node` to it, gives the image's volumes (FLOWBENCH_OWN) to it, trusts
 # a mounted proxy certificate, and starts the service, which becomes that user itself, first thing.
@@ -34,6 +36,7 @@ RUN --mount=type=cache,target=/root/.npm \
     --mount=type=secret,id=ca,required=false \
     if [ -s /run/secrets/ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/ca npm_config_cafile=/run/secrets/ca; fi; \
     npm ci && chown -R node:node node_modules
+RUN node docker/build.mjs && chown -R node:node packages/stack/dist apps/web/dist
 
 # ── what agents and scripts need on the machine (engine workers, the Assistant, the web app's
 #    agent panel): git, bash, Python 3, OpenSSH, CA certificates. The full Debian node image has
@@ -84,7 +87,7 @@ ENV FLOWBENCH_OWN="/data/gateway /data/registry /data/library /data/web-token" \
 EXPOSE 7430
 HEALTHCHECK --interval=10s --timeout=5s --start-period=60s --retries=6 \
   CMD ["node", "-e", "fetch('http://127.0.0.1:7430/livez').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
-CMD ["node", "--import", "tsx", "packages/stack/src/gateway-main.ts"]
+CMD ["node", "packages/stack/dist/gateway.mjs"]
 
 # ── the engine and its workers in one process (ADR-0032): agent turns, scripts, git.
 FROM tools AS engine
@@ -104,7 +107,7 @@ ENV PATH=/app/node_modules/.bin:/opt/flowbench-agents/node_modules/.bin:$PATH \
 EXPOSE 7431
 HEALTHCHECK --interval=10s --timeout=5s --start-period=60s --retries=6 \
   CMD ["node", "-e", "fetch('http://127.0.0.1:7431/livez').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
-CMD ["node", "--import", "tsx", "packages/engine-server/src/main.ts"]
+CMD ["node", "packages/stack/dist/engine.mjs"]
 
 # ── the Assistant: a person's conversations with an ACP agent.
 FROM tools AS assistant
@@ -119,7 +122,7 @@ ENV PATH=/app/node_modules/.bin:$PATH \
 EXPOSE 7432
 HEALTHCHECK --interval=10s --timeout=5s --start-period=60s --retries=6 \
   CMD ["node", "-e", "fetch('http://127.0.0.1:7432/livez').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
-CMD ["node", "--import", "tsx", "packages/assistant/src/main.ts"]
+CMD ["node", "packages/stack/dist/assistant.mjs"]
 
 # ── the web app's server: the editor, the Run dialog, the door to the Gateway.
 FROM tools AS web
@@ -128,10 +131,11 @@ RUN mkdir -p /data/web /data/web-token /data/keys && chown -R node:node /data &&
 USER root
 ENV PATH=/app/node_modules/.bin:$PATH \
     FLOWBENCH_OWN=/data/web \
+    FLOWBENCH_WEB_DIST=/app/apps/web/dist \
     FLOWBENCH_WEB_HOST=0.0.0.0 \
     FLOWBENCH_WEB_PORT=5173 \
     FLOWBENCH_VITE_CACHE_DIR=/data/web/vite-cache
 EXPOSE 5173
 HEALTHCHECK --interval=10s --timeout=5s --start-period=120s --retries=6 \
   CMD ["node", "-e", "fetch('http://127.0.0.1:5173/').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
-CMD ["node", "--import", "tsx", "packages/stack/src/web-main.ts"]
+CMD ["node", "packages/stack/dist/web.mjs"]

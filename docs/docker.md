@@ -153,7 +153,8 @@ reach. `FLOWBENCH_ENGINE_SERVERS` is an override only: an entry by a server's na
 version's definition on this machine (a local build under `/tools`, a mock tracker):
 
 A server is **Ready** in Settings › Runs only once FlowBench has connected to it as an MCP client
-and it listed its tools (no tool is called, no model): **Check again** connects to each, and a run's
+and it listed its tools (no tool is called, no model). One that reads a token of its own shows **Answers** instead:
+it listed its tools, and the service checks its token on the first tool call. **Check again** connects to each, and a run's
 start does too unless a check from the last 10 minutes is kept. A server that answers 401 or 403
 **needs a sign-in** (its token is missing, wrong or expired) and one that does not answer **can't be
 reached**: either stops a run before it starts, and stops a step before its turn, naming the server.

@@ -89,7 +89,12 @@ export function serverRow(lib: ServerFacts & { plugin: string }, r: MachineReadi
   if (missing > 0) return { ...base, state: 'Missing something', tone: 'failed' };
   // P7-3: "Ready" only once a client listed its tools; defined and set up is not yet working
   const c = r.toolChecks?.find((t) => t.server === x.name);
-  if (c?.state === 'reachable') return { ...base, state: 'Ready', tone: 'done', note: `Lists ${String(c.tools ?? 0)} tool${c.tools === 1 ? '' : 's'}.` };
+  if (c?.state === 'reachable') {
+    const lists = `Lists ${String(c.tools ?? 0)} tool${c.tools === 1 ? '' : 's'}.`;
+    // P15-2: a server with credentials of its own lists tools with any of them; its service judges them on the first tool call, which a check never makes
+    if (x.secrets.length > 0) return { ...base, state: 'Answers', tone: 'done', note: `${lists} Its sign-in (${x.secrets.join(', ')}) is checked by the service on first use.` };
+    return { ...base, state: 'Ready', tone: 'done', note: lists };
+  }
   // P14-2: a server that reads no token signs in some other way (OAuth), which the engine can't do yet
   if (c?.state === 'needs-sign-in') return { ...base, state: 'Needs sign-in', tone: 'failed', note: `${capital(c.reason ?? 'it refused FlowBench')}. ${x.secrets.length > 0 ? 'Set its token, then check again.' : NO_SIGN_IN}` };
   if (c?.state === 'unreachable') return { ...base, state: "Can't reach", tone: 'failed', note: `${capital(c.reason ?? 'it did not answer')}. Check that it runs and its address, then check again.` };

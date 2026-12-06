@@ -81,6 +81,8 @@ describe('serverRow (ADR-0047)', () => {
     expect(checked({ server: 'gh', state: 'reachable', tools: 1 }).note).toBe('Lists 1 tool.');
     expect(checked({ server: 'gh', state: 'reachable' }).note).toBe('Lists 0 tools.');
     const withToken = (c: NonNullable<MachineReadiness['toolChecks']>[number]) => serverRow({ ...gh, secrets: ['GH_TOKEN'] }, r({ secrets: [{ name: 'GH_TOKEN', present: true }], toolChecks: [c] }));
+    // P15-2: one with a token of its own lists its tools with any token: never plain Ready
+    expect(withToken({ server: 'gh', state: 'reachable', tools: 2 })).toMatchObject({ state: 'Answers', tone: 'done', note: 'Lists 2 tools. Its sign-in (GH_TOKEN) is checked by the service on first use.' });
     expect(withToken({ server: 'gh', state: 'needs-sign-in', reason: 'it answers HTTP 401' })).toMatchObject({ state: 'Needs sign-in', tone: 'failed', note: 'It answers HTTP 401. Set its token, then check again.' });
     expect(withToken({ server: 'gh', state: 'needs-sign-in' }).note).toBe('It refused FlowBench. Set its token, then check again.');
     // P14-2: a server that reads no token (OAuth, like Atlassian's own) is never "Ready", and says what to use instead

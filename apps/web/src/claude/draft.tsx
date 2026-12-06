@@ -24,6 +24,7 @@ import { Button } from '../ui/controls';
 import { useMenuKeys } from '../ui/Menu';
 import { DISCARD_DRAFT, draftWords, EDIT, SAVE_VERSION, versionWord } from '../ui/stateWords';
 import { useChat } from './chat';
+import { notRunnableReason } from '../validate/diagnostics';
 
 const when = (t: number) => new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
@@ -246,8 +247,10 @@ export function VersionControls() {
 export function SaveVersion() {
   const running = useChat((s) => s.running);
   const next = (useVersions()[0]?.n ?? 1) + 1;
+  const why = notRunnableReason(useEditor((s) => s.doc));
+  const saves = why ? `Saves as ${versionWord(next)}. It won't run yet: ${why}` : `Saves as ${versionWord(next)}`;
   return (
-    <button type="button" className="fb-btn is-primary" disabled={running} title={running ? 'Wait for the assistant to finish, or Stop it' : `Saves as ${versionWord(next)}`} onClick={update}>
+    <button type="button" className="fb-btn is-primary" disabled={running} title={running ? 'Wait for the assistant to finish, or Stop it' : saves} onClick={update}>
       {SAVE_VERSION}
     </button>
   );

@@ -431,7 +431,7 @@ function AgentMain({ doc, wf, step }: { doc: WorkflowFile; wf: Slug; step: Agent
         ) : null
       ) : (
         <Field label="Task">
-          <TextArea rows={4} value={step.task} placeholder="What this step does, in Markdown" onChange={(v) => editStep<'agent'>(wf, step.id, (s) => (s.task = v), 'task')} />
+          <TextArea rows={4} value={step.task} ariaLabel="Task" placeholder="What this step does, in Markdown" onChange={(v) => editStep<'agent'>(wf, step.id, (s) => (s.task = v), 'task')} />
         </Field>
       )}
       {step.skills?.length ? <SkillRules wf={wf} step={step} which="skills" /> : null}

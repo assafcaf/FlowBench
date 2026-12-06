@@ -21,9 +21,11 @@ describe.skipIf(skip !== undefined)('build in the editor, then run', () => {
     expect(await ed.blocks()).toEqual(['start', 'done']);
 
     await ed.insertOnWire('Start', 'Done', 'writer');
+    await ed.writeTask((await ed.blocks()).find((id) => id !== 'start' && id !== 'done') ?? '', 'Write a first draft of what is asked.');
     await ed.insertOnWire('Writer', 'Done', 'Gate');
     expect((await ed.blocks()).length).toBe(4);
-    expect(await ed.problems()).toBe('No errors');
+    // the pill follows the edits (the task just typed included) as they are checked
+    await expect.poll(() => ed.problems()).toBe('No errors');
     await ui.shot('built');
     await ed.saveVersion();
 

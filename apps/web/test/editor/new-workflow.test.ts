@@ -28,11 +28,11 @@ describe('a new workflow', () => {
     expect(w.steps[0]).toMatchObject({ kind: 'trigger', on: 'called', outputs: [] });
   });
 
-  it('a blank project starts with the same shape, and is valid', () => {
+  it('a blank project starts with the same shape, and is valid but for its missing step (F31)', () => {
     const p = blankProject('My project');
     expect(p.workflows[0]!.connections.map((c) => c.kind)).toEqual(['handoff']);
     expect(p.workflows[0]!.steps[0]).toMatchObject({ on: 'manual', command: 'my-project' });
-    expect(validate(p).filter((x) => x.level === 'error')).toEqual([]);
+    expect(validate(p).filter((x) => x.level === 'error').map((x) => x.rule)).toEqual(['F31']);
   });
 });
 

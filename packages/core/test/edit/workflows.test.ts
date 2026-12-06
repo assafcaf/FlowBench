@@ -54,13 +54,13 @@ describe('newWorkflow', () => {
 });
 
 describe('addWorkflow', () => {
-  it('adds it under a unique id from the name and keeps the file valid', () => {
+  it('adds it under a unique id from the name; it is valid but for its missing step (F31)', () => {
     const d = padLike();
     expect(addWorkflow(d, { name: 'Build' })).toBe('build-2');
     expect(addWorkflow(d, { name: 'Hotfix', started: true })).toBe('hotfix');
     expect(addWorkflow(d, { name: 'X', id: 'x' })).toBe('x');
     const added = new Set(['build-2', 'hotfix', 'x']);
     const mine = validate(d).filter((e) => e.level === 'error' && added.has(e.at.workflow ?? ''));
-    expect(mine).toEqual([]);
+    expect(mine.map((e) => [e.rule, e.at.workflow])).toEqual([...added].map((w) => ['F31', w]));
   });
 });

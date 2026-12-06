@@ -183,13 +183,32 @@
           ]
         },
         {
+          "id": "fix",
+          "kind": "agent",
+          "name": "Fix",
+          "agent": "planner",
+          "task": "Plan the fix.",
+          "inputs": [
+            {
+              "name": "ticket",
+              "artifact": "ticket"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "plan",
+              "artifact": "plan"
+            }
+          ]
+        },
+        {
           "id": "done",
           "kind": "end",
           "name": "Done",
           "inputs": [
             {
-              "name": "ticket",
-              "artifact": "ticket"
+              "name": "plan",
+              "artifact": "plan"
             }
           ]
         }
@@ -203,8 +222,20 @@
             "port": "ticket"
           },
           "to": {
-            "step": "done",
+            "step": "fix",
             "port": "ticket"
+          }
+        },
+        {
+          "id": "c2",
+          "kind": "handoff",
+          "from": {
+            "step": "fix",
+            "port": "plan"
+          },
+          "to": {
+            "step": "done",
+            "port": "plan"
           }
         }
       ]

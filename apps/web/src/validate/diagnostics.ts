@@ -8,7 +8,8 @@ import type { Diagnostic, Slug, WorkflowFile } from '@flowbench/schema';
 import { useSyncExternalStore } from 'react';
 import type { StoreApi } from 'zustand/vanilla';
 import type { EditorState } from '../store/editor';
-import { usedEmptyAgents, webChecks } from './webChecks';
+import { webChecks } from './webChecks';
+import { nameOf } from '../store/names';
 
 const cache = new Map<string, Diagnostic[]>();
 
@@ -41,7 +42,21 @@ export function diagnose(doc: WorkflowFile): Diagnostic[] {
   return d;
 }
 
-export const errorsOf = (ds: Diagnostic[]): Diagnostic[] => ds.filter((d) => d.level === 'error');
+/**
+ * Findings the editor shows as a neutral to-do, not an error (tech lead on QA (p), ADR-0048 item 7):
+ * a new workflow with no step yet (F31) and an agent step whose task is not written yet (F32). A
+ * fresh draft must not greet the person with an error. They are still errors to the compiler, so a
+ * version saved with one is not runnable and Run refuses it; only how the editor shows them differs.
+ */
+export const TODO_RULES: ReadonlySet<string> = new Set(['F31', 'F32']);
+/** Errors as the editor shows them (pills, counts, the Problems list): to-dos left out. */
+export const errorsOf = (ds: Diagnostic[]): Diagnostic[] => ds.filter((d) => d.level === 'error' && !TODO_RULES.has(d.rule));
+/** Everything that keeps a version from compiling: errors and to-dos (Compile, the fallback compile). */
+export const blockersOf = (ds: Diagnostic[]): Diagnostic[] => ds.filter((d) => d.level === 'error');
+/** The list without the to-dos; the same list back when it holds none, so callers can compare by identity. */
+export function withoutTodos(ds: Diagnostic[]): Diagnostic[] {
+  return ds.some((d) => TODO_RULES.has(d.rule)) ? ds.filter((d) => !TODO_RULES.has(d.rule)) : ds;
+}
 export const warningsOf = (ds: Diagnostic[]): Diagnostic[] => ds.filter((d) => d.level === 'warning');
 
 /** Diagnostics pinned to one block (its step, its ports, or a connection leaving/entering it). */
@@ -57,7 +72,10 @@ export const forConnection = (ds: Diagnostic[], wf: Slug, conn: Slug): Diagnosti
 type Listener = () => void;
 
 export interface DiagFeed {
+  /** Every finding, to-dos included: what Compile, export and Run go by. */
   get: () => Diagnostic[];
+  /** What the editor shows: every finding but the to-dos (TODO_RULES), which the to-do list carries. */
+  shown: () => Diagnostic[];
   subscribe: (l: Listener) => () => void;
   /** Recompute now (tests, after open). */
   flush: () => void;
@@ -65,6 +83,7 @@ export interface DiagFeed {
 
 export function createDiagFeed(store: StoreApi<EditorState>, delay = 150): DiagFeed {
   let current = diagnose(store.getState().doc);
+  let shown = withoutTodos(current);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const listeners = new Set<Listener>();
   const run = () => {
@@ -72,6 +91,7 @@ export function createDiagFeed(store: StoreApi<EditorState>, delay = 150): DiagF
     const next = diagnose(store.getState().doc);
     if (next === current) return;
     current = next;
+    shown = withoutTodos(next);
     listeners.forEach((l) => l());
   };
   store.subscribe((s, p) => {
@@ -81,6 +101,7 @@ export function createDiagFeed(store: StoreApi<EditorState>, delay = 150): DiagF
   });
   return {
     get: () => current,
+    shown: () => shown,
     subscribe: (l) => {
       listeners.add(l);
       return () => listeners.delete(l);
@@ -97,8 +118,14 @@ export const installDiagFeed = (f: DiagFeed): void => {
   feed = f;
 };
 
-/** The current Diagnostic[] (same list as `flowbench validate`). */
+/** The findings the editor shows: the live list without the to-dos (they appear in the to-do list). */
 export function useDiagnostics(): Diagnostic[] {
+  if (!feed) throw new Error('diagnostics feed not installed');
+  return useSyncExternalStore(feed.subscribe, feed.shown, feed.shown);
+}
+
+/** Every live finding, to-dos included (same list as `flowbench validate`): for Compile, export and Run. */
+export function useAllDiagnostics(): Diagnostic[] {
   if (!feed) throw new Error('diagnostics feed not installed');
   return useSyncExternalStore(feed.subscribe, feed.get, feed.get);
 }
@@ -158,14 +185,29 @@ export interface Todo {
   text: string;
   /** Where to go to do it. */
   workflow?: Slug;
+  step?: Slug;
   agent?: string;
 }
 
 export function todosOf(doc: WorkflowFile): Todo[] {
   const out: Todo[] = [];
-  const work = doc.workflows.some((w) => w.steps.some((s) => s.kind !== 'trigger' && s.kind !== 'end'));
-  if (!work) out.push({ text: 'No step yet: add a block between the Trigger and the End.', workflow: doc.root });
-  const warned = usedEmptyAgents(doc);
-  for (const a of doc.library.agents) if (!a.system?.trim() && !warned.has(a.name)) out.push({ text: `Agent "${a.name}" has no role prompt yet: say what it does.`, agent: a.name });
+  // Core's F31 and F32, shown as what to do next (TODO_RULES); a used agent with no role prompt is core's F33 warning.
+  for (const d of diagnose(doc)) {
+    const wf = doc.workflows.find((w) => w.id === d.at.workflow);
+    if (!wf) continue;
+    if (d.rule === 'F31') out.push({ text: `Add a first step to "${wf.name}".`, workflow: wf.id });
+    if (d.rule === 'F32' && d.at.step) out.push({ text: `Write what "${nameOf(doc, wf.id, d.at.step)}" does.`, workflow: wf.id, step: d.at.step });
+  }
+  const used = new Set(doc.workflows.flatMap((w) => w.steps.flatMap((s) => (s.kind === 'agent' ? [s.agent] : []))));
+  for (const a of doc.library.agents) if (!a.system?.trim() && !used.has(a.name)) out.push({ text: `Agent "${a.name}" has no role prompt yet: say what it does.`, agent: a.name });
   return out;
+}
+
+/**
+ * Why a version of this file would not run, said as what to do: the first to-do the compiler
+ * refuses (F31, F32), else the first error. Undefined when nothing keeps it from compiling.
+ */
+export function notRunnableReason(doc: WorkflowFile): string | undefined {
+  const todo = todosOf(doc).find((t) => t.workflow !== undefined);
+  return todo ? todo.text : blockersOf(diagnose(doc))[0]?.message;
 }

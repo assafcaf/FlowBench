@@ -20,7 +20,7 @@ import { Button } from '../ui/controls';
 import { Icon, TypeIcon } from '../ui/Icon';
 import type { IconName } from '../ui/icons';
 import { ENTITY } from '../ui/types';
-import { errorsOf, useDiagnostics } from '../validate/diagnostics';
+import { blockersOf, useAllDiagnostics } from '../validate/diagnostics';
 import { useTrail } from './WorkflowNav';
 import { isStarted, unknownWorkflow } from './wfTree';
 import { useRunTitle } from '../runs/store';
@@ -140,7 +140,7 @@ function useTitle(route: Route): { crumbs: Crumb[]; title: ReactNode } {
  *  Compile on the project home; elsewhere nothing. */
 function NextStep({ route }: { route: Route }) {
   const drafting = useEditor((s) => !!s.draft);
-  const errs = errorsOf(useDiagnostics()).length;
+  const errs = blockersOf(useAllDiagnostics()).length;
   // Save version where the draft is edited; an output page (Compile, Dress, Versions) keeps its own.
   if (drafting)
     return isEditable(route) ? (

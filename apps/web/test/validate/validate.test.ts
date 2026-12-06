@@ -5,7 +5,7 @@ import type { WorkflowFile } from '@flowbench/schema';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { checkedLine, groupByCause, todosOf } from '../../src/validate/diagnostics';
+import { blockersOf, checkedLine, errorsOf, groupByCause, todosOf, withoutTodos } from '../../src/validate/diagnostics';
 import { ruleWords, screenWords } from '../../src/validate/words';
 
 const root = join(__dirname, '..', '..', '..', '..');
@@ -38,14 +38,43 @@ describe('problems', () => {
     expect(ruleWords('doneWhen.judgedBy is a check or gate downstream of the step')).not.toContain('doneWhen');
   });
 
-  it('a new project with only a Trigger and an End is "to do", not ready', () => {
+  it('a workflow with only a Trigger and an End is an error (F31); an unused agent with no role prompt is a "to do"', () => {
     const doc = fixture();
     expect(todosOf(doc)).toEqual([]);
     for (const w of doc.workflows) w.steps = w.steps.filter((s) => s.kind === 'trigger' || s.kind === 'end');
     doc.library.agents[0]!.system = '';
+    expect(validate(doc).filter((x) => x.rule === 'F31')).toHaveLength(doc.workflows.length);
     const t = todosOf(doc);
-    expect(t[0]!.text).toMatch(/No step yet/);
+    expect(t.some((x) => /No step yet/.test(x.text))).toBe(false);
     expect(t.some((x) => x.agent === doc.library.agents[0]!.name)).toBe(true);
+  });
+
+  it('a fresh draft greets with to-dos, not errors: F31 and F32 count for Compile only (tech lead on (p))', () => {
+    const doc = fixture();
+    const root = doc.workflows.find((x) => x.id === doc.root);
+    const nested = doc.workflows.find((x) => x.id !== doc.root);
+    if (!root || !nested) throw new Error('the fixture has a root and a nested workflow');
+    nested.steps = nested.steps.filter((s) => s.kind === 'trigger' || s.kind === 'end');
+    nested.connections = [];
+    const agentStep = root.steps.find((s) => s.kind === 'agent');
+    if (agentStep?.kind !== 'agent') throw new Error('the fixture has an agent step');
+    agentStep.task = '';
+    const ds = validate(doc);
+    const todoRules = ds.filter((d) => d.rule === 'F31' || d.rule === 'F32').map((d) => d.rule).sort();
+    expect(todoRules).toEqual(['F31', 'F32']);
+    // The editor's count and list leave them out; Compile, export and Run still refuse.
+    expect(errorsOf(ds).some((d) => d.rule === 'F31' || d.rule === 'F32')).toBe(false);
+    expect(withoutTodos(ds).some((d) => d.rule === 'F31' || d.rule === 'F32')).toBe(false);
+    expect(blockersOf(ds).filter((d) => d.rule === 'F31' || d.rule === 'F32')).toHaveLength(2);
+    // The to-do list says what to do and where.
+    const t = todosOf(doc);
+    expect(t).toContainEqual({ text: `Add a first step to "${nested.name}".`, workflow: nested.id });
+    expect(t).toContainEqual({ text: `Write what "${agentStep.name}" does.`, workflow: root.id, step: agentStep.id });
+  });
+
+  it('withoutTodos hands back the same list when it holds no to-do', () => {
+    const ds = validate(fixture());
+    expect(withoutTodos(ds)).toBe(ds);
   });
 
   it('says what it checked', () => {

@@ -44,7 +44,8 @@ const short = (c: string): string => (c.length > SHORT ? `${c.slice(0, SHORT).re
 /** `after`: the status its step has now. A halt you retried whose step then passed says so. */
 export function cardView(item: NeedsItem, now: number = Date.now(), primary = true, after?: StepRow['status']): CardView {
   // Who asks, in plain words: the agent by name, a gate as your decision (its role name is the workflow's, not yours).
-  const passed = item.kind === 'halt' && item.answered?.answer === 'retry' && after === 'done';
+  const went = item.kind === 'halt' ? item.answered?.answer : undefined;
+  const passed = (went === 'retry' || went === 'continue') && after === 'done';
   const step = item.step ? ` · ${item.step}` : '';
   const head =
     item.kind === 'permission'
@@ -52,9 +53,11 @@ export function cardView(item: NeedsItem, now: number = Date.now(), primary = tr
       : item.kind === 'question'
         ? `${item.asks ?? 'The run'} asks${step}`
         : item.kind === 'halt'
-          ? `${item.step ?? item.key ?? 'A step'} ${passed ? 'passed after a retry' : 'halted'}`
+          ? `${item.step ?? item.key ?? 'A step'} ${passed ? (went === 'continue' ? 'passed after it continued' : 'passed after a retry') : 'halted'}`
           : `${item.step ?? item.key ?? 'A gate'} · you decide`;
-  const commentLabel = item.kind === 'question' ? 'Your reply' : item.kind === 'halt' ? 'Note for the retry (optional): what to do differently' : 'Comment';
+  // a halt's note goes to the agent that works next: Continue needs one, Retry takes one only when an agent works next (ADR-0051)
+  const continues = item.answers.some((a) => a.id === 'continue');
+  const commentLabel = item.kind === 'question' ? 'Your reply' : item.kind === 'halt' ? (continues ? 'Note for the agent: what to do differently' : 'Note for the retry (optional): what to do differently') : 'Comment';
   if (item.answered || item.expired) {
     const a = item.answered;
     let outcome: string;
@@ -71,7 +74,8 @@ export function cardView(item: NeedsItem, now: number = Date.now(), primary = tr
   const first = item.kind === 'permission' ? primaryOption(item.answers) : item.answers.findIndex((a) => !negative(a));
   const buttons = item.answers.map((a, i) => ({ ...a, primary: primary && i === first, danger: a.id === 'abandon' }));
   // Abandon asks for its reason in its own confirm (it ends the run), not in the card.
-  return { open: true, head, buttons, comment: item.kind === 'halt' || item.answers.some((a) => a.needsComment && a.id !== 'abandon'), commentLabel };
+  // a note field only where an answer takes one: a halt whose way on reaches no agent takes no note
+  return { open: true, head, buttons, comment: item.answers.some((a) => a.takesNote === true || (a.needsComment === true && a.id !== 'abandon')), commentLabel };
 }
 
 /** What pressing an answer does before it is sent: needs a comment that is missing → ask for it. */

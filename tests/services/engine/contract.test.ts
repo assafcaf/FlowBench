@@ -57,17 +57,18 @@ describe.skipIf(!makeRun)(`engine/1 commands${makeRun ? '' : ` (${missing('@flow
     expect(h.events().length).toBe(n);
   });
 
-  it('retry: only a halted step; it writes RetryPressed', async () => {
+  it('resumeHalt: only a halt something waits on, as that halt allows; it writes HaltResumed (ADR-0051)', async () => {
     const h = await hold(M, mini, { override: (e) => (e.kind === 'turn' ? { kind: 'turn', stopReason: 'refusal', last: '', hashes: {} } : undefined) });
     await h.work(untilPerson);
     const halt = first(h.open().halted, 'a halted step');
     expect(halt).toBeDefined();
-    expect(await refusal(h.run.retry({ inst: 'main:nowhere' }))).toBe('not_found');
-    expect(await refusal(h.run.retry({ inst: `${mini.workflow}:start` }))).toMatch(/conflict|not_found/);
-    await h.run.retry({ inst: halt, note: 'Try once more.' });
+    expect(await refusal(h.run.resumeHalt({ halt: 'halt999', action: 'retry' }))).toBe('not_found');
+    expect(await refusal(h.resume(halt, undefined, 'continue'))).toBe('invalid');
+    const id = first(h.open().halts, 'its halt').halt;
+    await h.resume(halt, 'Try once more.');
     await h.settle();
-    expect(ofType(h.events(), 'RetryPressed').at(-1)).toMatchObject({ inst: halt, note: 'Try once more.' });
-    expect(await refusal(h.run.retry({ inst: halt }))).toBe('conflict');
+    expect(ofType(h.events(), 'HaltResumed').at(-1)).toMatchObject({ halt: id, inst: halt, action: 'retry', note: 'Try once more.' });
+    expect(await refusal(h.run.resumeHalt({ halt: id, action: 'retry' }))).toBe('not_found');
   });
 
   it('stop and resume: only when running, and only when stopped; nothing new starts while stopped', async () => {
@@ -101,7 +102,7 @@ describe.skipIf(!makeRun)(`engine/1 commands${makeRun ? '' : ` (${missing('@flow
   it('every refusal is a coded error with plain words, and leaves the log as it was', async () => {
     const h = await hold(M, mini);
     const n = h.events().length;
-    for (const p of [h.run.answer({ item: 'x', answer: 'y' }), h.run.retry({ inst: 'main:x' }), h.run.resume()]) {
+    for (const p of [h.run.answer({ item: 'x', answer: 'y' }), h.run.resumeHalt({ halt: 'halt1', action: 'retry' }), h.run.resume()]) {
       try {
         await p;
         expect.unreachable('should be refused');

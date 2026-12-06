@@ -100,11 +100,11 @@ describe('the machine (ADR-0046, ES29)', () => {
 
   it('a stored agent keeps the environment\'s tool servers word unless it declares its own (ADR-0047)', () => {
     const dir = tmp();
-    const m = new Machine({ agent: AGENT, agents: { pi: { command: 'pi-acp', args: [], env: {}, toolServers: 'none' } }, env: {}, store: new SetupStore(':memory:', false), servers: [], probe: readyProbe, programFound: () => Promise.resolve(true), cwd: join(dir, 'readiness'), now: () => '2026-12-06T10:00:00.000Z' });
+    const m = new Machine({ agent: AGENT, agents: { pi: { command: 'pi-acp', args: [], env: {}, toolServers: 'none', folderSlots: ['PI_DIR'] } }, env: {}, store: new SetupStore(':memory:', false), servers: [], probe: readyProbe, programFound: () => Promise.resolve(true), cwd: join(dir, 'readiness'), now: () => '2026-12-06T10:00:00.000Z' });
     m.putHarness('pi', { command: 'pi-acp-2', args: [], env: {} });
-    expect(m.agents().get('pi')?.toolServers).toBe('none');
-    m.putHarness('pi', { command: 'pi-acp-3', args: [], env: {}, toolServers: 'stdio' });
-    expect(m.view().harnesses.find((h) => h.harness === 'pi')).toMatchObject({ command: 'pi-acp-3', toolServers: 'stdio' });
+    expect(m.agents().get('pi')).toMatchObject({ toolServers: 'none', folderSlots: ['PI_DIR'] });
+    m.putHarness('pi', { command: 'pi-acp-3', args: [], env: {}, toolServers: 'stdio', folderSlots: ['STEP'] });
+    expect(m.view().harnesses.find((h) => h.harness === 'pi')).toMatchObject({ command: 'pi-acp-3', toolServers: 'stdio', folderSlots: ['STEP'] });
   });
 
   it('answers the programs and secrets it is asked about, and only its own when asked nothing', async () => {
@@ -123,6 +123,8 @@ describe('the machine (ADR-0046, ES29)', () => {
       { name: 'FROM_ENV', present: true, from: 'environment' },
       { name: 'EMPTY', present: false },
     ]);
+    m.putSecret('STORED', 'v');
+    expect((await m.readiness({ secrets: ['STORED'] })).secrets[0]).toEqual({ name: 'STORED', present: true, from: 'setup' });
   });
 
   it('is built for a real engine from its data folder, its servers named as facts', async () => {

@@ -194,7 +194,7 @@ export function runDemand(plan: RunPlanContract, bindings: ReadonlyArray<{ capab
     const pinned = plan.servers?.[server];
     const f = own !== undefined ? factsOf(server, own) : pinned !== undefined ? factsOfServer(server, pinned) : undefined;
     if (f === undefined) {
-      undefinedServers.push(`${usedBy[0]?.toUpperCase() ?? ''}${usedBy.slice(1)} is the tool server "${server}", and neither the workflow version nor this machine defines it. Publish the version again, or add "${server}" to FLOWBENCH_ENGINE_SERVERS.`);
+      undefinedServers.push(`${usedBy.charAt(0).toUpperCase()}${usedBy.slice(1)} is the tool server "${server}", and neither the workflow version nor this machine defines it. Publish the version again, or add "${server}" to FLOWBENCH_ENGINE_SERVERS.`);
       return;
     }
     servers.push({ server, usedBy, transport: f.transport, harnesses: [...on], secrets: f.secrets, ...(f.program !== undefined ? { program: f.program } : {}) });

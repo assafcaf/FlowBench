@@ -114,7 +114,7 @@ describe('RV6 the run state is worked out from its events', () => {
     expect(v.lines.at(-1)).toMatchObject({ kind: 'milestone', verb: 'commit', text: 'Committed ccccccc by dana: "Add CSV export"' });
   });
 
-  it('a log from before engine/1.8, whose commit was an effect after the end, still reads: committing while it works, then committed', () => {
+  it('a log from before engine/1.9, whose commit was an effect after the end, still reads: committing while it works, then committed', () => {
     const p = planOf([agent('design')], [['design']]);
     const log = logOf([
       started(p),
@@ -223,6 +223,31 @@ describe('RV7 a halt is the run note while it waits', () => {
     expect(viewOf(d).run.items[0]?.answered).toMatchObject({ by: 'elsewhere' });
     expect(after.lanes).toHaveLength(1);
     expect(after.lanes[0]).toMatchObject({ state: 'done', result: 'passed' });
+  });
+});
+
+describe('what the agent said on its way out (ADR-0051)', () => {
+  it('RV21: a halt after a turn shows what the agent wrote to stderr, as written; a new try starts without it', async () => {
+    let quiet = true;
+    const p = planOf([agent('design')], [['design']]);
+    const d = await drive(p, {
+      answer: (i) => (i.kind === 'turn' && quiet ? { kind: 'turn', stopReason: 'end_turn', last: '', session: 's', hashes: {}, stderr: 'pi v0.9\nYou have no credits remaining.' } : undefined),
+    });
+    await d.settle();
+    const halt = openItem(viewOf(d).run, 'halt');
+    expect(halt.stderr).toBe('pi v0.9\nYou have no credits remaining.');
+    quiet = false;
+    await d.run.resumeHalt({ halt: halt.id, action: 'retry' });
+    await d.settle();
+    const after = viewOf(d, 'ana').run;
+    expect(after.state).toBe('done');
+    expect(after.items.find((i) => i.id === halt.id)?.stderr).toBe('pi v0.9\nYou have no credits remaining.');
+  });
+
+  it('a halt after a turn that wrote nothing to stderr has none', async () => {
+    const d = await drive(planOf([agent('design')], [['design']]), { answer: (i) => (i.kind === 'turn' ? { kind: 'turn', stopReason: 'end_turn', last: '', session: 's', hashes: {} } : undefined) });
+    await d.settle();
+    expect(openItem(viewOf(d).run, 'halt')).not.toHaveProperty('stderr');
   });
 });
 

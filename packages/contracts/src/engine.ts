@@ -21,10 +21,11 @@ import { PLAN_LIMITS, PlanServer, RunPlanSchema } from './runplan.js';
 // 1.5: RunStarted.layout 3, an opaque run folder; `layout` is must-understand (ADR-0049 amendment 1, ADR-0055). Logs started at 1.0 to 1.4 stay readable.
 // 1.6: `HaltResumed` names who resumed the halt (`by`), as `Answered` does, so their own page reads it as theirs. Logs started at 1.0 to 1.5 stay readable.
 // 1.7: a `work` result names the uncommitted files (`files`, at most DRESS_LIMITS.workFiles), so the run page shows what a person would commit. Logs started at 1.0 to 1.6 stay readable.
-// 1.8: a person's commit of an ended run's work is a fact, `WorkCommitted`, never an effect that reopens the run; it names its author (`CommitWork.author`); a `work` reading names the commit made and the repository's own author. Logs started at 1.0 to 1.7 stay readable.
-export const ENGINE_CONTRACT = 'engine/1.8';
+// 1.8: a turn's result keeps the end of the agent process's stderr (`stderr`, ADR-0051), shown on a halt after it. Logs started at 1.0 to 1.7 stay readable.
+// 1.9: a person's commit of an ended run's work is a fact, `WorkCommitted`, never an effect that reopens the run; it names its author (`CommitWork.author`); a `work` reading names the commit made and the repository's own author. Logs started at 1.0 to 1.8 stay readable.
+export const ENGINE_CONTRACT = 'engine/1.9';
 /** Every event contract a run's log may name in its RunStarted: a minor only adds. */
-export const ENGINE_CONTRACTS = ['engine/1.0', 'engine/1.1', 'engine/1.2', 'engine/1.3', 'engine/1.4', 'engine/1.5', 'engine/1.6', 'engine/1.7', ENGINE_CONTRACT] as const;
+export const ENGINE_CONTRACTS = ['engine/1.0', 'engine/1.1', 'engine/1.2', 'engine/1.3', 'engine/1.4', 'engine/1.5', 'engine/1.6', 'engine/1.7', 'engine/1.8', ENGINE_CONTRACT] as const;
 
 export type ScopeId = string;
 export type InstanceId = string;
@@ -283,7 +284,7 @@ export const EffectInput = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('integrate'), inst, branches: z.array(nonEmpty).min(1) }),
   /** Merge what each copy wrote (`tpl` with `{n}`) into the block's output, in copy order, each under its item. */
   z.strictObject({ kind: z.literal('gather'), inst, out: nonEmpty, tpl: nonEmpty, copies: z.array(z.strictObject({ n: z.number().int().positive(), line: str.optional() })).min(1) }),
-  /** What the repository holds as the run ends; with `commit`, the person's commit of what was left uncommitted first (`commitWork`: an effect in logs before 1.8; from 1.8 the engine asks a worker for it outside the run's effects and records `WorkCommitted`). */
+  /** What the repository holds as the run ends; with `commit`, the person's commit of what was left uncommitted first (`commitWork`: an effect in logs before 1.9; from 1.9 the engine asks a worker for it outside the run's effects and records `WorkCommitted`). */
   z.strictObject({ kind: z.literal('work'), commit: z.strictObject({ message: nonEmpty, by: nonEmpty.optional(), author: Author.optional() }).optional() }),
   /**
    * A message connection (ADR-0019): the note at `file`, written by `inst`, into the live session of
@@ -295,9 +296,30 @@ export type EffectInput = z.infer<typeof EffectInput>;
 export type EffectKind = EffectInput['kind'];
 
 /**
+ * The most of an agent process's stderr a turn's result keeps (ADR-0051): its last characters, with
+ * secret values redacted as everything a worker reports is. The engine adds nothing of its own to it.
+ */
+export const STDERR_MAX = 8_192;
+
+/**
+ * The end of an agent's stderr within `STDERR_MAX` (ADR-0051). Text that fits and was not cut stays
+ * as written. Otherwise the start goes, up to and with the first whole line break, so no part of
+ * a line is kept without its start (a secret's end could not be matched by redaction, and a
+ * redaction mark would be broken), and "…" on a line of its own says words came before.
+ * `cut` says the caller already lost the start (a runner keeps only a tail as the process writes).
+ */
+export function stderrEnd(text: string, cut: boolean): string {
+  if (!cut && text.length <= STDERR_MAX) return text;
+  const room = text.slice(-(STDERR_MAX - ELLIPSIS_LINE.length));
+  const nl = room.indexOf('\n');
+  return nl === -1 ? '…' : `${ELLIPSIS_LINE}${room.slice(nl + 1)}`;
+}
+const ELLIPSIS_LINE = '…\n';
+
+/**
  * What the run's checkout holds (the `work` effect's result, W8): its branch, the commits since the
  * run's base and the uncommitted files (`dirty` counts them; `files`, 1.7, names the first
- * DRESS_LIMITS.workFiles, `git status` paths from the checkout's root). 1.8: `commit`, the commit a
+ * DRESS_LIMITS.workFiles, `git status` paths from the checkout's root). 1.9: `commit`, the commit a
  * person's commit made; `author`, the author the repository's own git settings give (a name and an
  * address both set), which a person's commit takes unless they give their own.
  */
@@ -319,8 +341,9 @@ export const EffectResult = z.union([
   /**
    * `model`: the model the turn ran on, as the harness reports it after the step's model was applied
    * (absent when it says none: the run page then shows the model the step asked for, marked so).
+   * `stderr` (1.5): the last of what the agent process wrote to stderr during the turn, as it wrote it.
    */
-  z.strictObject({ kind: z.literal('turn'), stopReason: nonEmpty, last: str, session: nonEmpty.optional(), error: nonEmpty.optional(), hashes, tokens: tokens.optional(), model: nonEmpty.optional() }),
+  z.strictObject({ kind: z.literal('turn'), stopReason: nonEmpty, last: str, session: nonEmpty.optional(), error: nonEmpty.optional(), hashes, tokens: tokens.optional(), model: nonEmpty.optional(), stderr: z.string().min(1).max(STDERR_MAX).optional() }),
   z.strictObject({ kind: z.literal('check'), passed: z.boolean(), output: str }),
   z.strictObject({ kind: z.literal('script'), passed: z.boolean(), output: str, report: str.optional() }),
   z.strictObject({ kind: z.literal('list'), lines: z.array(str).max(PLAN_LIMITS.items + 1).nullable() }),
@@ -485,7 +508,7 @@ export const EngineEventBody = z.discriminatedUnion('type', [
   /** The engine broke one of its own rules (a bug): the run stops here and says what was found. Nothing moves it on. */
   z.strictObject({ type: z.literal('RunFaulted'), why: nonEmpty }),
   /**
-   * 1.8: a person committed what an ended run left (`commitWork`, ADR-0048 item 6): a fact about the
+   * 1.9: a person committed what an ended run left (`commitWork`, ADR-0048 item 6): a fact about the
    * run's branch, never an effect of the run, so the run stays as it ended. `work` is the checkout
    * read again after the commit (`commit` names the commit made); `by` the person, the actor.
    */

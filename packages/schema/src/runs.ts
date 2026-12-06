@@ -86,6 +86,7 @@ export interface NeedsItem {
   key?: string;                // step key (gate, halt): for showing; links use `at`
   at?: StepRef;                // the step it waits on, by ids
   halt?: 'step' | 'conflict' | 'loop' | 'crash' | 'worker';   // a halt's kind (ADR-0051)
+  stderr?: string;             // a halt after a turn: the end of what the agent's process wrote to stderr in it, as written (ADR-0051)
   step?: string;               // step name
   asks?: string;               // gate: wait.ask; others: "the orchestrator" / the tool's agent
   question: string;            // one line (question: the agent's last message, which may be long; shown in full)
@@ -132,7 +133,7 @@ export interface RunSummary {
   /**
    * What an ended run left uncommitted in its checkout (ADR-0048 item 6), as the engine last read
    * it: the count, the first files, the author the repository's own git settings give (absent: the
-   * person is asked), and `committing` while a commit asked as an effect (logs before engine/1.8) is
+   * person is asked), and `committing` while a commit asked as an effect (logs before engine/1.9) is
    * under way. Absent: nothing is left.
    */
   uncommitted?: { n: number; files: string[]; author?: { name: string; email: string }; committing?: true };

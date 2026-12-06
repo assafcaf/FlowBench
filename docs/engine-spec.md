@@ -118,7 +118,7 @@ The kinds of effect are `commit`, `worktree`, `snapshot`, `turn`, `check`, `scri
 | `stop` | the run is running | `Stopped` (open permissions expire) |
 | `resume` | the run is stopped | `Resumed` |
 | `abandon` | the run has started and not ended | `RunEnded` result `abandoned`, with `why` and `by`; work in flight is told to stop |
-| `commitWork` | the run has ended and its last `work` result has uncommitted files (ADR-0048: the person's "Commit to the run's branch"; the engine never commits for the workflow otherwise) | (1.8) a worker commits now, outside the run's effects (author: `author`, else the repository's own; committer `FlowBench <>`), mirrors the branch and reads the checkout again; then one `WorkCommitted {message, by, author?, work}` with the command's key. The run stays as it ended (`runStatus`). A failed commit writes nothing. Logs before 1.8 hold it as an `EffectRequested` kind `work` with `commit` |
+| `commitWork` | the run has ended and its last `work` result has uncommitted files (ADR-0048: the person's "Commit to the run's branch"; the engine never commits for the workflow otherwise) | (1.9) a worker commits now, outside the run's effects (author: `author`, else the repository's own; committer `FlowBench <>`), mirrors the branch and reads the checkout again; then one `WorkCommitted {message, by, author?, work}` with the command's key. The run stays as it ended (`runStatus`). A failed commit writes nothing. Logs before 1.9 hold it as an `EffectRequested` kind `work` with `commit` |
 
 Each command that acts on the run's work (`answer`, `resumeHalt`, `message`) also needs a run that has started, and that hasn't ended or faulted.
 

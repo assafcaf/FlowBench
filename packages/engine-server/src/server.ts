@@ -10,7 +10,7 @@
 import { createServer, type Server } from 'node:http';
 import { join } from 'node:path';
 import { fail, ok, planHarnesses, type Probe, type RunPlace as RunPin } from '@flowbench/contracts';
-import { agentsByHarness, harnessOf } from '@flowbench/agent-acp';
+import { agentsByHarness, bindingGaps, harnessOf } from '@flowbench/agent-acp';
 import { repoFolder, urlOf } from '@flowbench/service-node';
 import type { Workers } from '@flowbench/engine';
 import { SqliteLogStore, makeRunPlace, nodeWorkers, removeRunPlace, runPlaceIn, type MachineTools, type TurnRunner } from '@flowbench/engine-node';
@@ -39,6 +39,8 @@ export interface EngineDeps {
   /** Whether file permission bits protect secrets here (not on Windows). */
   posix: boolean;
   report: (what: string, error: unknown) => void;
+  /** The engine's environment, which the tool servers' `${NAME}`s are filled from (the runner's own). */
+  env: Readonly<Record<string, string | undefined>>;
 }
 
 /** A repeating timer: runs `f` every `ms`; the answer stops it. */
@@ -108,6 +110,9 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
     },
     admit: (start) => {
       if (repoOf(start.place.repo) === undefined) return fail('refused', `This engine has no clone of the repository "${start.place.repo}". ${ADD_IT} Then start the run again.`);
+      // ADR-0037: every server the run binds is one this engine can start now, or nothing starts
+      const gaps = bindingGaps(cfg.servers, start.bindings, d.env);
+      if (gaps.length > 0) return fail('refused', `${gaps.join(' ')} Then start the run again.`);
       // ADR-0043: every harness the plan names has an agent here, or nothing starts
       const missing = planHarnesses(start.plan).filter((h) => !harnesses.includes(h));
       return missing.length === 0 ? ok(undefined) : fail('refused', `This run's workflow runs agents on ${missing.map((h) => `"${h}"`).join(', ')}, and this engine runs none for ${missing.length > 1 ? 'them' : 'it'} (it runs ${harnesses.map((h) => `"${h}"`).join(', ')}). Add ${missing.length > 1 ? 'them' : 'it'} to FLOWBENCH_ENGINE_AGENTS, then start the run again.`);

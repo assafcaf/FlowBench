@@ -64,7 +64,7 @@ export const RULES: Readonly<Record<RuleId, RuleInfo>> = Object.fromEntries(
     r('F24', 'A step needs a kind of tool some Library plugin provides; its repo setting (use_<need>) is not also a param'),
     r('F25', 'A step that needs a kind of tool does not name one vendor of it in its task, agent or skills', 'warning'),
     r('F26', 'Text an agent reads names none of the platform\'s plumbing (fb.sh, .flowbench/bin, SCRIPT OK): the engine runs checks, fills settings and gives run files'),
-    r('F27', 'An agent can do what it is told: a command its text gives needs Bash, an output its step writes needs Write or Edit'),
+    r('F27', 'An agent can do what it is told: a command its text gives needs Bash, an output its step writes needs Write or Edit, a need or plugin needs its server\'s tools not denied'),
   ].map((x) => [x.id, x]),
 );
 

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { methods } from '@agentclientprotocol/sdk';
 import type { TurnCall } from '@flowbench/engine-node';
 import { describe, expect, it } from 'vitest';
-import { AgentCommand, AgentCommands, ServerDefs, acpRunner, agentEnv, agentsByHarness, harnessClash, canSteer, envRefsOf, fillVars, harnessOf, pickChoice, serversFor, usesRole, type AcpRunnerOptions } from '../src/index.js';
+import { AgentCommand, AgentCommands, ServerDefs, acpRunner, agentEnv, bindingGaps, agentsByHarness, harnessClash, canSteer, envRefsOf, fillVars, harnessOf, pickChoice, serversFor, usesRole, type AcpRunnerOptions } from '../src/index.js';
 import { ctx, fake, type Script } from './fake.js';
 
 const agent = AgentCommand.parse({ command: 'my-agent', args: ['--as', '{agent}'], env: { WHO: '{agent}' }, meta: { harness: { options: { agent: '{agent}', role: '{roleFile}', at: '{cwd}' } } } });
@@ -291,6 +291,17 @@ describe('the tool servers of a turn', () => {
       { type: 'http', name: 'a', url: 'https://tools.example/mcp', headers: [{ name: 'authorization', value: 'Bearer s3cr3t' }] },
       { name: 'a-2', command: 'tracker-mcp', args: [], env: [{ name: 'TOKEN', value: 's3cr3t' }] },
       { type: 'http', name: 'b', url: 'https://tools.example/mcp', headers: [{ name: 'authorization', value: 'Bearer s3cr3t' }] },
+    ]);
+  });
+
+  it('names, before a run starts, each bound server the engine lacks and each ${NAME} it cannot fill, and nothing when all are there', () => {
+    const defs = ServerDefs.parse({ gh: { type: 'stdio', command: 'gh-mcp', env: { GH_TOKEN: '${GH_TOKEN}', MODE: 'read' } }, jira: { type: 'http', url: 'https://j.example/mcp', headers: { a: 'Bearer ${A}', b: '${B} ${A}' } } });
+    expect(bindingGaps(defs, [], {})).toEqual([]);
+    expect(bindingGaps(defs, [{ capability: 'tracker', servers: ['gh'] }], { GH_TOKEN: 'x' })).toEqual([]);
+    expect(bindingGaps(defs, [{ capability: 'tracker', servers: ['gh', 'nope'] }, { capability: 'docs', servers: ['jira'] }], { GH_TOKEN: '', A: undefined })).toEqual([
+      'The tool server "gh" (the run\'s tracker) needs GH_TOKEN, and the engine\'s environment has none. Set it where the engine starts (in Docker: FLOWBENCH_TOOLS_ENV).',
+      'The tracker this run binds is the tool server "nope", and this engine has none by that name. Add it to FLOWBENCH_ENGINE_SERVERS.',
+      'The tool server "jira" (the run\'s docs) needs A, B, and the engine\'s environment has none of them. Set them where the engine starts (in Docker: FLOWBENCH_TOOLS_ENV).',
     ]);
   });
 

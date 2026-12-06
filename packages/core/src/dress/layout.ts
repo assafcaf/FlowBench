@@ -24,6 +24,16 @@ export const PAYLOAD_FILES: Readonly<Record<string, readonly [string, FilePolicy
   'payload/config.env': ['.flowbench/config.env', 'once'],
 };
 
+/**
+ * json-merge files whose entries under a key are each one thing, not settings to merge: a tool
+ * server in `.mcp.json` is the harness's or the repo's, never a mix of both (their command with
+ * our transport would start a server neither wrote). An entry the repo already has under the
+ * same name that differs from the harness's stops the dress (planJson).
+ */
+export const WHOLE_ENTRIES: Readonly<Record<string, { key: string; what: string }>> = {
+  '.mcp.json': { key: 'mcpServers', what: 'tool server' },
+};
+
 /** Where a payload file lands in the target repository. */
 export function targetOf(path: string): string | undefined {
   for (const [from, to] of PAYLOAD_DIRS) if (path.startsWith(from)) return to + path.slice(from.length);

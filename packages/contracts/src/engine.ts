@@ -10,15 +10,19 @@
  */
 import { z } from 'zod';
 import { check, fail, ok, sameMajor, type Result } from './envelope.js';
-import { readAnswer, readEvent, type SkippedEvent } from './readers.js';
+import { Effect } from './compiler.js';
+import { mustUnderstand, readAnswer, readEvent, type SkippedEvent } from './readers.js';
 import { PLAN_LIMITS, PlanServer, RunPlanSchema } from './runplan.js';
 
 // 1.1: RunStarted carries the run folder's layout (ADR-0049).
 // 1.2: a halt names its kind, `HaltResumed` (ADR-0051), tool calls reported from their start (`call`, `status`).
 // 1.3: a run's plan pins its tool servers, and a turn effect names the ones it gets (ADR-0047). A log started at 1.0, 1.1 or 1.2 stays readable.
-export const ENGINE_CONTRACT = 'engine/1.3';
+// 1.4: RunStarted carries the run's dress, its harness overlay (ADR-0048, ADR-0056).
+// 1.5: RunStarted.layout 3, an opaque run folder; `layout` is must-understand (ADR-0049 amendment 1, ADR-0055). Logs started at 1.0 to 1.4 stay readable.
+// 1.6: `HaltResumed` names who resumed the halt (`by`), as `Answered` does, so their own page reads it as theirs. Logs started at 1.0 to 1.5 stay readable.
+export const ENGINE_CONTRACT = 'engine/1.6';
 /** Every event contract a run's log may name in its RunStarted: a minor only adds. */
-export const ENGINE_CONTRACTS = ['engine/1.0', 'engine/1.1', 'engine/1.2', ENGINE_CONTRACT] as const;
+export const ENGINE_CONTRACTS = ['engine/1.0', 'engine/1.1', 'engine/1.2', 'engine/1.3', 'engine/1.4', 'engine/1.5', ENGINE_CONTRACT] as const;
 
 export type ScopeId = string;
 export type InstanceId = string;
@@ -44,13 +48,39 @@ export const RunPlace = z.strictObject({
 });
 export type RunPlace = z.infer<typeof RunPlace>;
 
+/** A start's dress (ADR-0048, ADR-0056): bounds, each an assumption in docs/assumptions.md (P21). */
+export const DRESS_LIMITS = {
+  /** P21: effects one dress may carry. */
+  effects: 10_000,
+  /** A commit message the person gives (commitWork). */
+  messageChars: 500,
+} as const;
+
 /**
- * The layout of a run's own folder (ADR-0049): 2 = the run's files are a real folder at
- * `<checkout>/.work/runs/<run>/`. A run whose RunStarted names none started before it and keeps its
- * files in `<run folder>/files/`. A new run always records the current one.
+ * The run's harness (ADR-0048 item 2, as amended): the compiler's dress plan of the run's base, as
+ * the changes an applier makes (contracts `Effect`, ADR-0014), in order. The engine lays them over
+ * the run's checkout and every worktree made from it, hidden from git: they never enter the run's
+ * history. `hash` is the fingerprint of `effects` (SHA-256 over their JSON with keys sorted,
+ * `sha256:` + 64 hex): the engine proves it before it applies them, and keeps it in `RunStarted`.
  */
-export const RUN_LAYOUT = 2;
-export const RunLayout = z.literal(RUN_LAYOUT);
+export const StartDress = z.strictObject({
+  effects: z.array(Effect).max(DRESS_LIMITS.effects),
+  hash: z.string().regex(/^sha256:[0-9a-f]{64}$/, 'a hash is "sha256:" and 64 lowercase hex digits'),
+});
+export type StartDress = z.infer<typeof StartDress>;
+
+/**
+ * The layout of a run's own folder (ADR-0049): 2 = `<data>/runs/<run>/`, its files a real folder at
+ * `<checkout>/.work/runs/<run>/`; 3 = the same inside an opaque folder `<data>/places/<id>/` that
+ * names neither `runs/` nor the run, so no absolute path an agent sees shares a segment with a plan
+ * path. A run whose RunStarted names none started before both and keeps its files in
+ * `<data>/runs/<run>/files/`. A new run always records the current one.
+ *
+ * Must-understand (ADR-0055 item 1): a reader that meets a layout it does not know refuses the
+ * record and says to update, never looks for the run in a folder of a layout it does know.
+ */
+export const RUN_LAYOUT = 3;
+export const RunLayout = mustUnderstand([2, RUN_LAYOUT], (v) => `This run was started by a newer engine (layout ${v}): update FlowBench.`);
 export type RunLayout = z.infer<typeof RunLayout>;
 
 /** A capability the plan's steps need, bound to the servers that provide it for this run (resolved before the start, frozen). */
@@ -90,6 +120,8 @@ export const StartRun = z.strictObject({
   /** A run that goes on from another on a newer version (F6): its steps in `carry` are not run again; each is recorded as carried from `run` at `commit`. */
   continues: z.strictObject({ run: z.string().min(1), commit: z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/), carry: z.array(z.string().min(1)).min(1) }).optional(),
   key: z.string().min(1).max(200).optional(),
+  /** ADR-0048: the harness the engine lays down on the run branch before the run starts. Absent: the base holds it already (a run started before ADR-0048). */
+  dress: StartDress.optional(),
 });
 export type StartRun = z.infer<typeof StartRun>;
 /** A start command as a caller writes it: inputs and params may be left out (they default to none). */
@@ -147,8 +179,15 @@ export type Resume = z.infer<typeof Resume>;
 /** The person gives the run up (F6): it ends `abandoned`, saying why; what is in flight is told to stop. */
 export const Abandon = z.strictObject({ why: z.string().min(1), key });
 export type Abandon = z.infer<typeof Abandon>;
+/**
+ * The person commits what the workflow left uncommitted in the run's checkout when the run ended
+ * (ADR-0048 item 6): onto the run's branch, with their message. The engine never does it on the
+ * workflow's behalf; this is the person's own act.
+ */
+export const CommitWork = z.object({ message: z.string().min(1).max(DRESS_LIMITS.messageChars).regex(/^[^\r\n]+$/, 'a commit message here is one line'), key });
+export type CommitWork = z.infer<typeof CommitWork>;
 
-export const EngineCommands = { start: StartRun, answer: Answer, resumeHalt: ResumeHalt, retry: Retry, message: Message, stop: Stop, resume: Resume, abandon: Abandon } as const;
+export const EngineCommands = { start: StartRun, answer: Answer, resumeHalt: ResumeHalt, retry: Retry, message: Message, stop: Stop, resume: Resume, abandon: Abandon, commitWork: CommitWork } as const;
 
 /* ─────────── effects: what the engine asks a worker to do ─────────── */
 
@@ -230,8 +269,8 @@ export const EffectInput = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('integrate'), inst, branches: z.array(nonEmpty).min(1) }),
   /** Merge what each copy wrote (`tpl` with `{n}`) into the block's output, in copy order, each under its item. */
   z.strictObject({ kind: z.literal('gather'), inst, out: nonEmpty, tpl: nonEmpty, copies: z.array(z.strictObject({ n: z.number().int().positive(), line: str.optional() })).min(1) }),
-  /** What the repository holds as the run ends. */
-  z.strictObject({ kind: z.literal('work') }),
+  /** What the repository holds as the run ends; with `commit`, after the person's commit of what was left uncommitted (`commitWork`). */
+  z.strictObject({ kind: z.literal('work'), commit: z.strictObject({ message: nonEmpty, by: nonEmpty.optional() }).optional() }),
   /**
    * A message connection (ADR-0019): the note at `file`, written by `inst`, into the live session of
    * `to`'s turn now in flight. The worker delivers it as written, or says it could not.
@@ -336,6 +375,8 @@ export const EngineEventBody = z.discriminatedUnion('type', [
     restartOf: nonEmpty.optional(),
     continues: z.strictObject({ run: nonEmpty, commit: z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/), carry: z.array(inst).min(1) }).optional(),
     key: nonEmpty.optional(),
+    /** ADR-0048: the harness laid down on the run branch, by its hash and size; the effects themselves the engine keeps beside its log, proven against the hash (an overlay, never in the branch's history). */
+    dress: z.strictObject({ hash: StartDress.shape.hash, effects: z.number().int().nonnegative() }).optional(),
   }),
   z.strictObject({ type: z.literal('ScopeOpened'), scope: nonEmpty, workflow: nonEmpty, parent: inst.optional(), copy: Copy.optional() }),
   z.strictObject({ type: z.literal('StepSkipped'), inst }),
@@ -351,7 +392,8 @@ export const EngineEventBody = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('WaitingForSlot'), inst, group: nonEmpty, max: z.number().int().positive() }),
   z.strictObject({ type: z.literal('SlotTaken'), inst, group: nonEmpty }),
   z.strictObject({ type: z.literal('SlotGiven'), inst, group: nonEmpty }),
-  z.strictObject({ type: z.literal('EffectRequested'), id: nonEmpty, inst: inst.optional(), input: EffectInput }),
+  /** `key`: only on the effect a person's command asks for (`commitWork`), its idempotency key. */
+  z.strictObject({ type: z.literal('EffectRequested'), id: nonEmpty, inst: inst.optional(), input: EffectInput, key: nonEmpty.optional() }),
   z.strictObject({ type: z.literal('EffectDone'), id: nonEmpty, result: EffectResult }),
   /** The worker could not do it (not the step's failure: the platform's). */
   z.strictObject({ type: z.literal('EffectFailed'), id: nonEmpty, error: nonEmpty }),
@@ -401,7 +443,7 @@ export const EngineEventBody = z.discriminatedUnion('type', [
   /** 1.0 only: the Retry a 1.0 log holds. It is read as `HaltResumed`; the engine no longer writes it. */
   z.strictObject({ type: z.literal('RetryPressed'), inst, note: str.optional(), key: nonEmpty.optional() }),
   /** 1.1: the person's way on from halt `halt` of `inst` (the `resumeHalt` command); the note goes to the next turn of the step that works next. */
-  z.strictObject({ type: z.literal('HaltResumed'), halt: nonEmpty, inst, action: HaltAction, note: str.optional(), key: nonEmpty.optional() }),
+  z.strictObject({ type: z.literal('HaltResumed'), halt: nonEmpty, inst, action: HaltAction, note: str.optional(), by: nonEmpty.optional(), key: nonEmpty.optional() }),
   z.strictObject({ type: z.literal('ScopeEnded'), scope: nonEmpty, result: nonEmpty }),
   z.strictObject({ type: z.literal('Stopped'), key: nonEmpty.optional() }),
   /** `crash`: the engine opened a run that was working when it went down (not a person's Resume after Stop). */

@@ -6,7 +6,7 @@
  * A port, not the Registry itself: the composition root wires it to the Registry in-process today
  * (ADR-0004) and over its API when the Registry runs as its own process; the Gateway does not change.
  */
-import type { Probe, Result, RunPlanContract } from '@flowbench/contracts';
+import type { Probe, Result, RunPlanContract, WorkflowDocument } from '@flowbench/contracts';
 
 /** A published version, ready to run. */
 export interface RunnableVersion {
@@ -23,5 +23,7 @@ export interface RunnableVersion {
 
 export interface Plans {
   plan(project: string, version: number): Promise<Result<RunnableVersion>>;
+  /** ADR-0056: the version's document, which the Compiler dresses the run's branch from. */
+  doc(project: string, version: number): Promise<Result<WorkflowDocument>>;
   ready(): Promise<Probe>;
 }

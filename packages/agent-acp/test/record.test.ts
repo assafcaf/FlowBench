@@ -1,9 +1,13 @@
 /**
  * Records one real agent turn as a transcript (ADR-0051 item 3). Skipped unless asked:
  *
- *   FLOWBENCH_RECORD=claude FLOWBENCH_RECORD_AGENT='{"command":"claude-agent-acp","modelAt":["_meta","_claude/model"]}' npx vitest run test/record.test.ts
+ *   FLOWBENCH_RECORD=claude npx vitest run test/record.test.ts
  *
- * `FLOWBENCH_RECORD_AGENT` is the agent's command, as the engine's configuration writes it. The turn
+ * The agent is the one the engine starts for that harness: `FLOWBENCH_ENGINE_AGENT` and
+ * `FLOWBENCH_ENGINE_AGENTS`, read as the engine reads them (in the engine's container they are
+ * set), so a recording matches a run. `FLOWBENCH_RECORD_AGENT` names another command instead.
+ * The transcript goes to `FLOWBENCH_RECORD_OUT` (a folder that outlives a container, e.g. a mounted
+ * one), else to `test/transcripts/`. The turn
  * runs in a new git folder of its own, with a fixed prompt that reads, writes and runs a command, and
  * allows every tool call it asks for. Only the agent's own messages are kept: read the file before
  * committing it (it holds the folder's path and whatever the agent said).
@@ -14,12 +18,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AnyMessage, ClientApp, Stream } from '@agentclientprotocol/sdk';
 import { describe, expect, it } from 'vitest';
-import { AgentCommand, ServerDefs, acpRunner, envSetup, spawnAgent, type Connect } from '../src/index.js';
+import { AgentCommand, AgentCommands, ServerDefs, acpRunner, agentsByHarness, envSetup, spawnAgent, type Connect } from '../src/index.js';
 import { ctx } from './fake.js';
 import { TRANSCRIPTS, type Transcript } from './transcripts.js';
 
 const harness = process.env['FLOWBENCH_RECORD'];
-const command = process.env['FLOWBENCH_RECORD_AGENT'];
+const own = process.env['FLOWBENCH_RECORD_AGENT'];
+const command = own ?? process.env['FLOWBENCH_ENGINE_AGENT'];
+const out = process.env['FLOWBENCH_RECORD_OUT'] ?? TRANSCRIPTS;
 const PROMPT = 'Read README.md, then write notes.md holding one line that sums it up, then run `ls` and say you are done.';
 
 type Obj = Record<string, unknown>;
@@ -47,7 +53,11 @@ describe.skipIf(harness === undefined || command === undefined)('record a real a
         l,
       );
     const c = ctx({ answer: (a) => a.options.find((o) => /allow/i.test(o.id))?.id ?? a.options[0]?.id });
-    const agent = AgentCommand.parse(JSON.parse(command ?? '{}'));
+    // the engine's own agents by harness, or the one named for the recording, as that harness's
+    const main = AgentCommand.parse(JSON.parse(command ?? '{}'));
+    const more = own === undefined ? AgentCommands.parse(JSON.parse(process.env['FLOWBENCH_ENGINE_AGENTS'] ?? '{}')) : {};
+    const agent = own === undefined ? agentsByHarness(main, more).get(harness ?? '') : { ...main, target: harness ?? '' };
+    if (agent === undefined) throw new Error(`The engine runs no agent for "${String(harness)}": set it in FLOWBENCH_ENGINE_AGENTS, or name one in FLOWBENCH_RECORD_AGENT.`);
     const end = await acpRunner({ setup: envSetup(agent, {}, process.env), servers: ServerDefs.parse({}), secretsOf: () => new Map(), env: process.env, connect: tap, installed: () => Promise.resolve(true) }).run({
       runId: 'rec',
       inst: 'main:record',
@@ -76,7 +86,8 @@ describe.skipIf(harness === undefined || command === undefined)('record a real a
       updates: heard.filter((m) => isObj(m) && (m as Obj)['method'] === 'session/update').map((m) => params(m)['update']),
       answer: heard.map(result).find((r) => typeof r['stopReason'] === 'string'),
     };
-    const file = join(TRANSCRIPTS, `${harness ?? 'agent'}-${t.recordedAt.slice(0, 10)}.json`);
+    mkdirSync(out, { recursive: true });
+    const file = join(out, `${harness ?? 'agent'}-${t.recordedAt.slice(0, 10)}.json`);
     writeFileSync(file, `${JSON.stringify(t, null, 2)}\n`);
     console.log(`Recorded ${String(t.updates.length)} updates to ${file}`);
   });

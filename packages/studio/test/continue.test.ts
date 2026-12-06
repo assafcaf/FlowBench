@@ -1,8 +1,9 @@
 /**
  * Continue a run on a newer version (docs/runs-update.md), through the Run dialog's launch: the
  * carry rule against real compiles (CONT1), what the plan refuses (CONT2), and the start against a
- * real git repo: the new version's dress with the old run's branch merged in, and what it carries
- * (CONT3, CONT4). The engine is faked: its log is written here, its start records what it was asked.
+ * real git repo: the run starts from the old run's work, and what it carries (CONT3, CONT4). The
+ * engine and the Gateway's preflight are faked: the log is written here, start and preflight record
+ * what they were asked.
  */
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -12,7 +13,7 @@ import type { EngineEvent } from '@flowbench/contracts';
 import { runPlan } from '@flowbench/core';
 import type { WorkflowFile } from '@flowbench/schema';
 import { afterAll, describe, expect, it, vi } from 'vitest';
-import { configStore, createLauncher, createRunManager, realPath, shellFb, type EngineReader, type EngineStart, type Fb, type LaunchPlan } from '../src/index.js';
+import { configStore, createLauncher, createRunManager, realPath, type EnginePreflight, type EngineReader, type EngineStart, type Fb, type LaunchPlan } from '../src/index.js';
 
 const TMP = realPath(mkdtempSync(join(tmpdir(), 'fb-continue-')));
 afterAll(() => rmSync(TMP, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
@@ -126,10 +127,11 @@ function log(o: { branch: string; done: string[]; more?: Array<Record<string, un
   return bodies.map((b, i) => ({ ...b, seq: i + 1, at: AT }) as unknown as EngineEvent);
 }
 
-const preflightOnly: Fb = async (at, args, stdin) => (args[0] === 'preflight' ? shellFb(at, args, stdin) : { code: 2, stdout: '', stderr: 'no' });
+/** fb.sh is never called (ADR-0048). */
+const noFb: Fb = () => Promise.resolve({ code: 2, stdout: '', stderr: 'no' });
 
 function setup(d: string, read: Partial<{ events: EngineEvent[]; dir?: string; continuedAs?: string; fail: string; doc: unknown }>) {
-  const runs = createRunManager({ readDirs: [d], fb: preflightOnly, streams: new Set(), recents: configStore(join(TMP, `root${String(++n)}`)) });
+  const runs = createRunManager({ readDirs: [d], fb: noFb, streams: new Set(), recents: configStore(join(TMP, `root${String(++n)}`)) });
   const started: Array<Parameters<EngineStart>[0]> = [];
   const start: EngineStart = (s) => {
     started.push(s);
@@ -140,15 +142,12 @@ function setup(d: string, read: Partial<{ events: EngineEvent[]; dir?: string; c
     version: () => Promise.resolve(read.doc ?? MINI),
     readiness: () => Promise.resolve({ harnesses: [{ harness: 'claude', command: 'claude-acp', found: true, started: true, transports: { http: true, sse: true }, authMethods: [], signIn: 'signed-in', signInBy: 'agent', from: 'environment', checkedAt: '2026-12-06T10:00:00.000Z' }], secrets: [], programs: [], servers: [], checkedAt: '2026-12-06T10:00:00.000Z' }),
   };
-  return { runs, launcher: createLauncher(runs, { start, engine }), started };
-}
-
-/** Dress the repo with v4 and commit it, as the first run did. */
-async function dressed(d: string): Promise<void> {
-  const { launcher } = setup(d, {});
-  const p = await launcher.plan({ project: 'p1', workflow: 'main', version: 4, doc: MINI, folder: d });
-  expect(p.ok).toBe(true);
-  expect(await launcher.launch({ token: p.token, inputs: { request: 'tea' } })).toMatchObject({ ok: true });
+  const asked: Array<Parameters<EnginePreflight>[0]> = [];
+  const preflight: EnginePreflight = (q) => {
+    asked.push(q);
+    return Promise.resolve({ ok: true, commit: q.at, problems: [], dress: { harness: { name: 'mini', version: '0.1.0', hash: 'h' }, files: [], conflicts: [], blockers: [] } });
+  };
+  return { runs, launcher: createLauncher(runs, { start, preflight, engine }), started, asked };
 }
 
 const cont = (doc: WorkflowFile, o: { version?: number; force?: string[] } = {}) => ({ project: 'p1', workflow: 'ignored', version: o.version ?? 5, doc, folder: 'r', continues: 'old', ...(o.force ? { force: o.force } : {}) });
@@ -161,7 +160,6 @@ vi.setConfig({ testTimeout: 90_000 });
 describe('CONT1: what carries over, against real compiles', () => {
   it('a changed agent definition runs that step again, and what follows; the steps before it carry', async () => {
     const d = repo();
-    await dressed(d);
     runBranch(d, 'flowbench/run-a');
     const { launcher } = setup(d, { events: log({ branch: 'flowbench/run-a', done: ['start', 'write', 'read'] }) });
     const p = await launcher.plan(cont(edit((x) => (x.library.agents[1]!.system = 'You read the note twice.'))));
@@ -179,7 +177,6 @@ describe('CONT1: what carries over, against real compiles', () => {
 
   it('a changed task (the brief the engine sends) is a changed step', async () => {
     const d = repo();
-    await dressed(d);
     runBranch(d, 'flowbench/run-b');
     const { launcher } = setup(d, { events: log({ branch: 'flowbench/run-b', done: ['start', 'write', 'read'] }) });
     const p = await launcher.plan(cont(edit((x) => (x.workflows[0]!.steps[1]!['task'] = 'Write three sentences.'))));
@@ -195,7 +192,6 @@ describe('CONT2: what the plan refuses', () => {
   const next = edit((x) => (x.workflows[0]!.steps[3]!['question'] = 'Ship this note?'));
   it('a run that is working, finished, continued already, or on this version', async () => {
     const d = repo();
-    await dressed(d);
     runBranch(d, 'flowbench/run-c');
     const at = (more: Array<Record<string, unknown>>, o: { continuedAs?: string; version?: number } = {}) =>
       setup(d, { events: log({ branch: 'flowbench/run-c', done: ['start', 'write'], more, ...(o.version !== undefined ? { version: o.version } : {}) }), ...(o.continuedAs !== undefined ? { continuedAs: o.continuedAs } : {}) }).launcher.plan(cont(next));
@@ -205,6 +201,8 @@ describe('CONT2: what the plan refuses', () => {
       { type: 'EffectStarted', id: 'e1' },
     ]);
     expect(working.update?.blocked).toMatch(/Stop it first/);
+    // the refusal carries the action its words ask for (QA P5-4)
+    expect(working.update?.act).toBe('stop');
     expect((await at([{ type: 'RunEnded', result: 'success', notice: 'Done.' }])).update?.blocked).toMatch(/finished/);
     expect((await at([], { continuedAs: 'newer' })).update?.blocked).toMatch(/already continued/);
     const same = await setup(d, { events: log({ branch: 'flowbench/run-c', done: ['start'], version: 5 }) }).launcher.plan(cont(next));
@@ -215,14 +213,14 @@ describe('CONT2: what the plan refuses', () => {
 
   it('no engine, a run it cannot read, a repository this server does not know, a branch that is gone, an old version that does not compile, nothing finished', async () => {
     const d = repo();
-    await dressed(d);
     runBranch(d, 'flowbench/run-d');
     const events = log({ branch: 'flowbench/run-d', done: ['start', 'write'] });
-    const runs = createRunManager({ readDirs: [d], fb: preflightOnly, streams: new Set(), recents: configStore(join(TMP, 'rootx')) });
+    const runs = createRunManager({ readDirs: [d], fb: noFb, streams: new Set(), recents: configStore(join(TMP, 'rootx')) });
     expect((await createLauncher(runs, {}).plan({ ...cont(next), folder: d })).update?.blocked).toMatch(/not connected/);
     expect((await setup(d, { fail: 'No such run.' }).launcher.plan({ ...cont(next), folder: d })).update?.blocked).toBe('The run could not be read: No such run.');
-    expect((await setup(d, { events, dir: undefined }).launcher.plan({ ...cont(next), folder: d })).update?.blocked).toMatch(/does not know the run's repository r/);
-    expect((await setup(d, { events: log({ branch: 'flowbench/gone', done: ['start', 'write'] }) }).launcher.plan(cont(next))).update?.blocked).toMatch(/branch flowbench\/gone is not in/);
+    const unknown = (await setup(d, { events, dir: undefined }).launcher.plan({ ...cont(next), folder: d })).update;
+    expect(unknown).toMatchObject({ blocked: expect.stringMatching(/does not know the run's repository r/), act: 'look' });
+    expect((await setup(d, { events: log({ branch: 'flowbench/gone', done: ['start', 'write'] }) }).launcher.plan(cont(next))).update).toMatchObject({ blocked: expect.stringMatching(/branch flowbench\/gone is not in/), act: 'restart' });
     expect((await setup(d, { events, doc: { broken: true } }).launcher.plan(cont(next))).update?.blocked).toMatch(/v4 of the run cannot be compiled here/);
     expect((await setup(d, { events: log({ branch: 'flowbench/run-d', done: [] }) }).launcher.plan(cont(next))).update?.blocked).toMatch(/Nothing of the run has finished/);
     // a new version that does not compile says so on its compile stage, and the continue refuses with it
@@ -235,44 +233,32 @@ describe('CONT2: what the plan refuses', () => {
 describe('CONT3–4: the start', () => {
   it('starts from the new dress with the old branch merged in, carrying what holds, with the old run’s input', async () => {
     const d = repo();
-    await dressed(d);
     const work = runBranch(d, 'flowbench/run-e');
-    const { launcher, started } = setup(d, { events: log({ branch: 'flowbench/run-e', done: ['start', 'write'] }) });
+    const { launcher, started, asked } = setup(d, { events: log({ branch: 'flowbench/run-e', done: ['start', 'write'] }) });
     const p = await launcher.plan(cont(edit((x) => (x.workflows[0]!.steps[3]!['question'] = 'Ship this note?'))));
     expect(p.ok).toBe(true);
     const r = await launcher.launch({ token: p.token, inputs: { request: 'ignored' } });
     expect(r).toMatchObject({ ok: true });
     const s = started[0]!;
     expect(s).toMatchObject({ dir: d, project: 'p1', version: 5, inputs: { request: 'a note on tea' }, params: { lang: 'en' } });
-    expect(s.continues).toMatchObject({ run: 'old', commit: work, carry: ['main:start', 'main:write'] });
-    const base = s.continues!.base;
-    // CONT3: the base has the dress of v5 (on main) and the run's work (its branch) as parents
-    expect(sh(d, 'rev-list', '--parents', '-n', '1', base).split(' ').slice(1)).toEqual([sh(d, 'rev-parse', 'main'), work]);
-    expect(sh(d, 'show', `${base}:note.md`)).toBe('A note.');
-    expect(sh(d, 'show', `${base}:.flowbench/manifest.json`)).toContain('Ship this note?');
-    // the person's checkout is not touched by the merge
+    // CONT3 (ADR-0048): the old run's head travels as it is; the engine merges it onto the new run's branch
+    expect(s.continues).toEqual({ run: 'old', commit: work, carry: ['main:start', 'main:write'] });
+    // it starts from that work, and the preflight checked the same commit
+    expect(s.base).toBe(work);
+    expect(asked.every((q) => q.at === work)).toBe(true);
+    // the person's checkout is not touched
     expect(sh(d, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('main');
     expect(sh(d, 'status', '--porcelain')).toBe('');
   });
 
-  it('CONT4: work that conflicts with the new version stops the start, naming the file; a head that holds the work is the base', async () => {
-    const d = repo();
-    await dressed(d);
-    runBranch(d, 'flowbench/run-f', 'README.md', '# Theirs\n');
-    writeFileSync(join(d, 'README.md'), '# Ours\n');
-    sh(d, 'commit', '-q', '-am', 'ours');
-    const { launcher, started } = setup(d, { events: log({ branch: 'flowbench/run-f', done: ['start', 'write'] }) });
-    const p = await launcher.plan(cont(edit((x) => (x.workflows[0]!.steps[3]!['question'] = 'Ship this note?'))));
-    const r = await launcher.launch({ token: p.token, inputs: {} });
-    expect(r).toMatchObject({ ok: false, error: expect.stringContaining('conflicts with the new version in README.md') });
-    expect(started).toHaveLength(0);
-
+  it('CONT4: the old run\'s work is merged by the engine, not here: the launcher passes the old head as it is', async () => {
     const e = repo();
-    await dressed(e);
     sh(e, 'branch', 'flowbench/run-g');
     const g = setup(e, { events: log({ branch: 'flowbench/run-g', done: ['start', 'write'] }) });
     const q = await g.launcher.plan(cont(edit((x) => (x.workflows[0]!.steps[3]!['question'] = 'Ship this note?'))));
     expect(await g.launcher.launch({ token: q.token, inputs: {} })).toMatchObject({ ok: true });
-    expect(g.started[0]!.continues!.base).toBe(sh(e, 'rev-parse', 'main'));
+    expect(g.started[0]!.continues).toEqual({ run: 'old', commit: sh(e, 'rev-parse', 'flowbench/run-g'), carry: ['main:start', 'main:write'] });
+    expect(g.started[0]!.continues).not.toHaveProperty('base');
+    expect(g.started[0]!.base).toBe(sh(e, 'rev-parse', 'flowbench/run-g'));
   });
 });

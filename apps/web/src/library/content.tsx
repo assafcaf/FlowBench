@@ -18,6 +18,9 @@ import { Markdown } from '../ui/Markdown';
 /** Claude Code tools an agent gets when its tool list is left empty (old aliases left out). */
 export const CLAUDE_TOOLS = KNOWN_TOOLS.filter((t) => !['Task', 'LS', 'NotebookRead', 'SlashCommand'].includes(t));
 
+/** The words for an agent with no model of its own (`inherit`): the editor's model picker and every list say this, never the raw word. */
+export const DEFAULT_MODEL = "Default (the harness's)";
+
 /** What a model alias means in Claude Code (the only runtime this version targets). */
 export function modelWords(model: string | undefined): string {
   switch (model ?? 'inherit') {

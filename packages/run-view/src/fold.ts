@@ -302,7 +302,8 @@ export class RunFold {
         const it = h !== undefined ? this.items.get(h) : undefined;
         const action = e.type === 'HaltResumed' ? e.action : HALT_RETRY;
         const label = it?.item.answers.find((a) => a.id === action)?.label ?? 'Retry';
-        if (it && !it.answered) it.answered = { answer: action, label, ...(e.note !== undefined ? { comment: e.note } : {}), at: e.at, by: 'elsewhere' };
+        // the person who resumed it reads it as theirs; a 1.0 RetryPressed or a 1.2 HaltResumed names nobody
+        if (it && !it.answered) it.answered = { answer: action, label, ...(e.note !== undefined ? { comment: e.note } : {}), at: e.at, by: this.byOf(e.type === 'HaltResumed' ? e.by : undefined) };
         this.milestone(e.at, action === HALT_CONTINUE ? 'continue' : 'retry', e.inst, e.note !== undefined ? [e.note] : []);
         break;
       }

@@ -17,7 +17,8 @@ const KIND_WORD = { agent: 'agent', skill: 'skill', rule: 'rule', artifact: 'art
 export function ImportInto({ incoming, file, onClose }: { incoming: WorkflowFile; file: string; onClose: () => void }) {
   const here = useEditor((s) => s.doc);
   const clashes = useMemo(() => importClashes(here, incoming), [here, incoming]);
-  const [choices, setChoices] = useState<ReadonlyMap<string, ClashChoice>>(new Map());
+  // Each clash starts on "Keep the one here" (QA phase 6): importing changes nothing of yours unless you pick theirs.
+  const [choices, setChoices] = useState<ReadonlyMap<string, ClashChoice>>(() => new Map(clashes.map((c) => [clashKey(c), 'mine'])));
   const refused = importRefusal(clashes, choices);
   const freeName = (kind: Exclude<(typeof clashes)[number]['kind'], 'param'>, name: string) => uniqueName(name, [...entitiesOf(here, kind), ...entitiesOf(incoming, kind)].map((e) => e.name));
   const go = () => {

@@ -12,7 +12,7 @@
  */
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { doneOrder, events, expectFaithful, firstSeq, ofType } from './support/log.js';
+import { doneOrder, events, expectFaithful, expectNoSharedSegment, firstSeq, ofType } from './support/log.js';
 import { skipReason, useSuite, UI_WORKFLOWS, unexpected } from './support/suite.js';
 
 const WF = join(UI_WORKFLOWS, 'fidelity-release.json');
@@ -55,6 +55,8 @@ describe.skipIf(skip !== undefined)('release review: routes, loops, order, as de
 
     const evs = await events(ui, run.id);
     expectFaithful(evs, WF);
+    // ADR-0049: no folder an agent was shown names the run or a runs folder (single steps, worktree items, nested copies)
+    expectNoSharedSegment(s.mock.shownFolders(), run.id);
     const ended = ofType(evs, 'RunEnded')[0];
     expect(ended?.['result']).toBe('cancelled');
 

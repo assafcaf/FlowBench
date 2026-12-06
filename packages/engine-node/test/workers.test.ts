@@ -54,6 +54,22 @@ describe('engine with its node workers', () => {
     log.close();
   });
 
+  it("a run branch the person's repository refuses halts the step with git's reason, never a silent skip (ADR-0048)", async () => {
+    const place = repo();
+    const runner: TurnRunner = (c) => {
+      writeFileSync(join(c.cwd, 'note.md'), 'a note\n');
+      return Promise.resolve({ stopReason: 'end_turn', last: 'Done.', session: 's-1' });
+    };
+    const mirror = () => Promise.reject(new Error('git push: ! [remote rejected] flowbench/run-1 (hook declined)'));
+    const p = plan([agent('w', { commit: true, brief: { text: 'Write a note.', outputs: ['note.md'], checks: [], params: [] } })], [['w']]);
+    const run = runWith('r3', { log: new SqliteLogStore(':memory:'), workers: nodeWorkers({ place, runner, tools: TOOLS, mirror }) });
+    await run.open();
+    await run.start({ plan: p, ...pinOf(place), versionHash: 'h', workflow: 'main', inputs: {} });
+    await run.settled();
+    expect(halted(run).map((i) => i.halt?.why)).toEqual([expect.stringContaining('hook declined')]);
+    expect(run.state.ended).toBeUndefined();
+  });
+
   it('a conflict halts and names the file; Retry redoes the work on the run branch as it is now', async () => {
     const base = repo();
     const place = { ...base, runId: 'r2', files: join(base.dir, '.work', 'runs', 'r2'), worktrees: join(base.dir, '.work', 'wt', 'r2') };

@@ -150,11 +150,14 @@ describe('RV7 a halt is the run note while it waits', () => {
     // the halted script's lane needs you, as its step does: never "failed" while you can retry it (runs (r))
     expect(v.lanes[0]).toMatchObject({ kind: 'script', who: 'run-tests', title: 'run-tests --all', state: 'waiting', result: 'failed' });
     fail = false;
-    await d.run.resumeHalt({ halt: halt.id, action: 'retry' });
+    await d.run.resumeHalt({ halt: halt.id, action: 'retry', by: 'ana' });
     await d.settle();
-    const after = viewOf(d).run;
+    const after = viewOf(d, 'ana').run;
     expect(after.state).toBe('done');
-    expect(after.items[0]?.answered).toMatchObject({ answer: 'retry', label: 'Retry', by: 'elsewhere' });
+    // the person who resumed it reads it as theirs; anyone else, or a log that names nobody, as elsewhere
+    expect(after.items[0]?.answered).toMatchObject({ answer: 'retry', label: 'Retry', by: 'you' });
+    expect(viewOf(d, 'ben').run.items[0]?.answered).toMatchObject({ by: 'elsewhere' });
+    expect(viewOf(d).run.items[0]?.answered).toMatchObject({ by: 'elsewhere' });
     expect(after.lanes).toHaveLength(1);
     expect(after.lanes[0]).toMatchObject({ state: 'done', result: 'passed' });
   });

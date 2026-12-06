@@ -27,17 +27,35 @@ export interface RunPlace {
   checkout: string;
   /** Where each instance attempt's worktree is made. */
   worktrees: string;
-  /** The commit the run branch started from: what the run committed is counted from here. */
+  /** The commit the run is pinned to (the person's commit it started from); what the run committed is counted from here. */
   base: string;
+  /**
+   * The run's harness (ADR-0048, ADR-0056): the dress effects laid over the checkout and every
+   * worktree made from it, never committed. Absent for a run started before ADR-0048 (its base
+   * held its harness).
+   */
+  overlay?: readonly DressEffect[];
 }
 
-/** The layout of a run's own folder (ADR-0022): `<dir>/files`, `<dir>/checkout`, `<dir>/wt`. */
-export function runPlaceIn(dir: string, runId: string, base: string, layout: RunLayout | undefined): RunPlace {
+/**
+ * Where a run's own folder is in the engine's data folder (ADR-0049). Layout 3: `places/<id>`, an id
+ * from the run's id that names neither `runs/` nor the run, so no absolute path an agent sees
+ * shares a segment with a plan path (`.work/runs/<run>/…`): real agents spliced the two where they
+ * met (QA 2026-12-06). Layouts 2 and before: `runs/<run>`, where those runs already are.
+ */
+export function runFolder(dataDir: string, runId: string, layout: RunLayout | undefined): string {
+  return layout === RUN_LAYOUT ? join(dataDir, 'places', createHash('sha256').update(runId).digest('hex').slice(0, PLACE_ID_HEX)) : join(dataDir, 'runs', runId);
+}
+/** 48 bits: two runs of one engine meeting in one folder would be refused (the checkout is on another branch), never mixed. */
+const PLACE_ID_HEX = 12;
+
+/** The layout of a run's own folder (ADR-0022): `<dir>/checkout`, `<dir>/wt`, and before layout 2 `<dir>/files`. */
+export function runPlaceIn(dir: string, runId: string, base: string, layout: RunLayout | undefined, overlay?: readonly DressEffect[]): RunPlace {
   const checkout = join(dir, 'checkout');
   // ADR-0049: the run's files live in the run checkout, exactly where the plan names them (W1): an
   // agent there sees one folder, its own, and no second folder whose path it could join a plan path
   // onto. A run started before (its RunStarted names no layout) keeps its `files/` folder beside the checkout.
-  return { runId, files: layout === RUN_LAYOUT ? join(checkout, '.work', 'runs', runId) : join(dir, 'files'), checkout, worktrees: join(dir, 'wt'), base };
+  return { runId, files: layout !== undefined ? join(checkout, '.work', 'runs', runId) : join(dir, 'files'), checkout, worktrees: join(dir, 'wt'), base, ...(overlay !== undefined ? { overlay } : {}) };
 }
 
 /** Whether the run's files are inside its checkout (every run made since 2026-12-06), so an agent needs no folder of its own for them. */
@@ -47,32 +65,131 @@ export const filesInCheckout = (place: RunPlace): boolean => {
 };
 
 /**
- * Make the run's own folder from the repository's clone (ADR-0022): the checkout is a git
+ * Make the run's own folder from the repository's clone (ADR-0022, ADR-0054): the checkout is a git
  * worktree of `clone` on `branch`, started at `base`. Asked again (a restart), it answers the
  * folder already made after proving it is on `branch`. A `branch` that already exists in the clone
- * is taken only when it still points at `base` (a start cut off by a crash); any other is refused,
- * so a run never takes over someone's branch.
+ * is taken only when it points at `base` (a start cut off by a crash); any other is refused, so a
+ * run never takes over someone's branch. A checkout made here gets the run's `overlay` laid over it.
  */
-export async function makeRunPlace(clone: string, dir: string, runId: string, pin: { base: string; branch: string; layout: RunLayout | undefined }, git: Git = machineGit): Promise<RunPlace> {
-  const place = runPlaceIn(dir, runId, pin.base, pin.layout);
+export async function makeRunPlace(clone: string, dir: string, runId: string, pin: { base: string; branch: string; layout: RunLayout | undefined; overlay?: readonly DressEffect[] | undefined }, git: Git = machineGit): Promise<RunPlace> {
+  const place = runPlaceIn(dir, runId, pin.base, pin.layout, pin.overlay);
   if (existsSync(place.checkout)) {
     const on = (await gitOk(git, place.checkout, ['rev-parse', '--abbrev-ref', 'HEAD'], `Could not read the branch of ${place.checkout}`)).trim();
     if (on !== pin.branch) throw new Error(`${place.checkout} is there but is on ${on}, not the run branch ${pin.branch}.`);
     return place;
   }
   if (!existsSync(clone)) throw new Error(`The repository clone ${clone} is not there.`);
-  const base = (await gitOk(git, clone, ['rev-parse', '--verify', '--quiet', `${pin.base}^{commit}`], `The clone ${clone} has no commit ${pin.base}`)).trim();
-  if (base !== pin.base) throw new Error(`The clone ${clone} names ${pin.base} as ${base}; a run starts only from a full commit id.`);
+  const full = (await gitOk(git, clone, ['rev-parse', '--verify', '--quiet', `${pin.base}^{commit}`], `The clone ${clone} has no commit ${pin.base}`)).trim();
+  if (full !== pin.base) throw new Error(`The clone ${clone} names ${pin.base} as ${full}; a run starts only from a full commit id.`);
   mkdirSync(dir, { recursive: true });
   const had = await git(clone, ['rev-parse', '--verify', '--quiet', `refs/heads/${pin.branch}`]);
   if (had.code === 0) {
-    if (had.stdout.trim() !== pin.base) throw new Error(`The branch ${pin.branch} already exists in ${clone} and has moved from ${pin.base}. Pick another run branch.`);
+    const at = had.stdout.trim();
+    if (at !== pin.base) throw new Error(`The branch ${pin.branch} already exists in ${clone} and has moved from ${pin.base}. Pick another run branch.`);
     await gitOk(git, clone, ['worktree', 'add', place.checkout, pin.branch], `Could not check out ${pin.branch} for run ${runId}`);
   } else if (had.code === 1) {
     await gitOk(git, clone, ['worktree', 'add', '-b', pin.branch, place.checkout, pin.base], `Could not make the run branch ${pin.branch} for run ${runId}`);
   } else throw new Error(`Could not tell whether ${clone} has a branch ${pin.branch}: ${gitSaid(had)}`);
   mkdirSync(place.files, { recursive: true });
+  if (pin.overlay !== undefined) {
+    // the engine's own clone: the run's files (.work/, the platform's) are never the run's work, in any worktree of it
+    await exclude(place.checkout, ['/.work/'], git);
+    await layOverlay(place.checkout, pin.overlay, git);
+  }
   return place;
+}
+
+/** A change the compiler's dress plan asks for (contracts `Effect`, ADR-0014): the applier decides nothing. */
+export type DressEffect = { op: 'write'; path: string; content: string; mode: 'exec' | 'plain' | 'keep' } | { op: 'remove'; path: string } | { op: 'removeTree'; path: string };
+
+/**
+ * Where a dress effect's path is in `root`: never in `.git`, never outside `root` (also through a
+ * link the repository holds), else an error naming it (SE4).
+ */
+function inside(root: string, path: string): string {
+  const parts = path.split('/');
+  if (parts.some((p) => p === '' || p === '.' || p === '..') || isAbsolute(path) || path.includes('\\')) throw new Error(`The dress names ${JSON.stringify(path)}, which is not a path inside the repository.`);
+  if (parts[0]?.toLowerCase() === '.git') throw new Error(`The dress names ${path}, inside git's own folder.`);
+  const abs = join(root, ...parts);
+  // the nearest folder that exists on the way must be inside the root as the disk resolves it
+  let at = dirname(abs);
+  while (!existsSync(at)) at = dirname(at);
+  const real = realpathSync.native(at);
+  const top = realpathSync.native(root);
+  const rel = relative(top, real);
+  if (rel.startsWith('..') || isAbsolute(rel)) throw new Error(`The dress names ${path}, which leads outside the run's checkout through a link.`);
+  return abs;
+}
+
+/** Remove the folders `from` up to `root` that are empty now (the contract's rule after a removal). */
+function pruneEmpty(root: string, from: string): void {
+  for (let at = from; at !== root && relative(root, at) !== '' && !relative(root, at).startsWith('..'); at = dirname(at)) {
+    const entries = unlessAbsent(() => readdirSync(at));
+    if (entries === undefined) continue;
+    if (entries.length > 0) return;
+    rmSync(at, { recursive: true });
+  }
+}
+
+/** Apply a dress plan's effects in `root`, in order (contracts `Effect`): each write whole (a side file, then a rename), each mode as said. */
+export function applyEffects(root: string, effects: readonly DressEffect[]): void {
+  for (const e of effects) {
+    const abs = inside(root, e.path);
+    switch (e.op) {
+      case 'write': {
+        const had = unlessAbsent(() => statSync(abs));
+        if (had?.isDirectory() === true) throw new Error(`The dress writes ${e.path}, and the repository has a folder there.`);
+        const mode = e.mode === 'exec' ? 0o755 : e.mode === 'plain' ? 0o644 : had !== undefined ? had.mode & 0o777 : 0o644;
+        writeIfChanged(abs, e.content, mode, true);
+        break;
+      }
+      case 'remove':
+        rmSync(abs, { force: true });
+        pruneEmpty(root, dirname(abs));
+        break;
+      case 'removeTree':
+        rmSync(abs, { recursive: true, force: true });
+        pruneEmpty(root, dirname(abs));
+        break;
+    }
+  }
+}
+
+/** A path as a line of a git exclude file that names exactly it, from the repository's top. */
+function excludeLine(path: string): string {
+  return `/${path.replace(/[\\*?[\]!# ]/g, (c) => `\\${c}`)}`;
+}
+
+/**
+ * Lay the run's harness over `dir`, the run checkout or a worktree of it (ADR-0048 item 2, as
+ * amended): apply the dress `effects`, then hide them from git, so no `git add -A` (the engine's or
+ * a workflow's) ever stages them and the run's history never holds the harness. A tracked file the
+ * dress writes or removes is marked skip-worktree in this worktree's index; a file it adds is named
+ * in the clone's own exclude file (`info/exclude` of the common git folder: the engine's clone, so
+ * every worktree of it). Asked again for the same `dir`, it does the same again.
+ */
+export async function layOverlay(dir: string, effects: readonly DressEffect[], git: Git = machineGit): Promise<void> {
+  if (effects.length === 0) return;
+  const paths = [...new Set(effects.map((e) => e.path))];
+  // what the index holds under each path, before anything changes on disk
+  const tracked = (await gitOk(git, dir, ['ls-files', '-z', '--', ...paths.map((p) => `:(literal)${p}`)], `Could not read what ${dir} tracks`)).split('\0').filter(Boolean);
+  applyEffects(dir, effects);
+  const known = new Set(tracked);
+  const added = effects.flatMap((e) => (e.op === 'write' && !known.has(e.path) ? [e.path] : []));
+  for (let i = 0; i < tracked.length; i += 200) await gitOk(git, dir, ['update-index', '--skip-worktree', '--', ...tracked.slice(i, i + 200)], `Could not hide the harness's changes from git in ${dir}`);
+  if (added.length > 0) await exclude(dir, added.map(excludeLine), git);
+}
+
+/** Name `lines` in the exclude file of `dir`'s common git folder (the engine's clone), each once. */
+async function exclude(dir: string, lines: readonly string[], git: Git): Promise<void> {
+  const common = (await gitOk(git, dir, ['rev-parse', '--path-format=absolute', '--git-common-dir'], `Could not find the git folder of ${dir}`)).trim();
+  const file = join(common, 'info', 'exclude');
+  const had = unlessAbsent(() => readFileSync(file, 'utf8')) ?? '';
+  const have = new Set(had.split(/\r?\n/));
+  const more = [...new Set(lines)].filter((l) => !have.has(l));
+  if (more.length === 0) return;
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, `${had}${had === '' || had.endsWith('\n') ? '' : '\n'}${more.join('\n')}\n`);
 }
 
 /**
@@ -191,10 +308,13 @@ function sameFolder(a: string, b: string): boolean {
 /** A path as bash on this machine reads it: Git Bash takes `D:/x`, and a backslash is no separator to bash. */
 const forBash = (p: string): string => (sep === '\\' ? p.split(sep).join('/') : p);
 
-/** Write `text` to `file` unless it holds it already (a side file, then a rename: a reader never sees half). */
-function writeIfChanged(file: string, text: string, mode?: number): void {
+/** Write `text` to `file` unless it holds it already (a side file, then a rename: a reader never sees half); `always` sets `mode` on a file that holds it too. */
+function writeIfChanged(file: string, text: string, mode?: number, always = false): void {
   const had = unlessAbsent(() => readFileSync(file, 'utf8'));
-  if (had === text) return;
+  if (had === text) {
+    if (always && mode !== undefined) chmodSync(file, mode);
+    return;
+  }
   mkdirSync(dirname(file), { recursive: true });
   const tmp = `${file}.${String(process.pid)}.tmp`;
   writeFileSync(tmp, text);
@@ -420,7 +540,11 @@ export class Workspace {
           return { kind: 'list', lines: text === undefined ? null : itemsIn(text, e.match, e.max) };
         });
       case 'work':
-        return this.one(() => this.work(), signal);
+        return this.one(async () => {
+          // the person's own commit of what the run left (ADR-0048 item 6): what is staged is theirs, said in their words
+          if (e.commit !== undefined) await commitAll(this.place.checkout, e.commit.message, this.git);
+          return this.work();
+        }, signal);
     }
   }
 
@@ -446,6 +570,8 @@ export class Workspace {
     }
     mkdirSync(dirname(dir), { recursive: true });
     await gitOk(this.git, this.place.checkout, ['worktree', 'add', '-b', branch, dir, 'HEAD'], `Could not make a worktree for ${inst}`);
+    // the run's harness over this worktree too, hidden from git (ADR-0048 item 2)
+    if (this.place.overlay !== undefined) await layOverlay(dir, this.place.overlay, this.git);
     // the run's files by the path the workflow writes, from this worktree too (ADR-0035)
     this.linkRunFiles(dir);
     return { kind: 'worktree', dir, branch };

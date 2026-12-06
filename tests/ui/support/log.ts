@@ -5,6 +5,7 @@
  * repo.ts reads git.
  */
 import { readFileSync } from 'node:fs';
+import { expect } from 'vitest';
 import { checkRun, explain, type OracleReport } from '@flowbench/testkit';
 import type { RunPlanContract } from '@flowbench/contracts';
 import type { App } from './app.js';
@@ -102,4 +103,17 @@ export function maxTurnsAtOnce(evs: readonly Ev[], inst: RegExp): number {
     else if (e.type === 'Stopped') open.clear();
   }
   return most;
+}
+
+/**
+ * ADR-0049: no absolute path an agent sees shares a segment with a plan path (`.work/runs/<run>/…`):
+ * neither the run's id nor a `runs` folder is in any session's cwd or allowed folders, outside the
+ * `.work/runs/<run>` the plan itself names (real agents spliced the two where they met).
+ */
+export function expectNoSharedSegment(folders: readonly string[], runId: string): void {
+  expect(folders.length).toBeGreaterThan(0);
+  for (const f of folders) {
+    const outside = f.replace(/\\/g, '/').split('/.work/runs/')[0] ?? f;
+    expect(outside, `${f} shows the run's id or a runs folder`).not.toMatch(new RegExp(`(^|/)(runs|${runId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})(/|$)`));
+  }
 }

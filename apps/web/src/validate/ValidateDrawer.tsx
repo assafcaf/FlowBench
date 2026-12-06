@@ -5,7 +5,8 @@ import { currentWorkflow, editor, useEditor } from '../store/editor';
 import { entityHref } from '../store/route';
 import { Segmented } from '../ui/controls';
 import { Icon } from '../ui/Icon';
-import { checkedLine, errorsOf, todosOf, useDiagnostics, warningsOf, type Todo } from './diagnostics';
+import { checkedLine, errorsOf, runTodosOf, todosOf, useDiagnostics, warningsOf, type Todo } from './diagnostics';
+import { todosWord } from '../ui/stateWords';
 import { ProblemList } from './ProblemList';
 import './validate.css';
 
@@ -18,6 +19,8 @@ export function ValidateDrawer() {
   const e = errorsOf(diags).length;
   const w = warningsOf(diags).length;
   const todos = todosOf(doc);
+  // What keeps a version from running, not an error yet (F31, F32): counted here as Run and Save version quote it.
+  const t = e ? 0 : runTodosOf(doc).length;
   return (
     <section className="fb-drawer" aria-label="Problems">
       <header>
@@ -26,6 +29,10 @@ export function ValidateDrawer() {
           {e ? (
             <span className="st-err">
               <Icon name="error" size={14} /> {e} error{e > 1 ? 's' : ''}
+            </span>
+          ) : t ? (
+            <span className="st-todo">
+              <Icon name="todo" size={14} /> {todosWord(t)} before this can run
             </span>
           ) : (
             <span className="st-ok">
@@ -37,7 +44,7 @@ export function ValidateDrawer() {
               <Icon name="warn" size={14} /> {w} warning{w > 1 ? 's' : ''}
             </span>
           ) : null}
-          <span className="x-note">{e ? 'Compile shows the saved version until the errors are fixed.' : 'Warnings still compile.'}</span>
+          <span className="x-note">{e ? 'Compile shows the saved version until the errors are fixed.' : t ? 'A version saved now is kept, but does not run.' : 'Warnings still compile.'}</span>
           <span className="fb-checked">Checked {checkedLine(doc)}</span>
         </span>
         <Segmented
@@ -65,7 +72,7 @@ export function ValidateDrawer() {
             ))}
           </ul>
         ) : null}
-        <ProblemList items={items} showWorkflow={scope === 'all'} />
+        <ProblemList items={items} showWorkflow={scope === 'all'} {...(t ? { empty: `Checked ${checkedLine(doc)}: nothing else to fix.` } : {})} />
       </div>
     </section>
   );

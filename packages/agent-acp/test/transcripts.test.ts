@@ -11,22 +11,17 @@ import { TRANSCRIPTS, fold, transcripts, type Folded } from './transcripts.js';
 /** Every harness the engine runs (ADR-0043). */
 const HARNESSES = ['claude', 'codex', 'pi'];
 /**
- * Harnesses with no recorded transcript yet, and why: recording needs the real agent, installed
- * and signed in, which this repository's CI does not have. Each leaves this list when its
- * transcript lands; the test below holds the two lists to every harness.
+ * Harnesses with no recorded transcript yet: why, and a dated TODO each (tech-lead ruling on
+ * ADR-0051 item 3). Recording needs the real agent, installed and signed in, which this repository's
+ * CI does not have. Each leaves this list when its transcript lands; past its date it fails the
+ * suite: record it (test/transcripts/README.md), or move its date with a reason in a PR.
  */
-const PENDING: Record<string, string> = {
-  claude: 'to be recorded on a signed-in machine (test/transcripts/README.md)',
-  codex: 'to be recorded on a signed-in machine (test/transcripts/README.md)',
-  pi: 'to be recorded on a signed-in machine (test/transcripts/README.md)',
+const PENDING: Record<string, { why: string; until: string }> = {
+  // TODO(2026-12-20): Codex needs assaf's sign-in on the PC before QA records it
+  codex: { why: 'waits on a signed-in Codex on the PC', until: '2026-12-20' },
+  // TODO(2026-12-20): Pi needs credits on assaf's account before QA records it
+  pi: { why: 'waits on Pi credits on the PC', until: '2026-12-20' },
 };
-
-/**
- * TODO(2026-12-13): the PC QA thread records claude, codex and pi in the follow-up PR to #154
- * (tech-lead ruling on ADR-0051 item 3). Past this date a PENDING entry fails the suite: record the
- * harness, or move this date with a reason in that PR.
- */
-const PENDING_UNTIL = '2026-12-13';
 
 const all = transcripts();
 
@@ -38,10 +33,11 @@ describe('recorded agent turns (ADR-0051 item 3)', () => {
   });
 
   it('no harness stays pending past its dated TODO', () => {
-    const left = Object.keys(PENDING);
-    const due = Date.parse(`${PENDING_UNTIL}T23:59:59Z`);
-    expect(Number.isNaN(due)).toBe(false);
-    expect(left.length === 0 || Date.now() <= due, `Still not recorded after ${PENDING_UNTIL}: ${left.join(', ')}. Record them (test/transcripts/README.md) or move PENDING_UNTIL with a reason.`).toBe(true);
+    for (const [h, p] of Object.entries(PENDING)) {
+      const due = Date.parse(`${p.until}T23:59:59Z`);
+      expect(Number.isNaN(due), `${h}: ${p.until} is no date`).toBe(false);
+      expect(Date.now() <= due, `${h} is still not recorded after ${p.until} (${p.why}). Record it (test/transcripts/README.md) or move its date with a reason.`).toBe(true);
+    }
   });
 
   for (const { name, t } of all) {

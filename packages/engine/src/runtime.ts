@@ -9,7 +9,7 @@
  * Nothing is kept beside the log: after a crash, `open` folds it again and appends `Resumed`,
  * which gives up what was in flight; the scheduler asks for it again.
  */
-import { Abandon, Answer, ContractError, RUN_LAYOUT, Resume, ResumeHalt, Retry, Stop, ENGINE_CONTRACT, Message, Progress, StartRun, check, checkResult, checkRunPlan, checkEvent, type RunLayout, type StartRunInput, type RunPlace, type RunPlanContract, type EffectInput, type EffectResult, type PlanStep, type EngineEvent, type EngineEventBody, type InstanceId, type ServiceError } from '@flowbench/contracts';
+import { Abandon, Answer, CommitWork, ContractError, RUN_LAYOUT, Resume, ResumeHalt, Retry, Stop, ENGINE_CONTRACT, Message, Progress, StartRun, check, checkResult, checkRunPlan, checkEvent, type RunLayout, type StartRunInput, type RunPlace, type RunPlanContract, type EffectInput, type EffectResult, type PlanStep, type EngineEvent, type EngineEventBody, type InstanceId, type ServiceError } from '@flowbench/contracts';
 import { decide, wentBack } from './decide.js';
 import { EngineFault, must } from './fault.js';
 import { parseInst } from './ids.js';
@@ -176,6 +176,7 @@ export class Run {
         ...(c.restartOf !== undefined ? { restartOf: c.restartOf } : {}),
         ...(c.continues ? { continues: { run: c.continues.run, commit: c.continues.commit, carry: [...c.continues.carry] } } : {}),
         ...(c.key !== undefined ? { key: c.key } : {}),
+        ...(c.dress !== undefined ? { dress: { hash: c.dress.hash, effects: c.dress.effects.length } } : {}),
       },
     ]);
     await this.pumpNow();
@@ -206,7 +207,7 @@ export class Run {
    * `haltActions` allows it), and the person's note for the next turn. A loop out of tries goes back
    * once more; a conflict's item is done again; every kind takes its note the same way.
    */
-  resumeHalt(cmd: ResumeHalt): Promise<void> {
+  resumeHalt(cmd: ResumeHalt & { by?: string }): Promise<void> {
     return this.serial(() => this.resumeHaltNow(cmd));
   }
 
@@ -214,9 +215,9 @@ export class Run {
    * Deprecated (engine-api/1.9, ADR-0051): `resumeHalt {action: 'retry'}` on the instance's open
    * halt, on the same path; nothing of its own.
    */
-  retry(cmd: Retry): Promise<void> {
+  retry(cmd: Retry & { by?: string }): Promise<void> {
     return this.serial(() => {
-      const c = proven(check(Retry, cmd));
+      const c = proven(check(Retry, { inst: cmd.inst, ...(cmd.note !== undefined ? { note: cmd.note } : {}), ...(cmd.key !== undefined ? { key: cmd.key } : {}) }));
       // a key it was sent with already: answered as the first time, as resumeHalt answers it
       if (this.repeat(c.key, 'HaltResumed')) return Promise.resolve();
       // refused in the order it was before 1.8: a run that is not running, then the step
@@ -224,12 +225,12 @@ export class Run {
       const st = this.state.insts.get(c.inst);
       if (!st) return refuse('not_found', `No step ${c.inst} in this run.`);
       if (!st.halt) return refuse('conflict', 'Only a halted step can be retried.');
-      return this.resumeHaltNow({ halt: st.halt.id, action: 'retry', ...(c.note !== undefined ? { note: c.note } : {}), ...(c.key !== undefined ? { key: c.key } : {}) });
+      return this.resumeHaltNow({ halt: st.halt.id, action: 'retry', ...(c.note !== undefined ? { note: c.note } : {}), ...(cmd.by ? { by: cmd.by } : {}), ...(c.key !== undefined ? { key: c.key } : {}) });
     });
   }
 
-  private async resumeHaltNow(cmd: ResumeHalt): Promise<void> {
-    const c = proven(check(ResumeHalt, cmd));
+  private async resumeHaltNow(cmd: ResumeHalt & { by?: string }): Promise<void> {
+    const c = proven(check(ResumeHalt, { halt: cmd.halt, action: cmd.action, ...(cmd.note !== undefined ? { note: cmd.note } : {}), ...(cmd.key !== undefined ? { key: cmd.key } : {}) }));
     if (this.repeat(c.key, 'HaltResumed')) return;
     this.running_();
     const st = [...this.state.insts.values()].find((x) => x.halt?.id === c.halt);
@@ -239,7 +240,7 @@ export class Run {
     const note = c.note?.trim() ? c.note : undefined;
     if (way.note === 'none' && note !== undefined) refuse('invalid', 'No agent works next here, so a note would reach nobody. Retry without one.');
     if (way.note === 'required' && note === undefined) refuse('invalid', 'Continue tells the agent your note in its session: write what it should do.');
-    const evs: EngineEventBody[] = [{ type: 'HaltResumed', halt: c.halt, inst: st.id, action: c.action, ...(note !== undefined ? { note } : {}), ...(c.key !== undefined ? { key: c.key } : {}) }];
+    const evs: EngineEventBody[] = [{ type: 'HaltResumed', halt: c.halt, inst: st.id, action: c.action, ...(note !== undefined ? { note } : {}), ...(cmd.by ? { by: cmd.by } : {}), ...(c.key !== undefined ? { key: c.key } : {}) }];
     const lk = st.halt.loop;
     if (lk !== undefined) {
       const p = parseInst(st.id);
@@ -315,6 +316,27 @@ export class Run {
       await this.commit([{ type: 'RunEnded', result: 'abandoned', notice: `The run was given up: ${c.why}`, why: c.why, ...(cmd.by ? { by: cmd.by } : {}), ...(c.key !== undefined ? { key: c.key } : {}) }]);
       for (const ctl of this.running.values()) ctl.abort();
       this.dropAsks();
+    });
+  }
+
+  /**
+   * The person commits what the run left uncommitted (ADR-0048 item 6): only after the run ended,
+   * and only when the engine's last reading of the checkout found something uncommitted. It is an
+   * effect like any git move (the workspace worker commits, then reads the checkout again), so the
+   * log says what was committed and what is left.
+   */
+  commitWork(cmd: CommitWork & { by?: string }): Promise<void> {
+    return this.serial(async () => {
+      const c = proven(check(CommitWork, { message: cmd.message, ...(cmd.key !== undefined ? { key: cmd.key } : {}) }));
+      if (this.repeat(c.key, 'EffectRequested')) return;
+      if (!this.state.runId) refuse('conflict', 'The run has not started.');
+      if (!this.state.ended) refuse('conflict', 'The run has not ended. While it works, what it commits is up to its workflow.');
+      if (inFlight(this.state).length) refuse('conflict', 'The engine is still reading what the run left. Try again in a moment.');
+      const last = [...this.state.effects.values()].reverse().find((e) => e.input.kind === 'work' && e.result !== undefined);
+      const left = last?.result?.kind === 'work' ? last.result.dirty : 0;
+      if (left === 0) refuse('conflict', "Nothing is left uncommitted in the run's checkout.");
+      await this.commit([{ type: 'EffectRequested', id: `fx${String(this.state.seq + 1)}`, input: { kind: 'work', commit: { message: c.message, ...(cmd.by !== undefined ? { by: cmd.by } : {}) } }, ...(c.key !== undefined ? { key: c.key } : {}) }]);
+      await this.pumpNow();
     });
   }
 

@@ -131,21 +131,6 @@ export async function runsRoute(
       json(res, 200, repos.remove(String((await body()).folder ?? '')));
       return true;
     }
-    if (repos && rest === '/folders/fix' && method === 'POST') {
-      const b = await body();
-      if (b.action === 'init') {
-        json(res, 200, repos.init(String(b.folder ?? '')));
-        return true;
-      }
-      if (launcher) {
-        json(res, 200, launcher.fixFolder(b));
-        return true;
-      }
-    }
-    if (launcher && rest === '/folders/fix' && method === 'POST') {
-      json(res, 200, launcher.fixFolder(await body()));
-      return true;
-    }
     if (launcher && rest === '/launch/plan' && method === 'POST') {
       json(res, 200, { ok: true, plan: await launcher.plan(await body()) });
       return true;

@@ -9,14 +9,18 @@
  */
 import { z } from 'zod';
 import { Actor, type ErrorCode } from './envelope.js';
-import { EngineCommands } from './engine.js';
+import { RepoPath, RepoSnapshot } from './compiler.js';
+import { Binding, EngineCommands } from './engine.js';
+import { RunPlanSchema } from './runplan.js';
 
 // 1.7: RunStarted carries the run folder's layout (ADR-0049)
 // 1.8: readiness and the machine's setup (ADR-0046)
 // 1.9: `resumeHalt`, one way on from every halt (ADR-0051); `retry` stays as its deprecated alias.
 // 1.10: a harness's readiness says what tool servers it takes and its folder slots; plans pin tool servers (ADR-0047)
-// 1.11: a harness's readiness names the variables the engine signed it in with to check it (`signedInWith`, AC21)
-export const ENGINE_API_CONTRACT = 'engine-api/1.11';
+// 1.11: /v1/repos/read, /v1/check and a start's dress (ADR-0048, ADR-0056)
+// 1.12: a run's folder on the engine's disk (`RunSummary.folder`, ADR-0049 amendment 1).
+// 1.13: a harness's readiness names the variables the engine signed it in with to check it (`signedInWith`, AC21)
+export const ENGINE_API_CONTRACT = 'engine-api/1.13';
 export const ENGINE_API_SERVICE = 'engine-api';
 
 /** The header every request names its contract in, and the one that carries the service token. */
@@ -29,6 +33,10 @@ export const CONTRACT_HEADER = 'flowbench-contract';
 export const ENGINE_API_LIMITS = {
   /** P4: a request body, as JSON text in UTF-8. */
   bodyBytes: 1024 * 1024,
+  /** P4 (1.7, ADR-0056): a command body, which for a start carries the harness laid down on the run branch, as JSON text in UTF-8. */
+  commandBytes: 16 * 1024 * 1024,
+  /** P21 (1.7): paths one repository read may name. */
+  readPaths: 5000,
   /** ES9: items in one page. */
   page: 1000,
   /** ES9: the page size when a request names none. */
@@ -91,6 +99,8 @@ export const RunSummary = z.strictObject({
   startedAt: z.iso.datetime({ offset: true }),
   /** 1.1: an imported run (ES27, `import/0`): a record of an old run, never run here. */
   imported: z.literal(true).optional(),
+  /** 1.9: where the run's own folder is on the engine's disk (ADR-0049), so an operator can find it; absent for an imported run. */
+  folder: z.string().min(1).optional(),
 });
 export type RunSummary = z.infer<typeof RunSummary>;
 
@@ -178,3 +188,38 @@ export const StreamFrom = z.coerce.number().int().nonnegative().meta({ direction
 
 /** The HTTP status of each error code (ES6). */
 export const HTTP_STATUS = { invalid: 400, incompatible: 400, not_found: 404, conflict: 409, refused: 422, unavailable: 503 } as const satisfies Record<ErrorCode, number>;
+
+/**
+ * A branch name or a full commit id, as a read or a start names where it begins (1.7): one line, no
+ * space, never an option (a leading "-"), never climbing (".."). git's own rules refuse the rest.
+ */
+export const RepoAt = z.string().min(1).max(250).regex(/^(?!-)[^\s\0~^:?*[\\]+$/, 'a branch name or a commit id: no spaces and none of ~ ^ : ? * [ \\').refine((s) => !s.includes('..') && !s.endsWith('.lock') && !s.endsWith('/') && !s.startsWith('/'), 'not a branch name git takes');
+
+/**
+ * `POST /v1/repos/read` (1.7, ADR-0056): the engine fetches the person's repository into its own
+ * clone (ADR-0054 item 2), then answers what `at` holds: the commit it names, every dress state file
+ * and every file under a base-copy folder (`DRESS_STATE_PATHS`, `DRESS_BASE_DIRS`), and the files at
+ * `paths` that exist there. This is what a dress plan reads (the compiler's `dress.reads`); a
+ * commit is never dirty, so `git` says a clean repository.
+ */
+export const RepoRead = z.strictObject({ repo: z.string().min(1).max(200), at: RepoAt, paths: z.array(RepoPath).max(ENGINE_API_LIMITS.readPaths).default([]) }).meta({ direction: 'command' });
+export type RepoRead = z.infer<typeof RepoRead>;
+export type RepoReadInput = z.input<typeof RepoRead>;
+export const RepoReadAnswer = z.strictObject({
+  repo: z.string().min(1),
+  /** The full commit id `at` named when the engine read it. */
+  commit: z.string().regex(/^([0-9a-f]{40}|[0-9a-f]{64})$/),
+  snapshot: RepoSnapshot,
+});
+export type RepoReadAnswer = z.infer<typeof RepoReadAnswer>;
+
+/**
+ * `POST /v1/check` (1.7, ADR-0048 item 3): whether this engine can start a run of `plan` on `repo`
+ * with `bindings` now: the same function a start's admission runs, so the Run dialog and the start
+ * refuse for the same reasons. Each problem says what is wrong and how to fix it.
+ */
+export const StartCheck = z.strictObject({ repo: z.string().min(1).max(200), plan: RunPlanSchema, bindings: z.array(Binding).default([]) }).meta({ direction: 'command' });
+export type StartCheck = z.infer<typeof StartCheck>;
+export type StartCheckInput = z.input<typeof StartCheck>;
+export const StartCheckAnswer = z.strictObject({ problems: z.array(z.string().min(1)).max(100) });
+export type StartCheckAnswer = z.infer<typeof StartCheckAnswer>;

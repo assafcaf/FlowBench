@@ -6,13 +6,14 @@
  *
  * - The repository is named as the engine knows it: the entry of `FLOWBENCH_ENGINE_REPOS` whose
  *   path is this folder (START1). A folder it does not list cannot run, and the answer says so.
- * - `base` is the folder's commit now (the dress commit, when there was one) (START2).
+ * - `base` is the folder's commit now (START2); the engine lays the version's harness down on the
+ *   run's own branch from it (ADR-0048), and the folder is never written.
  * - `branch` is a new run branch, `flowbench/run-<12 hex>`, so runs never share one (START3).
  * - The run's bindings are what the studio read from the repository's own picks
  *   (`use_<need>` in `.flowbench/config.env`), for every need of the version (START6).
- * - A run that continues another (docs/runs-update.md) starts from the commit the studio made for
- *   it (the new version's dress with the old run's work merged in), and names the old run, its
- *   branch's head and the instances it carries (START4).
+ * - A run that continues another (docs/runs-update.md) names the old run, its branch's head and the
+ *   instances it carries, and starts from that head: the new version's harness is laid over it like
+ *   any run's (START4, ADR-0048).
  *
  * `engineRuns` reads what continuing needs through the same session: one run with its events and
  * the folder of its repository, whether a newer run continues it already, and a version's
@@ -20,7 +21,7 @@
  */
 import { execFile } from 'node:child_process';
 import { realpath } from 'node:fs/promises';
-import { isSkipped, type EngineEvent, type MachineReadiness, type MyRun, type ReadinessAsk, type Result } from '@flowbench/contracts';
+import { isSkipped, type EngineEvent, type MachineReadiness, type MyRun, type PreflightAnswer, type ReadinessAsk, type Result } from '@flowbench/contracts';
 import { GatewayClient, type Fetch } from '@flowbench/gateway-client';
 import { repoFolder, reposWith } from '@flowbench/service-node';
 import type { SessionKeeper } from './door.js';
@@ -49,8 +50,12 @@ export interface StartSpec {
   bindings: Array<{ capability: string; servers: string[] }>;
   /** START5: the workflow to start (a root one); the version's root when none is named. */
   workflow?: string;
-  /** START4: continue `run`: start from `base`, carrying `carry` (instances done there, their work at `commit`). */
-  continues?: { run: string; commit: string; carry: string[]; base: string };
+  /** The commit the run starts from (the one the plan checked); the folder's HEAD when absent. */
+  base?: string;
+  /** gateway/1.8: how the harness is laid on the run's branch (settings for a config.env it makes; replace conflicting files). */
+  dress?: { set?: Record<string, string>; replace?: boolean };
+  /** START4: continue `run`, carrying `carry` (instances done there, their work at `commit`, which the engine merges onto the run's branch). */
+  continues?: { run: string; commit: string; carry: string[] };
 }
 
 /** `FLOWBENCH_ENGINE_REPOS`, proven: a JSON object of names to absolute paths. */
@@ -116,14 +121,13 @@ function sessioned(o: Pick<StartOptions, 'gateway' | 'keeper' | 'fetch'>): <T>(c
 export function engineStart(o: StartOptions): (s: StartSpec) => Promise<string> {
   const ask = sessioned(o);
   return async (s) => {
-    let repo: string | undefined;
-    for (const [name, path] of Object.entries(reposWith(o.repos, o.root))) if (repo === undefined && (await same(path, s.dir))) repo = name;
-    if (repo === undefined) throw new Error(`The engine does not know ${s.dir}. Put it in the repositories folder, or name it in FLOWBENCH_ENGINE_REPOS (for the engine and this server), then Run again.`);
+    const repo = await repoOf(o, s.dir);
     const c = s.continues;
-    const base = c?.base ?? (await head(s.dir));
-    // the branch the base was taken from (run.env base=, as the harness contract says), for scripts; a
-    // continued run keeps the old run's base commit, which no branch here need still point at
-    const baseRef = c === undefined ? await branchOf(s.dir) : undefined;
+    // ADR-0048: the run starts from the folder's commit now, or, continuing another run, from that
+    // run's work (its branch's head, in the engine's clone); the engine lays the harness over it
+    const base = c !== undefined ? c.commit : (s.base ?? (await head(s.dir)));
+    // the branch the base was taken from (run.env base=, as the harness contract says), for scripts
+    const baseRef = await branchOf(s.dir);
     const key = o.key();
     const body = {
       project: s.project,
@@ -134,8 +138,37 @@ export function engineStart(o: StartOptions): (s: StartSpec) => Promise<string> 
       bindings: s.bindings,
       ...(s.workflow !== undefined ? { workflow: s.workflow } : {}),
       ...(c ? { continues: { run: c.run, commit: c.commit, carry: c.carry } } : {}),
+      ...(s.dress !== undefined ? { dress: s.dress } : {}),
     };
     return (await ask((client) => client.start(key, body))).runId;
+  };
+}
+
+/** The repository's name as the engine knows it: the entry whose path is this folder (START1). */
+async function repoOf(o: Pick<StartOptions, 'repos' | 'root'>, dir: string): Promise<string> {
+  for (const [name, path] of Object.entries(reposWith(o.repos, o.root))) if (await same(path, dir)) return name;
+  throw new Error(`The engine does not know ${dir}. Put it in the repositories folder, or name it in FLOWBENCH_ENGINE_REPOS (for the engine and this server).`);
+}
+
+/** What `enginePreflight` asks: the version, the folder and the commit a start would run from. */
+export interface PreflightSpec {
+  dir: string;
+  project: string;
+  version: number;
+  workflow?: string;
+  at: string;
+  bindings: Array<{ capability: string; servers: string[] }>;
+  dress?: { set?: Record<string, string>; replace?: boolean };
+}
+
+/** ADR-0048 item 3: the Gateway's preflight of a start from `at` of the folder's repository; nothing is written anywhere. */
+export function enginePreflight(o: Pick<StartOptions, 'gateway' | 'keeper' | 'repos' | 'root' | 'fetch'>): (s: PreflightSpec) => Promise<PreflightAnswer> {
+  const ask = sessioned(o);
+  return async (s) => {
+    const repo = await repoOf(o, s.dir);
+    return ask((client) =>
+      client.preflight({ project: s.project, version: s.version, repo, at: s.at, bindings: s.bindings, ...(s.workflow !== undefined ? { workflow: s.workflow } : {}), ...(s.dress !== undefined ? { dress: s.dress } : {}) }),
+    );
   };
 }
 

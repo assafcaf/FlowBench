@@ -262,8 +262,11 @@ async function main(): Promise<void> {
     check([...codex, ...pi].every((s) => s.body?.model === 'fake-model'), 'each ran on the model its agent names');
     const piTools = new Set((pi[0]?.body?.tools ?? []).map((t) => t.function?.name ?? t.name));
     check(['read', 'write', 'bash'].every((t) => piTools.has(t)) && !piTools.has('edit'), `Pi was offered exactly the polisher's tools (${[...piTools].join(', ')})`);
-    // the run's own checkout in the engine, where each step's outputs are
-    const committed = (p: string): string => compose(['exec', '-T', '-u', 'node', 'engine', 'cat', `/data/engine/runs/${runId}/checkout/.work/runs/${runId}/${p}`]);
+    // the run's own checkout in the engine, where each step's outputs are: its folder as the engine names it (ADR-0049)
+    const mine = await c.run(runId);
+    const folder = mine.ok ? mine.value.engine?.folder : undefined;
+    check(folder !== undefined && !folder.split('/').includes(runId), `the engine names the run's folder, with no run id in it (${String(folder)})`);
+    const committed = (p: string): string => compose(['exec', '-T', '-u', 'node', 'engine', 'cat', `${String(folder)}/checkout/.work/runs/${runId}/${p}`]);
     check(committed('draft.md').includes('Written by codex.'), 'the draft is Codex\'s work');
     check(committed('final.md').includes('Written by pi.'), 'the polished note is Pi\'s work');
   } catch (e) {

@@ -7,10 +7,10 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CONTRACT_HEADER, GATEWAY_CONTRACT, IDEMPOTENCY_HEADER, fail, ok, type PlanAgent, type PlanStep, type Readiness, type RequestEnvelope, type Result, type RunPlanContract } from '@flowbench/contracts';
+import { CONTRACT_HEADER, GATEWAY_CONTRACT, IDEMPOTENCY_HEADER, MyRun, fail, ok, type PlanAgent, type PlanStep, type Readiness, type RequestEnvelope, type Result, type RunPlanContract } from '@flowbench/contracts';
 import { Machine, SetupStore, startEngine, type EngineConfig, type EngineDeps, type RunningEngine } from '@flowbench/engine-server';
 import { afterEach, expect } from 'vitest';
-import { startGateway, type GatewayConfig, type LibraryPort, type RegistryPort, type RunnableVersion, type RunningGateway } from '../src/index.js';
+import { startGateway, type CompilerPort, type GatewayConfig, type LibraryPort, type RegistryPort, type RunnableVersion, type RunningGateway } from '../src/index.js';
 
 export const tmp = (prefix = 'fb-gw-'): string => mkdtempSync(join(tmpdir(), prefix));
 const git = (cwd: string, ...args: string[]): string => execFileSync('git', args, { cwd, encoding: 'utf8' });
@@ -124,8 +124,16 @@ let keys = 0;
 /** A fresh idempotency key. */
 export const newKey = (): string => `key-${String((keys += 1))}`;
 
-export async function world(o: { hold?: boolean; registry?: TableRegistry; library?: LibraryPort; gateway?: Partial<GatewayConfig>; timers?: Array<() => void>; assistantToken?: string; launcherKey?: string } = {}): Promise<World> {
-  const c = clone();
+/** Where the engine keeps a run on its disk, as the run's summary names it (ADR-0049: the folder's name does not say which run it is). */
+export async function folderOf(w: World, session: string, runId: string): Promise<string> {
+  const got = MyRun.parse((await w.call(`/v1/runs/${runId}`, { session })).body);
+  const folder = got.engine?.folder;
+  if (folder === undefined) throw new Error(`The engine names no folder for run ${runId}.`);
+  return folder;
+}
+
+export async function world(o: { hold?: boolean; registry?: TableRegistry; library?: LibraryPort; compiler?: CompilerPort; repo?: { dir: string; base: string }; gateway?: Partial<GatewayConfig>; timers?: Array<() => void>; assistantToken?: string; launcherKey?: string } = {}): Promise<World> {
+  const c = o.repo ?? clone();
   const data = tmp();
   const engineCfg: EngineConfig = {
     dataDir: join(data, 'engine'),
@@ -181,6 +189,7 @@ export async function world(o: { hold?: boolean; registry?: TableRegistry; libra
       ...(o.launcherKey !== undefined ? { launcherKey: o.launcherKey } : {}),
       registry,
       ...(o.library ? { library: o.library } : {}),
+      ...(o.compiler ? { compiler: o.compiler } : {}),
       now: () => clock.t,
       secret: () => `secret-${String((ids += 1))}-${'s'.repeat(40)}`,
       uuid: () => `00000000-0000-4000-8000-${String((ids += 1)).padStart(12, '0')}`,
@@ -221,7 +230,7 @@ export async function world(o: { hold?: boolean; registry?: TableRegistry; libra
 }
 
 /** A start request for V1 on the clone. */
-export const startOf = (base: string, extra: Record<string, unknown> = {}): Record<string, unknown> => ({ project: 'p1', version: 1, place: { repo: 'demo', base, branch: `fb/${newKey()}` }, ...extra });
+export const startOf = (base: string, extra: Record<string, unknown> = {}): Record<string, unknown> => ({ project: 'p1', version: 1, place: { repo: 'demo', base, branch: `flowbench/${newKey()}` }, ...extra });
 
 /** Wait until the engine has settled the run (R8: on its own signal). */
 export async function settled(w: World, runId: string): Promise<void> {

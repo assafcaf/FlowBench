@@ -32,6 +32,8 @@ export interface ProjectMeta {
   id: string;
   name: string;
   updatedAt: number;
+  /** When it was made (ms): tells apart two projects that share a name. */
+  createdAt: number;
   /** The revision the list was read at (a delete names it). */
   revision: number;
 }
@@ -44,6 +46,23 @@ interface ProjectsState {
 
 export const projects = createStore<ProjectsState>()(() => ({ current: '', items: [], docs: {} }));
 export const useProjects = <T,>(sel: (r: ProjectsState) => T): T => useStore(projects, sel);
+
+/** Names two or more live projects share (compared as the Registry compares them, G17), each with
+ *  its projects in list order. Projects made before names were unique keep theirs: nothing renames
+ *  them, the list asks the person to. */
+export function sharedNames(items: ReadonlyArray<Pick<ProjectMeta, 'id' | 'name'>>): Array<{ name: string; key: string; ids: string[] }> {
+  const by = new Map<string, { name: string; key: string; ids: string[] }>();
+  for (const p of items) {
+    const k = projectNameKey(p.name);
+    const seen = by.get(k);
+    if (seen) seen.ids.push(p.id);
+    else by.set(k, { name: p.name.trim(), key: k, ids: [p.id] });
+  }
+  return [...by.values()].filter((g) => g.ids.length > 1);
+}
+
+/** The ids of every project whose name another project shares. */
+export const sharedIds = (items: ReadonlyArray<Pick<ProjectMeta, 'id' | 'name'>>): Set<string> => new Set(sharedNames(items).flatMap((g) => g.ids));
 
 /* ───────── the Registry ───────── */
 
@@ -104,7 +123,7 @@ export async function readProject(id: string): Promise<Loaded> {
 export async function refreshProjects(): Promise<void> {
   const [list, cat] = await Promise.all([client.listProjects(), client.catalog()]);
   projects.setState({
-    items: list.map((p) => ({ id: p.project, name: p.name, updatedAt: Date.parse(p.updatedAt), revision: p.revision })),
+    items: list.map((p) => ({ id: p.project, name: p.name, updatedAt: Date.parse(p.updatedAt), createdAt: Date.parse(p.createdAt), revision: p.revision })),
     docs: Object.fromEntries(cat.map((c) => [c.project, fromDoc(c.doc)])),
   });
 }
@@ -121,12 +140,18 @@ export function suggestedName(e: unknown): string | undefined {
   return typeof s === 'string' ? s : undefined;
 }
 
-/** Renames the open project (ADR-0052: free text). A name another project uses is refused, with
- *  the Registry's suggestion offered. */
-export async function renameProject(name: string): Promise<void> {
+/** Why a name was refused (create or rename), said under the name field (it keeps what was typed), with the Registry's free name when it has one. */
+export interface NameRefusal {
+  message: string;
+  suggestion?: string;
+}
+
+/** Renames the open project (ADR-0052: free text). A name another project uses is refused: the
+ *  refusal comes back, with the Registry's suggestion, for the field to say under what was typed. */
+export async function renameProject(name: string): Promise<NameRefusal | undefined> {
   const p = open;
   const st = editor().getState();
-  if (!p) return;
+  if (!p) return { message: 'No project is open.' };
   try {
     await flushRegistry();
     const r = await client.renameProject(p.id, p.revision, name);
@@ -134,10 +159,10 @@ export async function renameProject(name: string): Promise<void> {
     p.name = r.name;
     await refreshProjects();
     st.toast(`Renamed the project to "${r.name}"`);
+    return undefined;
   } catch (e) {
     const other = suggestedName(e);
-    if (other) st.toast(`Not renamed. ${said(e)}`, { label: `Use "${other}"`, run: () => void renameProject(other) });
-    else st.toast(`Not renamed. ${said(e)}`);
+    return { message: `Not renamed. ${said(e)}`, ...(other ? { suggestion: other } : {}) };
   }
 }
 
@@ -399,6 +424,14 @@ export async function openProject(id: string, route: Route = { screen: 'home' })
 }
 
 
+/** Make a project with the name the person typed and open it; answers why when it was not made (the name field says it). */
+export async function createTyped(name: string): Promise<NameRefusal | undefined> {
+  let why: NameRefusal | undefined;
+  const id = await createProject(name, blankProject(name), { onRefused: (w) => (why = w) });
+  // Made but not opened (that is said on its own): nothing to say under the field.
+  return id === undefined ? why : undefined;
+}
+
 /** How many names one free-name create tries before it gives up and says so (every loop bounded). */
 export const FREE_NAME_TRIES = 10;
 
@@ -407,8 +440,11 @@ export const FREE_NAME_TRIES = 10;
  * use (G17) is said, with the Registry's free one offered; with `freeName` (a name nobody typed:
  * the example, a file's name) that free one is taken at once. The open draft is kept (`keepDraft`).
  */
-export async function createProject(name: string, doc: WorkflowFile = blankProject(name), o: { freeName?: boolean; tried?: number } = {}): Promise<string | undefined> {
-  if (!(await keepDraft())) return undefined;
+export async function createProject(name: string, doc: WorkflowFile = blankProject(name), o: { freeName?: boolean; tried?: number; onRefused?: (why: NameRefusal) => void } = {}): Promise<string | undefined> {
+  if (!(await keepDraft())) {
+    o.onRefused?.({ message: 'The project was not made: the open draft could not be saved. Try again in a moment.' });
+    return undefined;
+  }
   let id: string;
   try {
     id = await makeProject(o.freeName ? freeName(name) : name, doc);
@@ -421,6 +457,11 @@ export async function createProject(name: string, doc: WorkflowFile = blankProje
     if (other && o.freeName && tried < FREE_NAME_TRIES) return createProject(other, doc, { ...o, tried });
     if (other && o.freeName) {
       editor().getState().toast(`The project was not made: ${String(FREE_NAME_TRIES)} free names in a row were taken by others meanwhile. Try again.`);
+      return undefined;
+    }
+    // A typed name that was refused: said where it was typed (the name field), with the free one (QA P8-3).
+    if (o.onRefused) {
+      o.onRefused({ message: `The project was not made. ${said(e)}`, ...(other ? { suggestion: other } : {}) });
       return undefined;
     }
     // A name in use: say so, and offer the free one the Registry suggests (G17).

@@ -33,7 +33,7 @@
 /* the six stages: glyph, stage, its one line; the word only when it says something */
 .fb-launch .x-plan { display: flex; flex-direction: column; gap: var(--sp-1); }
 .fb-launch .x-stages { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
-.fb-launch .x-stage { display: grid; grid-template-columns: 16px 76px 1fr auto; align-items: baseline; column-gap: var(--sp-2); padding: var(--sp-1) 0; }
+.fb-launch .x-stage { display: grid; grid-template-columns: 16px 104px 1fr auto; align-items: baseline; column-gap: var(--sp-2); padding: var(--sp-1) 0; }
 .fb-launch .x-stage .x-g { align-self: start; margin-top: 2px; color: var(--fg-3); }
 .fb-launch .x-stage .x-n { font-weight: var(--fw-medium); }
 .fb-launch .x-stage .x-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; color: var(--fg-2); }
@@ -65,7 +65,7 @@
 @media (max-width: 600px) {
   .fb-launch .x-folder { flex-wrap: wrap; row-gap: 0; padding: var(--sp-2) var(--sp-3); }
   .fb-launch .x-folder .x-d { margin-left: 0; text-align: left; }
-  .fb-launch .x-stage { grid-template-columns: 16px 68px 1fr; }
+  .fb-launch .x-stage { grid-template-columns: 16px 92px 1fr; }
   .fb-launch .x-stage .x-w { display: none; }
 }
 

@@ -540,7 +540,7 @@ export const RUN_TOOLS: RunToolDef[] = [
       'Start a workflow run, the same way the app does; the run shows in the app at once. Two ways:\n' +
       '- In a dressed repo (list_repos): pass `repo` and, when it has more than one workflow, `command`.\n' +
       '- From an app project (find_workflow names them): pass `repo`, `project` and `workflow`; it runs that project\'s newest saved version, the way the app\'s Run does.\n' +
-      '- From a workflow file: pass `repo`, `file` (a flowbench.workflow/v1 workflow.json, e.g. one you built with the authoring tools) and dryRun: the app compiles it, checks the repo and lists the three stages (compile, check, start) and the files the harness lays on the run\'s own branch. A run itself starts only from a saved version of an app project.\n' +
+      '- From a workflow file: pass `repo`, `file` (a flowbench.workflow/v1 workflow.json, e.g. one you built with the authoring tools) and dryRun: the app compiles it, checks the repo and lists the four stages (compile, agents ready, check, start) and the files the harness lays on the run\'s own branch. A run itself starts only from a saved version of an app project.\n' +
       "`inputs` fills the Trigger's inputs by port (list_repos names them); `input` is enough when it has one. Each run works in its own git worktree on its own branch.",
     input: {
       repo: z.string().describe('The repo: a name or a path from list_repos.'),

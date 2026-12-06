@@ -77,7 +77,7 @@ export function defaultFolder(fs: RunFolder[], ok: (f: RunFolder) => boolean, wa
 /** The primary's label says what pressing it does: nothing is written, so a plan that can run just runs. */
 export const primaryLabel = (plan: Pick<LaunchPlan, 'ok'> | undefined): string => (plan?.ok ? 'Run' : 'Look again');
 
-export const STAGE_WORD: Record<LaunchStage, string> = { compile: 'Compile', check: 'Check', start: 'Start' };
+export const STAGE_WORD: Record<LaunchStage, string> = { compile: 'Compile', agents: 'Agents ready', check: 'Check', start: 'Start' };
 
 /** The button each fix carries (QA P5-4): the words say what to do, the button does it. */
 export const ACT_LABEL: Record<LaunchAct, string> = {

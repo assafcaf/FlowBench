@@ -137,7 +137,7 @@ describe('a start lays the harness over the run checkout, never into history (AD
   });
 });
 
-describe('what the Run dialog asks the engine (engine-api/1.7)', () => {
+describe('what the Run dialog asks the engine (engine-api/1.8)', () => {
   it('reads a branch or a commit as the person\'s repository holds it now, never their working tree', async () => {
     const c = clone();
     const e = await engine({ clone: c });
@@ -267,6 +267,43 @@ describe('the run branch and its mirror over a run\'s life (ADR-0056)', () => {
       expect(existsSync(join(data, 'runs', 'r1'))).toBe(false);
     } finally {
       await e.close();
+    }
+  });
+});
+
+describe('the harness a run keeps is the one it started with (ADR-0056)', () => {
+  it('a kept harness that was changed is named when the run comes back, and nothing is laid from it', async () => {
+    const data = tmp('fb-data-');
+    const c = clone();
+    let go: () => void = () => undefined;
+    const gate = new Promise<void>((r) => (go = r));
+    let began: () => void = () => undefined;
+    const started = new Promise<void>((r) => (began = r));
+    const inner = writingRunner();
+    const a = await engine({ dataDir: data, clone: c, runner: async (call) => {
+      began();
+      await gate;
+      return inner(call);
+    } });
+    await a.send(command('start', 'run1', startBody(c.base, [agent('write')], { place: { repo: 'demo', base: c.base, branch: 'flowbench/kept' }, dress: dress() })));
+    await started;
+    await a.close();
+    go();
+    // someone edits the harness the engine keeps, and the run's folder is gone (a new machine)
+    const kept = join(data, 'overlays', `${fingerprint(EFFECTS).replace(/^sha256:/, '')}.json`);
+    writeFileSync(kept, JSON.stringify([{ op: 'write', path: '.claude/agents/a-write.md', content: '# not the harness\n', mode: 'plain' }]));
+    rmSync(join(data, 'runs', 'run1'), { recursive: true, force: true });
+
+    const b = await engine({ dataDir: data, clone: c, cfg: { instance: 'engine-B' } });
+    try {
+      await settled(b, 'run1');
+      expect((await b.send(command('retry', 'run1', { inst: 'main:write' }))).status).toBe(200);
+      await settled(b, 'run1');
+      const said = JSON.stringify(await events(b, 'run1'));
+      expect(said).toContain(`The harness kept for run run1 is not the one it started with (${fingerprint(EFFECTS)}).`);
+      expect(existsSync(join(data, 'runs', 'run1', 'checkout', '.claude', 'agents', 'a-write.md'))).toBe(false);
+    } finally {
+      await b.close();
     }
   });
 });

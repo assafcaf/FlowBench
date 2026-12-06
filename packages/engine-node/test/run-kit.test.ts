@@ -4,13 +4,14 @@
  * names the run's own files from the run checkout and every worktree, and the harness's
  * `.flowbench/bin/fb.sh` reaches the run kit (config, default-branch, path, put).
  */
+import { RUN_LAYOUT } from '@flowbench/contracts';
 import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { WorkerCtx } from '@flowbench/engine';
 import { describe, expect, it } from 'vitest';
-import { RUN_KIT_PATH, RUN_KIT_SH, Workspace, makeRunPlace, nodeWorkers, runScript, runTurn, scriptEnv, type RunPlace, type TurnCall } from '../src/index.js';
+import { RUN_KIT_PATH, RUN_KIT_SH, Workspace, makeRunPlace, readDirsOf, nodeWorkers, runScript, runTurn, scriptEnv, type RunPlace, type TurnCall } from '../src/index.js';
 import { BASH, TOOLS, dress, present, sh, tmp } from './support.js';
 
 /** The entry point every dressed harness holds (packages/kit), which hands its calls to the run kit. */
@@ -70,7 +71,7 @@ const ctxOf = (place: RunPlace, branch: string): WorkerCtx => ({
 async function run(from?: (c: { dir: string; base: string }) => { base: string; baseRef?: string }): Promise<{ c: { dir: string; base: string }; place: RunPlace; ws: Workspace }> {
   const c = clone();
   const pin = from?.(c) ?? { base: c.base };
-  const place = await makeRunPlace(c.dir, join(tmp('fb-kit-data-'), 'runs', 'run-1'), 'run-1', { base: pin.base, branch: 'flowbench/run-1' });
+  const place = await makeRunPlace(c.dir, join(tmp('fb-kit-data-'), 'runs', 'run-1'), 'run-1', { base: pin.base, branch: 'flowbench/run-1', layout: RUN_LAYOUT });
   const ws = new Workspace(place);
   ws.prepareKit(KIT, { repo: 'shop', branch: 'flowbench/run-1', base: pin.base, ...(pin.baseRef !== undefined ? { baseRef: pin.baseRef } : {}) });
   return { c, place, ws };
@@ -106,6 +107,11 @@ describe('a script gets its arguments as the workflow wrote them (ADR-0035)', ()
     const r = await runScript(ws, { kind: 'check', inst: 'main:w', name: 'build', script: 'build', args: ['.work/runs/run-1/from-wt.md'], cwd: dir }, never, { env, tools: TOOLS });
     expect(r).toMatchObject({ kind: 'check', passed: true });
     expect(readFileSync(join(place.files, 'from-wt.md'), 'utf8')).toContain(`on=flowbench/run-1-main-w-a1\n`);
+    // ADR-0049: a worktree agent is given exactly one folder besides its own, the run's files; one in the checkout, none
+    expect(readDirsOf(place, dir)).toEqual([dir, place.files]);
+    expect(readDirsOf(place, place.checkout)).toEqual([place.checkout]);
+    // `.work/` is ignored in the worktree too: no commit there takes the link
+    expect(sh(dir, 'status', '--porcelain', '--untracked-files=all')).toBe('');
   });
 });
 
@@ -114,7 +120,12 @@ describe('the run kit (ADR-0035)', () => {
     const { c, place } = await run();
     expect(readFileSync(join(place.checkout, ...RUN_KIT_PATH.split('/')), 'utf8')).toBe(KIT);
     expect(readFileSync(join(place.files, 'run.env'), 'utf8')).toBe(`run=run-1\nrepo=shop\nbranch=flowbench/run-1\nbase=${c.base}\nbase_commit=${c.base}\n`);
-    expect(lstatSync(join(place.checkout, '.work', 'runs', 'run-1')).isSymbolicLink()).toBe(true);
+    // the run's files are that folder of the checkout itself (W1); worktrees link to it
+    expect(lstatSync(join(place.checkout, '.work', 'runs', 'run-1')).isDirectory()).toBe(true);
+    expect(place.files).toBe(join(place.checkout, '.work', 'runs', 'run-1'));
+    // ADR-0049: `.work/` ignores itself, so the run's files are never committed and git sees nothing new
+    expect(readFileSync(join(place.checkout, '.work', '.gitignore'), 'utf8')).toBe('*\n');
+    expect(sh(place.checkout, 'status', '--porcelain', '--untracked-files=all')).toBe('');
     // nothing in the person's clone
     expect(existsSync(join(c.dir, '.work'))).toBe(false);
   });
@@ -198,7 +209,7 @@ describe('the run kit (ADR-0035)', () => {
 
   it('the workers put it in place before the first effect, and every agent turn is told where the run is', async () => {
     const c = clone();
-    const place = await makeRunPlace(c.dir, join(tmp('fb-kit-data-'), 'runs', 'run-1'), 'run-1', { base: c.base, branch: 'flowbench/run-1' });
+    const place = await makeRunPlace(c.dir, join(tmp('fb-kit-data-'), 'runs', 'run-1'), 'run-1', { base: c.base, branch: 'flowbench/run-1', layout: RUN_LAYOUT });
     const calls: TurnCall[] = [];
     const w = nodeWorkers({
       place,

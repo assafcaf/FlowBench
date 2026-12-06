@@ -13,7 +13,11 @@ import { check, fail, ok, type Result } from './envelope.js';
 import { Effect } from './compiler.js';
 import { PLAN_LIMITS, RunPlanSchema } from './runplan.js';
 
-export const ENGINE_CONTRACT = 'engine/1.0';
+// 1.1: RunStarted carries the run folder's layout (ADR-0049). A log started at 1.0 stays readable.
+// 1.2: RunStarted carries the run's dress, its harness overlay (ADR-0048, ADR-0056). Logs started at 1.0 and 1.1 stay readable.
+export const ENGINE_CONTRACT = 'engine/1.2';
+/** Every event contract a run's log may name in its RunStarted: a minor only adds. */
+export const ENGINE_CONTRACTS = ['engine/1.0', 'engine/1.1', ENGINE_CONTRACT] as const;
 
 export type ScopeId = string;
 export type InstanceId = string;
@@ -59,6 +63,15 @@ export const StartDress = z.strictObject({
   hash: z.string().regex(/^sha256:[0-9a-f]{64}$/, 'a hash is "sha256:" and 64 lowercase hex digits'),
 });
 export type StartDress = z.infer<typeof StartDress>;
+
+/**
+ * The layout of a run's own folder (ADR-0049): 2 = the run's files are a real folder at
+ * `<checkout>/.work/runs/<run>/`. A run whose RunStarted names none started before it and keeps its
+ * files in `<run folder>/files/`. A new run always records the current one.
+ */
+export const RUN_LAYOUT = 2;
+export const RunLayout = z.literal(RUN_LAYOUT);
+export type RunLayout = z.infer<typeof RunLayout>;
 
 /** A capability the plan's steps need, bound to the servers that provide it for this run (resolved before the start, frozen). */
 export const Binding = z.strictObject({ capability: z.string().min(1), servers: z.array(z.string().min(1)).min(1) });
@@ -280,7 +293,7 @@ export const EngineEventBody = z.discriminatedUnion('type', [
   /** Everything the run is pinned to (finding F3), and the contract that wrote the log (F17). */
   z.strictObject({
     type: z.literal('RunStarted'),
-    contract: z.literal(ENGINE_CONTRACT),
+    contract: z.enum(ENGINE_CONTRACTS),
     runId: nonEmpty,
     plan: RunPlanSchema,
     project: nonEmpty,
@@ -288,6 +301,7 @@ export const EngineEventBody = z.discriminatedUnion('type', [
     version: z.number().int().positive().optional(),
     harness: sha256,
     place: RunPlace,
+    layout: RunLayout.optional(),
     bindings: z.array(Binding),
     workflow: nonEmpty,
     inputs: params,
@@ -296,7 +310,7 @@ export const EngineEventBody = z.discriminatedUnion('type', [
     restartOf: nonEmpty.optional(),
     continues: z.strictObject({ run: nonEmpty, commit: z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/), carry: z.array(inst).min(1) }).optional(),
     key: nonEmpty.optional(),
-    /** ADR-0048: the harness laid down on the run branch, by its hash and size (the changes themselves are the branch's first commit). */
+    /** ADR-0048: the harness laid down on the run branch, by its hash and size; the effects themselves the engine keeps beside its log, proven against the hash (an overlay, never in the branch's history). */
     dress: z.strictObject({ hash: StartDress.shape.hash, effects: z.number().int().nonnegative() }).optional(),
   }),
   z.strictObject({ type: z.literal('ScopeOpened'), scope: nonEmpty, workflow: nonEmpty, parent: inst.optional(), copy: Copy.optional() }),

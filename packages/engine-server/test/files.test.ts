@@ -82,7 +82,7 @@ describe("a run's own files (ES25)", () => {
     try {
       await e.send(command('start', 'run1', startBody(e.clone.base)));
       await settled(e, 'run1');
-      writeFileSync(join(e.cfg.dataDir, 'runs', 'run1', 'files', 'hello.md'), 'hi\n');
+      writeFileSync(join(e.cfg.dataDir, 'runs', 'run1', 'checkout', '.work', 'runs', 'run1', 'hello.md'), 'hi\n');
       expect(await e.get('/v1/runs/run1/files?path=hello.md')).toMatchObject({ status: 200, body: { kind: 'file', text: 'hi\n' } });
       expect(await e.get('/v1/runs/run1/files')).toMatchObject({ status: 200, body: { kind: 'folder', path: '' } });
       expect(await e.get('/v1/runs/nobody/files')).toMatchObject({ status: 404, body: { message: 'There is no run nobody.' } });

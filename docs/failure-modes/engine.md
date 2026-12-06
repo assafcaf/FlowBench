@@ -16,7 +16,7 @@ What is written here is what the code does today (`packages/engine`, PR #81, and
 | Late | Not applicable: a run has no plan until `start`, and every other command before it is refused (`conflict`, "The run has not started."). | `commands.test.ts` |
 | Changed by the caller after `start` | Has no effect: the run keeps its own parsed copy (E12). | `boundary.test.ts` |
 
-### The dress (in `start`, engine-api/1.7, ADR-0056)
+### The dress (in `start`, engine-api/1.8, ADR-0056)
 
 | Case | What happens | Proven by |
 |---|---|---|
@@ -27,7 +27,7 @@ What is written here is what the code does today (`packages/engine`, PR #81, and
 | The person's repository changed meanwhile | The clone is fetched at the start; the plan was made for a commit, and the start names that commit, so a moved branch does not change what runs. | `stack/test/dress.test.ts` |
 | A continued run's old harness differs from the new one | Nothing to merge: neither is in history; the new one is laid over the old run's work. | `laydown.test.ts` › "a continue starts from the old run's work…"; `clone.test.ts` |
 | A workflow commits everything it sees (`git add -A`) | The harness is excluded or `skip-worktree`: only the work is committed. | `laydown.test.ts` › "a step that commits everything it sees…", "a step in its own worktree…" |
-| The kept overlay is missing or not its hash (a restart) | The run's next effect fails naming it; the run halts. | **No test yet** |
+| The kept overlay is missing or not its hash (a restart) | The run's next effect fails naming it; the run halts, and nothing is laid from it. | `laydown.test.ts` › "a kept harness that was changed…" |
 | The mirror push fails | The effect that committed fails with git's words; the run halts there and Retry pushes again. | **No test yet** |
 
 ### Commands: `answer`, `retry`, `message`, `stop`, `resume`

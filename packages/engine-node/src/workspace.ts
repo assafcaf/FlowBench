@@ -2,8 +2,9 @@
  * The workspace worker: files and git for one run, one git move at a time (docs/engine-spec.md §5).
  *
  * A run works only in a folder the engine owns (ADR-0022, docs/engine-service-spec.md ES16): its
- * run files (what a plan names `.work/runs/<run>/…`) in `files`, its checkout on the run branch in
- * `checkout`, and one worktree per instance attempt under `worktrees`. Nothing is written into the
+ * checkout on the run branch in `checkout`, its run files (what a plan names `.work/runs/<run>/…`)
+ * in `files`, which is that very folder of the checkout (W1), and one worktree per instance attempt
+ * under `worktrees`. Nothing is written into the
  * person's own working folder. A plan path that names the run's files means `files`, wherever the
  * agent works; in the checkout and in every worktree `.work/runs/<run>` is a link to them, so a
  * prompt and a script's arguments name them exactly as the workflow wrote them (ADR-0035, W16).
@@ -14,7 +15,7 @@
 import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, lstatSync, mkdirSync, promises as fsp, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import type { EffectInput, EffectResult } from '@flowbench/contracts';
+import { RUN_LAYOUT, type EffectInput, type EffectResult, type RunLayout } from '@flowbench/contracts';
 import { asError, settle, unlessAbsent } from './fail.js';
 import { git as machineGit, gitOk, gitSaid, type Git } from './git.js';
 
@@ -37,9 +38,19 @@ export interface RunPlace {
 }
 
 /** The layout of a run's own folder (ADR-0022): `<dir>/files`, `<dir>/checkout`, `<dir>/wt`. */
-export function runPlaceIn(dir: string, runId: string, base: string, overlay?: readonly DressEffect[]): RunPlace {
-  return { runId, files: join(dir, 'files'), checkout: join(dir, 'checkout'), worktrees: join(dir, 'wt'), base, ...(overlay !== undefined ? { overlay } : {}) };
+export function runPlaceIn(dir: string, runId: string, base: string, layout: RunLayout | undefined, overlay?: readonly DressEffect[]): RunPlace {
+  const checkout = join(dir, 'checkout');
+  // ADR-0049: the run's files live in the run checkout, exactly where the plan names them (W1): an
+  // agent there sees one folder, its own, and no second folder whose path it could join a plan path
+  // onto. A run started before (its RunStarted names no layout) keeps its `files/` folder beside the checkout.
+  return { runId, files: layout === RUN_LAYOUT ? join(checkout, '.work', 'runs', runId) : join(dir, 'files'), checkout, worktrees: join(dir, 'wt'), base, ...(overlay !== undefined ? { overlay } : {}) };
 }
+
+/** Whether the run's files are inside its checkout (every run made since 2026-12-06), so an agent needs no folder of its own for them. */
+export const filesInCheckout = (place: RunPlace): boolean => {
+  const rel = relative(place.checkout, place.files);
+  return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel);
+};
 
 /**
  * Make the run's own folder from the repository's clone (ADR-0022, ADR-0054): the checkout is a git
@@ -48,8 +59,8 @@ export function runPlaceIn(dir: string, runId: string, base: string, overlay?: r
  * is taken only when it points at `base` (a start cut off by a crash); any other is refused, so a
  * run never takes over someone's branch. A checkout made here gets the run's `overlay` laid over it.
  */
-export async function makeRunPlace(clone: string, dir: string, runId: string, pin: { base: string; branch: string; overlay?: readonly DressEffect[] | undefined }, git: Git = machineGit): Promise<RunPlace> {
-  const place = runPlaceIn(dir, runId, pin.base, pin.overlay);
+export async function makeRunPlace(clone: string, dir: string, runId: string, pin: { base: string; branch: string; layout: RunLayout | undefined; overlay?: readonly DressEffect[] | undefined }, git: Git = machineGit): Promise<RunPlace> {
+  const place = runPlaceIn(dir, runId, pin.base, pin.layout, pin.overlay);
   if (existsSync(place.checkout)) {
     const on = (await gitOk(git, place.checkout, ['rev-parse', '--abbrev-ref', 'HEAD'], `Could not read the branch of ${place.checkout}`)).trim();
     if (on !== pin.branch) throw new Error(`${place.checkout} is there but is on ${on}, not the run branch ${pin.branch}.`);
@@ -325,6 +336,13 @@ export class Workspace {
    * link elsewhere.
    */
   linkRunFiles(dir: string, o: { adopt?: boolean } = {}): void {
+    // ADR-0049: `.work/` is the platform's own folder: ignored in the folder itself, so no commit
+    // takes it (git reads no exclude file of a linked worktree's own); a repository's own file stays
+    const ignore = join(dir, '.work', '.gitignore');
+    if (!existsSync(ignore)) {
+      mkdirSync(dirname(ignore), { recursive: true });
+      writeFileSync(ignore, '*\n');
+    }
     const at = join(dir, '.work', 'runs', this.place.runId);
     const st = unlessAbsent(() => lstatSync(at));
     if (st !== undefined) {

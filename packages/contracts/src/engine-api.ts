@@ -13,7 +13,9 @@ import { RepoPath, RepoSnapshot } from './compiler.js';
 import { Binding, EngineCommands } from './engine.js';
 import { RunPlanSchema } from './runplan.js';
 
-export const ENGINE_API_CONTRACT = 'engine-api/1.7';
+// 1.7: RunStarted carries the run folder's layout (ADR-0049)
+// 1.8: /v1/repos/read, /v1/check and a start's dress (ADR-0048, ADR-0056)
+export const ENGINE_API_CONTRACT = 'engine-api/1.8';
 export const ENGINE_API_SERVICE = 'engine-api';
 
 /** The header every request names its contract in, and the one that carries the service token. */

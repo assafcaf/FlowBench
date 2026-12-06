@@ -6,6 +6,7 @@
  */
 import { chmodSync, existsSync, readFileSync, statSync, symlinkSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { RUN_LAYOUT } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
 import { Workspace, applyEffects, cloneIn, commitIn, dropMirror, layOverlay, makeRunPlace, mirrorBranch, readAt, removeRunPlace, syncClone, type DressEffect } from '../src/index.js';
 import { sh, tmp } from './support.js';
@@ -69,7 +70,7 @@ describe("the engine's clone (ADR-0054 item 2)", () => {
     const data = tmp('fb-data-');
     const clone = await syncClone(src, cloneIn(data, 'app'));
     const base = (await commitIn(clone, 'main')) ?? '';
-    const place = await makeRunPlace(clone, join(data, 'runs', 'r1'), 'r1', { base, branch: 'flowbench/run-1', overlay: DRESS });
+    const place = await makeRunPlace(clone, join(data, 'runs', 'r1'), 'r1', { base, branch: 'flowbench/run-1', layout: RUN_LAYOUT, overlay: DRESS });
     writeFileSync(join(place.checkout, 'work.md'), 'work\n');
     sh(place.checkout, 'add', '-A');
     sh(place.checkout, 'commit', '-qm', 'work');
@@ -111,7 +112,7 @@ describe('the run\'s harness, laid over its checkout and never committed (ADR-00
     const data = tmp('fb-data-');
     const clone = await syncClone(src, cloneIn(data, 'app'));
     const base = (await commitIn(clone, 'main')) ?? '';
-    const place = await makeRunPlace(clone, join(data, 'runs', 'r1'), 'r1', { base, branch: 'flowbench/run-1', overlay: DRESS });
+    const place = await makeRunPlace(clone, join(data, 'runs', 'r1'), 'r1', { base, branch: 'flowbench/run-1', layout: RUN_LAYOUT, overlay: DRESS });
     await mirrorBranch(clone, src, 'flowbench/run-1');
     expect(stateOf(src)).toEqual(before);
     expect(sh(src, 'rev-parse', 'flowbench/run-1').trim()).toBe(base);
@@ -142,7 +143,7 @@ describe('the run\'s harness, laid over its checkout and never committed (ADR-00
     const data = tmp('fb-data-');
     const clone = await syncClone(src, cloneIn(data, 'app'));
     const base = (await commitIn(clone, 'main')) ?? '';
-    const place = await makeRunPlace(clone, join(data, 'runs', 'r1'), 'r1', { base, branch: 'flowbench/run-1', overlay: DRESS });
+    const place = await makeRunPlace(clone, join(data, 'runs', 'r1'), 'r1', { base, branch: 'flowbench/run-1', layout: RUN_LAYOUT, overlay: DRESS });
     const ws = new Workspace(place);
     const wt = await ws.perform({ kind: 'worktree', inst: 'main:code', attempt: 1 });
     const dir = (wt as { dir: string }).dir;
@@ -165,7 +166,7 @@ describe('the run\'s harness, laid over its checkout and never committed (ADR-00
       { op: 'removeTree', path: 'bin' },
       { op: 'write', path: 'docs/a b[1]#!.md', content: 'odd\n', mode: 'plain' },
     ];
-    const place = await makeRunPlace(clone, join(data, 'runs', 'r1'), 'r1', { base, branch: 'flowbench/run-1', overlay: odd });
+    const place = await makeRunPlace(clone, join(data, 'runs', 'r1'), 'r1', { base, branch: 'flowbench/run-1', layout: RUN_LAYOUT, overlay: odd });
     expect(existsSync(join(place.checkout, 'README.md'))).toBe(false);
     expect(existsSync(join(place.checkout, 'bin'))).toBe(false);
     expect(readFileSync(join(place.checkout, 'docs/a b[1]#!.md'), 'utf8')).toBe('odd\n');
@@ -185,14 +186,14 @@ describe('the run\'s harness, laid over its checkout and never committed (ADR-00
     const clone = await syncClone(src, cloneIn(data, 'app'));
     const base = (await commitIn(clone, 'main')) ?? '';
     const v1: DressEffect[] = [{ op: 'write', path: '.claude/agents/planner.md', content: '# v1\n', mode: 'plain' }, { op: 'write', path: 'bin/go.sh', content: 'echo v1\n', mode: 'keep' }];
-    const old = await makeRunPlace(clone, join(data, 'runs', 'old'), 'old', { base, branch: 'flowbench/run-old', overlay: v1 });
+    const old = await makeRunPlace(clone, join(data, 'runs', 'old'), 'old', { base, branch: 'flowbench/run-old', layout: RUN_LAYOUT, overlay: v1 });
     writeFileSync(join(old.checkout, 'note.md'), 'work\n');
     sh(old.checkout, 'add', '-A');
     sh(old.checkout, 'commit', '-qm', 'work');
     const work = sh(old.checkout, 'rev-parse', 'HEAD').trim();
 
     const v2: DressEffect[] = [{ op: 'write', path: '.claude/agents/planner.md', content: '# v2\n', mode: 'plain' }, { op: 'write', path: 'bin/go.sh', content: 'echo v2\n', mode: 'keep' }];
-    const next = await makeRunPlace(clone, join(data, 'runs', 'new'), 'new', { base: work, branch: 'flowbench/run-new', overlay: v2 });
+    const next = await makeRunPlace(clone, join(data, 'runs', 'new'), 'new', { base: work, branch: 'flowbench/run-new', layout: RUN_LAYOUT, overlay: v2 });
     expect(sh(next.checkout, 'rev-parse', 'HEAD').trim()).toBe(work);
     expect(readFileSync(join(next.checkout, 'note.md'), 'utf8')).toBe('work\n');
     expect(readFileSync(join(next.checkout, '.claude/agents/planner.md'), 'utf8')).toBe('# v2\n');
@@ -208,7 +209,7 @@ describe('the run\'s harness, laid over its checkout and never committed (ADR-00
     sh(src, 'commit', '-qm', 'a link');
     const data = tmp('fb-data-');
     const clone = await syncClone(src, cloneIn(data, 'app'));
-    const place = await makeRunPlace(clone, join(data, 'runs', 'r1'), 'r1', { base: (await commitIn(clone, 'main')) ?? '', branch: 'flowbench/run-1' });
+    const place = await makeRunPlace(clone, join(data, 'runs', 'r1'), 'r1', { base: (await commitIn(clone, 'main')) ?? '', branch: 'flowbench/run-1', layout: RUN_LAYOUT });
     expect(() => {
       applyEffects(place.checkout, [{ op: 'write', path: '.git/hooks/post-commit', content: 'x', mode: 'exec' }]);
     }).toThrow("inside git's own folder");
@@ -233,7 +234,7 @@ describe('the run\'s harness, laid over its checkout and never committed (ADR-00
     const clone = await syncClone(src, cloneIn(data, 'app'));
     await expect(mirrorBranch(clone, src, 'main')).rejects.toThrow('not under flowbench/');
     await expect(dropMirror(src, 'main')).rejects.toThrow('not under flowbench/');
-    await makeRunPlace(clone, join(data, 'runs', 'r1'), 'r1', { base: (await commitIn(clone, 'main')) ?? '', branch: 'flowbench/run-1', overlay: DRESS });
+    await makeRunPlace(clone, join(data, 'runs', 'r1'), 'r1', { base: (await commitIn(clone, 'main')) ?? '', branch: 'flowbench/run-1', layout: RUN_LAYOUT, overlay: DRESS });
     await mirrorBranch(clone, src, 'flowbench/run-1');
     expect(await dropMirror(src, 'flowbench/run-1')).toBe(true);
     expect(await dropMirror(src, 'flowbench/run-1')).toBe(false);
@@ -247,10 +248,10 @@ describe('the run\'s harness, laid over its checkout and never committed (ADR-00
     const clone = await syncClone(src, cloneIn(data, 'app'));
     const base = (await commitIn(clone, 'main')) ?? '';
     const dir = join(data, 'runs', 'r1');
-    await makeRunPlace(clone, dir, 'r1', { base, branch: 'flowbench/run-1', overlay: DRESS });
+    await makeRunPlace(clone, dir, 'r1', { base, branch: 'flowbench/run-1', layout: RUN_LAYOUT, overlay: DRESS });
     // the folder is lost before the run's log was written: the branch is still at the base
     await removeRunPlace(clone, dir, []);
-    const again = await makeRunPlace(clone, dir, 'r1', { base, branch: 'flowbench/run-1', overlay: DRESS });
+    const again = await makeRunPlace(clone, dir, 'r1', { base, branch: 'flowbench/run-1', layout: RUN_LAYOUT, overlay: DRESS });
     expect(sh(again.checkout, 'rev-parse', 'HEAD').trim()).toBe(base);
     expect(readFileSync(join(again.checkout, '.claude/agents/planner.md'), 'utf8')).toBe('# planner\n');
     // a branch that moved elsewhere is someone else's: refused
@@ -260,6 +261,6 @@ describe('the run\'s harness, laid over its checkout and never committed (ADR-00
     sh(src, 'commit', '-qm', 'other');
     await syncClone(src, clone);
     sh(clone, 'branch', '-f', 'flowbench/run-1', 'main');
-    await expect(makeRunPlace(clone, dir, 'r1', { base, branch: 'flowbench/run-1' })).rejects.toThrow('has moved');
+    await expect(makeRunPlace(clone, dir, 'r1', { base, branch: 'flowbench/run-1' , layout: RUN_LAYOUT})).rejects.toThrow('has moved');
   });
 });

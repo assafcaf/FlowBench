@@ -11,7 +11,7 @@ import { existsSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { dirname, join } from 'node:path';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { DRESS_BASE_DIRS, DRESS_STATE_PATHS, checkEvent, fail, ok, planHarnesses, type Binding, type EngineAgent, type HarnessSignIn, type Probe, type RepoRead, type RepoReadAnswer, type Result, type RunPlace as RunPin, type RunPlanContract, type StartDress, type StartRun } from '@flowbench/contracts';
+import { DRESS_BASE_DIRS, DRESS_STATE_PATHS, RUN_LAYOUT, checkEvent, fail, ok, planHarnesses, type Binding, type EngineAgent, type EngineEventBody, type HarnessSignIn, type Probe, type RepoRead, type RepoReadAnswer, type Result, type RunLayout, type RunPlace as RunPin, type RunPlanContract, type StartDress, type StartRun } from '@flowbench/contracts';
 import { agentsByHarness, bindingGaps, harnessOf } from '@flowbench/agent-acp';
 import { fingerprint, repoFolder, urlOf } from '@flowbench/service-node';
 import type { Workers } from '@flowbench/engine';
@@ -127,11 +127,15 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
   /** Where the engine keeps a run's harness (ADR-0056): by its hash, so it is laid again over any checkout or worktree the run makes. */
   const overlayFile = (hash: string): string => join(cfg.dataDir, 'overlays', `${hash.replace(/^sha256:/, '')}.json`);
 
+  /** A run's RunStarted, the first line of its log; undefined before it is written. */
+  const startedOf = async (runId: string): Promise<Extract<EngineEventBody, { type: 'RunStarted' }> | undefined> => {
+    const first = checkEvent((await store.page(runId, 0, 1))[0]);
+    return first.ok && first.value.type === 'RunStarted' ? first.value : undefined;
+  };
+
   /** The harness a run laid down, as RunStarted names it; undefined for a run started before ADR-0048. */
   const overlayOf = async (runId: string): Promise<DressEffect[] | undefined> => {
-    const [line] = await store.load(runId);
-    const first = line === undefined ? undefined : checkEvent(line);
-    const dress = first?.ok === true && first.value.type === 'RunStarted' ? first.value.dress : undefined;
+    const dress = (await startedOf(runId))?.dress;
     if (dress === undefined) return undefined;
     const effects = JSON.parse(await readFile(overlayFile(dress.hash), 'utf8')) as DressEffect[];
     if (fingerprint(effects) !== dress.hash) throw new Error(`The harness kept for run ${runId} is not the one it started with (${dress.hash}).`);
@@ -162,7 +166,7 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
       await writeFile(overlayFile(hash), JSON.stringify(dress.effects));
       // a start cut short before its log was written left a folder and a branch: they go, and it is made again
       await removeRunPlace(clone, dir, [branch]);
-      await makeRunPlace(clone, dir, runId, { base: start.place.base, branch, overlay: dress.effects });
+      await makeRunPlace(clone, dir, runId, { base: start.place.base, branch, layout: RUN_LAYOUT, overlay: dress.effects });
       await mirrorBranch(clone, source, branch);
       return ok(dress);
     } catch (e) {
@@ -176,7 +180,7 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
   /** The workers of one run: its own folder is made (or found again) before its first effect, in the place the run is pinned to. */
   const workersFor = (runId: string): Workers => {
     let ready: Promise<Workers> | undefined;
-    const get = (pin: RunPin): Promise<Workers> =>
+    const get = (pin: RunPin, layout: RunLayout | undefined): Promise<Workers> =>
       (ready ??= (async () => {
         const source = repoOf(pin.repo);
         if (source === undefined) throw new Error(`This engine has no clone of the repository "${pin.repo}". ${ADD_IT}`);
@@ -184,7 +188,7 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
         const overlay = await overlayOf(runId);
         const ours = overlay !== undefined;
         const clone = ours ? cloneIn(cfg.dataDir, pin.repo) : source;
-        const place = await makeRunPlace(clone, runDir(runId), runId, { base: pin.base, branch: pin.branch, overlay });
+        const place = await makeRunPlace(clone, runDir(runId), runId, { base: pin.base, branch: pin.branch, layout, overlay });
         const mirror = ours ? () => mirrorBranch(clone, source, pin.branch) : undefined;
         return guarded(nodeWorkers({ place, runner, tools: d.tools, ...(mirror !== undefined ? { mirror } : {}) }), { turnDeadlineMs: cfg.turnDeadlineMs, effectDeadlineMs: cfg.effectDeadlineMs, secrets, calls });
       })());
@@ -192,7 +196,7 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
       perform: async (e, ctx) => {
         let w: Workers;
         try {
-          w = await get(ctx.pinned.place);
+          w = await get(ctx.pinned.place, ctx.pinned.layout);
         } catch (err) {
           // a place that could not be made is tried again by the next effect, never kept as a failure
           ready = undefined;
@@ -223,6 +227,9 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
     return { files: gone.files, branches: [...deleted] };
   };
 
+  /** The layout a run's folder was made in, as its RunStarted records it (ADR-0049). */
+  const layoutOf = async (runId: string): Promise<RunLayout | undefined> => (await startedOf(runId))?.layout;
+
   const hub = new StreamHub((id, after, limit) => store.page(id, after, limit), d.report);
   const host = new RunHost({
     store,
@@ -248,7 +255,7 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
   await host.sweep();
 
   const agent = engineAgent({ target: harnessOf(cfg.agent), harnesses }, d.signIn === undefined ? undefined : signInFolder(join(cfg.dataDir, 'sign-in'), d.signIn), () => d.clock.ms());
-  const server: Server = createServer(engineApi({ host, hub, idempotent, read: readRepo, check: (c) => startProblems(c.repo, c.plan, c.bindings), filesOf: (runId) => runPlaceIn(runDir(runId), runId, '').files, agent, token: d.token, probes: async () => [await d.runnerReady()], report: d.report }));
+  const server: Server = createServer(engineApi({ host, hub, idempotent, read: readRepo, check: (c) => startProblems(c.repo, c.plan, c.bindings), filesOf: async (runId) => runPlaceIn(runDir(runId), runId, '', await layoutOf(runId)).files, agent, token: d.token, probes: async () => [await d.runnerReady()], report: d.report }));
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(cfg.port, cfg.host, () => {

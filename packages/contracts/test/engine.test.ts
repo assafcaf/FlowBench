@@ -1,6 +1,6 @@
 /** The engine contract's checks: worker results against their effect, and log lines read back. */
 import { describe, expect, it } from 'vitest';
-import { EMPTY_PLAN, checkEvent, checkResult, fail, issuesText, welcome, type EffectInput } from '../src/index.js';
+import { EMPTY_PLAN, STDERR_MAX, checkEvent, checkResult, fail, issuesText, stderrEnd, welcome, type EffectInput } from '../src/index.js';
 
 const snapshot: EffectInput = { kind: 'snapshot', inst: 'main:a', paths: ['out.md'] };
 
@@ -66,5 +66,29 @@ describe('envelope details', () => {
     const issues = [1, 2, 3, 4, 5].map((n) => ({ path: [`f${String(n)}`], message: 'bad' }));
     expect(issuesText(issues)).toBe('f1: bad; f2: bad; f3: bad; and 2 more');
     expect(issuesText([{ path: [], message: 'bad' }])).toBe('the request: bad');
+  });
+});
+
+describe('stderrEnd (ADR-0051)', () => {
+  it('keeps text that fits and was not cut as written', () => {
+    expect(stderrEnd('one\ntwo', false)).toBe('one\ntwo');
+  });
+
+  it('keeps the end of text past the bound from a whole line, after a line that says words came before', () => {
+    const r = stderrEnd(`${'a'.repeat(STDERR_MAX)}\nlast`, false);
+    expect(r).toBe('…\nlast');
+  });
+
+  it('drops the partial first line of a tail that was already cut, even when it fits', () => {
+    expect(stderrEnd('ret-value\nnext line', true)).toBe('…\nnext line');
+  });
+
+  it('a cut tail with no line break keeps nothing of it but the mark', () => {
+    expect(stderrEnd('ret-value', true)).toBe('…');
+  });
+
+  it('never gives more than the bound, with the cut right after a line break', () => {
+    const text = `${'b'.repeat(STDERR_MAX - 3)}\n${'c'.repeat(STDERR_MAX)}\nend\n`;
+    for (const cut of [false, true]) expect(stderrEnd(text, cut).length).toBeLessThanOrEqual(STDERR_MAX);
   });
 });

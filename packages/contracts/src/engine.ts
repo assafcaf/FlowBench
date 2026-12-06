@@ -249,6 +249,21 @@ export type EffectKind = EffectInput['kind'];
  */
 export const STDERR_MAX = 8_192;
 
+/**
+ * The end of an agent's stderr within `STDERR_MAX` (ADR-0051). Text that fits and was not cut stays
+ * as written. Otherwise the start goes, up to and with the first whole line break, so no part of
+ * a line is kept without its start (a secret's end could not be matched by redaction, and a
+ * redaction mark would be broken), and "…" on a line of its own says words came before.
+ * `cut` says the caller already lost the start (a runner keeps only a tail as the process writes).
+ */
+export function stderrEnd(text: string, cut: boolean): string {
+  if (!cut && text.length <= STDERR_MAX) return text;
+  const room = text.slice(-(STDERR_MAX - ELLIPSIS_LINE.length));
+  const nl = room.indexOf('\n');
+  return nl === -1 ? '…' : `${ELLIPSIS_LINE}${room.slice(nl + 1)}`;
+}
+const ELLIPSIS_LINE = '…\n';
+
 export const EffectResult = z.union([
   z.strictObject({ kind: z.literal('commit') }),
   z.strictObject({ kind: z.literal('worktree'), dir: nonEmpty, branch: nonEmpty }),

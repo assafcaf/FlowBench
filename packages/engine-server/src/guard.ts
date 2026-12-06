@@ -9,7 +9,7 @@
  *   Every value read is replaced by `[secret <name>]` in whatever the call reports or answers,
  *   so no secret reaches the log (SE2).
  */
-import type { EffectInput, EffectResult } from '@flowbench/contracts';
+import { stderrEnd, type EffectInput, type EffectResult } from '@flowbench/contracts';
 import type { WorkerCtx, Workers } from '@flowbench/engine';
 import { redact, redactDeep, type SecretSource } from './secrets.js';
 
@@ -95,7 +95,10 @@ export function guarded(inner: Workers, o: GuardOptions): Workers {
       let failure: Error;
       try {
         const r = await Promise.race([inner.perform(e, inside), late]);
-        return redactDeep(r, byName);
+        const clean = redactDeep(r, byName);
+        // a mark can be longer than the value it hides, so the redacted stderr may outgrow its bound
+        if (clean.kind === 'turn' && clean.stderr !== undefined) return { ...clean, stderr: stderrEnd(clean.stderr, false) };
+        return clean;
       } catch (err) {
         // a new Error with no cause, not the original: the original's message, stack and causes
         // may hold a value, so none of them goes on

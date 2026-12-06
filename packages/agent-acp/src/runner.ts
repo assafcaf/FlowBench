@@ -14,7 +14,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { client, methods, ndJsonStream, PROTOCOL_VERSION, type ClientApp, type ClientContext, type InitializeResponse, type McpServer, type NewSessionRequest, type Stream } from '@agentclientprotocol/sdk';
-import { STDERR_MAX, type HarnessReadiness, type Probe, type SignInState, type ToolServers } from '@flowbench/contracts';
+import { STDERR_MAX, stderrEnd, type HarnessReadiness, type Probe, type SignInState, type ToolServers } from '@flowbench/contracts';
 import type { TurnCall, TurnEnd, TurnRunner } from '@flowbench/engine-node';
 import { agentEnv, envRefsOf, fillEnv, fillJson, fillParams, fillVars, harnessOf, usesRole, type AgentCommand, type MachineSetup, type ServerDefs, type TurnVars } from './config.js';
 import { Story, detailOf, ranOn, selectChoices, tokensOf } from './updates.js';
@@ -93,8 +93,11 @@ export const spawnAgent: Connect = (app, l) => {
   /* c8 ignore next: a child spawned with three pipes always has them */
   if (stdin === null || stdout === null || stderr === null) throw new Error('The agent process has no standard streams.');
   let tail = '';
+  let cut = false;
   stderr.on('data', (d: Buffer) => {
-    tail = (tail + d.toString('utf8')).slice(-STDERR_TAIL);
+    const all = tail + d.toString('utf8');
+    if (all.length > STDERR_TAIL) cut = true;
+    tail = all.slice(-STDERR_TAIL);
   });
   // stderr closes once the process has ended and everything it wrote was read
   const drained = new Promise<void>((r) => stderr.once('close', r));
@@ -123,7 +126,7 @@ export const spawnAgent: Connect = (app, l) => {
       let timer: NodeJS.Timeout | undefined;
       await Promise.race([drained, new Promise<void>((r) => (timer = setTimeout(r, EXIT_WAIT_MS)))]);
       clearTimeout(timer);
-      return tail;
+      return stderrEnd(tail, cut);
     },
     explain: async (e) => {
       if (ended === undefined && proc.exitCode === null && proc.signalCode === null) {

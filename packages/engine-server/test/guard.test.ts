@@ -1,4 +1,4 @@
-import type { EffectInput, EffectResult, Progress, RunPlace } from '@flowbench/contracts';
+import { EffectResult, STDERR_MAX, type EffectInput, type Progress, type RunPlace } from '@flowbench/contracts';
 import type { WorkerCtx, Workers } from '@flowbench/engine';
 import { describe, expect, it } from 'vitest';
 import { CallSecrets, DeadlineError, guarded, type SecretSource } from '../src/index.js';
@@ -52,6 +52,18 @@ describe('what the engine puts around every worker (ES17, ES18)', () => {
     expect(r).toMatchObject({ last: 'used [secret TRACKER]', stderr: 'auth failed for [secret TRACKER]' });
     expect(calls.size).toBe(0);
     expect(calls.of('e1').size).toBe(0);
+  });
+
+  it('a short secret whose mark grows the stderr past its bound: the end is kept within the bound, in whole lines', async () => {
+    const said = 'ab\n'.repeat(Math.floor(STDERR_MAX / 3));
+    const inner: Workers = { perform: () => Promise.resolve({ kind: 'turn', stopReason: 'end_turn', last: '', hashes: {}, stderr: said }) };
+    const g = guarded(inner, { turnDeadlineMs: 10_000, effectDeadlineMs: 10_000, secrets: source({ TRACKER: 'ab' }), calls: new CallSecrets() });
+    const r = await g.perform(turn([{ param: 'token', secret: 'TRACKER' }]), ctx());
+    const lines = r.kind === 'turn' ? (r.stderr ?? '').split('\n') : [];
+    expect(EffectResult.safeParse(r).success).toBe(true);
+    expect(lines.join('\n').length).toBeLessThanOrEqual(STDERR_MAX);
+    expect(lines[0]).toBe('…');
+    expect(new Set(lines.slice(1, -1))).toEqual(new Set(['[secret TRACKER]']));
   });
 
   it('a secret it cannot read fails the effect, naming the secret, before the worker starts', async () => {

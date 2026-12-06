@@ -55,6 +55,8 @@ interface InstRec {
   startedAt?: string;
   endedAt?: string;
   line?: string;
+  /** Its try's last turn's stderr (ADR-0051): shown on a halt that follows it; a new try's record has none. */
+  stderr?: string;
 }
 
 interface LaneRec {
@@ -115,8 +117,6 @@ export class RunFold {
   private readonly effectLane = new Map<string, string>();
   /** The files each instance has written so far, as its effects answered (a turn's hashes, a script's stdout and report). */
   private readonly made = new Map<InstanceId, Set<string>>();
-  /** The last turn's stderr per instance, for its try (ADR-0051): shown on a halt that follows it. */
-  private readonly stderrOf = new Map<InstanceId, string>();
   private readonly items = new Map<string, ItemRec>();
   /** The latest halt item of each instance (its id is the engine's halt id). */
   private readonly haltOf = new Map<InstanceId, string>();
@@ -232,7 +232,6 @@ export class RunFold {
       }
       case 'InstanceReady': {
         this.putInst(e.inst, { startedAt: e.at, ...(e.line !== undefined ? { line: e.line } : {}) });
-        this.stderrOf.delete(e.inst);
         this.rejected.delete(e.inst);
         this.jumpedFrom.delete(e.inst);
         const p = parseInst(e.inst);
@@ -279,6 +278,7 @@ export class RunFold {
         if (lane) lane.lastAt = e.at;
         const st = need(this.core.insts.get(e.inst), `The halted step ${e.inst}`);
         const h = need(st.halt, `The halt of ${e.inst}`);
+        const said = this.insts.get(e.inst)?.stderr;
         const ways = haltActions(this.core, st);
         this.haltWays.set(h.id, ways);
         this.putItem(h.id, e, {
@@ -292,7 +292,7 @@ export class RunFold {
           asks: 'the run',
           question: e.why,
           // what the agent said on its way out, when a turn of this try left words on stderr (ADR-0051)
-          ...(this.stderrOf.has(e.inst) ? { stderr: need(this.stderrOf.get(e.inst), 'its stderr') } : {}),
+          ...(said !== undefined ? { stderr: said } : {}),
           answers: [...ways.map((w) => this.wayOn(st, w)), { id: HALT_ABANDON, label: 'Abandon…', needsComment: true, consequence: 'Ends the run for good' }],
           show: [],
           since: e.at,
@@ -553,16 +553,14 @@ export class RunFold {
     }
   }
 
-  /** A turn's stderr, kept for its instance's try until it halts or tries again (the last turn's wins). */
+  /** A turn's stderr, kept on its instance's record for this try (the last turn's wins); a new try's record starts without it. */
   private keepStderr(id: string, r: Extract<EngineEvent, { type: 'EffectDone' }>['result']): void {
     const input = this.core.effects.get(id)?.input;
     if (input?.kind !== 'turn' || r.kind !== 'turn') return;
-    if (r.stderr === undefined) {
-      this.stderrOf.delete(input.inst);
-      return;
-    }
-    room(this.stderrOf.size, this.limits.places, 'The agents\' last words');
-    this.stderrOf.set(input.inst, r.stderr);
+    // a turn runs only in a try that InstanceReady opened, so its record is there
+    const rec = need(this.insts.get(input.inst), `The instance ${input.inst} of a turn`);
+    if (r.stderr === undefined) delete rec.stderr;
+    else rec.stderr = r.stderr;
   }
 
   private wrote(id: string, r: Extract<EngineEvent, { type: 'EffectDone' }>['result']): void {

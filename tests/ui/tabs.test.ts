@@ -113,7 +113,8 @@ describe.skipIf(skip !== undefined)('one live stream for every tab (ADR-0050)', 
   });
   // P6-2: in a browser whose SharedWorker exists but does not work, the page must not go silent
   const BROKEN: ReadonlyArray<{ how: string; url: string; skipped: RegExp }> = [
-    { how: 'its script is not found', url: "'/__flowbench-no-such-worker.js'", skipped: /shared worker failed/ },
+    // the script's failed fetch fires `error`, unless the 2 s hello deadline comes first (a slow runner): either way the tab left it
+    { how: 'its script is not found', url: "'/__flowbench-no-such-worker.js'", skipped: /shared worker (failed|did not answer)/ },
     { how: 'its script throws on start', url: "URL.createObjectURL(new Blob(['throw new Error(\"broken on start\")'], { type: 'text/javascript' }))", skipped: /shared worker (failed|did not answer)/ },
     { how: 'it never answers', url: "URL.createObjectURL(new Blob(['onconnect = () => {}'], { type: 'text/javascript' }))", skipped: /shared worker did not answer/ },
   ];

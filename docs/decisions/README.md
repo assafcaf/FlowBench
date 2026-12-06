@@ -61,6 +61,7 @@ Each file here records one decision: its context, what was decided, what follows
 | [0052-entities-are-referenced-by-id-names-are-shown-not-copied.md](0052-entities-are-referenced-by-id-names-are-shown-not-copied.md) | Entities are referenced by id; names and derived facts are shown, never copied | Accepted |
 | [0053-overlays-use-the-browsers-top-layer.md](0053-overlays-use-the-browsers-top-layer.md) | Menus, popovers and dialogs use the browser's top layer; stacking has one scale | Accepted |
 | [0054-the-host-boundary-is-handled-once-at-container-start.md](0054-the-host-boundary-is-handled-once-at-container-start.md) | The host boundary is handled once, when a container starts, and the engine keeps its own clones | Accepted |
+| [0056-readers-accept-newer-minor-versions-and-name-a-major-mismatch.md](0056-readers-accept-newer-minor-versions-and-name-a-major-mismatch.md) | Readers accept a newer minor version of a contract; a major mismatch is named, never a parse error | Accepted |
 
 ## Decisions to write next
 

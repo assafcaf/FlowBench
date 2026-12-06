@@ -109,8 +109,10 @@ export interface World {
   engine: RunningEngine;
   gw: RunningGateway;
   registry: TableRegistry;
-  /** The engine's data folder (runs/<id>/files holds a run's own files). */
+  /** The engine's data folder (a run's own folder is named by its summary, ADR-0049). */
   engineData: string;
+  /** The Gateway's data folder (its database). */
+  gwData: string;
   clock: TestClock;
   base: string;
   /** Sign `person` in; their session. */
@@ -214,6 +216,7 @@ export async function world(o: { hold?: boolean; registry?: TableRegistry; libra
     gw,
     registry,
     engineData: join(data, 'engine'),
+    gwData: o.gateway?.dataDir ?? join(data, 'gateway'),
     clock,
     base: c.base,
     async signIn(person) {

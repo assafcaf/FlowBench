@@ -160,7 +160,8 @@ export class Gateway {
     const found = await this.d.engine.lookup(page.map((r) => r.run));
     if (!found.ok) return found;
     const byId = new Map(found.value.map((s) => [s.runId, s]));
-    const runs: MyRun[] = page.map((r) => myRun(r, byId.get(r.run) ?? null));
+    const refused = this.settle(page, byId);
+    const runs: MyRun[] = page.filter((r) => !refused.has(r.run)).map((r) => myRun(r, byId.get(r.run) ?? null));
     const last = page.at(-1);
     return ok(rows.length > limit && last !== undefined ? { runs, next: last.run } : { runs });
   }
@@ -171,7 +172,17 @@ export class Gateway {
     if (!r.ok) return r;
     const found = await this.d.engine.lookup([runId]);
     if (!found.ok) return found;
+    if (this.settle([r.value], new Map(found.value.map((s) => [s.runId, s]))).has(runId)) return fail('not_found', `You have no run ${runId}.`);
     return ok(myRun(r.value, found.value[0] ?? null));
+  }
+
+  /**
+   * QA P6-4: records from before schema 4 are checked against the engine's answer once. One the
+   * engine has no log of was a start it refused: it is marked refused, and no list shows it.
+   */
+  private settle(records: readonly RunRecord[], found: ReadonlyMap<string, RunSummary>): Set<string> {
+    const unproven = records.filter((r) => r.unproven === true).map((r) => r.run);
+    return unproven.length === 0 ? new Set() : this.d.store.settle(unproven, new Set(found.keys()), this.d.now());
   }
 
   /**
@@ -203,6 +214,8 @@ export class Gateway {
     const answer = await this.launch(by, scoped, rec.run, workflow, plan.value, req);
     // a start that made no run leaves no record: a refusal answers the start, it is not a run (QA P6-4)
     if (!answer.ok) await this.forgetIfNone(scoped, rec.run);
+    // the same key asked again, and the engine took it this time: the run shows again
+    else this.d.store.unrefuse(scoped, rec.run);
     return answer;
   }
 

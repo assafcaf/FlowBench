@@ -1,7 +1,9 @@
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
 import { GATEWAY_LIMITS, IMPORT_CONTRACT } from '@flowbench/contracts';
+import { DATABASE_FILE } from '../src/index.js';
 import { TableRegistry, V1, newKey, plan, settled, folderOf, startOf, world } from './support.js';
 
 type Started = { runId: string; seq: number };
@@ -227,6 +229,33 @@ describe('a person\'s runs (GW4, GW5, GW6)', () => {
       const id = (again.body as Started).runId;
       await settled(w, id);
       expect((await w.call('/v1/runs', { session })).body).toMatchObject({ runs: [{ runId: id }] });
+    } finally {
+      await w.close();
+    }
+  });
+
+  it('a start refused before schema 4 left a record naming a run the engine never had: the engine\'s answer marks it refused, once (QA P6-4)', async () => {
+    const w = await world();
+    try {
+      const session = await w.signIn('assaf');
+      const ran = ((await w.call('/v1/runs', { method: 'POST', session, key: newKey(), body: startOf(w.base) })).body as Started).runId;
+      await settled(w, ran);
+      // a start the engine refuses, as a Gateway before schema 3 left it: its record names a run the engine never had
+      const key = newKey();
+      const wrong = { ...startOf(w.base), place: { repo: 'other', base: w.base, branch: 'b' } };
+      expect(await w.call('/v1/runs', { method: 'POST', session, key, body: wrong })).toMatchObject({ status: 422 });
+      const db = new Database(join(w.gwData, DATABASE_FILE));
+      const legacy = (db.prepare('SELECT run FROM runs WHERE key = ?').get(`assaf:${key}`) as { run: string }).run;
+      db.prepare('UPDATE runs SET refused_at = NULL, unproven = 1 WHERE run = ?').run(legacy);
+      db.prepare('UPDATE runs SET unproven = 1 WHERE run = ?').run(ran);
+      db.close();
+      expect(await w.call(`/v1/runs/${legacy}`, { session })).toMatchObject({ status: 404 });
+      // the list asks the engine: the refused one is marked and left out, the one it has stays
+      expect(((await w.call('/v1/runs', { session })).body as { runs: Array<{ runId: string }> }).runs.map((r) => r.runId)).toEqual([ran]);
+      expect(await w.call(`/v1/runs/${ran}`, { session })).toMatchObject({ status: 200, body: { runId: ran } });
+      // settled once: the key still answers the refusal, and still makes no run
+      expect(await w.call('/v1/runs', { method: 'POST', session, key, body: wrong })).toMatchObject({ status: 422 });
+      expect(((await w.call('/v1/runs', { session })).body as { runs: Array<{ runId: string }> }).runs.map((r) => r.runId)).toEqual([ran]);
     } finally {
       await w.close();
     }

@@ -368,18 +368,23 @@ export function blankProject(name: string): WorkflowFile {
   return doc;
 }
 
-const refuseWhileDraft = (): boolean => {
+/**
+ * Leaving a project keeps its open draft (authoring #25): the draft is the Registry's, so it is
+ * saved before anything else opens, and it is there again when the project is opened next. Only
+ * a draft that could not be saved holds the switch, so no change is ever left behind unsaved.
+ */
+async function keepDraft(): Promise<boolean> {
+  await flushRegistry();
   const st = editor().getState();
-  if (!st.draft) return false;
-  st.toast('Save or discard the open draft first.');
-  return true;
-};
+  if (!st.draft || st.doc === serverDoc) return true;
+  st.toast('The open draft could not be saved, so this project stays open. Try again in a moment.');
+  return false;
+}
 
 /** Open another project at `route` (its home). Resolves true once it is open. */
 export async function openProject(id: string, route: Route = { screen: 'home' }): Promise<boolean> {
   const r = projects.getState();
-  if (id === r.current || refuseWhileDraft()) return false;
-  await flushRegistry();
+  if (id === r.current || !(await keepDraft())) return false;
   try {
     apply(await readProject(id));
   } catch (e) {
@@ -390,28 +395,19 @@ export async function openProject(id: string, route: Route = { screen: 'home' })
   return true;
 }
 
-/** A link into another project: open it there. A run's page draws from the run's own pinned
- *  definition, so while a draft is open here (a switch is refused) the run opens without the
- *  switch: its questions and gates stay answerable. */
-export function openProjectAt(id: string, route: Route): Promise<boolean> | void {
-  const st = editor().getState();
-  if (route.screen === 'run' && st.draft) return st.navigate(route);
-  return openProject(id, route);
-}
+
+/** How many names one free-name create tries before it gives up and says so (every loop bounded). */
+export const FREE_NAME_TRIES = 10;
 
 /**
  * Create a project and open it. Resolves with its id (undefined when it was not made). A name in
  * use (G17) is said, with the Registry's free one offered; with `freeName` (a name nobody typed:
- * the example, a file's name) that free one is taken at once.
+ * the example, a file's name) that free one is taken at once. The open draft is kept (`keepDraft`).
  */
-/** How many names one free-name create tries before it gives up and says so (every loop bounded). */
-export const FREE_NAME_TRIES = 10;
-
 export async function createProject(name: string, doc: WorkflowFile = blankProject(name), o: { freeName?: boolean; tried?: number } = {}): Promise<string | undefined> {
-  if (refuseWhileDraft()) return undefined;
+  if (!(await keepDraft())) return undefined;
   let id: string;
   try {
-    await flushRegistry();
     id = await makeProject(o.freeName ? freeName(name) : name, doc);
     await refreshProjects();
   } catch (e) {

@@ -47,6 +47,23 @@ describe('the runs an engine holds (ES2, ES8, ES11–ES16)', () => {
     }
   });
 
+  it('names on /readyz the steps it is working on, so an update waits for them (ADR-0055 item 5)', async () => {
+    const held = heldRunner();
+    const e = await engine({ runner: held.runner });
+    const working = async (): Promise<unknown> => ((await (await fetch(`${e.url}/readyz`)).json()) as { working?: number }).working;
+    try {
+      expect(await working()).toBe(0);
+      await e.send(command('start', 'run1', startBody(e.clone.base)));
+      await held.started;
+      expect(await working()).toBe(1);
+      held.go();
+      await settled(e, 'run1');
+      expect(await working()).toBe(0);
+    } finally {
+      await e.close();
+    }
+  });
+
   it('a second engine on the same store cannot act on a run the first holds, and names the holder', async () => {
     const held = heldRunner();
     const data = tmp('fb-data-');

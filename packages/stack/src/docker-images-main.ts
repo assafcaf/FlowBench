@@ -38,6 +38,10 @@ import {
   staleNotes,
   unlabelledFlowBench,
   updatePlan,
+  waitNote,
+  workingArgs,
+  workingOf,
+  WORKING_POLL_MS,
   USAGE,
   type Running,
 } from './docker-images.ts';
@@ -206,17 +210,30 @@ async function dev(compose: readonly string[]): Promise<number> {
         if (stack === child && !restarting) end(code ?? 1);
       });
     };
-    const restart = async (): Promise<void> => {
-      const now = await readSetup(dir);
-      const changed = setupChanges(kept, now);
-      if (changed.length === 0 || stopping()) return;
-      say(restartNote(changed, await commitOf(dir)));
+    // what a restart would cut off: the steps the engine works on now; undefined when it cannot say (not up)
+    const working = async (): Promise<number | undefined> => {
+      const r = await docker(workingArgs(compose), false);
+      return r.code === 0 ? workingOf(r.out) : undefined;
+    };
+    const restartOnce = async (): Promise<void> => {
+      const first = setupChanges(kept, await readSetup(dir));
+      if (first.length === 0 || stopping()) return;
+      say(restartNote(first, await commitOf(dir)));
       // a setup that cannot start (no .env) is said, and the stack keeps running as it was
       if ((await setup()) === undefined) {
         say('FlowBench keeps running with its old setup until the setup above is fixed.');
         return;
       }
-      kept = now;
+      // an update never interrupts a working run: a turn cut off mid-way halts its step
+      let said: number | undefined;
+      for (let n = await working(); n !== undefined && n > 0 && !stopping(); n = await working()) {
+        if (n !== said) say(waitNote(n));
+        said = n;
+        await new Promise((r) => setTimeout(r, WORKING_POLL_MS));
+      }
+      if (stopping()) return;
+      // read again: the setup may have changed more while the steps ran
+      kept = await readSetup(dir);
       restarting = true;
       const old = stack;
       if (old !== undefined && old.exitCode === null) {
@@ -227,6 +244,25 @@ async function dev(compose: readonly string[]): Promise<number> {
       await freshness(true);
       restarting = false;
       if (!stopping()) start();
+    };
+    // one restart at a time; a change that comes during one is taken in by the next
+    const queue = { busy: false, again: false };
+    // set by a change during an await; a getter, so TypeScript does not narrow it to its last write
+    const again = (): boolean => queue.again;
+    const restart = async (): Promise<void> => {
+      if (queue.busy) {
+        queue.again = true;
+        return;
+      }
+      queue.busy = true;
+      try {
+        do {
+          queue.again = false;
+          await restartOnce();
+        } while (again() && !stopping());
+      } finally {
+        queue.busy = false;
+      }
     };
     const changes = createPruner(restart, { set: (run, ms) => setTimeout(run, ms), clear: (h) => { clearTimeout(h); } }, SETUP_SETTLE_MS);
     const code_ = createPruner(() => writeCode(dir), { set: (run, ms) => setTimeout(run, ms), clear: (h) => { clearTimeout(h); } }, SETUP_SETTLE_MS);

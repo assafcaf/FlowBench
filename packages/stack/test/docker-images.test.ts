@@ -26,6 +26,9 @@ import {
   unlabelledFlowBench,
   updatePlan,
   USAGE,
+  waitNote,
+  workingArgs,
+  workingOf,
 } from '../src/docker-images.js';
 
 const ROOT = join(import.meta.dirname, '..', '..', '..');
@@ -240,8 +243,19 @@ describe('docker:dev keeps its setup, and npm run update is one command (ADR-005
     // a file that went counts; one that cannot be read reads as empty
     expect(setupChanges(before, setupOf({ [DEPLOYMENT_SOURCE]: 'export const DEPLOYMENT_VERSION = 3;', '.env': undefined }))).toEqual(['compose.yaml']);
     expect(setupOf({ [DEPLOYMENT_SOURCE]: 'no version here' })).toEqual({ [DEPLOYMENT_SOURCE]: '' });
-    expect(restartNote(['.env', 'compose.yaml'])).toBe('the setup changed (.env, compose.yaml): starting FlowBench again from this checkout. Runs in progress wait and go on once it is up.');
-    expect(restartNote(['package-lock.json'], 'c'.repeat(40))).toBe('the setup changed (package-lock.json): building the images again and starting FlowBench again from this checkout (ccccccc). Runs in progress wait and go on once it is up.');
+    expect(restartNote(['.env', 'compose.yaml'])).toBe('the setup changed (.env, compose.yaml): starting FlowBench again from this checkout. Steps that are running finish first; runs waiting on a person go on once it is up.');
+    expect(restartNote(['package-lock.json'], 'c'.repeat(40))).toBe('the setup changed (package-lock.json): building the images again and starting FlowBench again from this checkout (ccccccc). Steps that are running finish first; runs waiting on a person go on once it is up.');
+  });
+
+  it('IMG17: docker:dev asks the engine itself, through compose exec, how many steps a restart would cut off', () => {
+    const args = workingArgs(['compose', '-f', 'compose.yaml', '-f', 'compose.dev.yaml', 'up', '--build', '--watch']);
+    expect(args.slice(0, 10)).toEqual(['compose', '-f', 'compose.yaml', '-f', 'compose.dev.yaml', 'exec', '-T', 'engine', 'node', '-e']);
+    expect(args[10]).toContain('/readyz');
+    expect(workingOf('{"service":"engine","working":2}')).toBe(2);
+    expect(workingOf('{"service":"engine","working":0}')).toBe(0);
+    for (const bad of ['', 'not json', '{"service":"engine"}', '{"working":-1}', '{"working":1.5}', 'null']) expect(workingOf(bad)).toBeUndefined();
+    expect(waitNote(1)).toBe('waiting for 1 running step to finish before starting again (an update never interrupts a working run)');
+    expect(waitNote(3)).toContain('3 running steps');
   });
 
   it('IMG15: the images\' sources are rebuilt by docker:dev, not by compose watch, which would keep the commit compose started with (QA P8-5)', () => {

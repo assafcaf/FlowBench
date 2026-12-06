@@ -116,6 +116,11 @@ export const Readiness = z.object({
   image: z.string().min(1).max(80).optional(),
   /** The commit of the code the process runs: the image's, or in dev mode the synced checkout's, which moves ahead of the image. */
   code: z.string().min(1).max(80).optional(),
+  /**
+   * The steps this service is working on now, which a restart would cut off (the engine: steps with
+   * a turn, script or other work in flight). An update waits until it is 0 (ADR-0055 item 5).
+   */
+  working: z.number().int().min(0).optional(),
 });
 export type Readiness = z.infer<typeof Readiness>;
 

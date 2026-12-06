@@ -96,7 +96,8 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
     const r = readiness('engine', ENGINE_VERSION, [...o.host.probes(), ...(await o.probes())], ENGINE_SPEAKS, o.build?.());
     // two checks with one name is this process's own bug: a 500, reported, never an answer about the caller
     if (!r.ok) throw new Error(r.error.message);
-    return send(res, r.value.ready ? 200 : 503, r.value);
+    // what a restart would cut off: docker:dev waits for 0 before it starts the stack again
+    return send(res, r.value.ready ? 200 : 503, { ...r.value, working: o.host.working() });
   }
 
   // the token: compared in constant time over its digest, so neither its value nor its length leaks

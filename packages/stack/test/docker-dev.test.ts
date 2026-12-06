@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it, vi } from 'vitest';
+import { waitNote } from '../src/docker-images.js';
 
 const MAIN = fileURLToPath(new URL('../src/docker-images-main.ts', import.meta.url));
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
@@ -18,11 +19,12 @@ afterAll(() => {
 });
 
 // a shell script stands in for docker: Windows has no SIGINT to send it, so the restart is proven here
-describe.skipIf(process.platform === 'win32')('docker:dev rebuilds with the commit of the moment (QA P8-5)', () => {
+describe.skipIf(process.platform === 'win32')('docker:dev rebuilds with the commit of the moment and waits for running steps (QA P8-5, ADR-0055 item 5)', () => {
   it('IMG16: a rebuild after a commit labels the new image with the new commit', async () => {
     const co = join(TMP, 'co');
     const bin = join(TMP, 'bin');
     const log = join(TMP, 'docker.log');
+    const working = join(TMP, 'working.json');
     mkdirSync(join(co, 'packages', 'service-node', 'src'), { recursive: true });
     mkdirSync(join(co, 'docker'), { recursive: true });
     mkdirSync(join(co, 'repos'));
@@ -35,12 +37,14 @@ describe.skipIf(process.platform === 'win32')('docker:dev rebuilds with the comm
     git('add', '-A');
     git('commit', '-qm', 'one');
     const first = git('rev-parse', 'HEAD');
+    // the engine's /readyz, asked through `compose exec`, answers what the test writes in `working`
     writeFileSync(join(bin, 'docker'), [
       '#!/bin/sh',
       `echo "$FLOWBENCH_COMMIT $*" >> '${log}'`,
-      'case "$1" in',
-      '  events) exec sleep 600;;',
-      "  compose) trap 'exit 0' INT TERM; while :; do sleep 0.1; done;;",
+      'case "$*" in',
+      `  *" exec "*) cat '${working}' 2>/dev/null; exit $?;;`,
+      '  events*) exec sleep 600;;',
+      "  compose*) trap 'exit 0' INT TERM; while :; do sleep 0.1; done;;",
       'esac',
       'exit 0',
       '',
@@ -64,6 +68,16 @@ describe.skipIf(process.platform === 'win32')('docker:dev rebuilds with the comm
       expect(ups()[1]).toMatch(new RegExp(`^${second} compose .* up --build --watch$`, 'u'));
       expect(out).toContain(`the setup changed (package.json): building the images again and starting FlowBench again from this checkout (${second.slice(0, 7)})`);
       expect(readFileSync(join(co, 'packages', '.flowbench-code'), 'utf8').trim()).toBe(second);
+
+      // IMG17: a setup change while a step runs waits for it: an update never interrupts a working run
+      writeFileSync(working, JSON.stringify({ service: 'engine', ready: true, working: 1 }));
+      writeFileSync(join(co, '.env'), 'FLOWBENCH_REPOS_DIR=./repos\nCLAUDE_CODE_OAUTH_TOKEN=y\n');
+      await vi.waitFor(() => { expect(out).toContain(waitNote(1)); }, { timeout: 15_000, interval: 100 });
+      expect(ups()).toHaveLength(2);
+      expect(readFileSync(log, 'utf8').split('\n').filter((l) => l.includes(' compose ') && l.includes(' exec -T engine node -e ')).length).toBeGreaterThan(0);
+      writeFileSync(working, JSON.stringify({ service: 'engine', ready: true, working: 0 }));
+      await vi.waitFor(() => { expect(ups()).toHaveLength(3); }, { timeout: 15_000, interval: 100 });
+      expect(out.split(waitNote(1)).length).toBe(2);
     } finally {
       child.kill('SIGTERM');
     }

@@ -203,9 +203,12 @@ plain `up`):
 - A change to the setup itself is something a running watch cannot take in: the compose files,
   `.env`, `docker/tools.env`, or the deployment version the code needs (ADR-0055). `docker:dev`
   watches those too and starts FlowBench again by itself from this checkout, saying so in its log:
-  "the setup changed (compose.yaml): starting FlowBench again from this checkout. Runs in progress
-  wait and go on once it is up." A setup that cannot start (no `.env`) is said, and FlowBench keeps
-  running as it was.
+  "the setup changed (compose.yaml): starting FlowBench again from this checkout." An update never
+  interrupts a working run: a turn cut off mid-way would halt its step, so docker:dev first asks the
+  engine's own `/readyz` (`working`, the steps with work in flight) and, while that is above 0, says
+  "waiting for 2 running steps to finish before starting again" and waits. Runs waiting on a person
+  go on once it is up. A setup that cannot start (no `.env`) is said, and FlowBench keeps
+  running as it was. Code-only edits are synced as before, with no wait.
 - A watch started some other way (`docker compose … up --watch`, or a `docker:dev` from before it
   could restart itself) keeps its old setup. The services see that (each knows the deployment
   version it needs) and refuse to serve, saying "FlowBench was updated but started with its old

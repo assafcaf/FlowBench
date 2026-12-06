@@ -284,7 +284,36 @@ export function setupChanges(before: Readonly<Record<string, string>>, after: Re
 export function restartNote(changed: readonly string[], commit?: string): string {
   const at = commit === undefined ? 'this checkout' : `this checkout (${commit.slice(0, 7)})`;
   const builds = changed.some((c) => (IMAGE_SOURCES as readonly string[]).includes(c));
-  return `the setup changed (${changed.join(', ')}): ${builds ? 'building the images again and ' : ''}starting FlowBench again from ${at}. Runs in progress wait and go on once it is up.`;
+  return `the setup changed (${changed.join(', ')}): ${builds ? 'building the images again and ' : ''}starting FlowBench again from ${at}. Steps that are running finish first; runs waiting on a person go on once it is up.`;
+}
+
+/**
+ * Asks the engine, inside its container, for its own /readyz: `working` is the steps it has work in
+ * flight for, which a restart would halt (ADR-0055 item 5). The engine port is not published, so
+ * the question goes through `docker compose exec`.
+ */
+export function workingArgs(compose: readonly string[]): readonly string[] {
+  const files = compose.flatMap((a, i) => (a === '-f' && compose[i + 1] !== undefined ? ['-f', compose[i + 1] as string] : []));
+  const ask = "fetch('http://127.0.0.1:'+(process.env.FLOWBENCH_ENGINE_PORT||7431)+'/readyz').then(r=>r.text()).then(t=>process.stdout.write(t),()=>process.exit(1))";
+  return ['compose', ...files, 'exec', '-T', 'engine', 'node', '-e', ask];
+}
+
+/** The engine's `working` from its /readyz answer; undefined when it gave none (not up, or from before the count). */
+export function workingOf(out: string): number | undefined {
+  try {
+    const w = (JSON.parse(out) as { working?: unknown }).working;
+    return typeof w === 'number' && Number.isInteger(w) && w >= 0 ? w : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** How often docker:dev asks again while steps are running. */
+export const WORKING_POLL_MS = 3000;
+
+/** What docker:dev says while a setup change waits for running steps. */
+export function waitNote(n: number): string {
+  return `waiting for ${String(n)} running ${n === 1 ? 'step' : 'steps'} to finish before starting again (an update never interrupts a working run)`;
 }
 
 /** Dev mode: the synced file where docker:dev writes the commit of the checkout (FLOWBENCH_CODE_FILE in compose.dev.yaml). */

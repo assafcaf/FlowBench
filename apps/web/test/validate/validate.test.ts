@@ -38,13 +38,14 @@ describe('problems', () => {
     expect(ruleWords('doneWhen.judgedBy is a check or gate downstream of the step')).not.toContain('doneWhen');
   });
 
-  it('a new project with only a Trigger and an End is "to do", not ready', () => {
+  it('a workflow with only a Trigger and an End is an error (F31); an unused agent with no role prompt is a "to do"', () => {
     const doc = fixture();
     expect(todosOf(doc)).toEqual([]);
     for (const w of doc.workflows) w.steps = w.steps.filter((s) => s.kind === 'trigger' || s.kind === 'end');
     doc.library.agents[0]!.system = '';
+    expect(validate(doc).filter((x) => x.rule === 'F31')).toHaveLength(doc.workflows.length);
     const t = todosOf(doc);
-    expect(t[0]!.text).toMatch(/No step yet/);
+    expect(t.some((x) => /No step yet/.test(x.text))).toBe(false);
     expect(t.some((x) => x.agent === doc.library.agents[0]!.name)).toBe(true);
   });
 

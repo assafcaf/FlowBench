@@ -105,7 +105,8 @@ describe('editing without breaking the flow', () => {
     const a = spliceOwn(doc, wf, wfOf(doc, wf)!.connections[0]!, 'agent', { agent: writer })!.id;
     expect(removeStepJoining(doc, wf, a)).toEqual({ from: 'Start', to: 'Done' });
     expect(wires(doc, wf)).toEqual(['handoff start.request->done.request']);
-    expect(errors(doc)).toEqual([]);
+    // back to Start → Done: nothing broken, only no step yet (F31)
+    expect(errors(doc).map((x) => x.rule)).toEqual(['F31']);
   });
 
   it('a block with two ways out is removed as it is: nothing is guessed', () => {

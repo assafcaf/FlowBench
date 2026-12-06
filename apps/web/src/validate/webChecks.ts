@@ -1,10 +1,10 @@
 /**
  * Web-side checks that run beside core validate() (same Diagnostic shape, so the header pill, the
  * canvas status and the Problems list count them). They catch graphs that pass core but are wrong:
- * a Trigger wired straight to an End while other blocks exist (W2), and an agent step whose agent
- * has no role prompt (W3). A gate another output goes around is core's F21. Pure.
+ * a Trigger wired straight to an End while other blocks exist (W2). An agent with no role prompt
+ * is core's F33; a gate another output goes around is core's F21. Pure.
  */
-import type { Diagnostic, Slug, Step, Workflow, WorkflowFile } from '@flowbench/schema';
+import type { Diagnostic, Slug, Workflow, WorkflowFile } from '@flowbench/schema';
 import { STARTING_KINDS } from '@flowbench/core';
 import { nameOf } from '../store/names';
 
@@ -12,11 +12,9 @@ const STARTS = STARTING_KINDS;
 
 export const WEB_RULES: Record<string, string> = {
   W2: 'A Trigger is not wired straight to an End while the workflow has other blocks',
-  W3: 'An agent used by a block has a role prompt',
 };
 
 const q = (s: string): string => `"${s}"`;
-const list = (xs: string[]): string => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
 
 
 
@@ -34,35 +32,11 @@ function triggerToEnd(wf: Workflow, name: (id: Slug) => string): Diagnostic[] {
     }));
 }
 
-/** W3: one warning per agent with an empty role prompt, pinned to the first block that uses it. */
-function emptyRolePrompts(doc: WorkflowFile): Diagnostic[] {
-  const empty = new Set(doc.library.agents.filter((a) => !a.system?.trim()).map((a) => a.name));
-  const uses = new Map<string, { wf: Workflow; s: Step }[]>();
-  for (const wf of doc.workflows)
-    for (const s of wf.steps) if (s.kind === 'agent' && empty.has(s.agent)) uses.set(s.agent, [...(uses.get(s.agent) ?? []), { wf, s }]);
-  return [...uses].map(([agent, at]) => ({
-    rule: 'W3',
-    level: 'warning' as const,
-    message: `Agent ${q(agent)} has no role prompt, so ${list(at.map((x) => q(nameOf(doc, x.wf.id, x.s.id))))} ${at.length === 1 ? 'runs' : 'run'} with only the task. Write its role prompt in the Library.`,
-    at: {
-      workflow: at[0]!.wf.id,
-      step: at[0]!.s.id,
-      entity: { kind: 'agent' as const, name: agent },
-    },
-  }));
-}
-
-/** Agents with an empty role prompt that some block uses (W3 covers them, so not a "to do"). */
-export function usedEmptyAgents(doc: WorkflowFile): Set<string> {
-  return new Set(emptyRolePrompts(doc).map((d) => d.at.entity!.name));
-}
-
 export function webChecks(doc: WorkflowFile): Diagnostic[] {
   const out: Diagnostic[] = [];
   for (const wf of doc.workflows) {
     const name = (id: Slug) => nameOf(doc, wf.id, id);
     out.push(...triggerToEnd(wf, name));
   }
-  out.push(...emptyRolePrompts(doc));
   return out;
 }

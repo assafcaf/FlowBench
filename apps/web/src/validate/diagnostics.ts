@@ -8,7 +8,7 @@ import type { Diagnostic, Slug, WorkflowFile } from '@flowbench/schema';
 import { useSyncExternalStore } from 'react';
 import type { StoreApi } from 'zustand/vanilla';
 import type { EditorState } from '../store/editor';
-import { usedEmptyAgents, webChecks } from './webChecks';
+import { webChecks } from './webChecks';
 
 const cache = new Map<string, Diagnostic[]>();
 
@@ -163,9 +163,8 @@ export interface Todo {
 
 export function todosOf(doc: WorkflowFile): Todo[] {
   const out: Todo[] = [];
-  const work = doc.workflows.some((w) => w.steps.some((s) => s.kind !== 'trigger' && s.kind !== 'end'));
-  if (!work) out.push({ text: 'No step yet: add a block between the Trigger and the End.', workflow: doc.root });
-  const warned = usedEmptyAgents(doc);
-  for (const a of doc.library.agents) if (!a.system?.trim() && !warned.has(a.name)) out.push({ text: `Agent "${a.name}" has no role prompt yet: say what it does.`, agent: a.name });
+  // A workflow with no step (F31) and a used agent with no role prompt (F33) are core's checks.
+  const used = new Set(doc.workflows.flatMap((w) => w.steps.flatMap((s) => (s.kind === 'agent' ? [s.agent] : []))));
+  for (const a of doc.library.agents) if (!a.system?.trim() && !used.has(a.name)) out.push({ text: `Agent "${a.name}" has no role prompt yet: say what it does.`, agent: a.name });
   return out;
 }

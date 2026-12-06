@@ -2,7 +2,7 @@
  *  removeEntity, who uses an entity). Fixture: fixtures/pad-like. */
 import { describe, expect, it } from 'vitest';
 import { parseWorkflow, type WorkflowFile } from '@flowbench/schema';
-import { baseOf, COLLECTION, ENTITY_KINDS, entitiesOf, findEntity, libraryUsersOf, removeEntity, renameEntity, setBase, usagesOf, validate } from '../../src/index.js';
+import { baseOf, runPlan, COLLECTION, ENTITY_KINDS, entitiesOf, findEntity, libraryUsersOf, removeEntity, renameEntity, setBase, usagesOf, validate } from '../../src/index.js';
 import { padLike } from '../validate/helpers.js';
 import { must } from '../../src/fault.js';
 
@@ -147,6 +147,16 @@ describe('where a copy came from (library.from)', () => {
     expect(parseWorkflow(d).ok).toBe(true);
     expect(errors(d)).toEqual([]);
     expect(d.library.agents).toEqual(before);
+  });
+
+  it('a stale entry (hand-edited, MCP, CLI) is ignored: no finding, and the file still compiles to a run plan', () => {
+    const d = padLike();
+    const before = validate(d).map((x) => x.rule);
+    // names an agent the file does not have, and a hash no Library holds
+    d.library.from = { agents: { ghost: { version: 9, hash: H1 } }, skills: { 'write-plan': { version: 1, hash: H2 } } };
+    expect(validate(d).map((x) => x.rule)).toEqual(before);
+    expect(runPlan(d).ok).toBe(true);
+    expect(baseOf(d, 'agent', 'ghost')).toEqual({ version: 9, hash: H1 });
   });
 
   it('a hash that is not a content hash is refused by the schema', () => {

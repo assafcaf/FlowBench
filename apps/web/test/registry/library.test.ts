@@ -63,6 +63,9 @@ describe("a copy's standing", () => {
     // recorded elsewhere as v1, but this Library never held that content: no base named
     expect(await standingFor(c, 'agent', { name: 'a' }, { version: 1, hash: OTHER })).toEqual({ state: 'changed', word: 'Changed here', latest: 3 });
     expect(await standingFor(c, 'agent', { name: 'a' }, undefined)).toEqual({ state: 'changed', word: 'Changed here', latest: 3 });
+    // a stale entry for a name this Library does not have: not in the Library, nothing asked of versions
+    const gone = { match: () => Promise.resolve({ kind: 'agent' as const, name: 'a', hash: OTHER }), versions: () => Promise.reject(new Error('not asked')) };
+    expect(await standingFor(gone, 'agent', { name: 'a' }, { version: 7, hash: HASH })).toEqual({ state: 'new', word: 'Not in the Library' });
     // an unchanged copy does not ask for the versions
     const up = { match: () => Promise.resolve({ kind: 'agent' as const, name: 'a', hash: HASH, latest: 3, version: 3 }), versions: () => Promise.reject(new Error('not asked')) };
     expect(await standingFor(up, 'agent', { name: 'a' }, { version: 1, hash: HASH })).toEqual({ state: 'current', word: 'Up to date' });

@@ -5,8 +5,8 @@
  *  left out and the two blocks share a column (Summarize under Approve change). A long flow is a
  *  pan, not a second row. Card geometry lives here so the card (BlockNode) and the estimates
  *  agree: a card is as wide as its name (CARD_MIN..CARD_MAX); Trigger and End are small pills. */
-import type { Slug, Step, Workflow } from '@flowbench/schema';
-import { shownName } from '@flowbench/core';
+import type { Connection, Slug, Step, Workflow } from '@flowbench/schema';
+import { CHECK_FAIL, CHECK_PASS, decisionsOf, shownName } from '@flowbench/core';
 
 /** A card's narrowest and widest width (canvas.css `.fb-block`); the name decides in between. */
 export const CARD_MIN = 168;
@@ -19,6 +19,13 @@ export const CARD_W = CARD_MIN;
 export const FLOW_Z = { wire: 0, peek: 1000 } as const;
 /** Room between two columns: an arrow, the artifact name and the "+" of a hovered wire. */
 export const COL_GAP = 64;
+/** Room a dispatch or message wire needs: it always shows its mark (Wire.tsx `labelSize`, 44 px
+ *  compact), puts the "+" 40 px past the mark's middle, keeps both right of a loop climbing from
+ *  the same decision (14 px), and ends in an arrow: 22 + 40 + 10 + 14 on the mark's side, the
+ *  same again on the other so the mark stays mid-wire, rounded up. */
+export const MARKED_GAP = 160;
+/** Room between two blocks joined by a wire of this kind. */
+export const gapFor = (kind: Connection['kind']): number => (kind === 'dispatch' || kind === 'message' ? MARKED_GAP : COL_GAP);
 /** Extra room before the End: its wire in keeps a "+" (insert into the flow) clear of the ports. */
 const END_GAP = 24;
 /** Room between two blocks in one column (a branch). */
@@ -102,57 +109,192 @@ export function sharesColumn(wf: Workflow, c: Workflow['connections'][number]): 
   return c.kind === 'after' && wf.connections.some((o) => o !== c && o.to.step === c.to.step && o.kind !== 'loop' && o.kind !== 'message' && o.kind !== 'after');
 }
 
+/** A decision's outcome dots, top down: the card draws them as fixed rows (BlockNode). Other
+ *  blocks place their dots where their wires go (derive.ts `settle`), so they have no fixed order. */
+function outcomeOrder(step: Step | undefined): readonly Slug[] {
+  if (step?.kind === 'gate') return decisionsOf(step);
+  if (step?.kind === 'check') return [CHECK_PASS, CHECK_FAIL];
+  return [];
+}
+
+/** Where a wire leaves its sender, as a fraction of a row: a decision's first outcome a little
+ *  above its middle, the last a little below; any other port on the middle. */
+function portOffset(wf: Workflow, c: Connection): number {
+  const outs = outcomeOrder(wf.steps.find((s) => s.id === c.from.step));
+  const i = outs.indexOf(c.from.port ?? '');
+  return i < 0 ? 0 : (i - (outs.length - 1) / 2) * 0.5;
+}
+
 /**
  * Tidy up: columns by how early a block can start (the longest chain of waking wires before it),
- * left-aligned, COL_GAP apart and as wide as their widest card. Within a column, blocks keep the
- * row their inputs come from (the mean of their feeders' rows), a block another one in its column
- * waits for (an After) first, then the order they were added; one row is one centre line, so a
- * pill, a card and a gate on the main row line up.
+ * left-aligned and as wide as their widest card; the room after a column is what its widest wire
+ * needs (`gapFor`). Within a column, blocks keep the row their inputs come from (the mean of their
+ * feeders' rows, a decision's outcomes in the order the card draws them, so its wires never cross),
+ * a block another one in its column waits for (an After) first, then the order they were added; one
+ * row is one centre line, so a pill, a card and a gate on the main row line up.
  */
 export function tidy(wf: Workflow, sizes: Map<Slug, Size>, _frame?: Frame): Record<Slug, { x: number; y: number }> {
   const ids = wf.steps.map((s) => s.id);
-  const size = (id: Slug) => sizes.get(id) ?? estimateSize(wf.steps.find((s) => s.id === id)!);
+  const size = (id: Slug): Size => {
+    const known = sizes.get(id);
+    if (known) return known;
+    const step = wf.steps.find((s) => s.id === id);
+    return step ? estimateSize(step) : { width: CARD_MIN, height: PILL.h };
+  };
   const ranking = wf.connections.filter((c) => c.kind !== 'loop' && c.kind !== 'message' && !sharesColumn(wf, c) && c.from.step !== c.to.step && ids.includes(c.from.step) && ids.includes(c.to.step));
-  const preds = new Map<Slug, Slug[]>(ids.map((id) => [id, []]));
-  for (const c of ranking) preds.get(c.to.step)!.push(c.from.step);
-  // Column: the longest chain before it (Kahn's order; a cycle without a loop goes last).
+  const feeds = new Map<Slug, Array<{ from: Slug; off: number }>>(ids.map((id) => [id, []]));
+  for (const c of ranking) feeds.get(c.to.step)?.push({ from: c.from.step, off: portOffset(wf, c) });
+  const predsOf = (id: Slug): Slug[] => (feeds.get(id) ?? []).map((f) => f.from);
+  // Column: the longest chain before it (Kahn's order; a cycle without a loop goes last). Each pass
+  // ranks at least one block, so there are at most as many passes as blocks.
   const rank = new Map<Slug, number>();
   const left = new Set(ids);
-  while (left.size) {
-    const ready = [...left].filter((id) => preds.get(id)!.every((p) => rank.has(p) || !left.has(p) || p === id));
-    const pick = ready.length ? ready : [[...left][0]!];
+  for (let pass = 0; pass < ids.length && left.size; pass++) {
+    const ready = [...left].filter((id) => predsOf(id).every((p) => rank.has(p) || !left.has(p) || p === id));
+    const pick = ready.length ? ready : [...left].slice(0, 1);
     for (const id of pick) {
-      rank.set(id, Math.max(-1, ...preds.get(id)!.filter((p) => rank.has(p)).map((p) => rank.get(p)!)) + 1);
+      rank.set(id, Math.max(-1, ...predsOf(id).flatMap((p) => rank.get(p) ?? [])) + 1);
       left.delete(id);
     }
   }
+  const rankOf = (id: Slug): number => rank.get(id) ?? 0;
   const cols = Math.max(0, ...rank.values()) + 1;
   const waitedFor = (id: Slug) => wf.connections.some((c) => c.kind === 'after' && c.to.step === id && sharesColumn(wf, c));
   const row = new Map<Slug, number>();
   const colX: number[] = [];
   let x = 0;
   for (let k = 0; k < cols; k++) {
-    const here = ids.filter((id) => rank.get(id) === k);
+    const here = ids.filter((id) => rankOf(id) === k);
     const bary = (id: Slug) => {
-      const r = preds.get(id)!.filter((p) => row.has(p)).map((p) => row.get(p)!);
+      const r = (feeds.get(id) ?? []).flatMap((f) => {
+        const at = row.get(f.from);
+        return at === undefined ? [] : [at + f.off];
+      });
       return r.length ? r.reduce((a, b) => a + b, 0) / r.length : 0;
     };
     here.sort((a, b) => bary(a) - bary(b) || Number(waitedFor(b)) - Number(waitedFor(a)) || ids.indexOf(a) - ids.indexOf(b));
-    let next = 0;
+    let next = Number.NEGATIVE_INFINITY;
     for (const id of here) {
       const r = Math.max(next, Math.round(bary(id) - 0.01));
       row.set(id, r);
       next = r + 1;
     }
     // The column of Ends keeps room on its wire in for the "+" that is always there.
-    const ends = here.length > 0 && here.every((id) => wf.steps.find((s) => s.id === id)!.kind === 'end');
-    colX[k] = x + (ends && k > 0 ? END_GAP : 0);
-    x = colX[k]! + Math.max(0, ...here.map((id) => size(id).width)) + COL_GAP;
+    const ends = here.length > 0 && here.every((id) => wf.steps.find((s) => s.id === id)?.kind === 'end');
+    const at = x + (ends && k > 0 ? END_GAP : 0);
+    colX[k] = at;
+    // The room after this column: what the widest-needing wire leaving it takes.
+    const gap = Math.max(COL_GAP, ...wf.connections.filter((c) => c.kind !== 'loop' && rankOf(c.from.step) === k && rankOf(c.to.step) > k && here.includes(c.from.step)).map((c) => gapFor(c.kind)));
+    x = at + Math.max(0, ...here.map((id) => size(id).width)) + gap;
   }
   const pitch = Math.max(...ids.map((id) => size(id).height)) + ROW_SEP;
   const out: Record<Slug, { x: number; y: number }> = {};
-  for (const id of ids) out[id] = { x: colX[rank.get(id)!]!, y: Math.round(row.get(id)! * pitch - size(id).height / 2) };
+  for (const id of ids) out[id] = { x: colX[rankOf(id)] ?? 0, y: Math.round((row.get(id) ?? 0) * pitch - size(id).height / 2) };
   return out;
+}
+
+/* ───────── edits move only what comes after them ───────── */
+
+export type Positions = Record<Slug, { x: number; y: number }>;
+
+/** `start` and every block after it over waking wires (loops left out); none of `stop`. */
+export function downstreamOf(wf: Workflow, start: Slug, stop: ReadonlySet<Slug> = new Set()): Set<Slug> {
+  return reach(wf, start, stop, 'down');
+}
+
+/** `start` and every block before it over waking wires (loops left out). */
+export function upstreamOf(wf: Workflow, start: Slug): Set<Slug> {
+  return reach(wf, start, new Set(), 'up');
+}
+
+function reach(wf: Workflow, start: Slug, stop: ReadonlySet<Slug>, dir: 'up' | 'down'): Set<Slug> {
+  const out = new Set<Slug>();
+  const todo: Slug[] = [start];
+  // Each block is taken once, so this ends after at most as many rounds as there are blocks.
+  while (todo.length) {
+    const id = todo.pop();
+    if (id === undefined || out.has(id) || stop.has(id)) continue;
+    out.add(id);
+    for (const c of wf.connections) {
+      if (c.kind === 'loop') continue;
+      if (dir === 'down' && c.from.step === id) todo.push(c.to.step);
+      if (dir === 'up' && c.to.step === id) todo.push(c.from.step);
+    }
+  }
+  return out;
+}
+
+/** True when two cards at these places would be closer than a column gap side by side and share a row. */
+function crowds(a: { x: number; y: number }, sa: Size, b: { x: number; y: number }, sb: Size): boolean {
+  return a.x < b.x + sb.width + COL_GAP / 2 && b.x < a.x + sa.width + COL_GAP / 2 && a.y < b.y + sb.height + ROW_SEP / 2 && b.y < a.y + sa.height + ROW_SEP / 2;
+}
+
+/**
+ * Moves `start` and every block after it right by `dx`. A block those would then crowd moves with
+ * them, with what comes after it; the blocks in `fixed` never move. What comes before stays put
+ * (tldraw, Figma: what you didn't touch stays where it was). Answers the blocks moved.
+ */
+export function pushRight(wf: Workflow, pos: Positions, size: (id: Slug) => Size, start: Slug, dx: number, fixed: ReadonlySet<Slug>): Set<Slug> {
+  const moving = downstreamOf(wf, start, fixed);
+  // Each round adds at least one block or stops: at most as many rounds as blocks.
+  for (let round = 0; round < wf.steps.length; round++) {
+    const hit = wf.steps.find((o) => {
+      const po = pos[o.id];
+      if (!po || moving.has(o.id) || fixed.has(o.id)) return false;
+      return [...moving].some((m) => {
+        const pm = pos[m];
+        return pm !== undefined && crowds({ x: pm.x + dx, y: pm.y }, size(m), po, size(o.id));
+      });
+    });
+    if (!hit) break;
+    for (const id of downstreamOf(wf, hit.id, fixed)) moving.add(id);
+  }
+  for (const id of moving) {
+    const p = pos[id];
+    if (p) pos[id] = { x: p.x + dx, y: p.y };
+  }
+  return moving;
+}
+
+/** Makes the room a wire's kind needs between its two blocks (a dispatch shows its mark and a "+"):
+ *  the receiver and what comes after it move right; nothing before moves. */
+export function widen(wf: Workflow, pos: Positions, size: (id: Slug) => Size, c: Connection): void {
+  const from = pos[c.from.step];
+  const to = pos[c.to.step];
+  if (c.kind === 'loop' || !from || !to || to.x <= from.x) return;
+  const short = gapFor(c.kind) - (to.x - (from.x + size(c.from.step).width));
+  if (short > 0) pushRight(wf, pos, size, c.to.step, short, new Set([...upstreamOf(wf, c.from.step), c.from.step]));
+}
+
+/**
+ * After a block is taken out: `starts` (what it fed) and everything after them move left by at
+ * most `dx`, and only as far as every wire into them from outside keeps its room and nothing else
+ * in their rows comes closer than a column gap.
+ */
+export function pullLeft(wf: Workflow, pos: Positions, size: (id: Slug) => Size, starts: readonly Slug[], dx: number): void {
+  const moving = new Set(starts.flatMap((s) => [...downstreamOf(wf, s)]));
+  let room = dx;
+  for (const c of wf.connections) {
+    if (c.kind === 'loop' || !moving.has(c.to.step) || moving.has(c.from.step)) continue;
+    const from = pos[c.from.step];
+    const to = pos[c.to.step];
+    if (from && to) room = Math.min(room, to.x - (from.x + size(c.from.step).width + gapFor(c.kind)));
+  }
+  for (const m of moving) {
+    const pm = pos[m];
+    if (!pm) continue;
+    for (const o of wf.steps) {
+      const po = pos[o.id];
+      if (!po || moving.has(o.id) || po.x >= pm.x) continue;
+      const rows = pm.y < po.y + size(o.id).height + ROW_SEP / 2 && po.y < pm.y + size(m).height + ROW_SEP / 2;
+      if (rows) room = Math.min(room, pm.x - (po.x + size(o.id).width + COL_GAP));
+    }
+  }
+  if (room <= 0) return;
+  for (const id of moving) {
+    const p = pos[id];
+    if (p) pos[id] = { x: p.x - room, y: p.y };
+  }
 }
 
 /**

@@ -161,8 +161,8 @@ function SettingsForm({ doc }: { doc: WorkflowFile }) {
         </dd>
         <dt>Name prefix</dt>
         <dd>
-          <TextInput mono ariaLabel="Name prefix" placeholder="none" value={doc.harness.namespace ?? ''} onChange={(v) => edit((d) => (v ? (d.harness.namespace = v) : delete d.harness.namespace), 'h/ns')} />
-          <span className="x-h">Goes in front of every agent and skill name, like fb-</span>
+          <TextInput mono ariaLabel="Name prefix" value={doc.harness.namespace ?? ''} onChange={(v) => edit((d) => (v ? (d.harness.namespace = v) : delete d.harness.namespace), 'h/ns')} />
+          <span className="x-h">Goes in front of every agent and skill name, like fb-. Empty: none.</span>
         </dd>
         <dt>Description</dt>
         <dd className="x-wide">
@@ -192,7 +192,7 @@ function SettingsForm({ doc }: { doc: WorkflowFile }) {
                     </th>
                     {exec.map((t) => (
                       <td key={t.id}>
-                        <TextInput mono ariaLabel={`${TARGET_NAME[t.id]} model for ${a}`} value={t.models[a] ?? ''} placeholder={t.id === 'pi' ? `${a} (as a pattern)` : "the CLI's default"} onChange={(v) => edit((d) => setTargetModel(d, t.id, a, v), `t/${t.id}/${a}`)} />
+                        <TextInput mono ariaLabel={`${TARGET_NAME[t.id]} model for ${a}`} value={t.models[a] ?? ''} onChange={(v) => edit((d) => setTargetModel(d, t.id, a, v), `t/${t.id}/${a}`)} />
                       </td>
                     ))}
                   </tr>
@@ -200,6 +200,7 @@ function SettingsForm({ doc }: { doc: WorkflowFile }) {
               </tbody>
             </table>
           ) : null}
+          {exec.length && aliases.length ? <span className="x-h">An empty cell: the CLI's default model (Pi reads the name as a pattern).</span> : null}
         </dd>
         <dt>Parameters</dt>
         <dd className="x-wide">
@@ -218,7 +219,7 @@ function SettingsForm({ doc }: { doc: WorkflowFile }) {
                       { value: 'target', label: 'Per repo', title: 'Set in each repo when you dress it' },
                     ]}
                   />
-                  <TextInput mono ariaLabel={`Value of ${p.name}`} value={p.value ?? ''} placeholder={p.scope === 'target' ? 'default (optional)' : 'value'} onChange={(v) => edit((d) => (v ? (d.params![i]!.value = v) : delete d.params![i]!.value), `p/${i}`)} />
+                  <TextInput mono ariaLabel={`Value of ${p.name}`} value={p.value ?? ''} hint={p.scope === 'target' ? 'The default. Optional.' : 'The value.'} onChange={(v) => edit((d) => (v ? (d.params![i]!.value = v) : delete d.params![i]!.value), `p/${i}`)} />
                   {p.scope === 'target' ? (
                     <label className="x-opt" title="A repo may leave it empty: Run does not ask for it and the harness check passes without it">
                       <input type="checkbox" checked={!!p.optional} onChange={(e) => edit((d) => (e.target.checked ? (d.params![i]!.optional = true) : delete d.params![i]!.optional))} /> May be empty

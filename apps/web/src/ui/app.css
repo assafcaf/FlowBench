@@ -124,6 +124,8 @@ select.fb-input { padding-right: var(--sp-1); }
 .fb-area { height: auto; padding: var(--sp-2) var(--sp-2); resize: vertical; line-height: 1.5; }
 .fb-field { display: flex; flex-direction: column; gap: var(--sp-1); margin: 0 0 var(--sp-3); }
 .fb-field > .x-l { font-size: var(--fs-sm); color: var(--fg-2); font-weight: var(--fw-medium); }
+.fb-hinted { display: flex; flex-direction: column; align-items: stretch; gap: var(--sp-1); min-width: 0; max-width: 100%; }
+.fb-hint { font-size: var(--fs-sm); color: var(--fg-3); }
 .fb-field > .x-h { font-size: var(--fs-sm); color: var(--fg-3); }
 .fb-field.is-ro .x-ro { min-height: var(--h-sm); display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
 .fb-field.is-ro code { color: var(--fg-2); }

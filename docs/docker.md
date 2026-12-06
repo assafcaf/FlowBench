@@ -132,6 +132,9 @@ A run whose agents need a harness the engine does not run is refused in the Run 
 start, naming the setting. To change the commands, set `FLOWBENCH_ENGINE_AGENTS` in `.env` (a JSON
 object keyed by harness, each an ACP agent as in `FLOWBENCH_ENGINE_AGENT`, plus `options` set by
 id); `{agent}`, `{cwd}`, `{role}` and `{roleFile}` are filled per turn, `{x|json}` as a JSON string.
+An entry may also say `toolServers` (less than its agent announces, e.g. Pi's `"none"`, never more)
+and `folderSlots` (its plugins' own names for the step's folder: Claude Code's default entry maps
+`CLAUDE_PROJECT_DIR`; every harness gets `${FLOWBENCH_STEP_DIR}`), ADR-0047.
 
 ## Tool servers (a tracker, …)
 

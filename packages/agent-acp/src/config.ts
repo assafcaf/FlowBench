@@ -10,7 +10,7 @@
  * environment (ADR-0040), and that variable is then kept out of every agent's environment, as is
  * every `FLOWBENCH_*` variable (`agentEnv`).
  */
-import { PROJECT_DIR_SLOT, SLOT, ToolServers, factsOfServer, type PlanServer, type ServerFacts } from '@flowbench/contracts';
+import { SLOT, STEP_DIR_SLOT, ToolServers, factsOfServer, type PlanServer, type ServerFacts } from '@flowbench/contracts';
 import { z } from 'zod';
 
 const nonEmpty = z.string().min(1);
@@ -46,8 +46,14 @@ export const AgentCommand = z.strictObject({
    * own `codex login status`. Without one (and without `auth/status`) sign-in is "unknown".
    */
   readiness: z.strictObject({ command: nonEmpty, args: z.array(z.string()).default([]) }).optional(),
-  /** ADR-0047: what tool servers it takes where ACP `initialize` cannot say it (pi-acp 0.0.35 drops every session server: `none`). */
+  /**
+   * ADR-0047: less than its agent announces, where the agent drops what it says it takes (pi-acp
+   * 0.0.35 drops every session server: `none`). Never more: ACP promises stdio, and http/sse only
+   * as `initialize` says (`toolServersOf`).
+   */
   toolServers: ToolServers.optional(),
+  /** ADR-0047: this harness's own names for the step's folder in a plugin's server (Claude Code: `CLAUDE_PROJECT_DIR`), filled like `${FLOWBENCH_STEP_DIR}`. */
+  folderSlots: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/)).max(20).optional(),
 });
 export type AgentCommand = z.infer<typeof AgentCommand>;
 
@@ -156,12 +162,12 @@ export const ENGINE_ENV_PREFIX = 'FLOWBENCH_';
 
 /**
  * Fill a server's `${NAME}` slots (ADR-0040, ADR-0047) from the machine's setup (`value`):
- * `${NAME:-default}` falls back to its default, `${CLAUDE_PROJECT_DIR}` is the turn's folder. A
+ * `${NAME:-default}` falls back to its default, `${FLOWBENCH_STEP_DIR}` and the harness's own `folder.slots` are the turn's folder. A
  * slot with no value and no default is an error naming the variable and the server, never a value.
  */
-export function fillEnv(s: string, value: (name: string) => string | undefined, server: string, cwd?: string): string {
+export function fillEnv(s: string, value: (name: string) => string | undefined, server: string, folder?: { cwd: string; slots: readonly string[] }): string {
   return s.replace(SLOT, (_m, name: string, fallback: string | undefined) => {
-    if (name === PROJECT_DIR_SLOT && cwd !== undefined) return cwd;
+    if (folder !== undefined && (name === STEP_DIR_SLOT || folder.slots.includes(name))) return folder.cwd;
     const v = value(name);
     if (v !== undefined && v !== '') return v;
     if (fallback !== undefined) return fallback;

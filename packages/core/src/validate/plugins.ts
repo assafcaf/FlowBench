@@ -35,7 +35,7 @@ const TOKEN_SHAPES: RegExp[] = [
 /** Environment variables a plugin reads (the `${NAME}`s in its servers), in order of use. */
 export function pluginEnv(p: PluginDef): string[] {
   const out: string[] = [];
-  for (const v of serverValues(p.servers)) for (const m of v.value.matchAll(REF)) if (m[1] !== 'CLAUDE_PROJECT_DIR' && !out.includes(must(m[1], 'm[1]'))) out.push(must(m[1], 'm[1]'));
+  for (const v of serverValues(p.servers)) for (const m of v.value.matchAll(REF)) if (m[1] !== 'CLAUDE_PROJECT_DIR' && m[1] !== 'FLOWBENCH_STEP_DIR' && !out.includes(must(m[1], 'm[1]'))) out.push(must(m[1], 'm[1]'));
   return out;
 }
 

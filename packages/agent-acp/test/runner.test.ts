@@ -300,23 +300,30 @@ describe('the tool servers of a turn', () => {
     const pinned = {
       jira: { transport: 'http' as const, url: 'https://${JIRA_HOST:-jira.example}/mcp', headers: { Authorization: 'Bearer ${JIRA_TOKEN}' } },
       docs: { transport: 'sse' as const, url: 'https://docs.example/sse', headers: {} },
-      fs: { transport: 'stdio' as const, command: 'fs-mcp', args: ['${CLAUDE_PROJECT_DIR}'], env: {} },
+      fs: { transport: 'stdio' as const, command: 'fs-mcp', args: ['${FLOWBENCH_STEP_DIR}', '${CLAUDE_PROJECT_DIR}'], env: {} },
     };
-    const c = { cwd: '/work/r1', servers: [{ as: 'tracker', server: 'jira', def: pinned.jira }, { as: 'docs', server: 'docs', def: pinned.docs }, { as: 'fs', server: 'fs', def: pinned.fs }, { as: 'web', server: 'web' }] };
+    // the engine fills its own folder slot; Claude Code's spelling only where that harness's configuration maps it (ADR-0026)
+    const c = { cwd: '/work/r1', agent: { folderSlots: ['CLAUDE_PROJECT_DIR'] }, servers: [{ as: 'tracker', server: 'jira', def: pinned.jira }, { as: 'docs', server: 'docs', def: pinned.docs }, { as: 'fs', server: 'fs', def: pinned.fs }, { as: 'web', server: 'web' }] };
     const sse = { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true, sse: true } } };
     expect(serversFor(servers, c, sse, secrets, (n) => (n === 'JIRA_TOKEN' ? 't' : undefined))).toEqual([
       { type: 'http', name: 'tracker', url: 'https://jira.example/mcp', headers: [{ name: 'Authorization', value: 'Bearer t' }] },
       { type: 'sse', name: 'docs', url: 'https://docs.example/sse', headers: [] },
-      { name: 'fs', command: 'fs-mcp', args: ['/work/r1'], env: [] },
+      { name: 'fs', command: 'fs-mcp', args: ['/work/r1', '/work/r1'], env: [] },
       // the machine defines "web" itself: its definition, not a pinned one
       { type: 'http', name: 'web', url: 'https://tools.example/mcp', headers: [{ name: 'authorization', value: 'Bearer s3cr3t' }] },
     ]);
     expect(() => serversFor(servers, { servers: [{ as: 'docs', server: 'docs', def: pinned.docs }] }, init(true), secrets, () => undefined)).toThrow('reached over SSE, and this agent takes only local servers');
     expect(() => serversFor({}, { servers: [{ as: 'x', server: 'gone' }] }, init(true), secrets, () => undefined)).toThrow('The run gives the tool server "gone", and neither its workflow version nor this machine defines it.');
+    // another harness does not map Claude Code's spelling: it is a secret there like any other
+    expect(() => serversFor({}, { cwd: '/work/r1', servers: [{ as: 'fs', server: 'fs', def: pinned.fs }] }, init(true), secrets, () => undefined)).toThrow('needs CLAUDE_PROJECT_DIR');
+    // a harness declared to take only local servers gets no remote one, whatever it announces
+    expect(() => serversFor({}, { agent: { toolServers: 'stdio' }, servers: [{ as: 'tracker', server: 'jira', def: pinned.jira }] }, sse, secrets, () => 't')).toThrow('takes only local servers');
   });
 
-  it('reads what tool servers an agent takes from its configuration where ACP cannot say, else from initialize', () => {
+  it('takes what ACP promises: stdio plus what initialize announces; a configuration may declare less, never more (ADR-0047)', () => {
     expect(toolServersOf({ toolServers: 'none' }, { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true } } })).toBe('none');
+    expect(toolServersOf({ toolServers: 'stdio' }, { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true } } })).toBe('stdio');
+    expect(toolServersOf({ toolServers: 'http' }, { protocolVersion: 1 })).toBe('stdio');
     expect(toolServersOf({}, { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true } } })).toBe('http');
     expect(toolServersOf({}, { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { sse: true } } })).toBe('http');
     expect(toolServersOf({}, { protocolVersion: 1 })).toBe('stdio');

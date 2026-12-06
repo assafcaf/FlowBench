@@ -21,9 +21,9 @@ export const DEFAULT_ORCHESTRATION: Record<TargetId, 'native' | 'exec'> = { clau
  */
 export const TOOL_SERVERS: Record<TargetId, ToolServers> = { claude: 'http', codex: 'http', pi: 'none' };
 
-/** What a harness takes: the machine's word when checked against one, else its default; a harness nobody declares is taken to take none (never assumed to). */
+/** What a harness takes: the machine's word when checked against one, else its default; a harness nobody declares takes stdio, as ACP requires of every agent (it may announce more on a machine). */
 export function toolServersOn(harness: string, machine: ReadonlyMap<string, ToolServers>): ToolServers {
-  return machine.get(harness) ?? (isTargetId(harness) ? TOOL_SERVERS[harness] : 'none');
+  return machine.get(harness) ?? (isTargetId(harness) ? TOOL_SERVERS[harness] : 'stdio');
 }
 
 /**

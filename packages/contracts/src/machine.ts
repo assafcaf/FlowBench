@@ -50,8 +50,10 @@ export const HarnessReadiness = z.strictObject({
   version: z.string().max(200).optional(),
   /** The tool-server transports it takes besides stdio (ACP `mcpCapabilities`); absent when it never answered. */
   transports: z.strictObject({ http: z.boolean(), sse: z.boolean() }).optional(),
-  /** The tool servers it takes: its configuration's `toolServers` when declared, else from `transports`; absent when it never answered. */
+  /** The tool servers it takes (ADR-0047): stdio, as ACP requires of every agent, plus what `transports` announced; its configuration may declare less (`toolServers`), never more. Absent when it never answered. */
   toolServers: ToolServers.optional(),
+  /** The slots its configuration maps to the step's folder besides `${FLOWBENCH_STEP_DIR}` (Claude Code: `CLAUDE_PROJECT_DIR`), so a plugin written for that harness works. */
+  folderSlots: z.array(SecretName).max(20).optional(),
   /** The sign-in methods it names (ACP `authMethods`), by id. */
   authMethods: z.array(z.string().max(200)).max(20),
   signIn: SignInState,
@@ -80,17 +82,19 @@ export type ServerFacts = z.infer<typeof ServerFacts>;
 
 /**
  * A `${NAME}` slot in a server's definition (Claude Code's `.mcp.json` syntax): `${NAME}` needs a
- * value; `${NAME:-default}` falls back to the default. `${CLAUDE_PROJECT_DIR}` is the folder the
- * turn works in, filled by the engine, never a secret.
+ * value; `${NAME:-default}` falls back to the default. `${FLOWBENCH_STEP_DIR}` is the folder the
+ * step works in, filled by the engine, never a secret. A harness's own name for that folder
+ * (Claude Code's `CLAUDE_PROJECT_DIR`) is mapped in that harness's configuration (`folderSlots`),
+ * never by the engine for every harness (ADR-0026).
  */
 export const SLOT = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g;
-export const PROJECT_DIR_SLOT = 'CLAUDE_PROJECT_DIR';
+export const STEP_DIR_SLOT = 'FLOWBENCH_STEP_DIR';
 
 /** A pinned server definition as facts: its transport, the secrets it needs (slots with no default), a local server's program. */
 export function factsOfServer(name: string, def: PlanServer): ServerFacts {
   const values = def.transport === 'stdio' ? [def.command, ...def.args, ...Object.values(def.env)] : [def.url, ...Object.values(def.headers)];
   const secrets: string[] = [];
-  for (const v of values) for (const m of v.matchAll(SLOT)) if (m[1] !== undefined && m[2] === undefined && m[1] !== PROJECT_DIR_SLOT && !secrets.includes(m[1])) secrets.push(m[1]);
+  for (const v of values) for (const m of v.matchAll(SLOT)) if (m[1] !== undefined && m[2] === undefined && m[1] !== STEP_DIR_SLOT && !secrets.includes(m[1])) secrets.push(m[1]);
   return { name, transport: def.transport, secrets, ...(def.transport === 'stdio' ? { program: def.command } : {}) };
 }
 
@@ -121,14 +125,16 @@ export const SetupHarness = z.strictObject({
   env: z.record(z.string().min(1).max(200), z.string().max(4000)).default({}),
   /** A program whose exit code says whether the agent is signed in (0 = signed in), e.g. `codex login status`. */
   readiness: z.strictObject({ command: name, args: z.array(z.string().max(4000)).max(100).default([]) }).optional(),
-  /** What tool servers it takes, where ACP cannot say (ADR-0047); absent: as its agent says in `initialize`. */
+  /** Less than its agent announces, where the agent drops what it says it takes (ADR-0047, pi-acp: none); never more. Absent: as its agent says in `initialize`. */
   toolServers: ToolServers.optional(),
+  /** Slots this harness's plugins use for the step's folder (Claude Code: `CLAUDE_PROJECT_DIR`). */
+  folderSlots: z.array(SecretName).max(20).optional(),
 });
 export type SetupHarness = z.infer<typeof SetupHarness>;
 
 /** `GET /v1/setup`: what the machine is set up with. Secret values are never read back. */
 export const SetupView = z.strictObject({
-  harnesses: z.array(z.strictObject({ harness: HarnessId, command: name, args: z.array(z.string()), readiness: z.strictObject({ command: name, args: z.array(z.string()) }).optional(), toolServers: ToolServers.optional(), from: SetupSource })).max(20),
+  harnesses: z.array(z.strictObject({ harness: HarnessId, command: name, args: z.array(z.string()), readiness: z.strictObject({ command: name, args: z.array(z.string()) }).optional(), toolServers: ToolServers.optional(), folderSlots: z.array(SecretName).max(20).optional(), from: SetupSource })).max(20),
   secrets: z.array(z.strictObject({ name: SecretName, from: SetupSource })).max(500),
 });
 export type SetupView = z.infer<typeof SetupView>;
@@ -209,11 +215,14 @@ export function machineGaps(d: MachineDemand, r: MachineReadiness): MachineGap[]
       if (byHarness.get(h)?.toolServers === 'none') once(`n:${s.server}:${h}`, { level: 'error', kind: 'transport', harness: h, server: s.server, message: `${s.usedBy} is the tool server "${s.server}", and ${harnessName(h)}'s agent takes no tool servers. Run that agent on another harness, or take the plugin or need off it.` });
     if (s.transport !== 'stdio')
       for (const h of s.harnesses) {
-        const t = byHarness.get(h)?.transports;
-        if (t !== undefined && !t[s.transport]) once(`t:${s.server}:${h}`, { level: 'error', kind: 'transport', harness: h, server: s.server, message: `${s.usedBy} is the tool server "${s.server}", reached over ${s.transport.toUpperCase()}, and ${harnessName(h)}'s agent takes only local (stdio) servers. Run that agent on another harness, or use a local server for it.` });
+        const x = byHarness.get(h);
+        const t = x?.transports;
+        if ((t !== undefined && !t[s.transport]) || x?.toolServers === 'stdio') once(`t:${s.server}:${h}`, { level: 'error', kind: 'transport', harness: h, server: s.server, message: `${s.usedBy} is the tool server "${s.server}", reached over ${s.transport.toUpperCase()}, and ${harnessName(h)}'s agent takes only local (stdio) servers. Run that agent on another harness, or use a local server for it.` });
       }
+    // a slot every harness given the server maps to the step's folder is no secret there
+    const folder = (n: string) => s.harnesses.length > 0 && s.harnesses.every((h) => byHarness.get(h)?.folderSlots?.includes(n) === true);
     for (const n of s.secrets)
-      if (secrets.get(n) !== true) once(`s:${n}`, { level: 'error', kind: 'secret', server: s.server, secret: n, message: `The tool server "${s.server}" (${s.usedBy}) needs ${n}, and this machine has no value for it. Set ${n} in Settings › Runs.` });
+      if (!folder(n) && secrets.get(n) !== true) once(`s:${n}`, { level: 'error', kind: 'secret', server: s.server, secret: n, message: `The tool server "${s.server}" (${s.usedBy}) needs ${n}, and this machine has no value for it. Set ${n} in Settings › Runs.` });
     if (s.program !== undefined && programs.get(s.program) === false)
       once(`p:${s.server}`, { level: 'error', kind: 'server-program', server: s.server, message: `The tool server "${s.server}" (${s.usedBy}) runs "${s.program}", which is not on this machine. Install it, or set a local path for "${s.server}" in FLOWBENCH_ENGINE_SERVERS.` });
   }

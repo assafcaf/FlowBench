@@ -6,6 +6,7 @@ export * from './registry.js';
 export * from './compiler.js';
 export * from './service.js';
 export * from './engine-api.js';
+export * from './machine.js';
 export * from './worker.js';
 export * from './gateway-api.js';
 export * from './library.js';

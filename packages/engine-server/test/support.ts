@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { ENGINE_API_CONTRACT, type CommandRequest, type EngineCommandType, type PlanAgent, type PlanStep, type Probe, type RunPlanContract, type StartRunInput } from '@flowbench/contracts';
 import type { TurnCall, TurnEnd, TurnRunner } from '@flowbench/engine-node';
 import { afterEach, expect } from 'vitest';
-import { startEngine, type CallSecrets, type EngineConfig, type EngineDeps, type RunningEngine } from '../src/index.js';
+import { Machine, SetupStore, startEngine, type CallSecrets, type EngineConfig, type MachineOptions, type RunningEngine } from '../src/index.js';
 
 export const tmp = (prefix = 'fb-srv-'): string => mkdtempSync(join(tmpdir(), prefix));
 export const sh = (cwd: string, ...args: string[]): string => execFileSync('git', args, { cwd, encoding: 'utf8' });
@@ -116,6 +116,7 @@ export interface TestEngine extends RunningEngine {
   get(path: string, headers?: Record<string, string>): Promise<{ status: number; body: unknown }>;
   del(path: string): Promise<{ status: number; body: unknown }>;
   post(path: string, body: unknown): Promise<{ status: number; body: unknown }>;
+  put(path: string, body: unknown): Promise<{ status: number; body: unknown }>;
 }
 
 export function config(dataDir: string, repos: Record<string, string>, extra: Partial<EngineConfig> = {}): EngineConfig {
@@ -142,7 +143,25 @@ export function config(dataDir: string, repos: Record<string, string>, extra: Pa
   };
 }
 
-export async function engine(o: { env?: Record<string, string>; runner?: TurnRunner; dataDir?: string; clone?: { dir: string; base: string }; cfg?: Partial<EngineConfig>; ready?: Probe; clock?: TestClock; signIn?: EngineDeps['signIn'] } = {}): Promise<TestEngine> {
+/** A probe that finds every agent started, signed in and taking every transport. */
+export const readyProbe: MachineOptions['probe'] = (harness, cmd) => Promise.resolve({ harness, command: cmd.command, found: true, started: true, transports: { http: true, sse: true }, authMethods: [], signIn: 'signed-in', signInBy: 'agent' });
+
+/** A machine for tests: an in-memory store, the probe given (every agent ready by default), programs found unless named missing. */
+export function testMachine(cfg: EngineConfig, o: { env?: Record<string, string>; probe?: MachineOptions['probe']; missing?: readonly string[] } = {}): Machine {
+  return new Machine({
+    agent: cfg.agent,
+    agents: cfg.agents,
+    env: o.env ?? {},
+    store: new SetupStore(':memory:', false),
+    overrides: Object.keys(cfg.servers),
+    probe: o.probe ?? readyProbe,
+    programFound: (command) => Promise.resolve(!(o.missing ?? []).includes(command)),
+    cwd: join(cfg.dataDir, 'readiness'),
+    now: () => '2026-12-06T10:00:00.000Z',
+  });
+}
+
+export async function engine(o: { env?: Record<string, string>; runner?: TurnRunner; dataDir?: string; clone?: { dir: string; base: string }; cfg?: Partial<EngineConfig>; ready?: Probe; clock?: TestClock; probe?: MachineOptions['probe']; missing?: readonly string[] } = {}): Promise<TestEngine> {
   const c = o.clone ?? clone();
   const cfg = config(o.dataDir ?? tmp('fb-data-'), { demo: c.dir }, o.cfg);
   const clock = o.clock ?? new TestClock();
@@ -154,7 +173,7 @@ export async function engine(o: { env?: Record<string, string>; runner?: TurnRun
       return o.runner ?? writingRunner();
     },
     runnerReady: () => Promise.resolve(o.ready ?? { name: 'runner', ok: true }),
-    ...(o.signIn !== undefined ? { signIn: o.signIn } : {}),
+    machine: testMachine(cfg, { ...(o.env ? { env: o.env } : {}), ...(o.probe ? { probe: o.probe } : {}), ...(o.missing ? { missing: o.missing } : {}) }),
     token: TOKEN,
     tools: { platform: process.platform, bash: cfg.bash, python: null },
     clock,
@@ -167,7 +186,6 @@ export async function engine(o: { env?: Record<string, string>; runner?: TurnRun
     },
     posix: process.platform !== 'win32',
     report: (what, error) => reported.push({ what, error }),
-    env: o.env ?? {},
   });
   const headers = { authorization: `Bearer ${TOKEN}`, 'flowbench-contract': ENGINE_API_CONTRACT, 'content-type': 'application/json' };
   const call = async (path: string, init: RequestInit): Promise<{ status: number; body: unknown }> => {
@@ -190,6 +208,7 @@ export async function engine(o: { env?: Record<string, string>; runner?: TurnRun
     get: (path, h = {}) => call(path, { headers: { ...headers, ...h } }),
     del: (path) => call(path, { method: 'DELETE', headers }),
     post: (path, body) => call(path, { method: 'POST', headers, body: JSON.stringify(body) }),
+    put: (path, body) => call(path, { method: 'PUT', headers, body: JSON.stringify(body) }),
   };
 }
 

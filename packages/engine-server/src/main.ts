@@ -14,6 +14,7 @@ import { checkRuntime } from '@flowbench/contracts';
 import { findPython } from '@flowbench/engine-node';
 import { engineConfig } from './config.js';
 import { dropTo } from './drop.js';
+import { machineOf } from './machine.js';
 import { readSecretFile } from '@flowbench/service-node';
 import { startEngine, type Every } from './server.js';
 
@@ -72,12 +73,14 @@ async function main(): Promise<void> {
     return;
   }
   if (dropped.note !== undefined) log('info', dropped.note);
+  // ADR-0046: what this machine runs, seeded from the environment; the runner reads it every turn
+  const machine = machineOf(cfg, process.env, process.platform);
   const make = (secretsOf: (call: string) => ReadonlyMap<string, string>) =>
-    acpRunner({ agent: cfg.agent, agents: cfg.agents, servers: cfg.servers, secretsOf, env: process.env, installed: async (a) => (await findProgram(a.command, process.env, process.platform)) !== undefined });
+    acpRunner({ setup: machine, servers: cfg.servers, secretsOf, env: process.env, installed: async (a) => (await findProgram(a.command, process.env, process.platform)) !== undefined });
   const engine = await startEngine(cfg, {
     runner: (calls) => make((id) => calls.of(id)).run,
     runnerReady: () => make(() => new Map()).ready(),
-    signIn: (cwd) => make(() => new Map()).signIn(cwd),
+    machine,
     token,
     tools: { platform: process.platform, bash: cfg.bash, python: cfg.python ?? findPython() },
     clock: { ms: () => Date.now(), iso: () => new Date().toISOString() },
@@ -86,7 +89,6 @@ async function main(): Promise<void> {
     report: (what, error) => {
       log('error', what, error);
     },
-    env: process.env,
   });
   process.stdout.write(`${JSON.stringify({ at: new Date().toISOString(), level: 'info', what: 'listening', url: engine.url, instance: cfg.instance })}\n`);
 

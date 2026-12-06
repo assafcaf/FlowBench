@@ -10,7 +10,7 @@ import type { EffectInput, EffectResult, EngineEvent, EngineEventBody, PlanWf, R
 import { describe, expect, it } from 'vitest';
 import { EngineFault, expand, fold, proveEvents, type Workers } from '../src/index.js';
 import { agent, asking, planOf } from './plans.js';
-import { MemLog, plainResult, present, reported, runWith, PIN } from './support.js';
+import { MemLog, haltOf, plainResult, present, reported, runWith, PIN } from './support.js';
 
 const at = '2026-01-01T00:00:00.000Z';
 const plan: RunPlanContract = planOf([agent('a', { brief: { text: 'Do a.', outputs: [], checks: [], params: [] } })], [['a']]);
@@ -59,6 +59,9 @@ describe('the fold places every event, or faults (F10)', () => {
     ['a step done while its effect is in flight', [started, ready, asked(), { type: 'InstanceDone', inst: 'main:a' }], /ends main:a while its effect fx3 is in flight/],
     ['a step halted while its effect is in flight', [started, ready, asked(), { type: 'Halted', inst: 'main:a', why: 'x' }], /halts main:a while its effect fx3 is in flight/],
     ['a Retry on a step that is not halted', [started, ready, { type: 'RetryPressed', inst: 'main:a' }], /retries main:a, which is ready, not halted/],
+    ['a halt resumed on a step that is not halted', [started, ready, { type: 'HaltResumed', halt: 'halt3', inst: 'main:a', action: 'retry' }], /resumes halt3 of main:a, which is ready/],
+    ['a halt resumed by another id', [started, ready, { type: 'Halted', inst: 'main:a', kind: 'step', why: 'x' }, { type: 'HaltResumed', halt: 'halt9', inst: 'main:a', action: 'retry' }], /resumes halt9 of main:a, which waits on halt3/],
+    ['a halt continued with no session to go on in', [started, ready, { type: 'Halted', inst: 'main:a', kind: 'step', why: 'x' }, { type: 'HaltResumed', halt: 'halt3', inst: 'main:a', action: 'continue', note: 'Go on.' }], /resumes halt3 by continue, which that halt does not allow/],
     ['an end of a scope that is not open', [started, { type: 'ScopeEnded', scope: 'main/x', result: 'done' }], /ends main\/x, which is not open/],
     ['a scope ended twice', [started, { type: 'ScopeEnded', scope: 'main', result: 'done' }, { type: 'ScopeEnded', scope: 'main', result: 'done' }], /ends main, which ended already/],
     ['a Stop of a stopped run', [started, { type: 'Stopped' }, { type: 'Stopped' }], /stops a run that is stopped/],
@@ -343,7 +346,7 @@ describe('a run is pinned to what runs it (F3, F7, F22)', () => {
     await run.open();
     await run.start({ plan: needing(false), ...PIN, bindings: tracker, workflow: 'main', params: { token: 't' } });
     await run.settled();
-    expect(log.of('pin1')[0]).toMatchObject({ type: 'RunStarted', contract: 'engine/1.0', project: 'p1', harness: PIN.harness, place: PIN.place, bindings: tracker });
+    expect(log.of('pin1')[0]).toMatchObject({ type: 'RunStarted', contract: 'engine/1.1', project: 'p1', harness: PIN.harness, place: PIN.place, bindings: tracker });
     expect(seen[0]?.pinned).toEqual({ harness: PIN.harness, place: PIN.place });
     const turn = present(seen.find((x) => x.input.kind === 'turn'), 'a turn').input;
     expect(turn).toMatchObject({ bindings: tracker, prompt: 'Use t on the tracker.' });
@@ -464,9 +467,9 @@ describe('a turn or a script that may have half-run is never redone on its own (
   it('a turn started when the engine went down halts its step, saying so; Retry runs it again', async () => {
     const { again, seen } = await crashed(plan, 'd6b');
     expect(again.events.find((e) => e.type === 'Resumed')).toMatchObject({ crash: true });
-    expect(again.state.insts.get('main:a')?.halt?.why).toBe('a was working when the engine stopped, so its turn may have done part of its work. Look at what it left, then Retry runs the step again from its brief.');
+    expect(again.state.insts.get('main:a')?.halt).toMatchObject({ kind: 'crash', why: 'a was working when the engine stopped, so its turn may have done part of its work. Look at what it left, then retry it from its brief or continue it in its session.' });
     expect(seen.filter((i) => i.kind === 'turn')).toEqual([]);
-    await again.retry({ inst: 'main:a' });
+    await again.resumeHalt({ halt: haltOf(again.state, 'main:a'), action: 'retry' });
     await again.settled();
     expect(seen.filter((i) => i.kind === 'turn')).toHaveLength(1);
   });
@@ -475,7 +478,7 @@ describe('a turn or a script that may have half-run is never redone on its own (
     for (const kind of ['script', 'check'] as const) {
       const p = planOf([{ id: 's', key: 'main.s', name: 'Build', kind, script: 'build.sh', args: [], tries: [], pass: { go: { skip: [] } }, fail: { halt: true } }], [['s']]);
       const { again, seen } = await crashed(p, `d6-${kind}`);
-      expect(again.state.insts.get('main:s')?.halt?.why).toBe('The script build.sh was running when the engine stopped, so it may have done part of its work. Look at what it left, then Retry runs it again.');
+      expect(again.state.insts.get('main:s')?.halt?.why).toBe('The script build.sh was running when the engine stopped, so it may have done part of its work. Look at what it left, then retry it.');
       expect(seen).toEqual([]);
     }
   });
@@ -640,11 +643,12 @@ describe('a command with a key is written once (idempotency, P4)', () => {
     await run.answer({ item: item.id, answer: 'Go on.', key: 'k-1' });
     await run.answer({ item: item.id, answer: 'Go on.', key: 'k-1' });
     expect(run.events.filter((e) => e.type === 'Answered')).toHaveLength(1);
-    await expect(run.retry({ inst: 'main:a', key: 'k-1' })).rejects.toThrow('The key k-1 was used for Answered, not RetryPressed.');
+    await expect(run.resumeHalt({ halt: 'halt1', action: 'retry', key: 'k-1' })).rejects.toThrow('The key k-1 was used for Answered, not HaltResumed.');
     await run.settled();
-    await run.retry({ inst: 'main:a', note: 'Again.', key: 'k-2' });
-    await run.retry({ inst: 'main:a', note: 'Again.', key: 'k-2' });
-    expect(run.events.filter((e) => e.type === 'RetryPressed')).toHaveLength(1);
+    const halt = haltOf(run.state, 'main:a');
+    await run.resumeHalt({ halt, action: 'retry', note: 'Again.', key: 'k-2' });
+    await run.resumeHalt({ halt, action: 'retry', note: 'Again.', key: 'k-2' });
+    expect(run.events.filter((e) => e.type === 'HaltResumed')).toHaveLength(1);
     await run.settled();
     await run.stop({ key: 'k-3' });
     await run.stop({ key: 'k-3' });
@@ -727,5 +731,33 @@ describe('messages between agents go through the engine (ADR-0019)', () => {
     const sentOnce: EngineEventBody = { type: 'MessageDelivered', inst: 'main:a', to: 'main:b', file: 'n.md', hash: 'h' };
     expect(() => fold(logOf(started, ready, sentOnce, sentOnce))).toThrow(/sends n\.md to main:b a second time/);
     expect(() => fold(logOf(started, ready, { type: 'EffectRequested', id: 'fx3', inst: 'main:a', input: { kind: 'deliver', inst: 'main:a', to: 'main:b', file: 'n.md' } }))).toThrow(/delivers n\.md, which the turn of main:a did not write/);
+  });
+});
+
+describe('every halt goes on through one command (ADR-0051)', () => {
+  const sessioned: EngineEventBody[] = [started, ready, asked(), { type: 'EffectDone', id: 'fx3', result: { kind: 'turn', stopReason: 'end_turn', last: '', session: 's1', hashes: {} } }, { type: 'Halted', inst: 'main:a', kind: 'step', why: 'x' }];
+
+  it('a halt is named by the seq of its Halted; a 1.0 log names no kind, so its kind is read from what it carries', () => {
+    const s = fold(logOf(started, ready, { type: 'Halted', inst: 'main:a', why: 'x', redo: 'main:a#1' }));
+    expect(s.insts.get('main:a')?.halt).toEqual({ id: 'halt3', kind: 'conflict', why: 'x', redo: 'main:a#1' });
+    expect(fold(logOf(started, ready, { type: 'Halted', inst: 'main:a', why: 'x' })).insts.get('main:a')?.halt?.kind).toBe('step');
+  });
+
+  it('continue needs a note, and a note goes nowhere no step takes it', () => {
+    expect(() => fold(logOf(...sessioned, { type: 'HaltResumed', halt: 'halt5', inst: 'main:a', action: 'continue' }))).toThrow(/continues halt5 with no note/);
+    const s = fold(logOf(...sessioned, { type: 'HaltResumed', halt: 'halt5', inst: 'main:a', action: 'continue', note: 'Go on.' }));
+    expect(s.insts.get('main:a')).toMatchObject({ status: 'ready', say: 'Go on.', session: 's1' });
+    expect(s.notes.size).toBe(0);
+    const r = fold(logOf(...sessioned, { type: 'HaltResumed', halt: 'halt5', inst: 'main:a', action: 'retry', note: 'Afresh.' }));
+    expect(r.insts.get('main:a')?.session).toBeUndefined();
+    expect(r.notes.get('main:a')).toBe('Afresh.');
+  });
+
+  it("a 1.0 log's Retry folds as it did: in the session with a note, afresh without", () => {
+    const s = fold(logOf(...sessioned, { type: 'RetryPressed', inst: 'main:a', note: 'Go on.' }));
+    expect(s.insts.get('main:a')).toMatchObject({ status: 'ready', say: 'Go on.', session: 's1' });
+    const r = fold(logOf(...sessioned, { type: 'RetryPressed', inst: 'main:a' }));
+    expect(r.insts.get('main:a')?.session).toBeUndefined();
+    expect(r.notes.size).toBe(0);
   });
 });

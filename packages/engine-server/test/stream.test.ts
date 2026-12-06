@@ -118,7 +118,7 @@ describe('the run event stream (ES10)', () => {
       await e.send(command('start', 'run1', { ...startBody(e.clone.base), plan: startBody(e.clone.base).plan }));
       await settled(e, 'run1');
       const ctl = new AbortController();
-      const r = await fetch(`${e.url}/v1/runs/run1/stream`, { headers: { authorization: `Bearer ${TOKEN}`, 'flowbench-contract': 'engine-api/1.0', 'last-event-id': '2' }, signal: ctl.signal });
+      const r = await fetch(`${e.url}/v1/runs/run1/stream`, { headers: { authorization: `Bearer ${TOKEN}`, 'flowbench-contract': 'engine-api/2.0', 'last-event-id': '2' }, signal: ctl.signal });
       expect(r.headers.get('content-type')).toBe('text/event-stream; charset=utf-8');
       const reader = r.body?.getReader();
       if (reader === undefined) throw new Error('no body');
@@ -146,7 +146,7 @@ describe('the run event stream (ES10)', () => {
       // each stream on its own connection, held open until the test lets it go
       const follow = (): Promise<number> =>
         new Promise((resolve, reject) => {
-          const req = request(`${e.url}/v1/runs/run1/stream`, { agent: false, headers: { authorization: `Bearer ${TOKEN}`, 'flowbench-contract': 'engine-api/1.0' } }, (res) => {
+          const req = request(`${e.url}/v1/runs/run1/stream`, { agent: false, headers: { authorization: `Bearer ${TOKEN}`, 'flowbench-contract': 'engine-api/2.0' } }, (res) => {
             resolve(res.statusCode ?? 0);
           });
           req.on('error', reject);

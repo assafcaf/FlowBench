@@ -64,9 +64,9 @@ describe('the Gateway over HTTP (GW1)', () => {
       const none = await fetch(`${w.gw.url}/v1/me`);
       expect(none.status).toBe(400);
       expect(await none.json()).toMatchObject({ code: 'incompatible' });
-      expect(await w.call('/v1/me', { headers: { [CONTRACT_HEADER]: 'gateway/2.0' } })).toMatchObject({ status: 400, body: { code: 'incompatible' } });
-      expect(await w.call('/v1/hello', { method: 'POST', body: { service: 'gateway', contract: 'gateway/1.0', client: 'web' } })).toEqual({ status: 200, body: { ok: true, contract: GATEWAY_CONTRACT, capabilities: [] } });
-      expect(await w.call('/v1/hello', { method: 'POST', body: { service: 'gateway', contract: 'gateway/2.0', client: 'web' } })).toMatchObject({ status: 400, body: { ok: false } });
+      expect(await w.call('/v1/me', { headers: { [CONTRACT_HEADER]: 'gateway/3.0' } })).toMatchObject({ status: 400, body: { code: 'incompatible' } });
+      expect(await w.call('/v1/hello', { method: 'POST', body: { service: 'gateway', contract: 'gateway/2.0', client: 'web' } })).toEqual({ status: 200, body: { ok: true, contract: GATEWAY_CONTRACT, capabilities: [] } });
+      expect(await w.call('/v1/hello', { method: 'POST', body: { service: 'gateway', contract: 'gateway/1.4', client: 'web' } })).toMatchObject({ status: 400, body: { ok: false } });
       expect((await w.call('/v1/hello', { method: 'POST', body: { service: 'gateway' } })).status).toBe(400);
       expect((await w.call('/v1/hello')).status).toBe(405);
       const big = await fetch(`${w.gw.url}/v1/sign-in`, { method: 'POST', headers: { [CONTRACT_HEADER]: GATEWAY_CONTRACT }, body: 'x'.repeat(GATEWAY_LIMITS.bodyBytes + 1) });
@@ -94,7 +94,7 @@ describe('the Gateway over HTTP (GW1)', () => {
       await gw.close();
     }
     const other = await fakeEngine((_req, res) => {
-      res.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: false, error: { code: 'incompatible', message: 'speaks engine-api/2.0', retryable: false } }));
+      res.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: false, error: { code: 'incompatible', message: 'speaks engine-api/3.0', retryable: false } }));
     });
     try {
       await expect(startGateway(cfg(other.url), deps)).rejects.toThrow(/cannot be used/);
@@ -127,7 +127,7 @@ describe('the engine as the Gateway reaches it', () => {
     try {
       answer = (res) => res.writeHead(200).end('not json');
       expect(await client.lookup(['r1'])).toMatchObject({ ok: false, error: { code: 'unavailable', message: expect.stringContaining('its answer is not JSON') as string } });
-      expect(await client.hello()).toMatchObject({ ok: false, error: { message: expect.stringContaining('hello with something engine-api/1.6 does not allow: its answer is not JSON') as string } });
+      expect(await client.hello()).toMatchObject({ ok: false, error: { message: expect.stringContaining('hello with something engine-api/2.0 does not allow: its answer is not JSON') as string } });
       answer = json(200, { runs: [{ nope: 1 }] });
       expect(await client.lookup(['r1'])).toMatchObject({ ok: false, error: { code: 'unavailable', message: expect.stringContaining('a lookup') as string } });
       expect(await client.lookup([])).toEqual({ ok: true, value: [] });

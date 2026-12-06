@@ -88,7 +88,7 @@ describe('the Registry through the Gateway (GW9)', () => {
       expect((await w.call('/v1/registry', { session: assaf })).status).toBe(405);
       expect(await w.call('/v1/registry', { method: 'POST', session: assaf, key: 'has space', body: get })).toMatchObject({ status: 400, body: { code: 'invalid' } });
       expect(await w.call('/v1/registry', { method: 'POST', session: assaf, body: { ...get, v: 2 } })).toMatchObject({ status: 400, body: { code: 'invalid' } });
-      const raw = await fetch(`${w.gw.url}/v1/registry`, { method: 'POST', headers: { 'flowbench-contract': 'gateway/1.1', authorization: `Bearer ${assaf}` }, body: '{' });
+      const raw = await fetch(`${w.gw.url}/v1/registry`, { method: 'POST', headers: { 'flowbench-contract': 'gateway/2.0', authorization: `Bearer ${assaf}` }, body: '{' });
       expect(raw.status).toBe(400);
       expect(w.registry.requests).toEqual([]);
     } finally {

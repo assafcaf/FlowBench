@@ -147,10 +147,11 @@ describe('the engine over HTTP', () => {
       const none = await fetch(`${e.url}/v1/runs`, { headers: { authorization: `Bearer ${TOKEN}` } });
       expect(none.status).toBe(400);
       expect(await none.json()).toMatchObject({ code: 'incompatible' });
-      expect(await e.get('/v1/runs', { 'flowbench-contract': 'engine-api/2.0' })).toMatchObject({ status: 400, body: { code: 'incompatible' } });
+      // engine-api/2.0 removed retry (ADR-0051): a 1.x client is refused, as a 3.x one is
+      for (const old of ['engine-api/1.6', 'engine-api/3.0']) expect(await e.get('/v1/runs', { 'flowbench-contract': old })).toMatchObject({ status: 400, body: { code: 'incompatible' } });
       const hi = (body: unknown) => fetch(`${e.url}/v1/hello`, { method: 'POST', headers: { authorization: `Bearer ${TOKEN}`, 'flowbench-contract': ENGINE_API_CONTRACT }, body: JSON.stringify(body) });
-      expect(await (await hi({ service: 'engine-api', contract: 'engine-api/1.0', client: 'gateway' })).json()).toEqual({ ok: true, contract: ENGINE_API_CONTRACT, capabilities: [] });
-      const far = await hi({ service: 'engine-api', contract: 'engine-api/2.0', client: 'gateway' });
+      expect(await (await hi({ service: 'engine-api', contract: 'engine-api/2.0', client: 'gateway' })).json()).toEqual({ ok: true, contract: ENGINE_API_CONTRACT, capabilities: [] });
+      const far = await hi({ service: 'engine-api', contract: 'engine-api/1.6', client: 'gateway' });
       expect(far.status).toBe(400);
       expect(await far.json()).toMatchObject({ ok: false, supported: [ENGINE_API_CONTRACT] });
       expect((await hi({ service: 'engine-api' })).status).toBe(400);
@@ -187,7 +188,7 @@ describe('the engine over HTTP', () => {
       expect(await e.send(command('start', 'r2', { ...startBody(e.clone.base), place: { repo: 'other', base: e.clone.base, branch: 'b' } }))).toMatchObject({ status: 422, body: { code: 'refused' } });
       await e.send(command('start', 'r3', startBody(e.clone.base)));
       await settled(e, 'r3');
-      expect(await e.send(command('retry', 'r3', { inst: 'main:nope' }))).toMatchObject({ status: 409, body: { code: 'conflict' } });
+      expect(await e.send(command('resumeHalt', 'r3', { halt: 'halt99', action: 'retry' }))).toMatchObject({ status: 409, body: { code: 'conflict' } });
       expect((await e.get('/v1/nothing')).status).toBe(404);
       expect((await e.get('/v1/runs/r3/stream', { 'last-event-id': 'x' })).status).toBe(400);
     } finally {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Story, TEXT_LIMIT, callName, detailOf, fillJson, fillParams, fillVars, modelChoices, modelOf, textOf, tokensOf } from '../src/index.js';
+import { Story, TEXT_LIMIT, callName, detailOf, fillJson, fillParams, fillVars, modelChoices, modelOf, modelsOf, MODELS_LIMIT, ranOn, textOf, tokensOf } from '../src/index.js';
 
 const said = (text: string, nested = false) => ({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text }, ...(nested ? { _meta: { claudeCode: { parentToolUseId: 'p' } } } : {}) });
 const thought = (text: string, nested = false) => ({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text }, ...(nested ? { _meta: { claudeCode: { parentToolUseId: 'p' } } } : {}) });
@@ -22,20 +22,34 @@ describe('the story of a turn', () => {
     expect(s.end()).toEqual([]);
   });
 
-  it('reports a tool call once, when it ends, with what it touched, and a failure in its own words', () => {
+  it('reports a tool call when it starts and whenever what it shows changes, then once when it ends (ADR-0051)', () => {
     const s = new Story();
     s.take(said('Before.'));
-    expect(s.take({ sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Terminal', kind: 'execute', status: 'in_progress' })).toEqual([{ kind: 'text', text: 'Before.' }]);
-    expect(s.take({ sessionUpdate: 'tool_call_update', toolCallId: 't1', rawInput: { command: 'npm test' }, _meta: { claudeCode: { toolName: 'Bash' } }, locations: [{ path: 'a.ts' }, { path: 'a.ts' }, { nope: 1 }] })).toEqual([]);
+    expect(s.take({ sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Terminal', kind: 'execute', status: 'in_progress' })).toEqual([
+      { kind: 'text', text: 'Before.' },
+      { kind: 'tool', name: 'Terminal', call: 't1', status: 'running', act: 'execute' },
+    ]);
+    expect(s.take({ sessionUpdate: 'tool_call_update', toolCallId: 't1', rawInput: { command: 'npm test' }, _meta: { claudeCode: { toolName: 'Bash' } }, locations: [{ path: 'a.ts' }, { path: 'a.ts' }, { nope: 1 }] })).toEqual([
+      { kind: 'tool', name: 'Ran npm test', call: 't1', status: 'running', tool: 'Bash', act: 'execute', paths: ['a.ts'] },
+    ]);
+    // an update that changes nothing shown is not a line, nor is a status ACP does not know
+    expect(s.take({ sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'mystery', content: [] })).toEqual([]);
     const lines = 'one\ntwo\nthree\nfour';
-    expect(s.take({ sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'failed', content: [{ type: 'content', content: { type: 'text', text: lines } }, { type: 'diff' }] })).toEqual([{ kind: 'tool', name: 'Ran npm test', ok: false, tool: 'Bash', act: 'execute', paths: ['a.ts'], error: 'two\nthree\nfour' }]);
+    expect(s.take({ sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'failed', content: [{ type: 'content', content: { type: 'text', text: lines } }, { type: 'diff' }] })).toEqual([
+      { kind: 'tool', name: 'Ran npm test', call: 't1', status: 'failed', ok: false, tool: 'Bash', act: 'execute', paths: ['a.ts'], error: 'two\nthree\nfour' },
+    ]);
     // a late repeat of its end is not a second line
     expect(s.take({ sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'completed' })).toEqual([]);
-    expect(s.take({ sessionUpdate: 'tool_call', toolCallId: 't2', status: 'failed' })).toEqual([{ kind: 'tool', name: 'Tool', ok: false, error: 'failed' }]);
+    expect(s.take({ sessionUpdate: 'tool_call', toolCallId: 't2', status: 'failed' })).toEqual([{ kind: 'tool', name: 'Tool', call: 't2', status: 'failed', ok: false, error: 'failed' }]);
+    expect(s.take({ sessionUpdate: 'tool_call', toolCallId: 't5' })).toEqual([{ kind: 'tool', name: 'Tool', call: 't5', status: 'pending' }]);
+    expect(s.take({ sessionUpdate: 'tool_call_update', toolCallId: 't5', status: 'completed' })).toEqual([{ kind: 'tool', name: 'Tool', call: 't5', status: 'completed', ok: true }]);
     expect(s.take({ sessionUpdate: 'tool_call', status: 'completed' })).toEqual([]);
     const long = 'x'.repeat(400);
-    expect(s.take({ sessionUpdate: 'tool_call', toolCallId: 't3', title: 'Write', kind: 'edit', status: 'failed', content: [{ type: 'content', content: { type: 'text', text: long } }] })).toEqual([{ kind: 'tool', name: 'Write', ok: false, act: 'edit', error: `…${'x'.repeat(299)}` }]);
-    // a subagent's call ends without a line of its own
+    expect(s.take({ sessionUpdate: 'tool_call', toolCallId: 't3', title: 'Write', kind: 'edit', status: 'failed', content: [{ type: 'content', content: { type: 'text', text: long } }] })).toEqual([
+      { kind: 'tool', name: 'Write', call: 't3', status: 'failed', ok: false, act: 'edit', error: `…${'x'.repeat(299)}` },
+    ]);
+    // a subagent's calls make no line of their own
+    expect(s.take({ sessionUpdate: 'tool_call', toolCallId: 't4', status: 'in_progress', _meta: { claudeCode: { parentToolUseId: 'p' } } })).toEqual([]);
     expect(s.take({ sessionUpdate: 'tool_call', toolCallId: 't4', status: 'completed', _meta: { claudeCode: { parentToolUseId: 'p' } } })).toEqual([]);
     expect(s.last()).toBe('');
   });
@@ -84,6 +98,28 @@ describe('what a turn ends with', () => {
     expect(modelOf([{ category: 'mode', currentValue: 'x' }, { category: 'model', currentValue: 'big' }])).toBe('big');
     expect(modelOf([{ category: 'model', currentValue: '' }, 'x'])).toBeUndefined();
     expect(modelOf(undefined)).toBeUndefined();
+  });
+
+  it('reads every model the turn ran on from the harness\'s own accounting, and picks the one that did most', () => {
+    const meta = { quota: { model_usage: [{ model: 'a', token_count: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 50, cachedWriteTokens: 2 } }, { model: 'b', token_count: { inputTokens: 40, outputTokens: 1 } }, { model: 'c' }, { model: '' }, 'x'] } };
+    const models = modelsOf(meta);
+    expect(models).toEqual([{ model: 'a', tokens: { input: 1, output: 1, cacheRead: 50, cacheWrite: 2 } }, { model: 'b', tokens: { input: 40, output: 1 } }, { model: 'c' }]);
+    // cache reads count as work done: a counts 54, b 41
+    expect(ranOn(models, 'named', [{ category: 'model', currentValue: 'opt' }], true)).toBe('a');
+    expect(ranOn([], 'named', [{ category: 'model', currentValue: 'opt' }], true)).toBe('named');
+    expect(ranOn([], undefined, [{ category: 'model', currentValue: 'opt' }], true)).toBe('opt');
+    expect(ranOn([], undefined, [{ category: 'model', currentValue: 'default' }], false)).toBeUndefined();
+    expect(modelsOf({ quota: { model_usage: Array.from({ length: MODELS_LIMIT + 4 }, (_, i) => ({ model: `m${String(i)}` })) } })).toHaveLength(MODELS_LIMIT);
+    for (const m of [undefined, {}, { quota: 1 }, { quota: { model_usage: 'x' } }]) expect(modelsOf(m)).toEqual([]);
+  });
+
+  it('remembers the model the harness named on its last usage report', () => {
+    const s = new Story();
+    expect(s.model()).toBeUndefined();
+    s.take({ sessionUpdate: 'usage_update', used: 1, _meta: { '_claude/model': 'x' } });
+    s.take({ sessionUpdate: 'usage_update', used: 2, _meta: { other: 1 } });
+    s.take({ sessionUpdate: 'usage_update', used: 2, _meta: 'odd' });
+    expect(s.model()).toBe('x');
   });
 
   it('lists the models an agent offers, groups flattened, names falling back to the value', () => {

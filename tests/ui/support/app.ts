@@ -306,12 +306,12 @@ export class RunPage {
     await this.answered(key, id);
   }
 
-  /** Answers an agent's question in `key` in words (the card's reply box and Send). */
+  /** Answers an agent's question in `key` in words (the card's reply box and its one action, Answer). */
   async answer(key: string, text: string): Promise<void> {
     const card = await this.card(key);
     const id = await card.getAttribute('id');
     await card.locator('textarea').fill(text);
-    await card.locator('button').filter({ hasText: /^Send$/ }).first().click();
+    await card.locator('button').filter({ hasText: /^Answer$/ }).first().click();
     await this.answered(key, id);
   }
 

@@ -22,6 +22,8 @@ export interface Script {
   /** The answer to a steering request. */
   steer?: 'injected' | 'idle' | 'fail' | undefined;
   usage?: unknown;
+  /** The prompt answer's `_meta` (a harness's per-model accounting). */
+  meta?: unknown;
   /** Advertises ACP `auth/status` and answers it with this state ('fail': the request fails; 'hang': it never answers). */
   auth?: string;
   /** The session's config options (default: one model option, "small"); `session/set_config_option` changes their current values. */
@@ -123,7 +125,7 @@ export function fake(script: Script): { connect: Connect; log: Log; exit: (e: Er
       const text = params.prompt.map((b) => (b.type === 'text' ? b.text : '')).join('');
       log.prompts.push(text);
       const stop = script.prompt === undefined ? 'end_turn' : await script.prompt({ sessionId: params.sessionId, client, text, log });
-      return { stopReason: stop as 'end_turn', ...(script.usage !== undefined ? { usage: script.usage as never } : {}) };
+      return { stopReason: stop as 'end_turn', ...(script.usage !== undefined ? { usage: script.usage as never } : {}), ...(script.meta !== undefined ? { _meta: script.meta as never } : {}) };
     });
   const connect: Connect = (client: ClientApp, launch) => {
     log.launches.push(launch);

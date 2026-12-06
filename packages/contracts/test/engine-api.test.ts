@@ -3,9 +3,9 @@ import { CommandRequest, ENGINE_API_CONTRACT, ENGINE_API_LIMITS, ENGINE_API_SERV
 
 const req = { id: 'c1', type: 'stop', v: 1, at: '2026-12-02T10:00:00.000Z', by: { client: 'gateway', person: 'p1' }, idempotencyKey: 'k1', runId: 'r1', body: {} };
 
-describe('engine-api/1', () => {
+describe('engine-api/2', () => {
   it('names itself as a service contract', () => {
-    expect(parseVersion(ENGINE_API_CONTRACT)).toEqual({ service: ENGINE_API_SERVICE, major: 1, minor: 6 });
+    expect(parseVersion(ENGINE_API_CONTRACT)).toEqual({ service: ENGINE_API_SERVICE, major: 2, minor: 0 });
   });
 
   it('knows exactly the engine commands, and no inherited name', () => {

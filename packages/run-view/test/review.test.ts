@@ -1,7 +1,7 @@
 /** A look back at a run, from its engine log (docs/run-view-spec.md §Review, RR1–RR12). */
 import { describe, expect, it } from 'vitest';
 import type { EngineEvent, EngineEventBody, PlanGate, PlanRoute, RunPlanContract } from '@flowbench/contracts';
-import { ReviewFold, REVIEW_LIMITS, RunViewFault, durWord, haltInstOf, tokWord, type ReviewCheckId, type RunReview } from '../src/index.js';
+import { ReviewFold, REVIEW_LIMITS, RunViewFault, durWord, tokWord, type ReviewCheckId, type RunReview } from '../src/index.js';
 import { agent, askingAgent, drive, foldAll, golden, logOf, planOf, present, started, type Driven } from './support.js';
 
 const go: PlanRoute = { go: { skip: [] } };
@@ -24,7 +24,7 @@ async function toEnd(d: Driven): Promise<void> {
   for (let n = 0; n < 50; n++) {
     const it = foldAll(d.log).view().run.items.find((i) => !i.answered && !i.expired);
     if (!it) return;
-    if (it.kind === 'halt') await d.run.retry({ inst: present(haltInstOf(it.id), 'the halted step') });
+    if (it.kind === 'halt') await d.run.resumeHalt({ halt: it.id, action: 'retry' });
     else await d.run.answer({ item: it.id, answer: present(it.answers[0], 'an answer').id === 'reply' ? 'Go on' : present(it.answers[0], 'an answer').id });
     await d.settle();
   }
@@ -178,6 +178,23 @@ describe('RR8 each of the run\'s own steps as it ran', () => {
     expect(block.models).toEqual(['m-1']);
     expect(r.tokens).toBe(r.steps.reduce((n, s) => n + (s.tokens ?? 0), 0));
     expect(r.steps.every((s) => s.kind !== 'trigger')).toBe(true);
+  });
+
+  it('RR8: cache reads count among the tokens; every model the harness reports; the requested model, marked so, when it reports none (ADR-0051)', async () => {
+    const plan = planOf([agent('design'), agent('build', { model: 'gpt-x' })], [['design'], ['build']]);
+    const d = await drive(plan, {
+      answer: (i, _ctx, files) => {
+        if (i.kind !== 'turn') return undefined;
+        const hashes = Object.fromEntries(i.outputs.map((o) => [o, String(files.size + 1)]));
+        return i.inst === 'main:design'
+          ? { kind: 'turn', stopReason: 'end_turn', last: 'Done.', session: 's', hashes, tokens: { input: 10, output: 5, cacheRead: 100, cacheWrite: 1 }, model: 'opus-x', models: [{ model: 'opus-x' }, { model: 'haiku-x' }] }
+          : { kind: 'turn', stopReason: 'end_turn', last: 'Done.', session: 's', hashes };
+      },
+    });
+    await toEnd(d);
+    const r = reviewOf(d.log);
+    expect(step(r, 'design')).toMatchObject({ tokens: 116, models: ['haiku-x', 'opus-x'] });
+    expect(step(r, 'build').models).toEqual(['gpt-x (requested)']);
   });
 
   it('RR8: a stop pauses the run\'s time and its steps\'; waits on a person are counted per step', () => {

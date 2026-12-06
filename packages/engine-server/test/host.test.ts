@@ -67,13 +67,14 @@ describe('the runs an engine holds (ES2, ES8, ES11–ES16)', () => {
     }
   });
 
-  /** D6: a turn that began before the takeover halts, saying so; the person's Retry runs it again, and the run ends. */
+  /** D6: a turn that began before the takeover halts, saying so; the person's Retry (resumeHalt) runs it again, and the run ends. */
   async function retryHalted(e: TestEngine): Promise<void> {
     const insts = e.host.get('run1')?.state.insts ?? new Map<string, { status: string }>();
     const halted = [...insts.entries()].filter(([, st]) => st.status === 'halted').map(([inst]) => inst);
     expect(halted).toEqual(['main:write']);
     expect((await e.get('/v1/runs')).body).toMatchObject({ runs: [{ runId: 'run1', status: 'halted' }] });
-    expect((await e.send(command('retry', 'run1', { inst: 'main:write' }))).status).toBe(200);
+    const halt = e.host.get('run1')?.state.insts.get('main:write')?.halt?.id ?? 'no halt';
+    expect((await e.send(command('resumeHalt', 'run1', { halt, action: 'retry' }))).status).toBe(200);
     await settled(e, 'run1');
     expect((await e.get('/v1/runs')).body).toMatchObject({ runs: [{ runId: 'run1', status: 'ended' }] });
   }

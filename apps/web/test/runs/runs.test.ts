@@ -11,7 +11,7 @@ import { SAY_WHAT, cardView, checkAnswer, pastOf, replyTarget } from '../../src/
 import { launchOrder, lastFolder, rowLine, workflowsOf } from '../../src/runs/listModel';
 import { stepTime } from '../../src/runs/graph';
 import { atWork, parseTarget, targetValue } from '../../src/runs/TalkPanel';
-import { agentHint, runVoiceName } from '../../src/runs/words';
+import { agentHint, endWord, runVoiceName } from '../../src/runs/words';
 import { ACTION_WORD, commandsOf, commitExtra, fileFold, folderOrder, folderState, liveSteps, openNote, primaryLabel, repoNameProblem, runBlocker, settingsMissing, runTitle as runButtonTitle } from '../../src/runs/dialogModel';
 import { followLaunches, launch, parseEvent, readFolders, planLaunch, runPath, type LaunchPlan, type LaunchStep, type NeedsItem, type RunFolder, type RunState, type RunSummary, type RunView, type StepStatus } from '../../src/runs/api';
 import { exampleDoc } from '../../src/store/persist';
@@ -309,8 +309,8 @@ describe('NeedsCard view', () => {
       asks: undefined,
       question: 'Tests failed three times',
       answers: [
-        { id: 'retry', label: 'Retry', consequence: 'Retry: runs Implement again' },
-        { id: 'abandon', label: 'Abandon…', needsComment: true, consequence: 'Abandon: ends the run for good' },
+        { id: 'retry', label: 'Retry', consequence: 'Runs Implement again from its brief', takesNote: true },
+        { id: 'abandon', label: 'Abandon…', needsComment: true, consequence: 'Ends the run for good' },
       ],
       show: [],
     });
@@ -321,7 +321,21 @@ describe('NeedsCard view', () => {
       ['abandon', false, true],
     ]);
     expect(v.comment).toBe(true); // an optional note goes with Retry
-    expect(v.commentLabel).toContain("Note for the retry");
+    expect(v.commentLabel).toContain('Note for the retry');
+  });
+  it('a halt whose way on reaches no agent takes no note; one with Continue asks for a note for the agent (ADR-0051)', () => {
+    const base = { kind: 'halt' as const, asks: undefined, question: 'Lint failed', show: [] };
+    const none = cardView(gate({ ...base, answers: [{ id: 'retry', label: 'Retry', consequence: 'Runs Lint again' }, { id: 'abandon', label: 'Abandon…', needsComment: true }] }), now);
+    expect(none.comment).toBe(false);
+    const cont = cardView(
+      gate({ ...base, answers: [{ id: 'retry', label: 'Retry', takesNote: true }, { id: 'continue', label: 'Continue', needsComment: true }, { id: 'abandon', label: 'Abandon…', needsComment: true }] }),
+      now,
+    );
+    expect(cont.comment).toBe(true);
+    expect(cont.commentLabel).toBe('Note for the agent: what to do differently');
+    expect(checkAnswer({ needsComment: true }, ' ')).toBe(SAY_WHAT);
+    const went = gate({ ...base, answers: [], answered: { answer: 'continue', label: 'Continue', at: '2026-11-30T07:33:00Z', by: 'you' } });
+    expect(cardView(went, now, true, 'done').head).toBe('Approve design passed after it continued');
   });
   it('a permission keeps the agent’s option names; reject is never the primary', () => {
     const p = gate({
@@ -640,5 +654,18 @@ describe('the message box answers an open question (replyTarget)', () => {
     const t = replyTarget([q('a', { answers: [{ id: 'yes', label: 'Yes' }, { id: 'no', label: 'No' }] })]);
     expect(t).toMatchObject({ item: { id: 'a' } });
     expect(t?.answer).toBeUndefined();
+  });
+});
+
+describe('an End block reads the one run state (runs (r))', () => {
+  it('never says the run has not reached its end beside a run that has finished', () => {
+    expect(endWord('done', true, false)).toBe('The run reached its end.');
+    expect(endWord('done', true, true)).toBe('This workflow reached its end.');
+    expect(endWord('running', false, false)).toBe('The run has not reached its end yet.');
+    expect(endWord('needs-you', false, true)).toBe('This workflow has not reached its end yet.');
+    expect(endWord('done', false, false)).toBe('The run finished at another end.');
+    expect(endWord('done', false, true)).toBe('This workflow ended at another end.');
+    expect(endWord('failed', false, false)).toBe('The run ended without reaching it: failed.');
+    expect(endWord('abandoned', false, true)).toBe('The run ended without reaching it: abandoned.');
   });
 });

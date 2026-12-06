@@ -3,9 +3,12 @@
  * `Story` takes each update in order and says what to report. Text is gathered and reported in
  * whole pieces (when a tool call starts, when the agent switches between thinking and talking, and
  * when the turn ends), never one event per streamed chunk, so the run log holds sentences, not
- * tokens (R5). A tool call is reported once, when it ends.
+ * tokens (R5). A tool call is reported when it starts and again whenever what it shows changes (its
+ * words, its status, the paths it touched), each report carrying the call's id, so a call that is
+ * still running is on the page while it runs (ADR-0051). Once it has ended it is never reported
+ * again.
  */
-import type { Progress } from '@flowbench/contracts';
+import { MODELS_MAX, type Progress } from '@flowbench/contracts';
 
 /** A report the engine records (a permission is asked another way). */
 export type Report = Exclude<Progress, { kind: 'permission' }>;
@@ -19,8 +22,16 @@ interface Call {
   detail?: string;
   tool?: string;
   paths: string[];
-  ended: boolean;
+  status: ToolStatus;
+  /** The last report made for this call, as JSON: an update that changes nothing shown is not reported. */
+  shown?: string;
 }
+
+type ToolStatus = 'pending' | 'running' | 'completed' | 'failed';
+/** ACP's tool call statuses, in the log's words (ACP says `in_progress` for running). */
+const STATUSES: Readonly<Record<string, ToolStatus>> = { pending: 'pending', in_progress: 'running', completed: 'completed', failed: 'failed' };
+const statusOf = (v: unknown): ToolStatus | undefined => (typeof v === 'string' && Object.hasOwn(STATUSES, v) ? STATUSES[v] : undefined);
+const ended = (s: ToolStatus): boolean => s === 'completed' || s === 'failed';
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -77,6 +88,8 @@ function errorOf(content: unknown): string | undefined {
 export class Story {
   private said = '';
   private thought = '';
+  /** The model the agent named on its last usage report, when it names one. */
+  private named: string | undefined;
   /** What the agent said since its last tool call: at the end, its last message. */
   private sinceTool = '';
   private readonly calls = new Map<string, Call>();
@@ -109,6 +122,9 @@ export class Story {
         return [{ kind: 'plan', entries: e }];
       }
       case 'usage_update': {
+        const meta = update['_meta'];
+        const named = isObj(meta) ? str(meta['_claude/model']) : undefined;
+        if (named !== undefined) this.named = named;
         const used = num(update['used']);
         const size = num(update['size']);
         if (used === undefined && size === undefined) return [];
@@ -124,6 +140,11 @@ export class Story {
     return [...this.flushThought(), ...this.flushSaid()];
   }
 
+  /** The model the agent named on its last usage report. */
+  model(): string | undefined {
+    return this.named;
+  }
+
   /** The agent's last message: what it said after its last tool call. */
   last(): string {
     return this.sinceTool.trim();
@@ -132,8 +153,10 @@ export class Story {
   private call(u: Obj): Report[] {
     const id = str(u['toolCallId']);
     if (id === undefined) return [];
-    const c = this.calls.get(id) ?? { paths: [], ended: false };
+    const c = this.calls.get(id) ?? { paths: [], status: 'pending' };
     this.calls.set(id, c);
+    // one ending per call: a late repeat of its end (a hook's result) changes nothing
+    if (ended(c.status)) return [];
     const title = str(u['title']);
     if (title !== undefined) c.title = title;
     const kind = str(u['kind']);
@@ -146,24 +169,30 @@ export class Story {
     if (tool !== undefined) c.tool = tool;
     const locations = Array.isArray(u['locations']) ? u['locations'] : [];
     for (const l of locations) if (isObj(l) && typeof l['path'] === 'string' && !c.paths.includes(l['path'])) c.paths.push(l['path']);
-    const out = nested(u) ? [] : [...this.flushThought(), ...this.flushSaid()];
-    if (!nested(u)) this.sinceTool = '';
-    const status = u['status'];
-    if (c.ended || (status !== 'completed' && status !== 'failed')) return out;
-    // one line per call: a late repeat of its end (a hook's result) is not a second line
-    c.ended = true;
-    if (nested(u)) return out;
-    const ok = status === 'completed';
-    const error = ok ? undefined : (errorOf(u['content']) ?? 'failed');
-    out.push({
+    const status = statusOf(u['status']);
+    if (status !== undefined) c.status = status;
+    // a subagent's own calls belong to its parent call's line, not the step's story
+    if (nested(u)) return [];
+    const out = [...this.flushThought(), ...this.flushSaid()];
+    this.sinceTool = '';
+    const done = ended(c.status);
+    const error = c.status === 'failed' ? (errorOf(u['content']) ?? 'failed') : undefined;
+    const line: Report = {
       kind: 'tool',
       name: callName(c),
-      ok,
+      call: id,
+      status: c.status,
+      ...(done ? { ok: c.status === 'completed' } : {}),
       ...(c.tool !== undefined ? { tool: c.tool } : {}),
       ...(c.kind !== undefined ? { act: c.kind } : {}),
       ...(c.paths.length > 0 ? { paths: [...c.paths] } : {}),
       ...(error !== undefined ? { error } : {}),
-    });
+    };
+    const shown = JSON.stringify(line);
+    if (shown !== c.shown) {
+      c.shown = shown;
+      out.push(line);
+    }
     return out;
   }
 
@@ -194,6 +223,59 @@ export function tokensOf(u: unknown): { input: number; output: number; cacheRead
   const cacheRead = num(u['cachedReadTokens']);
   const cacheWrite = num(u['cachedWriteTokens']);
   return { input, output, ...(cacheRead !== undefined ? { cacheRead } : {}), ...(cacheWrite !== undefined ? { cacheWrite } : {}) };
+}
+
+/** A harness's per-model token count (`token_count`, the shape codex-acp and claude-agent-acp share). */
+function countOf(t: unknown): { input: number; output: number; cacheRead?: number; cacheWrite?: number } | undefined {
+  if (!isObj(t)) return undefined;
+  const input = num(t['inputTokens']);
+  const output = num(t['outputTokens']);
+  if (input === undefined || output === undefined) return undefined;
+  const cacheRead = num(t['cachedInputTokens']);
+  const cacheWrite = num(t['cachedWriteTokens']);
+  return { input, output, ...(cacheRead !== undefined ? { cacheRead } : {}), ...(cacheWrite !== undefined ? { cacheWrite } : {}) };
+}
+
+export interface ModelUse {
+  model: string;
+  tokens?: { input: number; output: number; cacheRead?: number; cacheWrite?: number };
+}
+
+/**
+ * Every model a turn's work ran on, with its tokens, as the harness reports them on the prompt's
+ * answer (`_meta.quota.model_usage`: the turn's own accounting, subagents included). Empty when the
+ * harness reports none. Bounded by what the harness sent (at most MODELS_LIMIT rows kept).
+ */
+export function modelsOf(meta: unknown): ModelUse[] {
+  const quota = isObj(meta) ? meta['quota'] : undefined;
+  const rows = isObj(quota) && Array.isArray(quota['model_usage']) ? quota['model_usage'] : [];
+  const out: ModelUse[] = [];
+  for (const r of rows.slice(0, MODELS_LIMIT)) {
+    const model = isObj(r) ? str(r['model']) : undefined;
+    if (model === undefined || !isObj(r)) continue;
+    const tokens = countOf(r['token_count']);
+    out.push({ model, ...(tokens !== undefined ? { tokens } : {}) });
+  }
+  return out;
+}
+
+/** The most model rows one turn keeps: the contract's bound. */
+export const MODELS_LIMIT = MODELS_MAX;
+
+/** All of a count's tokens, cache included. */
+const sum = (t: ModelUse['tokens']): number => (t === undefined ? 0 : t.input + t.output + (t.cacheRead ?? 0) + (t.cacheWrite ?? 0));
+
+/**
+ * The model a turn ran on, as the harness says it: the model that did most of the turn's work by
+ * the harness's own accounting; else the model it named on its last usage report; else the
+ * session's model option, only when the step chose a model (an option the step left alone names
+ * the harness's default, such as "default", which says nothing about the model that ran).
+ * Undefined when the harness tells nothing: the page then shows the model the step asked for.
+ */
+export function ranOn(models: readonly ModelUse[], named: string | undefined, options: unknown, chosen: boolean): string | undefined {
+  let best: ModelUse | undefined;
+  for (const m of models) if (best === undefined || sum(m.tokens) > sum(best.tokens)) best = m;
+  return best?.model ?? named ?? (chosen ? modelOf(options) : undefined);
 }
 
 /** The current value of the session's model option (category "model"), as the agent names it. */

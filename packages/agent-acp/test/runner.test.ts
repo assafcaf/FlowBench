@@ -30,6 +30,7 @@ describe('one agent turn over ACP', () => {
   it('starts the agent as configured, opens a session with the bound servers, and reports what it does', async () => {
     const f = fake({
       usage: { inputTokens: 10, outputTokens: 5, cachedReadTokens: 2 },
+      meta: { quota: { model_usage: [{ model: 'haiku-x', token_count: { inputTokens: 3, outputTokens: 1 } }, { model: 'opus-x', token_count: { inputTokens: 10, outputTokens: 5, cachedInputTokens: 2 } }] } },
       prompt: async ({ sessionId, client }) => {
         const up = (update: unknown) => client.notify(methods.client.session.update, { sessionId, update: update as never });
         await up({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Let me see.' } });
@@ -44,7 +45,18 @@ describe('one agent turn over ACP', () => {
     });
     const c = ctx();
     const end = await acpRunner(options(f)).run(call(c, { bindings: [{ capability: 'tracker', servers: ['tracker'] }] }));
-    expect(end).toEqual({ stopReason: 'end_turn', last: 'Done.', session: 's1', tokens: { input: 10, output: 5, cacheRead: 2 }, model: 'small' });
+    // the model is the one the harness says did the work, not the session's option the step left alone (ADR-0051)
+    expect(end).toEqual({
+      stopReason: 'end_turn',
+      last: 'Done.',
+      session: 's1',
+      tokens: { input: 10, output: 5, cacheRead: 2 },
+      model: 'opus-x',
+      models: [
+        { model: 'haiku-x', tokens: { input: 3, output: 1 } },
+        { model: 'opus-x', tokens: { input: 10, output: 5, cacheRead: 2 } },
+      ],
+    });
     expect(f.log.launches).toEqual([{ command: 'my-agent', args: ['--as', 'writer'], cwd: '/runs/r1/checkout', env: { HOME: '/home/x', WHO: 'writer' } }]);
     expect(f.log.news[0]).toMatchObject({
       cwd: '/runs/r1/checkout',
@@ -57,11 +69,29 @@ describe('one agent turn over ACP', () => {
       { kind: 'session', session: 's1' },
       { kind: 'text', text: 'Let me see.', thought: true },
       { kind: 'text', text: 'Reading first.' },
-      { kind: 'tool', name: 'Read notes.md', ok: true, act: 'read', paths: ['notes.md'] },
+      { kind: 'tool', name: 'Read notes.md', call: 't1', status: 'pending', act: 'read', paths: ['notes.md'] },
+      { kind: 'tool', name: 'Read notes.md', call: 't1', status: 'completed', ok: true, act: 'read', paths: ['notes.md'] },
       { kind: 'usage', used: 10, size: 100 },
       { kind: 'text', text: 'Done.' },
     ]);
     expect(f.log.closed).toBe(1);
+  });
+
+  it('reports no model when the harness names none and the step chose none: its option then only says "default"', async () => {
+    const f = fake({});
+    const end = await acpRunner(options(f)).run(call(ctx()));
+    expect(end.model).toBeUndefined();
+    expect(end).not.toHaveProperty('models');
+  });
+
+  it('a step that chose no model still gets the model the harness named on its usage report', async () => {
+    const f = fake({
+      prompt: async ({ sessionId, client }) => {
+        await client.notify(methods.client.session.update, { sessionId, update: { sessionUpdate: 'usage_update', used: 1, size: 2, _meta: { '_claude/model': 'sonnet-x' } } as never });
+        return 'end_turn';
+      },
+    });
+    expect((await acpRunner(options(f)).run(call(ctx()))).model).toBe('sonnet-x');
   });
 
   it('continues the session the engine names: resume, or load without replaying the history', async () => {

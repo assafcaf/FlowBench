@@ -167,3 +167,26 @@ describe('where a request inside a copy is answered', () => {
     expect(placeOf(doc, ship, v, 'nope')).toBeUndefined();
   });
 });
+
+describe('a request names its step by ids (ADR-0051 item 4, authoring #24)', () => {
+  it('opens the copy and the step its ids name, inside a copy too, never a position in its key', async () => {
+    const { placeOf, stepOfItem } = await import('../../src/runs/workspaceModel');
+    const { workflowOf } = await import('../../src/runs/graph');
+    const { atIn } = await import('../../src/runs/copies');
+    const ship = workflowOf(doc, 'ship')!;
+    const build = workflowOf(doc, 'build')!;
+    const halt = { id: 'h2', kind: 'halt', key: 'build.2.implement', at: { workflow: 'build', step: 'implement', copy: '2', attempt: 1 }, step: 'Implement', question: 'Tests failed', answers: [{ id: 'retry', label: 'Retry' }], show: [] };
+    const gate = { id: 'g2', kind: 'gate', key: 'ship.approve-spec', at: { workflow: 'ship', step: 'approve-spec' }, step: 'Approve spec', question: 'Build this?', answers: [], show: [] };
+    const v = { ...run, items: [halt, gate] } as unknown as RunView;
+    expect(placeOf(doc, ship, v, 'h2')).toEqual({ path: [{ block: 'build', copy: '2' }], step: 'implement' });
+    expect(placeOf(doc, ship, v, 'g2')).toEqual({ path: [], step: 'approve-spec' });
+    // at the top, a copy's request is no step of this level; in its copy, it is its step
+    expect(stepOfItem({ wf: ship }, halt)).toBeUndefined();
+    expect(stepOfItem({ wf: build }, { ...halt, at: atIn(halt.at, '2')! })).toBe('implement');
+    expect(stepOfItem({ wf: build }, { at: { workflow: 'build', step: 'nope' } })).toBeUndefined();
+    expect(stepOfItem({ wf: ship }, { key: 'ship.approve-spec.2' })).toBe('approve-spec');
+    expect(stepOfItem({ wf: ship }, {})).toBeUndefined();
+    expect(atIn({ workflow: 'build', step: 'x', copy: '2-1' }, '2')).toEqual({ workflow: 'build', step: 'x', copy: '1' });
+    expect(atIn({ workflow: 'build', step: 'x', copy: '3' }, '2')).toBeUndefined();
+  });
+});

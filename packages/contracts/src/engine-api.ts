@@ -1,5 +1,5 @@
 /**
- * The engine service's API, `engine-api/1` (docs/engine-service-spec.md §3): how a client (the
+ * The engine service's API, `engine-api/2` (docs/engine-service-spec.md §3): how a client (the
  * Gateway) reaches the engine process over HTTP. The engine core's own contract (`engine/1`,
  * engine.ts) says what a command and an event are; this file says how they travel: a command in
  * an envelope with a required idempotency key, an answer, bounded pages, and stream frames.
@@ -11,7 +11,8 @@ import { z } from 'zod';
 import { Actor, type ErrorCode } from './envelope.js';
 import { EngineCommands } from './engine.js';
 
-export const ENGINE_API_CONTRACT = 'engine-api/1.6';
+// 2.0: `retry` is gone; every halt goes on through `resumeHalt` (ADR-0051). Not additive, so a new major (ADR-0055).
+export const ENGINE_API_CONTRACT = 'engine-api/2.0';
 export const ENGINE_API_SERVICE = 'engine-api';
 
 /** The header every request names its contract in, and the one that carries the service token. */
@@ -72,7 +73,7 @@ export const CommandAnswer = z.strictObject({ runId: RunId, seq: z.number().int(
 export type CommandAnswer = z.infer<typeof CommandAnswer>;
 
 /** Where a run is, as a list shows it: the fold's own words (engine core), never a second guess. */
-/** 1.3: `halted`, a step halted and the run waits on the person's Retry or Abandon (it was `running`). */
+/** 1.3: `halted`, a step halted and the run waits on the person (`resumeHalt` or `abandon`; it was `running`). */
 export const RunStatus = z.enum(['running', 'halted', 'stopped', 'ended', 'faulted']);
 export type RunStatus = z.infer<typeof RunStatus>;
 

@@ -87,7 +87,7 @@ describe('the Assistant through the Gateway', () => {
     const sent = await w.call(`/v1/assistant/conversations/${id}/turns`, { method: 'POST', session: assaf, key: newKey(), body: { text: 'hello' } });
     expect(sent).toMatchObject({ status: 200, body: { conversation: id, seq: 1 } });
     // read the stream through the Gateway until the turn has ended
-    const r = await fetch(`${gwUrl(w)}/v1/assistant/conversations/${id}/stream`, { headers: { authorization: `Bearer ${assaf}`, 'flowbench-contract': 'gateway/1.0', 'last-event-id': '0' } });
+    const r = await fetch(`${gwUrl(w)}/v1/assistant/conversations/${id}/stream`, { headers: { authorization: `Bearer ${assaf}`, 'flowbench-contract': 'gateway/2.0', 'last-event-id': '0' } });
     expect(r.status).toBe(200);
     const body = r.body;
     if (body === null) throw new Error('no body');

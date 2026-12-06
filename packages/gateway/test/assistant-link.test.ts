@@ -71,7 +71,7 @@ describe('the Gateway\'s link to the Assistant', () => {
 
   it('a stream that breaks is reported and ended', async () => {
     const { w, s } = await gw(await fake());
-    const r = await fetch(`${w.gw.url}/v1/assistant/conversations/c1/stream`, { headers: { authorization: `Bearer ${s}`, 'flowbench-contract': 'gateway/1.0' } });
+    const r = await fetch(`${w.gw.url}/v1/assistant/conversations/c1/stream`, { headers: { authorization: `Bearer ${s}`, 'flowbench-contract': 'gateway/2.0' } });
     expect(r.status).toBe(200);
     await r.text().catch(() => '');
     // the Gateway notices the break when it reads on; wait for its report

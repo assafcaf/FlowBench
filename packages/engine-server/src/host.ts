@@ -425,7 +425,7 @@ export class RunHost {
 type Proven =
   | { type: 'start'; body: z.infer<typeof StartBody> }
   | { type: 'answer'; body: z.infer<typeof EngineCommands.answer> }
-  | { type: 'retry'; body: z.infer<typeof EngineCommands.retry> }
+  | { type: 'resumeHalt'; body: z.infer<typeof EngineCommands.resumeHalt> }
   | { type: 'message'; body: z.infer<typeof EngineCommands.message> }
   | { type: 'abandon'; body: z.infer<typeof EngineCommands.abandon> }
   | { type: 'stop' }
@@ -450,8 +450,8 @@ function prove(type: EngineCommandType, req: CommandRequest): Result<Proven> {
       const r = check(EngineCommands.answer, req.body);
       return r.ok ? ok({ type, body: r.value }) : r;
     }
-    case 'retry': {
-      const r = check(EngineCommands.retry, req.body);
+    case 'resumeHalt': {
+      const r = check(EngineCommands.resumeHalt, req.body);
       return r.ok ? ok({ type, body: r.value }) : r;
     }
     case 'message': {
@@ -480,8 +480,8 @@ function apply(run: Run, c: Proven, by: string, key: string): Promise<void> {
       return run.start({ ...c.body, key });
     case 'answer':
       return run.answer({ ...c.body, by, key });
-    case 'retry':
-      return run.retry({ ...c.body, key });
+    case 'resumeHalt':
+      return run.resumeHalt({ ...c.body, key });
     case 'message':
       return run.message({ ...c.body, by, key });
     case 'abandon':

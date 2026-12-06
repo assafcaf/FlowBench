@@ -249,7 +249,9 @@ describe('a person\'s runs (GW4, GW5, GW6)', () => {
       expect(await w.call(`/v1/runs/${runId}/commands`, { method: 'POST', session, body: { type: 'stop', body: {} } })).toMatchObject({ status: 400, body: { message: expect.stringContaining('idempotency-key') as string } });
       expect(await w.call(`/v1/runs/${runId}/commands`, { method: 'POST', session, key: 'has space', body: { type: 'stop', body: {} } })).toMatchObject({ status: 400 });
       expect(await w.call(`/v1/runs/${runId}/commands`, { method: 'POST', session, key: newKey(), body: { type: 'start', body: {} } })).toMatchObject({ status: 400, body: { message: expect.stringContaining('a command type is one of answer') as string } });
-      expect(await w.call(`/v1/runs/${runId}/commands`, { method: 'POST', session, key: newKey(), body: { type: 'retry', body: { inst: 'main:nope' } } })).toMatchObject({ status: 404, body: { message: 'No step main:nope in this run.' } });
+      expect(await w.call(`/v1/runs/${runId}/commands`, { method: 'POST', session, key: newKey(), body: { type: 'resumeHalt', body: { halt: 'halt99', action: 'retry' } } })).toMatchObject({ status: 404, body: { message: expect.stringContaining('Nothing in this run waits on halt99') as string } });
+      // retry is gone since gateway/2.0: every halt goes on through resumeHalt (ADR-0051)
+      expect(await w.call(`/v1/runs/${runId}/commands`, { method: 'POST', session, key: newKey(), body: { type: 'retry', body: { inst: 'main:nope' } } })).toMatchObject({ status: 400 });
       expect((await w.call(`/v1/runs/${runId}/commands`, { method: 'POST', session, key: newKey(), body: { type: 'stop', body: {} } })).status).toBe(200);
       expect((await w.call(`/v1/runs/${runId}/commands`, { session })).status).toBe(405);
       expect((await w.call(`/v1/runs/${runId}/events`, { method: 'POST', session })).status).toBe(405);

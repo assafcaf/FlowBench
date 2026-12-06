@@ -12,7 +12,10 @@ import { z } from 'zod';
 import { check, fail, ok, type Result } from './envelope.js';
 import { PLAN_LIMITS, RunPlanSchema } from './runplan.js';
 
-export const ENGINE_CONTRACT = 'engine/1.0';
+// 1.1: a halt names its kind, `HaltResumed` (ADR-0051), tool calls reported from their start (`call`, `status`), the model a turn ran on (`models`). A log started at 1.0 stays readable.
+export const ENGINE_CONTRACT = 'engine/1.1';
+/** Every event contract a run's log may name in its RunStarted: a minor only adds. */
+export const ENGINE_CONTRACTS = ['engine/1.0', ENGINE_CONTRACT] as const;
 
 export type ScopeId = string;
 export type InstanceId = string;
@@ -89,8 +92,29 @@ const key = z.string().min(1).max(200).optional();
 export const Answer = z.object({ item: z.string().min(1), answer: z.string().min(1), comment: z.string().optional(), key });
 export type Answer = z.infer<typeof Answer>;
 
-export const Retry = z.object({ inst: z.string().min(1), note: z.string().optional(), key });
-export type Retry = z.infer<typeof Retry>;
+/**
+ * What stopped a step (ADR-0051), each with its own id (`halt<seq>`, the seq of its `Halted`):
+ * - `step`: the step fell short of what the workflow asks (an output not written, a script that
+ *   failed, a check out of tries, a nested workflow that ended unsuccessfully, …);
+ * - `conflict`: its work conflicts with work merged since it began;
+ * - `loop`: a loop sent the run back as often as it may;
+ * - `crash`: it was working when the engine went down, so it may have done part of its work;
+ * - `worker`: the platform could not do what the step needed (its worker failed, an agent not signed in).
+ */
+export const HaltKind = z.enum(['step', 'conflict', 'loop', 'crash', 'worker']);
+export type HaltKind = z.infer<typeof HaltKind>;
+
+/**
+ * How a halted step goes on (ADR-0051): `retry` does its work again (an agent step from its brief,
+ * a conflicting item on the run branch as it is now, a loop one more try); `continue` goes on in
+ * the agent's own session, telling it the note. Which a halt allows is `haltActions` (@flowbench/engine).
+ */
+export const HaltAction = z.enum(['retry', 'continue']);
+export type HaltAction = z.infer<typeof HaltAction>;
+
+/** The one way on from a halt (ADR-0051): the halt's id, how, and the person's note for the next turn. */
+export const ResumeHalt = z.object({ halt: z.string().min(1), action: HaltAction, note: z.string().optional(), key });
+export type ResumeHalt = z.infer<typeof ResumeHalt>;
 
 /** Words for an agent while it works (steering); refused when it is not working. */
 export const Message = z.object({ inst: z.string().min(1), text: z.string().min(1), key });
@@ -104,7 +128,7 @@ export type Resume = z.infer<typeof Resume>;
 export const Abandon = z.object({ why: z.string().min(1), key });
 export type Abandon = z.infer<typeof Abandon>;
 
-export const EngineCommands = { start: StartRun, answer: Answer, retry: Retry, message: Message, stop: Stop, resume: Resume, abandon: Abandon } as const;
+export const EngineCommands = { start: StartRun, answer: Answer, resumeHalt: ResumeHalt, message: Message, stop: Stop, resume: Resume, abandon: Abandon } as const;
 
 /* ─────────── effects: what the engine asks a worker to do ─────────── */
 
@@ -191,12 +215,19 @@ export const EffectInput = z.discriminatedUnion('kind', [
 export type EffectInput = z.infer<typeof EffectInput>;
 export type EffectKind = EffectInput['kind'];
 
+/** The most models one turn reports (a harness's per-model accounting: the main model, a small one, subagents' own). */
+export const MODELS_MAX = 16;
+
 export const EffectResult = z.union([
   z.strictObject({ kind: z.literal('commit') }),
   z.strictObject({ kind: z.literal('worktree'), dir: nonEmpty, branch: nonEmpty }),
   z.strictObject({ kind: z.literal('snapshot'), hashes }),
-  /** `model`: the model the turn ran on, as the harness names it (absent when it does not say). */
-  z.strictObject({ kind: z.literal('turn'), stopReason: nonEmpty, last: str, session: nonEmpty.optional(), error: nonEmpty.optional(), hashes, tokens: tokens.optional(), model: nonEmpty.optional() }),
+  /**
+   * `model`: the model the turn ran on, as the harness reports it after the step's model was applied
+   * (absent when it says none: the run page then shows the model the step asked for, marked so).
+   * `models` (1.1): every model the turn's work ran on with its tokens, when the harness reports them.
+   */
+  z.strictObject({ kind: z.literal('turn'), stopReason: nonEmpty, last: str, session: nonEmpty.optional(), error: nonEmpty.optional(), hashes, tokens: tokens.optional(), model: nonEmpty.optional(), models: z.array(z.strictObject({ model: nonEmpty, tokens: tokens.optional() })).max(MODELS_MAX).optional() }),
   z.strictObject({ kind: z.literal('check'), passed: z.boolean(), output: str }),
   z.strictObject({ kind: z.literal('script'), passed: z.boolean(), output: str, report: str.optional() }),
   z.strictObject({ kind: z.literal('list'), lines: z.array(str).max(PLAN_LIMITS.items + 1).nullable() }),
@@ -230,7 +261,23 @@ export const Progress = z.discriminatedUnion('kind', [
   /** The agent session the turn runs in (known before it ends). */
   z.strictObject({ kind: z.literal('session'), session: nonEmpty }),
   z.strictObject({ kind: z.literal('text'), text: str, thought: z.boolean().optional() }),
-  z.strictObject({ kind: z.literal('tool'), name: nonEmpty, ok: z.boolean().optional(), tool: str.optional(), act: str.optional(), paths: z.array(str).optional(), error: str.optional() }),
+  /**
+   * A tool call, reported when it starts and on every update that changes what it shows (ADR-0051).
+   * `call` (1.1): the call's own id, the same on each report; `status` (1.1): `pending` or
+   * `running` while it works, `completed` or `failed` once. A report with no `call` (1.0) is one
+   * finished call; `ok` says how it ended.
+   */
+  z.strictObject({
+    kind: z.literal('tool'),
+    name: nonEmpty,
+    call: nonEmpty.optional(),
+    status: z.enum(['pending', 'running', 'completed', 'failed']).optional(),
+    ok: z.boolean().optional(),
+    tool: str.optional(),
+    act: str.optional(),
+    paths: z.array(str).optional(),
+    error: str.optional(),
+  }),
   /** How full its context is, and tokens so far (its harness's own count). */
   z.strictObject({ kind: z.literal('usage'), used: z.number().nonnegative().optional(), size: z.number().nonnegative().optional(), tokens: tokens.optional() }),
   z.strictObject({ kind: z.literal('plan'), entries: z.array(z.strictObject({ content: str, status: str })) }),
@@ -249,7 +296,7 @@ export const EngineEventBody = z.discriminatedUnion('type', [
   /** Everything the run is pinned to (finding F3), and the contract that wrote the log (F17). */
   z.strictObject({
     type: z.literal('RunStarted'),
-    contract: z.literal(ENGINE_CONTRACT),
+    contract: z.enum(ENGINE_CONTRACTS),
     runId: nonEmpty,
     plan: RunPlanSchema,
     project: nonEmpty,
@@ -325,8 +372,12 @@ export const EngineEventBody = z.discriminatedUnion('type', [
     feedback: str.optional(),
   }),
   z.strictObject({ type: z.literal('Jumped'), from: inst, to: inst, skipped: z.array(inst) }),
-  z.strictObject({ type: z.literal('Halted'), inst, why: nonEmpty, loop: nonEmpty.optional(), redo: inst.optional() }),
+  /** A step stops and the person decides (ADR-0051). Its id is `halt<seq>`; `kind` (1.1; a 1.0 log's is read from `redo` and `loop`). */
+  z.strictObject({ type: z.literal('Halted'), inst, why: nonEmpty, kind: HaltKind.optional(), loop: nonEmpty.optional(), redo: inst.optional() }),
+  /** 1.0 only: the Retry a 1.0 log holds. It is read as `HaltResumed`; the engine no longer writes it. */
   z.strictObject({ type: z.literal('RetryPressed'), inst, note: str.optional(), key: nonEmpty.optional() }),
+  /** 1.1: the person's way on from halt `halt` of `inst` (the `resumeHalt` command); the note goes to the next turn of the step that works next. */
+  z.strictObject({ type: z.literal('HaltResumed'), halt: nonEmpty, inst, action: HaltAction, note: str.optional(), key: nonEmpty.optional() }),
   z.strictObject({ type: z.literal('ScopeEnded'), scope: nonEmpty, result: nonEmpty }),
   z.strictObject({ type: z.literal('Stopped'), key: nonEmpty.optional() }),
   /** `crash`: the engine opened a run that was working when it went down (not a person's Resume after Stop). */

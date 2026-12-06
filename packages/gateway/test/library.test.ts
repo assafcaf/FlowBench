@@ -41,7 +41,7 @@ describe('the Library through the Gateway (docs/library-spec.md §6)', () => {
       expect((await w.call('/v1/library', { session: assaf })).status).toBe(405);
       expect(await w.call('/v1/library', { method: 'POST', session: assaf, key: 'has space', body: list })).toMatchObject({ status: 400 });
       expect(await w.call('/v1/library', { method: 'POST', session: assaf, body: { ...list, v: 2 } })).toMatchObject({ status: 400 });
-      const raw = await fetch(`${w.gw.url}/v1/library`, { method: 'POST', headers: { 'flowbench-contract': 'gateway/1.1', authorization: `Bearer ${assaf}` }, body: '{' });
+      const raw = await fetch(`${w.gw.url}/v1/library`, { method: 'POST', headers: { 'flowbench-contract': 'gateway/2.0', authorization: `Bearer ${assaf}` }, body: '{' });
       expect(raw.status).toBe(400);
       // the Library is one of the Gateway's readiness checks
       expect(await (await fetch(`${w.gw.url}/readyz`)).json()).toMatchObject({ checks: expect.arrayContaining([{ name: 'library', ok: true }]) as unknown });

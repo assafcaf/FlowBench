@@ -11,7 +11,7 @@ import * as talks from './talks';
 
 /* ───────── the server's shapes: one definition, in @flowbench/schema (runs.ts) ───────── */
 
-export type { Tokens, RunState, StepStatus, CopyRow, CopyMerge, CopyPass, CopySet, AnswerOption, NeedsItem, RunSummary, Lane, Tally, TranscriptLine, TalkAction, TalkLine, TalkPermission, Talk, RunEvent, LaunchStage, StageState, LaunchStep, LaunchPlan, CarryRow, UpdatePlan, FolderInfo, FolderCommand, FolderInput, FileListing, DeletePlan, RepoClone } from '@flowbench/schema';
+export type { Tokens, RunState, StepStatus, StepRef, CopyRow, CopyMerge, CopyPass, CopySet, AnswerOption, NeedsItem, RunSummary, Lane, Tally, TranscriptLine, TalkAction, TalkLine, TalkPermission, Talk, RunEvent, LaunchStage, StageState, LaunchStep, LaunchPlan, CarryRow, UpdatePlan, FolderInfo, FolderCommand, FolderInput, FileListing, DeletePlan, RepoClone } from '@flowbench/schema';
 
 /** A step row as the page holds it: the server's, plus what the page works out itself. */
 export type StepRow = WireStepRow & {

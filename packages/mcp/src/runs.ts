@@ -196,7 +196,7 @@ export function needRow(i: NeedsItem, run?: RunSummary): Record<string, unknown>
     ...(i.asks ? { asks: i.asks } : {}),
     question: i.kind === 'question' ? cut(i.question, 4000) : cut(i.question, 1200),
     ...(i.tool ? { tool: { title: i.tool.title, ...(i.tool.detail ? { detail: cut(i.tool.detail, 1200) } : {}) } } : {}),
-    answers: i.answers.map((a) => ({ id: a.id, label: a.label, ...(a.needsComment ? { needsComment: true } : {}), ...(a.consequence ? { consequence: a.consequence } : {}) })),
+    answers: i.answers.map((a) => ({ id: a.id, label: a.label, ...(a.needsComment ? { needsComment: true } : {}), ...(a.takesNote ? { takesNote: true } : {}), ...(a.consequence ? { consequence: a.consequence } : {}) })),
     ...(i.show.length ? { evidence: i.show.map((s) => s.path) } : {}),
     since: i.since,
   };
@@ -486,7 +486,7 @@ export const RUN_TOOLS: RunToolDef[] = [
     name: 'list_needs',
     title: 'What waits on a person',
     description:
-      'Everything open across runs (or in one run) that waits on a person: gates to approve or reject, halted steps (retry or abandon), questions an agent asked, and permission requests for a tool call. Each item has its id, the question, evidence files and the answer options for answer_need.',
+      'Everything open across runs (or in one run) that waits on a person: gates to approve or reject, halted steps (retry, continue in the agent session, or abandon), questions an agent asked, and permission requests for a tool call. Each item has its id, the question, evidence files and the answer options for answer_need.',
     input: { run: RID.optional() },
     readOnly: true,
     run: async (c, _ctx, a) => {
@@ -504,7 +504,7 @@ export const RUN_TOOLS: RunToolDef[] = [
     name: 'answer_need',
     title: 'Answer what waits',
     description:
-      'Answer one item from list_needs or get_run: `answer` is one of its answer option ids (a gate decision such as approve or reject, retry or abandon for a halt, an option id for a permission). A question takes your reply as `comment` (or as `answer`). Give `comment` when the option needsComment. The answer goes to the run exactly as the app would send it.',
+      'Answer one item from list_needs or get_run: `answer` is one of its answer option ids (a gate decision such as approve or reject, retry, continue or abandon for a halt, an option id for a permission). A question takes your reply as `comment` (or as `answer`). Give `comment` when the option needsComment (continue and abandon); a halt retry takes it as a note for the agent when the option says takesNote. The answer goes to the run exactly as the app would send it.',
     input: {
       item: z.string().describe('The item id.'),
       answer: z.string().optional().describe('An answer option id. For a question: your reply.'),

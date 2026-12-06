@@ -222,7 +222,19 @@ export function stepOfLane(s: Scope, lane: Lane): Slug | undefined {
 export function itemsOf(s: Scope, id: Slug): NeedsItem[] {
   const own = `${s.wf.id}.${id}`;
   const lanes = new Set(below(laneTree(s.run.lanes, own)).map((n) => n.lane.id));
-  return s.run.items.filter((i) => (i.key && (i.key === own || i.key.startsWith(`${own}.`))) || (i.lane && lanes.has(i.lane)));
+  return s.run.items.filter((i) => stepOfItem(s, i) === id || (i.lane && lanes.has(i.lane)));
+}
+
+/**
+ * The step of this level a request waits on, by its ids (ADR-0051 item 4: a link names the step,
+ * never a position): its workflow is this level's and it is in no copy below it. A run recorded
+ * before items named their step falls back to its key, matched whole against this level's steps.
+ */
+export function stepOfItem(s: Pick<Scope, 'wf'>, i: Pick<NeedsItem, 'at' | 'key'>): Slug | undefined {
+  if (i.at !== undefined) return i.at.workflow === s.wf.id && i.at.copy === undefined && s.wf.steps.some((x) => x.id === i.at?.step) ? i.at.step : undefined;
+  const key = i.key;
+  if (key === undefined) return undefined;
+  return s.wf.steps.find((x) => key === `${s.wf.id}.${x.id}` || key.startsWith(`${s.wf.id}.${x.id}.`))?.id;
 }
 
 /** The step to select first: what needs you, else what works, else the last that ended. */
@@ -307,9 +319,8 @@ export function placeOf(doc: WorkflowFile, root: Workflow, run: RunView, id: str
     const it = s.run.items.find((i) => i.id === id);
     if (!it) return undefined;
     const lane = it.lane ? (s.run.lanes ?? []).find((l) => l.id === it.lane) : undefined;
-    const key = lane?.key ?? it.key;
-    const [wf, st] = key?.split('.') ?? [];
-    if (wf !== s.wf.id || !st || !s.wf.steps.some((x) => x.id === st)) return undefined;
+    const st = stepOfItem(s, lane ?? it);
+    if (st === undefined) return undefined;
     return { path: s.path, step: st, ...(lane ? { lane: lane.id } : {}) };
   };
   const walk = (path: Level[], depth: number): ReturnType<typeof placeOf> => {

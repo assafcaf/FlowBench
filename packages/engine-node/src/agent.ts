@@ -49,6 +49,8 @@ export interface TurnEnd {
   tokens?: { input: number; output: number; cacheRead?: number; cacheWrite?: number };
   /** The model that answered, as the harness reports it. */
   model?: string;
+  /** Every model the turn's work ran on, with its tokens, as the harness reports them (ADR-0051). */
+  models?: Array<{ model: string; tokens?: { input: number; output: number; cacheRead?: number; cacheWrite?: number } }>;
 }
 
 export type TurnRunner = (c: TurnCall) => Promise<TurnEnd>;
@@ -96,6 +98,7 @@ export async function runTurn(ws: Workspace, runner: TurnRunner, e: Extract<Effe
     ...(end.error !== undefined ? { error: end.error } : {}),
     ...(end.tokens !== undefined ? { tokens: end.tokens } : {}),
     ...(end.model !== undefined ? { model: end.model } : {}),
+    ...(end.models !== undefined && end.models.length > 0 ? { models: end.models } : {}),
     // what its outputs hold now, where it worked
     hashes: ws.hashes(e.outputs, e.cwd),
   };

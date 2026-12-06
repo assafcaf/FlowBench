@@ -98,6 +98,9 @@
 .fb-rlog .x-ok { display: inline-flex; vertical-align: -2px; }
 .fb-rlog .x-ok.is-done { color: var(--done-fg); }
 .fb-rlog .x-ok.is-failed { color: var(--failed-fg); }
+.fb-rlog .x-ok.is-running { color: var(--running-fg); gap: 4px; align-items: baseline; }
+.fb-rlog .x-ok.is-running .x-el { font-variant-numeric: tabular-nums; }
+.fb-rlog .x-ok.is-neutral { color: var(--fg-3); }
 .fb-rlog .is-event .x-body { font: var(--text-label); color: var(--fg); }
 .fb-rlog .x-mk { display: inline-flex; vertical-align: -2px; }
 .fb-rlog .x-mk.is-done { color: var(--done-fg); }

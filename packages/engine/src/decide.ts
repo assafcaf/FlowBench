@@ -124,11 +124,23 @@ function startInputs(s: RunState, sc: ScopeState, wf: PlanWf): Ev[] | undefined 
     if (TERMINAL.has(st.status)) continue;
     // halted (the files could not be written): only the person moves it, with Retry
     if (st.status === 'halted' || st.effect) return undefined;
-    if (st.phase === 'failed') return [{ type: 'Halted', inst: id, why: st.error ?? 'Its inputs could not be written.' }];
+    const fell = broke(st, 'Its inputs could not be written.');
+    if (fell) return fell;
     if (st.phase === 'files:done') return [{ type: 'InstanceDone', inst: id }];
     return [effect(id, { kind: 'files', inst: id, copy: [], write })];
   }
   return 'done';
+}
+
+/**
+ * A step whose effect the worker could not do (`worker`: the platform's failure, an agent not
+ * signed in), or that was working when the engine went down (`crash`, decision D6), halts and the
+ * person decides (ADR-0051). Undefined when neither happened.
+ */
+function broke(st: InstState, otherwise = 'It could not be done.'): Ev[] | undefined {
+  if (st.phase === 'crashed') return [{ type: 'Halted', inst: st.id, kind: 'crash', why: st.error ?? otherwise }];
+  if (st.phase === 'failed') return [{ type: 'Halted', inst: st.id, kind: 'worker', why: st.error ?? otherwise }];
+  return undefined;
 }
 
 function ready(s: RunState, id: InstanceId, line?: string): Ev {
@@ -149,7 +161,8 @@ function step(s: RunState, sc: ScopeState, wf: PlanWf, p: PlanStep): Ev[] | unde
   if (!st) return p.kind === 'trigger' ? [{ type: 'InstanceDone', inst: id }] : [ready(s, id)];
   // done, halted or waiting on the person: only the person moves it
   if (TERMINAL.has(st.status) || st.status === 'halted' || st.status === 'waiting-person') return undefined;
-  if (st.phase === 'failed') return [{ type: 'Halted', inst: id, why: st.error ?? 'It could not be done.' }];
+  const fell = broke(st);
+  if (fell) return fell;
   switch (p.kind) {
     case 'trigger':
       return [{ type: 'InstanceDone', inst: id }];
@@ -176,7 +189,7 @@ function keyInst(sc: ScopeState, key: string): InstanceId | undefined {
 }
 
 function route(s: RunState, sc: ScopeState, wf: PlanWf, r: PlanRoute, inst: InstanceId, feedback: string | undefined, why: string): Ev[] {
-  if ('halt' in r) return [{ type: 'Halted', inst, why }];
+  if ('halt' in r) return [{ type: 'Halted', inst, kind: 'step', why }];
   if ('go' in r) {
     const skips: Ev[] = [];
     for (const k of r.go.skip) {
@@ -193,7 +206,7 @@ function loop(s: RunState, sc: ScopeState, wf: PlanWf, l: PlanLoop, from: Instan
   const key = `${sc.id}|${l.key}`;
   const count = (s.loops.get(key) ?? 0) + 1;
   if (count <= l.max) return [wentBack(sc, l, key, count, from, feedback)];
-  if (l.exhausted === 'halt') return [{ type: 'Halted', inst: from, why: `Sent back ${times(l.max)}; no tries left`, loop: key }];
+  if (l.exhausted === 'halt') return [{ type: 'Halted', inst: from, kind: 'loop', why: `Sent back ${times(l.max)}; no tries left`, loop: key }];
   const to = instId(sc.id, l.exhausted);
   const at = (id: string) => wf.stages.findIndex((x) => x.includes(id));
   const upTo = Math.max(at(l.exhausted), at(parseInst(from).step));
@@ -266,7 +279,7 @@ function itemStep(s: RunState, sc: ScopeState, p: PlanAgent, plan: PlanItems, st
   if (p.commit && !st.committed) return [effect(st.id, { kind: 'commit', message: `${sc.workflow}: before ${p.name}` })];
   const items = itemsOf(s, sc, plan, st);
   if (items === 'ask') return [listOf(s, sc, st, plan)];
-  if (!Array.isArray(items)) return [{ type: 'Halted', inst: st.id, why: items.why }];
+  if (!Array.isArray(items)) return [{ type: 'Halted', inst: st.id, kind: 'step', why: items.why }];
   const done: InstState[] = [];
   for (const { n, line } of items) {
     const id = instId(sc.id, p.id, n);
@@ -333,7 +346,8 @@ function itemsOf(s: RunState, sc: ScopeState, items: PlanItems, st: InstState): 
  */
 function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: number, line?: string): Ev[] | undefined {
   if (st.effect) return undefined;
-  if (st.phase === 'failed') return [{ type: 'Halted', inst: st.id, why: st.error ?? 'It could not be done.' }];
+  const fell = broke(st);
+  if (fell) return fell;
   const single = n === undefined;
   const who = label(st.id, p.agent);
   const at = { ...(n !== undefined ? { item: n } : {}), attempt: st.attempt };
@@ -346,7 +360,7 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
   if (single && st.phase === 'integrate:done' && st.last?.kind === 'integrate') return integrated(s, p, st, st.last);
   // a repository value the brief needs and nobody set: said before any work starts
   const b = brief(s, sc, p, st, n, line);
-  if (typeof b !== 'string') return [{ type: 'Halted', inst: st.id, why: b.missing }];
+  if (typeof b !== 'string') return [{ type: 'Halted', inst: st.id, kind: 'step', why: b.missing }];
   if (single && p.commit && !st.committed) return [effect(st.id, { kind: 'commit', message: `${sc.workflow}: before ${p.name}` })];
   if (p.worktree && !st.cwd) return [effect(st.id, { kind: 'worktree', inst: st.id, attempt: st.attempt })];
   // after the worktree: what a checkout holds is not this try's work
@@ -356,17 +370,19 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
   // a failed check that printed nothing has nothing to tell the agent: the engine adds no words of its own (finding F1)
   if (lastCheck && (st.checkTries > policy(s).checkTries || st.say === undefined)) {
     const c = must(p.brief.checks[st.check ?? 0], s.runId, `the check that failed at ${st.id}`);
-    return [{ type: 'Halted', inst: st.id, why: lastLines(lastCheck.output) || `The check ${c.name} failed and printed nothing, so there is nothing to send back to ${who}.` }];
+    return [{ type: 'Halted', inst: st.id, kind: 'step', why: lastLines(lastCheck.output) || `The check ${c.name} failed and printed nothing, so there is nothing to send back to ${who}.` }];
   }
   const t = st.turn;
-  if (!t || st.say !== undefined || st.note !== undefined) {
+  // the person's note from a halt (ADR-0051; a 1.0 log's Retry kept it on the step itself)
+  const note = st.note ?? s.notes.get(st.id);
+  if (!t || st.say !== undefined || note !== undefined) {
     const say = st.say ?? st.note;
     const item = line ?? sc.copy?.line;
     const session = st.session;
     // a session goes on only when there is one and words to tell it; else a fresh one starts from the brief
     const fresh = session === undefined || say === undefined;
     const feedback = fresh ? (s.feedback.get(instId(sc.id, p.id)) ?? '') : '';
-    const prompt = [b, feedback, ...(fresh && st.note ? [st.note] : [])].filter(Boolean).join('\n\n');
+    const prompt = [b, feedback, ...(fresh && note ? [note] : [])].filter(Boolean).join('\n\n');
     const needs = p.needs ?? [];
     const bound = s.bindings.filter((x) => needs.some((nd) => nd.capability === x.capability));
     const secret = Object.entries(s.secrets).filter(([name]) => b.includes(`{param:${name}}`));
@@ -395,8 +411,8 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
       }),
     ];
   }
-  if (t.stopReason !== 'end_turn') return [{ type: 'Halted', inst: st.id, why: `${who} ${STOP_WORDS[t.stopReason] ?? `stopped (${t.stopReason})`}` }];
-  if (t.error) return [{ type: 'Halted', inst: st.id, why: t.error }];
+  if (t.stopReason !== 'end_turn') return [{ type: 'Halted', inst: st.id, kind: 'step', why: `${who} ${STOP_WORDS[t.stopReason] ?? `stopped (${t.stopReason})`}` }];
+  if (t.error) return [{ type: 'Halted', inst: st.id, kind: 'step', why: t.error }];
   // its messages first (ADR-0019): each note it wrote anew goes to its receiver if that one works now
   const sent = st.sending;
   if (sent && st.last?.kind === 'deliver') {
@@ -429,9 +445,9 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
     return [{ type: 'AskedPerson', item: NEW, inst: st.id, kind: 'question', question: last || `${who} wrote a question for you in ${qfile}.`, answers: [], commentOn: [], show: [qfile], cause }];
   }
   if (missing.length) {
-    // it neither wrote its work nor asked: the step halts, and the person's Retry (with a note, in the same session) decides
+    // it neither wrote its work nor asked: the step halts, and the person decides: Retry from the brief, or Continue in its session with a note (ADR-0051)
     const names = missing.map((x) => x.split('/').pop() ?? x).join(', ');
-    return [{ type: 'Halted', inst: st.id, why: `${who} ended without writing ${names}.${last ? `\n\n${last}` : ''}` }];
+    return [{ type: 'Halted', inst: st.id, kind: 'step', why: `${who} ended without writing ${names}.${last ? `\n\n${last}` : ''}` }];
   }
   // the checks that prove the outputs, run where it worked, by the engine
   const ci = st.check ?? 0;
@@ -453,7 +469,7 @@ function integrated(s: RunState, p: PlanAgent, st: InstState, r: Extract<NonNull
   // the item whose branch conflicts, or the step itself
   const item = p.items ? [...s.insts.values()].find((x) => x.id.startsWith(`${st.id}#`) && x.branch === r.branch) : undefined;
   const who = item ? `${p.name} · ${String(must(parseInst(item.id).n, s.runId, `the item number of ${item.id}`))}` : p.name;
-  return [{ type: 'Halted', inst: st.id, why: `${who} conflicts with work merged since it began${where}. Retry does it again on the run branch as it is now; or merge ${r.branch} into the run branch yourself, then Retry.`, ...(item ? { redo: item.id } : {}) }];
+  return [{ type: 'Halted', inst: st.id, kind: 'conflict', why: `${who} conflicts with work merged since it began${where}. Retry does it again on the run branch as it is now; or merge ${r.branch} into the run branch yourself, then retry.`, ...(item ? { redo: item.id } : {}) }];
 }
 
 /* ─────────── scripts and checks ─────────── */
@@ -484,7 +500,7 @@ function script(s: RunState, sc: ScopeState, wf: PlanWf, p: PlanScript, st: Inst
   // a pass route that halts is the workflow's own stop (finding F2: a halt always says why)
   if (r.passed) return route(s, sc, wf, p.pass, st.id, undefined, `${p.name} passed, and the workflow stops here`);
   const why = lastLines(r.output) || `${p.script} failed`;
-  if (p.kind === 'script') return [{ type: 'Halted', inst: st.id, why }];
+  if (p.kind === 'script') return [{ type: 'Halted', inst: st.id, kind: 'step', why }];
   return route(s, sc, wf, p.fail, st.id, r.report ?? why, why);
 }
 
@@ -529,7 +545,7 @@ function nested(s: RunState, sc: ScopeState, p: PlanWorkflow, st: InstState): Ev
   }
   if (open.ended === undefined) return scope(s, open);
   if (succeeded(open.ended)) return [{ type: 'InstanceDone', inst: st.id }];
-  return [{ type: 'Halted', inst: st.id, why: `${p.name} ended: ${open.ended}` }];
+  return [{ type: 'Halted', inst: st.id, kind: 'step', why: `${p.name} ended: ${open.ended}` }];
 }
 
 /**
@@ -542,7 +558,7 @@ function copies(s: RunState, sc: ScopeState, p: PlanWorkflow, c: NonNullable<Pla
   const plan = c.items;
   const items: Array<{ n: number; line?: string }> | 'ask' | { why: string } = plan ? itemsOf(s, sc, plan, st) : [{ n: 1 }];
   if (items === 'ask') return plan ? [listOf(s, sc, st, plan)] : undefined;
-  if (!Array.isArray(items)) return [{ type: 'Halted', inst: st.id, why: items.why }];
+  if (!Array.isArray(items)) return [{ type: 'Halted', inst: st.id, kind: 'step', why: items.why }];
   const list = c.items ? filled(s, sc, c.items.list) : undefined;
   // whether one copy is done, read once per decision (not once per copy: that grew as items²)
   const anyDone = items.some(({ n }) => s.insts.get(instId(sc.id, p.id, n))?.status === 'done');
@@ -572,7 +588,7 @@ function copies(s: RunState, sc: ScopeState, p: PlanWorkflow, c: NonNullable<Pla
   const over = items.every(({ n }) => TERMINAL.has(s.insts.get(instId(sc.id, p.id, n))?.status ?? 'pending'));
   if (!over || !anyDone) return undefined;
   const g = c.gather[st.gathered ?? 0];
-  if (st.last?.kind === 'gather' && !st.last.ok) return [{ type: 'Halted', inst: st.id, why: st.last.error ?? 'Could not merge what the copies wrote.' }];
+  if (st.last?.kind === 'gather' && !st.last.ok) return [{ type: 'Halted', inst: st.id, kind: 'step', why: st.last.error ?? 'Could not merge what the copies wrote.' }];
   if (g)
     return [
       effect(st.id, {
@@ -613,7 +629,7 @@ function copy(s: RunState, sc: ScopeState, p: PlanWorkflow, c: NonNullable<PlanW
   }
   if (open.ended !== undefined) {
     if (succeeded(open.ended)) return [{ type: 'InstanceDone', inst: m.id }];
-    return [{ type: 'Halted', inst: m.id, why: `${p.name} ${n} ended: ${open.ended}` }];
+    return [{ type: 'Halted', inst: m.id, kind: 'step', why: `${p.name} ${n} ended: ${open.ended}` }];
   }
   const evs = scope(s, open);
   if (evs?.length) return evs;

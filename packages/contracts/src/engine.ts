@@ -14,9 +14,10 @@ import { readAnswer, readEvent, type SkippedEvent } from './readers.js';
 import { PLAN_LIMITS, PlanServer, RunPlanSchema } from './runplan.js';
 
 // 1.1: RunStarted carries the run folder's layout (ADR-0049). A log started at 1.0 stays readable.
-export const ENGINE_CONTRACT = 'engine/1.1';
+// 1.2: a run's plan pins its tool servers, and a turn effect names the ones it gets (ADR-0047).
+export const ENGINE_CONTRACT = 'engine/1.2';
 /** Every event contract a run's log may name in its RunStarted: a minor only adds. */
-export const ENGINE_CONTRACTS = ['engine/1.0', ENGINE_CONTRACT] as const;
+export const ENGINE_CONTRACTS = ['engine/1.0', 'engine/1.1', ENGINE_CONTRACT] as const;
 
 export type ScopeId = string;
 export type InstanceId = string;

@@ -13,7 +13,8 @@ import { EngineCommands } from './engine.js';
 
 // 1.7: RunStarted carries the run folder's layout (ADR-0049)
 // 1.8: readiness and the machine's setup (ADR-0046)
-export const ENGINE_API_CONTRACT = 'engine-api/1.8';
+// 1.9: a harness's readiness says what tool servers it takes and its folder slots; plans pin tool servers (ADR-0047)
+export const ENGINE_API_CONTRACT = 'engine-api/1.9';
 export const ENGINE_API_SERVICE = 'engine-api';
 
 /** The header every request names its contract in, and the one that carries the service token. */

@@ -12,11 +12,12 @@
  * its transcript in `ImportedLines` chunks after it.
  */
 import { z } from 'zod';
-import { check, fail, ok, type Result } from './envelope.js';
+import { check, fail, ok, sameMajor, type Result } from './envelope.js';
 import { RunId } from './engine-api.js';
 import { RunPlanSchema } from './runplan.js';
 
-export const IMPORT_CONTRACT = 'import/0';
+// 0.1: the run plan an import carries may pin tool servers (ADR-0047). A part written at import/0 stays readable.
+export const IMPORT_CONTRACT = 'import/0.1';
 
 /** Bounds of an imported run (rule R5). Each is an assumption in docs/assumptions.md (IM rows). */
 export const IMPORT_LIMITS = {
@@ -92,7 +93,8 @@ export type ImportedEnd = z.infer<typeof ImportedEnd>;
 
 export const RunImported = z.strictObject({
   type: z.literal('RunImported'),
-  contract: z.literal(IMPORT_CONTRACT),
+  // any import/0.x wrote a part every import/0 reads (ADR-0055); the writer names its own
+  contract: sameMajor(IMPORT_CONTRACT),
   /** The engine's id for it (`imported-…`, CONV4). */
   runId: RunId,
   /** Where it came from: a studio record (`.flowbench/runs/<rid>.json`) or a run folder alone (`.work/runs/<id>/`). */

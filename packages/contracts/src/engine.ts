@@ -9,7 +9,8 @@
  * - an instance is one step in a scope: `main/build#2:implement`, an item of it `…:implement#3`.
  */
 import { z } from 'zod';
-import { check, fail, ok, type Result } from './envelope.js';
+import { check, fail, ok, sameMajor, type Result } from './envelope.js';
+import { readAnswer, readEvent, type SkippedEvent } from './readers.js';
 import { PLAN_LIMITS, RunPlanSchema } from './runplan.js';
 
 export const ENGINE_CONTRACT = 'engine/1.0';
@@ -42,7 +43,8 @@ export type RunPlace = z.infer<typeof RunPlace>;
 export const Binding = z.strictObject({ capability: z.string().min(1), servers: z.array(z.string().min(1)).min(1) });
 export type Binding = z.infer<typeof Binding>;
 
-export const StartRun = z.object({
+/** ADR-0055: every command is read strictly (z.strictObject): a field the engine does not know is refused, never dropped. */
+export const StartRun = z.strictObject({
   runId: z.string().min(1),
   /** The compiled run plan the run is pinned to (flowbench.runplan/v1), frozen into the log. Its references are proven by `checkRunPlan`. */
   plan: RunPlanSchema,
@@ -86,22 +88,22 @@ export type StartRunInput = z.input<typeof StartRun>;
  */
 const key = z.string().min(1).max(200).optional();
 
-export const Answer = z.object({ item: z.string().min(1), answer: z.string().min(1), comment: z.string().optional(), key });
+export const Answer = z.strictObject({ item: z.string().min(1), answer: z.string().min(1), comment: z.string().optional(), key });
 export type Answer = z.infer<typeof Answer>;
 
-export const Retry = z.object({ inst: z.string().min(1), note: z.string().optional(), key });
+export const Retry = z.strictObject({ inst: z.string().min(1), note: z.string().optional(), key });
 export type Retry = z.infer<typeof Retry>;
 
 /** Words for an agent while it works (steering); refused when it is not working. */
-export const Message = z.object({ inst: z.string().min(1), text: z.string().min(1), key });
+export const Message = z.strictObject({ inst: z.string().min(1), text: z.string().min(1), key });
 export type Message = z.infer<typeof Message>;
 
-export const Stop = z.object({ key });
+export const Stop = z.strictObject({ key });
 export type Stop = z.infer<typeof Stop>;
-export const Resume = z.object({ key });
+export const Resume = z.strictObject({ key });
 export type Resume = z.infer<typeof Resume>;
 /** The person gives the run up (F6): it ends `abandoned`, saying why; what is in flight is told to stop. */
-export const Abandon = z.object({ why: z.string().min(1), key });
+export const Abandon = z.strictObject({ why: z.string().min(1), key });
 export type Abandon = z.infer<typeof Abandon>;
 
 export const EngineCommands = { start: StartRun, answer: Answer, retry: Retry, message: Message, stop: Stop, resume: Resume, abandon: Abandon } as const;
@@ -249,7 +251,8 @@ export const EngineEventBody = z.discriminatedUnion('type', [
   /** Everything the run is pinned to (finding F3), and the contract that wrote the log (F17). */
   z.strictObject({
     type: z.literal('RunStarted'),
-    contract: z.literal(ENGINE_CONTRACT),
+    // any engine/1.x wrote a log every engine/1 reads (ADR-0055); the writer names its own
+    contract: sameMajor(ENGINE_CONTRACT),
     runId: nonEmpty,
     plan: RunPlanSchema,
     project: nonEmpty,
@@ -335,7 +338,9 @@ export const EngineEventBody = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('RunEnded'), result: nonEmpty, notice: nonEmpty, by: nonEmpty.optional(), why: nonEmpty.optional(), key: nonEmpty.optional() }),
   /** The engine broke one of its own rules (a bug): the run stops here and says what was found. Nothing moves it on. */
   z.strictObject({ type: z.literal('RunFaulted'), why: nonEmpty }),
-]);
+])
+  // ADR-0055: a minor version may add an event type; a reader skips one it does not know (readEngineEvent)
+  .meta({ open: true });
 export type EngineEventBody = z.infer<typeof EngineEventBody>;
 export type EngineEventType = EngineEventBody['type'];
 
@@ -351,6 +356,27 @@ export function checkEvent(line: unknown): Result<EngineEvent> {
   const place = check(Place, { seq, at });
   if (!place.ok) return place;
   const b = check(EngineEventBody, body);
+  if (!b.ok) return b;
+  return ok({ ...b.value, ...place.value });
+}
+
+/** A line of a run's log of a type this reader does not know: it keeps its place in the stream, and nothing else. */
+export type SkippedLine = SkippedEvent & { seq: number; at: string };
+
+/** A line of a run's log as another service reads it: an event it knows, or one it skips. */
+export type RunLine = EngineEvent | SkippedLine;
+
+/**
+ * One line of a run's log as **another service** reads it (ADR-0055): fields this reader does not
+ * know are dropped, and an event type a newer engine/1 minor added is skipped (`{ unknownType, seq, at }`,
+ * so a reader still follows the stream's order). The engine reads its own log with `checkEvent`.
+ */
+export function readEngineEvent(line: unknown): Result<RunLine> {
+  if (typeof line !== 'object' || line === null) return fail('invalid', 'A log line is not an object.');
+  const { seq, at, ...body } = line as Record<string, unknown>;
+  const place = readAnswer(Place, { seq, at });
+  if (!place.ok) return place;
+  const b = readEvent(EngineEventBody, body);
   if (!b.ok) return b;
   return ok({ ...b.value, ...place.value });
 }

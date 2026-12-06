@@ -138,7 +138,7 @@ describe('workers over the worker/1 contract (ES19, F16)', () => {
     const remote = remoteWorkers(engine, r.report);
     worker.onMessage(() => undefined);
     worker.send({ type: 'hello', service: WORKER_SERVICE, contract: 'worker/2.0', client: 'new', capabilities: [] });
-    await expect(remote.perform(turn, ctx('e1'))).rejects.toThrow(/worker\/2\.0[\s\S]*worker\/1\.0|worker\/1\.0[\s\S]*worker\/2\.0/);
+    await expect(remote.perform(turn, ctx('e1'))).rejects.toThrow(/speaks worker 2, the engine's worker speaks 1: restart/);
     expect(engine.sent[0]).toMatchObject({ type: 'refused' });
   });
 

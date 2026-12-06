@@ -38,6 +38,7 @@
     "build": "npm run build -w @flowbench/kit && npm run build -w @flowbench/cli && npm run build -w @flowbench/mcp",
     "coverage": "npm run coverage --workspaces --if-present",
     "check:standard": "tsx packages/checks/src/cli.ts",
+    "contracts:shapes": "tsx packages/checks/src/cli.ts contracts --write",
     "audit:deps": "npm audit --audit-level=moderate && npm audit signatures"
   },
   "devDependencies": {

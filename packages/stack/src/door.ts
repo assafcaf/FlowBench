@@ -15,7 +15,7 @@
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { once } from 'node:events';
-import { CLIENT_HEADER, CONTRACT_HEADER, GATEWAY_CONTRACT, GATEWAY_LIMITS, IDEMPOTENCY_HEADER, SessionAnswer, check } from '@flowbench/contracts';
+import { CLIENT_HEADER, CONTRACT_HEADER, GATEWAY_CONTRACT, GATEWAY_LIMITS, IDEMPOTENCY_HEADER, SessionAnswer, readAnswer } from '@flowbench/contracts';
 
 /** The request headers the Gateway's contract names, passed on as sent. */
 const PASSED = ['content-type', 'accept', 'last-event-id', IDEMPOTENCY_HEADER, CLIENT_HEADER] as const;
@@ -76,7 +76,7 @@ export function sessionKeeper(o: Pick<DoorOptions, 'gateway' | 'token' | 'fetch'
   const signIn = async (): Promise<string> => {
     const r = await fetchFn(`${o.gateway}/v1/sign-in`, { method: 'POST', headers: { 'content-type': 'application/json', [CONTRACT_HEADER]: GATEWAY_CONTRACT }, body: JSON.stringify({ token: await o.token() }) });
     if (!r.ok) throw new Error(`The Gateway refused the access token (${String(r.status)}). Issue a new one: npm run token -w @flowbench/gateway -- create <person>.`);
-    const s = check(SessionAnswer, await r.json());
+    const s = readAnswer(SessionAnswer, await r.json());
     if (!s.ok) throw new Error(`The Gateway answered sign-in outside ${GATEWAY_CONTRACT}: ${s.error.message}`);
     return s.value.session;
   };

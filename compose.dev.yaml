@@ -7,7 +7,8 @@
 # `docker compose watch` copies each changed file into the running containers (it watches on this
 # machine, so it works where file events do not cross a bind mount, as on Windows). Inside, each
 # service runs under `tsx watch`, which restarts it when a file it imported changes; the web app's
-# server is Vite's, which hot-reloads the page. A change to package.json or package-lock.json
+# server is Vite's, which hot-reloads the page and loads its own server-side code (the Gateway door,
+# the Run dialog, the agent panel) again after any package source changes (ADR-0055). A change to package.json or package-lock.json
 # rebuilds the images (new dependencies). node_modules is never synced: each image keeps its own,
 # installed for Linux.
 
@@ -46,5 +47,6 @@ services:
     develop: { watch: *dev-watch }
 
   web:
-    # Vite reloads the page itself; its server-side code (the door, the studio) reloads on change
+    # Vite reloads the page itself; its server-side code (the door, the Run dialog, the studio) is
+    # loaded again before the next request after a package change (apps/web/vite.config.ts, ADR-0055)
     develop: { watch: *dev-watch }

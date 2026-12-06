@@ -86,6 +86,9 @@ Rules D3 and A6 of `docs/engineering-standard.md`, for `packages/gateway` (`docs
 | It refuses the Gateway's token | `unavailable`: the two were given different token files. | the same |
 | It does not answer | `unavailable`, naming its URL; `/readyz` reports `engine` not ready. | `http.test.ts` › "starts while the engine is down…" |
 | Another major at startup | The Gateway refuses to start. | the same |
+| A field a newer engine added, in the same major | Read without it; the answer is passed on in the Gateway's own contract (ADR-0055). | `compat.test.ts` › "an engine answer with a field a newer engine added…" |
+| Another major, or an older minor, after startup (one side updated first) | `/readyz` reports `engine` (or `assistant`) not ready, naming both versions and which side to restart. | `compat.test.ts` › "names another major, or an older minor…" |
+| A command field the engine does not know | 400 `invalid`, naming the field: commands are read strictly, never dropped. | `runs.test.ts`, `identity.test.ts` |
 
 ## Failure model
 

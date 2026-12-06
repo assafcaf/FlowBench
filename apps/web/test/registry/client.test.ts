@@ -25,6 +25,16 @@ describe('the client', () => {
     expect(calls[1]!.body).toEqual({ type: 'project.delete', v: 1, body: { project: 'p1', expectedRevision: 1 } });
   });
 
+  it('ADR-0055: reads an answer, or a refusal, with fields a newer Registry added, without them', async () => {
+    const newer = ((_url: string, init: RequestInit) => {
+      const type = (JSON.parse(String(init.body)) as { type: string }).type;
+      return Promise.resolve(type === 'project.list' ? new Response(JSON.stringify({ items: [], fromTheFuture: true }), { status: 200 }) : new Response(JSON.stringify({ code: 'not_found', message: 'No p9.', retryable: false, hint: 'new' }), { status: 404 }));
+    }) as typeof fetch;
+    expect(await registryClient(fetchTransport(REGISTRY_DOOR, newer)).listProjects()).toEqual([]);
+    const e = await registryClient(fetchTransport(REGISTRY_DOOR, newer)).getProject('p9').catch((x: unknown) => x);
+    expect((e as RegistryError).error).toEqual({ code: 'not_found', message: 'No p9.', retryable: false });
+  });
+
   it('turns a refusal into a RegistryError, and no answer into "can\'t be reached"', async () => {
     const refused = (() => Promise.resolve(new Response(JSON.stringify({ code: 'not_found', message: 'There is no project p9 in the Registry.', retryable: false }), { status: 404 }))) as typeof fetch;
     const e = await registryClient(fetchTransport(REGISTRY_DOOR, refused)).getProject('p9').catch((x: unknown) => x);

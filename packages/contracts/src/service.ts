@@ -7,7 +7,7 @@
  * `process.versions.node` and `process.env`, so these checks are pure and tested on their own.
  */
 import { z } from 'zod';
-import { fail, issuesText, ok, type Result } from './envelope.js';
+import { ContractVersion, fail, issuesText, ok, type Result } from './envelope.js';
 
 /**
  * The oldest Node release FlowBench runs on (ADR-0009). `scripts/check-stack.mjs` keeps it equal to
@@ -99,25 +99,32 @@ export const Probe = z.discriminatedUnion('ok', [
 ]);
 export type Probe = z.infer<typeof Probe>;
 
-/** The answer at `/readyz`: ready only when every check the service declares passes. */
+/**
+ * The answer at `/readyz`: ready only when every check the service declares passes. `contracts`
+ * names every contract the service speaks, with its version (ADR-0055), so a client compares majors
+ * before it relies on one; a service from before ADR-0055 names none.
+ */
 export const Readiness = z.object({
   service: z.string().min(1),
   version: z.string().min(1),
   ready: z.boolean(),
   checks: z.array(Probe),
+  contracts: z.array(ContractVersion).optional(),
 });
 export type Readiness = z.infer<typeof Readiness>;
 
 /**
- * Build the readiness answer. A service declares its checks in its failure model; the answer is
- * ready when every one of them passes. Two checks with the same name are refused, because the
+ * Build the readiness answer. A service declares its checks in its failure model, and names the
+ * contracts it speaks; the answer is ready when every check passes. Two checks with the same name are refused, because the
  * answer could not say which one failed.
  */
-export function readiness(service: string, version: string, checks: readonly Probe[]): Result<Readiness> {
+export function readiness(service: string, version: string, checks: readonly Probe[], contracts: readonly string[]): Result<Readiness> {
   const seen = new Set<string>();
   for (const c of checks) {
     if (seen.has(c.name)) return fail('invalid', `Two readiness checks are named "${c.name}". Give each check its own name.`);
     seen.add(c.name);
   }
-  return ok({ service, version, ready: checks.every((c) => c.ok), checks: [...checks] });
+  const named = z.array(ContractVersion).min(1).safeParse(contracts);
+  if (!named.success) return fail('invalid', `A service names at least one contract it speaks, each as <service>/<major>.<minor>; it named ${contracts.length === 0 ? 'none' : contracts.join(', ')}.`);
+  return ok({ service, version, ready: checks.every((c) => c.ok), checks: [...checks], contracts: named.data });
 }

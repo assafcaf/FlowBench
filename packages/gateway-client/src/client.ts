@@ -25,13 +25,13 @@ import {
   RegistryAnswers,
   ServiceErrorSchema,
   SessionAnswer,
-  check,
-  checkEvent,
   checkImportedLine,
+  readAnswer,
+  readEngineEvent,
   type ImportedEvent,
   fail,
   ok,
-  type EngineEvent,
+  type RunLine,
   type ImportPart,
   type LibraryAnswer,
   type RegistryRequestType,
@@ -112,15 +112,18 @@ export class GatewayClient {
     return this.call('POST', '/v1/runs/import', ImportAnswer, part, `import:${part.runId}:${String(part.from)}`);
   }
 
-  /** The run's events after `after`, each proven as a log line (R4). */
-  async events(runId: string, after = 0, limit?: number): Promise<Result<{ events: EngineEvent[]; last: number }>> {
+  /**
+   * The run's lines after `after`, each proven as a log line (R4). A line of an event type a newer
+   * engine added is passed on as skipped, keeping its place (ADR-0055), so a fold stays gap-free.
+   */
+  async events(runId: string, after = 0, limit?: number): Promise<Result<{ events: RunLine[]; last: number }>> {
     const q = new URLSearchParams({ after: String(after) });
     if (limit !== undefined) q.set('limit', String(limit));
     const r = await this.call('GET', `/v1/runs/${encodeURIComponent(runId)}/events?${q.toString()}`, EventPage);
     if (!r.ok) return r;
-    const events: EngineEvent[] = [];
+    const events: RunLine[] = [];
     for (const line of r.value.events) {
-      const e = checkEvent(line);
+      const e = readEngineEvent(line);
       if (!e.ok) return this.broken(`an event of ${runId}: ${e.error.message}`);
       events.push(e.value);
     }
@@ -219,7 +222,7 @@ export class GatewayClient {
    * link is opened again from the last event received (`Last-Event-ID`), so no event is missed or
    * repeated; `onLink` hears each change of the link. A refusal (not the owner, no such run) ends it.
    */
-  async *stream(runId: string, after: number, signal: AbortSignal, onLink: (state: 'open' | 'lost') => void = () => undefined, retryMs: (attempt: number) => Promise<void> = () => Promise.resolve()): AsyncGenerator<EngineEvent, Result<null>> {
+  async *stream(runId: string, after: number, signal: AbortSignal, onLink: (state: 'open' | 'lost') => void = () => undefined, retryMs: (attempt: number) => Promise<void> = () => Promise.resolve()): AsyncGenerator<RunLine, Result<null>> {
     let last = after;
     let attempt = 0;
     const stopped = (): boolean => signal.aborted;
@@ -262,7 +265,7 @@ export class GatewayClient {
             } catch {
               return this.broken(`an event of ${runId} is not JSON`);
             }
-            const e = checkEvent(json);
+            const e = readEngineEvent(json);
             if (!e.ok) return this.broken(`an event of ${runId}: ${e.error.message}`);
             // the stream is gap-free from where it started: a gap or a repeat is a broken link
             if (e.value.seq !== last + 1) return this.broken(`the stream of ${runId} sent event ${String(e.value.seq)} after ${String(last)}`);
@@ -304,7 +307,8 @@ export class GatewayClient {
     } catch {
       return this.broken(`its answer to ${method} ${path} is not JSON`);
     }
-    const r = check(schema, json);
+    // ADR-0055: a field a newer Gateway added is dropped, never a reason to refuse its answer
+    const r = readAnswer(schema, json);
     return r.ok ? r : this.broken(`its answer to ${method} ${path} breaks ${GATEWAY_CONTRACT}: ${r.error.message}`);
   }
 
@@ -316,7 +320,7 @@ export class GatewayClient {
     } catch {
       return fail(res.status >= 500 ? 'unavailable' : 'invalid', `The Gateway answered ${String(res.status)} with no error in ${GATEWAY_CONTRACT}'s shape.`);
     }
-    const e = check(ServiceErrorSchema, json);
+    const e = readAnswer(ServiceErrorSchema, json);
     if (e.ok) return { ok: false, error: { code: e.value.code, message: e.value.message, retryable: e.value.retryable, ...(e.value.details !== undefined ? { details: e.value.details } : {}) } };
     return fail(res.status >= 500 ? 'unavailable' : 'invalid', `The Gateway answered ${String(res.status)} with no error in ${GATEWAY_CONTRACT}'s shape.`);
   }

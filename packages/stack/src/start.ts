@@ -20,7 +20,7 @@
  */
 import { execFile } from 'node:child_process';
 import { realpath } from 'node:fs/promises';
-import type { EngineAgent, EngineEvent, MyRun, Result } from '@flowbench/contracts';
+import { isSkipped, type EngineAgent, type EngineEvent, type MyRun, type Result } from '@flowbench/contracts';
 import { GatewayClient, type Fetch } from '@flowbench/gateway-client';
 import { repoFolder, reposWith } from '@flowbench/service-node';
 import type { SessionKeeper } from './door.js';
@@ -185,7 +185,8 @@ export function engineRuns(o: Pick<StartOptions, 'gateway' | 'keeper' | 'repos' 
     const out: EngineEvent[] = [];
     for (let seq = after; ; ) {
       const page = await ask((c) => c.events(runId, seq, Math.min(PAGE, limit - out.length)));
-      out.push(...page.events);
+      // a line of a type a newer engine added is not one this reader acts on (ADR-0055)
+      for (const e of page.events) if (!isSkipped(e)) out.push(e);
       const last = page.events.at(-1);
       if (last === undefined || out.length >= limit || last.seq >= page.last) return out;
       seq = last.seq;

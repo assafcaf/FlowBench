@@ -13,13 +13,11 @@ import {
   ASSISTANT_LIMITS,
   AgentCheck,
   AssistantSettings,
-  AssistantEventPage,
   CONTRACT_HEADER,
   GRANT_HEADER,
   ClientKey,
   Conversation,
   ConversationPage,
-  HEALTH_PATHS,
   IDEMPOTENCY_HEADER,
   PERSON_HEADER,
   ProfileList,
@@ -27,12 +25,16 @@ import {
   ServiceErrorSchema,
   TurnAnswer,
   check,
+  readAnswer,
+  readAssistantEventPage,
+  type Result,
   fail,
   type Probe,
   type ServiceError,
 } from '@flowbench/contracts';
 import { ANSWERED, error, header, readBody, send, wrongMethod, type Answered } from '@flowbench/service-node';
 import { z } from 'zod';
+import { probeService } from './probe.js';
 
 /** The prefix a client reaches the Assistant under. */
 export const ASSISTANT_PREFIX = '/v1/assistant';
@@ -40,7 +42,7 @@ export const ASSISTANT_PREFIX = '/v1/assistant';
 const Removed = z.strictObject({ conversation: z.string().min(1) });
 
 /** What each route answers when it succeeds, to prove it before it is passed on. */
-function answerOf(method: string, rest: string): z.ZodType | undefined {
+function answerOf(method: string, rest: string): z.ZodType | ((json: unknown) => Result<unknown>) | undefined {
   if (rest === '/profiles') return method === 'GET' ? ProfileList : undefined;
   if (rest === '/read-grants') return method === 'GET' || method === 'DELETE' ? ReadGrants : undefined;
   // 1.3: the configured agent, checked; the person's settings
@@ -51,7 +53,8 @@ function answerOf(method: string, rest: string): z.ZodType | undefined {
   if (m === null) return undefined;
   const what = m.groups?.['what'];
   if (what === undefined) return method === 'GET' ? Conversation : method === 'DELETE' ? Removed : undefined;
-  if (what === 'events') return method === 'GET' ? AssistantEventPage : undefined;
+  // ADR-0055: an event of a type a newer Assistant added is left out, never a reason to refuse the page
+  if (what === 'events') return method === 'GET' ? readAssistantEventPage : undefined;
   if (what === 'stream') return method === 'GET' ? z.never() : undefined;
   return method === 'POST' ? TurnAnswer : undefined;
 }
@@ -66,14 +69,9 @@ export class AssistantLink {
   ) {}
 
   /** `/readyz` of the Assistant, as one of the Gateway's readiness checks. */
+  /** The Assistant's readiness, and whether it speaks the Gateway's major of its contract (ADR-0055). */
   async ready(): Promise<Probe> {
-    try {
-      const res = await fetch(`${this.url}${HEALTH_PATHS.ready}`);
-      await res.body?.cancel();
-      return res.ok ? { name: 'assistant', ok: true } : { name: 'assistant', ok: false, reason: `The Assistant at ${this.url} is not ready (HTTP ${String(res.status)}).` };
-    } catch (e) {
-      return { name: 'assistant', ok: false, reason: `The Assistant at ${this.url} does not answer: ${message(e)}` };
-    }
+    return probeService('assistant', this.url, [ASSISTANT_CONTRACT]);
   }
 
   /** Pass a person's request on (`rest` is the path after the prefix, with its query). */
@@ -119,13 +117,13 @@ export class AssistantLink {
       return error(res, this.broken(`HTTP ${String(up.status)}`, 'its answer is not JSON'));
     }
     if (!up.ok) {
-      const e = check(ServiceErrorSchema, json);
+      const e = readAnswer(ServiceErrorSchema, json);
       if (!e.ok) return error(res, this.broken(`HTTP ${String(up.status)}`, e.error.message));
       // the Assistant refuses the Gateway's token only when the two were given different ones: the Gateway's fault, not the person's
       if (up.status === 401) return error(res, fail('unavailable', 'The Assistant refused the Gateway\'s service token. The two must read the same token file; restart both after changing it.').error);
       return send(res, up.status, e.value);
     }
-    const a = check(schema, json);
+    const a = typeof schema === 'function' ? schema(json) : readAnswer(schema, json);
     if (!a.ok) return error(res, this.broken(`${method} ${rest}`, a.error.message));
     return send(res, 200, a.value);
   }
@@ -154,7 +152,7 @@ export class AssistantLink {
   }
 
   private broken(what: string, why: string): ServiceError {
-    return fail('unavailable', `The Assistant at ${this.url} answered ${what} with something assistant-api/1.0 does not allow: ${why}.`).error;
+    return fail('unavailable', `The Assistant at ${this.url} answered ${what} with something ${ASSISTANT_CONTRACT} does not allow: ${why}.`).error;
   }
 }
 

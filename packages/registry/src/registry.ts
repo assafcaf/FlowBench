@@ -121,7 +121,7 @@ export class Registry {
     } catch (e) {
       probe = { name: 'database', ok: false, reason: `The Registry database does not answer: ${errorOf(e).message}` };
     }
-    return readiness(REGISTRY_SERVICE, this.o.version, [probe]);
+    return readiness(REGISTRY_SERVICE, this.o.version, [probe], [REGISTRY_CONTRACT]);
   }
 
   /**

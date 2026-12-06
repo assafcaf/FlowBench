@@ -117,7 +117,7 @@ describe('hello and readiness', () => {
 
   it('is ready once started, and says so with its version (CMP21)', () => {
     const r = c.ready();
-    expect(r).toEqual({ ok: true, value: { service: 'compiler', version: '0.1.0', ready: true, checks: [{ name: 'kit', ok: true }] } });
+    expect(r).toEqual({ ok: true, value: { service: 'compiler', version: '0.1.0', ready: true, checks: [{ name: 'kit', ok: true }], contracts: [COMPILER_CONTRACT] } });
   });
 });
 

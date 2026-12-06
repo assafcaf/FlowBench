@@ -25,7 +25,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from '
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ok, type EngineEvent } from '@flowbench/contracts';
+import { isSkipped, ok, type EngineEvent } from '@flowbench/contracts';
 import { GatewayClient } from '@flowbench/gateway-client';
 import { openOf } from '@flowbench/testkit';
 
@@ -107,11 +107,12 @@ async function signedIn(): Promise<GatewayClient> {
 
 async function allEvents(c: GatewayClient, runId: string): Promise<EngineEvent[]> {
   const out: EngineEvent[] = [];
-  for (;;) {
-    const page = await c.events(runId, out.length, 1000);
+  for (let seq = 0; ; ) {
+    const page = await c.events(runId, seq, 1000);
     if (!page.ok) throw new Error(`Events refused: ${page.error.message}`);
-    out.push(...page.value.events);
-    if (page.value.events.length === 0 || out.length >= page.value.last) return out;
+    for (const e of page.value.events) if (!isSkipped(e)) out.push(e);
+    seq = page.value.events.at(-1)?.seq ?? seq;
+    if (page.value.events.length === 0 || seq >= page.value.last) return out;
   }
 }
 
@@ -159,7 +160,7 @@ async function until(c: GatewayClient, runId: string): Promise<void> {
   while (openOf(events).ended === undefined) {
     const next = await stream.next();
     if (next.done === true) throw new Error(`The stream of ${runId} ended before the run did (${next.value.ok ? 'closed' : next.value.error.message}); last events: ${events.slice(-5).map((e) => e.type).join(', ')}`);
-    events.push(next.value);
+    if (!isSkipped(next.value)) events.push(next.value);
     for (const q of openOf(events).items)
       if (!answered.has(q.item)) {
         answered.add(q.item);
@@ -195,7 +196,7 @@ async function main(): Promise<void> {
     while (openOf(events).ended === undefined) {
       const next = await stream.next();
       if (next.done === true) throw new Error(`The run's stream ended before the run did (${next.value.ok ? 'closed' : next.value.error.message}); last events: ${events.slice(-5).map((e) => e.type).join(', ')}`);
-      events.push(next.value);
+      if (!isSkipped(next.value)) events.push(next.value);
       for (const q of openOf(events).items)
         if (!answered.has(q.item)) {
           answered.add(q.item);

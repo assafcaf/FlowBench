@@ -195,7 +195,7 @@
     },
     "packages/checks": {
       "name": "@flowbench/checks",
-      "role": "The tools that check this standard over the whole tree. They read files and write nothing.",
+      "role": "The tools that check this standard over the whole tree. They read files and write nothing, except `contracts --write`, which writes packages/contracts/shapes.json.",
       "src": {
         "packages": [
           "@flowbench/contracts",
@@ -203,6 +203,7 @@
           "zod"
         ],
         "builtins": [
+          "node:child_process",
           "node:fs",
           "node:module",
           "node:path"

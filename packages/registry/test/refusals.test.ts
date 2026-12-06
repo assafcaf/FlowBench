@@ -296,7 +296,7 @@ describe('failures that are not the caller\'s', () => {
     const store = new SqliteRegistryStore(':memory:');
     const errors: Error[] = [];
     const registry = new Registry({ store, definitions: goldenDefinitions(), now: clock(), newId: ids(), onError: (e) => errors.push(e), version: '0.1.0' });
-    expect(await registry.ready()).toEqual({ ok: true, value: { service: 'registry', version: '0.1.0', ready: true, checks: [{ name: 'database', ok: true }] } });
+    expect(await registry.ready()).toEqual({ ok: true, value: { service: 'registry', version: '0.1.0', ready: true, checks: [{ name: 'database', ok: true }], contracts: [REGISTRY_CONTRACT] } });
     store.close();
     const r = await registry.handle(envelope('project.list', {}));
     expect(r.ok ? '' : r.error.code).toBe('unavailable');

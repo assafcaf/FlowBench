@@ -5,14 +5,50 @@ import { fileURLToPath } from 'node:url';
 import { watchDirs } from './vite-watch';
 import type { EngineReader, LaunchGrants } from '@flowbench/studio';
 
+/** Run turns in flight (packages/studio/src/runs increments it around each turn). */
+export const runsBusy = (): boolean => Number((globalThis as { __flowbenchBusy?: unknown }).__flowbenchBusy ?? 0) > 0;
+
+/**
+ * The server-side code this dev server runs (the Claude panel's studio, the Gateway door, the Run
+ * dialog's start: workspace packages loaded through Vite) is loaded once, and loaded again before
+ * the next request after any workspace package source changes (an edit, a git pull, a `docker
+ * compose watch` sync). So an update reaches this server like every other FlowBench process
+ * (ADR-0055), and the web app never answers with code older than the services it talks to. Never
+ * while a workflow run's turn is in flight: the studio counts those in globalThis.__flowbenchBusy
+ * (design §3.5); the reload waits for the next request after they end.
+ */
+let serverStale = false;
+let panel: Promise<(req: unknown, res: unknown, next: (e?: unknown) => void) => Promise<void>> | undefined;
+const SERVER_SOURCE = /[\\/]packages[\\/][^\\/]+[\\/]src[\\/]|[\\/]skills[\\/]/;
+
+/** Load the server code again if a source changed since it was loaded and no run turn is in flight. */
+function freshServerCode(server: ViteDevServer): void {
+  if (!serverStale || runsBusy()) return;
+  serverStale = false;
+  panel = undefined;
+  wired = undefined;
+  server.environments?.ssr?.moduleGraph.invalidateAll();
+  server.config.logger.info('flowbench: server code changed; loaded it again (Gateway door, Run dialog, agent panel).', { timestamp: true });
+}
+
+function serverCode(): Plugin {
+  return {
+    name: 'flowbench-server-code',
+    apply: 'serve',
+    configureServer(server) {
+      for (const e of ['add', 'change', 'unlink'] as const)
+        server.watcher.on(e, (file) => {
+          if (SERVER_SOURCE.test(file)) serverStale = true;
+        });
+    },
+  };
+}
+
 /**
  * The Claude panel's local server (packages/studio) on the dev server. It is loaded through
  * Vite on the first panel request (the workspace packages ship TypeScript), so the config itself
  * stays plain. FLOWBENCH_CLAUDE=off leaves it out; FLOWBENCH_CLAUDE_MODEL picks the model.
  */
-/** Run turns in flight (packages/studio/src/runs increments it around each turn). */
-export const runsBusy = (): boolean => Number((globalThis as { __flowbenchBusy?: unknown }).__flowbenchBusy ?? 0) > 0;
-
 function claudePanel(): Plugin {
   return {
     name: 'flowbench-claude-panel',
@@ -20,28 +56,14 @@ function claudePanel(): Plugin {
     configureServer(server) {
       if (process.env.FLOWBENCH_CLAUDE === 'off') return;
       const model = process.env.FLOWBENCH_CLAUDE_MODEL;
-      let handler: Promise<(req: unknown, res: unknown, next: (e?: unknown) => void) => Promise<void>> | undefined;
-      // The server code (studio, the flowbench tools, core) is loaded once. When any workspace
-      // package source changes (an edit, a git pull), load it again before the next request, so
-      // the agent never works with rules older than the editor's. Never while a workflow run's
-      // turn is in flight: the studio counts those in globalThis.__flowbenchBusy (design §3.5).
-      let stale = false;
-      server.watcher.on('change', (file) => {
-        if (/[\\/]packages[\\/][^\\/]+[\\/]src[\\/]/.test(file) || /[\\/]skills[\\/]/.test(file)) stale = true;
-      });
       server.middlewares.use((req, res, next) => {
         if (!req.url?.startsWith('/__flowbench/claude')) return next();
-        if (stale && !runsBusy()) {
-          stale = false;
-          handler = undefined;
-          server.environments?.ssr?.moduleGraph.invalidateAll();
-          server.config.logger.info('flowbench: server code changed; reloaded the agent panel\'s server.', { timestamp: true });
-        }
-        handler ??= server.ssrLoadModule('@flowbench/studio').then(async (m) => {
+        freshServerCode(server);
+        panel ??= server.ssrLoadModule('@flowbench/studio').then(async (m) => {
           const wired = servicesOn() ? await services(server) : undefined;
           return m.claudeMiddleware({ ...(model ? { model } : {}), ...(wired ? { start: wired.start, engine: wired.engine, ...(wired.grants ? { grants: wired.grants } : {}) } : {}) });
         });
-        handler.then((h) => h(req, res, next)).catch(next);
+        panel.then((h) => h(req, res, next)).catch(next);
       });
     },
   };
@@ -93,6 +115,7 @@ function gatewayDoor(): Plugin {
       if (!servicesOn()) return;
       server.middlewares.use((req, res, next) => {
         if (!req.url?.startsWith('/__flowbench/gateway')) return next();
+        freshServerCode(server);
         services(server).then((w) => w.door(req, res, next)).catch(next);
       });
     },
@@ -103,7 +126,7 @@ function gatewayDoor(): Plugin {
 // so Vite compiles them with the app; `.js` specifiers in core resolve to the `.ts` files.
 export default defineConfig({
   // the workspace packages the app compiles from source: watched by folder (vite-watch.ts)
-  plugins: [react(), gatewayDoor(), claudePanel(), watchDirs([fileURLToPath(new URL('../../packages', import.meta.url))])],
+  plugins: [react(), serverCode(), gatewayDoor(), claudePanel(), watchDirs([fileURLToPath(new URL('../../packages', import.meta.url))])],
   base: './',
   // several dev servers on one machine (the UI tests start one per stack) each keep their own dependency cache
   ...(process.env.FLOWBENCH_VITE_CACHE_DIR ? { cacheDir: process.env.FLOWBENCH_VITE_CACHE_DIR } : {}),

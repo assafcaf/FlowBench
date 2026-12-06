@@ -5,9 +5,10 @@
  * app reads it; a refusal or a door that does not answer is a RegistryError.
  */
 import {
-  ERROR_CODES,
   RegistryAnswers,
+  ServiceErrorSchema,
   isRegistryCommand,
+  readAnswer,
   type ImportProject,
   type RegistryAnswer,
   type RegistryCommands,
@@ -17,7 +18,7 @@ import {
   type WorkflowDocument,
 } from '@flowbench/contracts';
 import type { WorkflowFile } from '@flowbench/schema';
-import { z } from 'zod';
+import type { z } from 'zod';
 
 /** The Gateway's door for the Registry on the dev server (it adds the session and the contract). */
 export const REGISTRY_DOOR = '/__flowbench/gateway/v1/registry';
@@ -49,7 +50,6 @@ export class RegistryError extends Error {
   }
 }
 
-const ServiceErrorShape = z.object({ code: z.enum(ERROR_CODES), message: z.string().min(1), retryable: z.boolean(), details: z.record(z.string(), z.unknown()).optional() });
 
 const unreachable = (service: string, why: string) =>
   new RegistryError(
@@ -80,9 +80,9 @@ export function fetchTransport(url = REGISTRY_DOOR, f: typeof fetch = (...a) => 
       throw unreachable(service, `it answered ${res.status} without JSON`);
     }
     if (res.ok) return json;
-    const err = ServiceErrorShape.safeParse(json);
-    if (!err.success) throw unreachable(service, `it answered ${res.status}`);
-    throw new RegistryError(err.data);
+    const err = readAnswer(ServiceErrorSchema, json);
+    if (!err.ok) throw unreachable(service, `it answered ${res.status}`);
+    throw new RegistryError(err.value);
   };
 }
 
@@ -103,10 +103,10 @@ export type RegistryClient = ReturnType<typeof registryClient>;
 export function registryClient(transport: Transport = fetchTransport(), newKey: () => string = () => crypto.randomUUID()) {
   async function ask<T extends RegistryRequestType>(type: T, body: BodyOf<T>, key?: string): Promise<RegistryAnswer<T>> {
     const raw = await transport({ type, v: 1, body }, isRegistryCommand(type) ? (key ?? newKey()) : undefined);
-    const proven = RegistryAnswers[type].safeParse(raw);
-    if (!proven.success)
-      throw new RegistryError({ code: 'unavailable', message: `The Registry answered ${type} in a shape this app does not read: ${proven.error.issues[0]?.message ?? 'unknown'}. Nothing here was changed.`, retryable: false });
-    return proven.data as RegistryAnswer<T>;
+    // ADR-0055: a field a newer Registry added is dropped, never a reason to refuse its answer
+    const proven = readAnswer(RegistryAnswers[type], raw);
+    if (!proven.ok) throw new RegistryError({ code: 'unavailable', message: `The Registry answered ${type} in a shape this app does not read: ${proven.error.message} Nothing here was changed.`, retryable: false });
+    return proven.value as RegistryAnswer<T>;
   }
   /** Every page of a list. */
   async function all<I, C>(page: (cursor: C | undefined) => Promise<{ items: I[]; next?: C | undefined }>): Promise<I[]> {

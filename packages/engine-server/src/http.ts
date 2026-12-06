@@ -8,6 +8,7 @@ import {
   CONTRACT_HEADER,
   CommandRequest,
   ENGINE_API_CONTRACT,
+  ENGINE_CONTRACT,
   ENGINE_API_LIMITS,
   ENGINE_API_SERVICE,
   EventPageQuery,
@@ -34,6 +35,8 @@ import type { RunHost } from './host.js';
 import type { StreamHub } from './stream.js';
 
 export const ENGINE_VERSION = '0.1.0';
+/** What the engine speaks, named on /readyz (ADR-0055): its API and the log its events are read as. */
+export const ENGINE_SPEAKS = [ENGINE_API_CONTRACT, ENGINE_CONTRACT] as const;
 
 export interface ApiOptions {
   host: RunHost;
@@ -70,7 +73,7 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
   // ES4: the probes need no token and no contract
   if (path === HEALTH_PATHS.live && method === 'GET') return send(res, 200, { live: true });
   if (path === HEALTH_PATHS.ready && method === 'GET') {
-    const r = readiness('engine', ENGINE_VERSION, [...o.host.probes(), ...(await o.probes())]);
+    const r = readiness('engine', ENGINE_VERSION, [...o.host.probes(), ...(await o.probes())], ENGINE_SPEAKS);
     // two checks with one name is this process's own bug: a 500, reported, never an answer about the caller
     if (!r.ok) throw new Error(r.error.message);
     return send(res, r.value.ready ? 200 : 503, r.value);
@@ -82,7 +85,7 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
   // the contract: the same major, at the same or an older minor
   const contract = header(req, CONTRACT_HEADER);
   if (contract === undefined) return error(res, fail('incompatible', `Name your contract in the ${CONTRACT_HEADER} header; this engine speaks ${ENGINE_API_CONTRACT}.`).error);
-  const hello = welcome({ service: ENGINE_API_SERVICE, contract, client: 'a client', capabilities: [] }, ENGINE_API_CONTRACT);
+  const hello = welcome({ service: ENGINE_API_SERVICE, contract, client: 'gateway' /* only the Gateway holds the token */, capabilities: [] }, ENGINE_API_CONTRACT);
   if (!hello.ok) return error(res, hello.error);
 
   if (path === '/v1/hello') {

@@ -67,7 +67,9 @@ export function AddInFolder({
           }}
           onKeyDown={(e) => {
             if (e.key === 'Escape') {
+              // closes the form, not the dialog around it
               e.stopPropagation();
+              e.preventDefault();
               setAdder(undefined);
             }
           }}

@@ -1,7 +1,9 @@
 /** The canvas's floating chrome: the tool rail (top left), the zoom bar with its ⋯ menu, and
  *  "n more" at the right edge. */
 import { useReactFlow, useViewport } from '@xyflow/react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ButtonHTMLAttributes, type Ref } from 'react';
+import { Popover } from '../ui/layer';
+import { useMenuKeys } from '../ui/Menu';
 import { editor, useEditor } from '../store/editor';
 import { layoutStore, useLayout } from '../shell/layout';
 import { RailTip } from '../shell/WorkflowNav';
@@ -9,14 +11,15 @@ import { editThen } from '../ui/editGate';
 import { Icon } from '../ui/Icon';
 import type { IconName } from '../ui/icons';
 import { quickAfter } from './actions';
+import { CANVAS_KEYS } from './keys';
 import { CARD_W } from './layout';
 import { view } from './ui';
 import { SIDE } from './useFitView';
 
 /** One icon button of the floating chrome. */
-function Tool({ icon, label, onClick, on, text, tip, ...rest }: { icon: IconName; label: string; onClick: () => void; on?: boolean; text?: string; tip?: boolean } & Record<`data-${string}`, string>) {
+function Tool({ icon, label, onClick, on, text, tip, ref, ...rest }: { icon: IconName; label: string; onClick: () => void; on?: boolean; text?: string; tip?: boolean; ref?: Ref<HTMLButtonElement> } & Pick<ButtonHTMLAttributes<HTMLButtonElement>, 'aria-haspopup' | 'aria-expanded'> & Partial<Record<`data-${string}`, string>>) {
   return (
-    <button type="button" className={`x-tool${on ? ' is-on' : ''}`} aria-label={label} {...(tip ? { 'data-tip': label } : { title: label })} onClick={onClick} {...(on !== undefined ? { 'aria-pressed': on } : {})} {...rest}>
+    <button ref={ref} type="button" className={`x-tool${on ? ' is-on' : ''}`} aria-label={label} {...(tip ? { 'data-tip': label } : { title: label })} onClick={onClick} {...(on !== undefined ? { 'aria-pressed': on } : {})} {...rest}>
       <Icon name={icon} size={16} />
       {text ? <span className="sr">{text}</span> : null}
     </button>
@@ -70,20 +73,24 @@ function railAnchor(): { x: number; y: number } | undefined {
   return r ? { x: r.right + 8, y: r.top } : undefined;
 }
 
-/** The zoom bar: − % + fit, and ⋯ for the minimap, Tidy up and the keys. */
+/** The zoom bar: − % + fit, and ⋯ for the minimap, Tidy up and the keys. The menu and the keys
+ *  card open in the top layer, above the Problems drawer and every panel (ADR-0053). */
 export function CanvasToolbar({ fit, keysOpen, setKeysOpen }: { fit: () => void; keysOpen: boolean; setKeysOpen: (v: boolean) => void }) {
   const rf = useReactFlow();
   const { zoom } = useViewport();
   const minimap = useLayout((s) => s.minimap);
   const [more, setMore] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
+  const moreBtn = useRef<HTMLButtonElement>(null);
+  // the menu and the keys card line up with the bar's left edge, over the canvas
+  const bar = useRef<HTMLDivElement>(null);
+  const menu = useRef<HTMLElement>(null);
   useEffect(() => {
-    if (!more) return;
-    box.current?.querySelector<HTMLElement>('[role="menuitem"], [role="menuitemcheckbox"]')?.focus();
-    const away = (e: MouseEvent) => !box.current?.contains(e.target as Node) && setMore(false);
-    window.addEventListener('mousedown', away, true);
-    return () => window.removeEventListener('mousedown', away, true);
+    if (more) menu.current?.querySelector<HTMLElement>('[role="menuitem"], [role="menuitemcheckbox"]')?.focus();
   }, [more]);
+  const keys = useMenuKeys(() => {
+    setMore(false);
+    moreBtn.current?.focus();
+  });
   const item = (label: string, run: () => void, checked?: boolean) => (
     <button
       type="button"
@@ -104,37 +111,36 @@ export function CanvasToolbar({ fit, keysOpen, setKeysOpen }: { fit: () => void;
     </button>
   );
   return (
-    <div className="fb-ctools" role="toolbar" aria-label="Zoom" ref={box}>
+    <div className="fb-ctools" role="toolbar" aria-label="Zoom" ref={bar}>
       <Tool icon="zoomOut" label="Zoom out" onClick={() => void rf.zoomOut({ duration: 150 })} />
       <button type="button" className="x-zoom" title="Zoom to 100%" aria-label={`Zoom ${Math.round(zoom * 100)}%: set to 100%`} onClick={() => void rf.zoomTo(1, { duration: 150 })}>
         {Math.round(zoom * 100)}%
       </button>
       <Tool icon="zoomIn" label="Zoom in" onClick={() => void rf.zoomIn({ duration: 150 })} />
       <Tool icon="fit" label="Fit the workflow in view" text="Fit" onClick={fit} />
-      <Tool icon="more" label="More" on={more || keysOpen} onClick={() => (keysOpen ? setKeysOpen(false) : setMore(!more))} />
+      <Tool ref={moreBtn} icon="more" label="More" on={more || keysOpen} aria-haspopup="menu" aria-expanded={more} onClick={() => (keysOpen ? setKeysOpen(false) : setMore(!more))} />
       {more ? (
-        <div
-          className="fb-cmenu x-more"
-          role="menu"
-          aria-label="Canvas"
-          onKeyDown={(e) => {
-            const all = [...(box.current?.querySelectorAll<HTMLElement>('.x-more [role^="menuitem"]') ?? [])];
-            const i = all.indexOf(document.activeElement as HTMLElement);
-            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-              e.preventDefault();
-              all[(i + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length]?.focus();
-            } else if (e.key === 'Escape') {
-              e.stopPropagation();
-              setMore(false);
-            }
-          }}
-        >
+        <Popover ref={menu} anchor={bar} place={{ side: 'above', gap: 8 }} onDismiss={() => setMore(false)} className="fb-cmenu x-more" role="menu" aria-label="Canvas" onKeyDown={keys}>
           <div className="x-grp" role="group">
             {item('Minimap', () => layoutStore.getState().setMinimap(!minimap), minimap)}
             {item('Tidy up', () => editThen(() => editor().getState().setUi({ tidyTick: Date.now() })))}
             {item('Keys', () => setKeysOpen(true))}
           </div>
-        </div>
+        </Popover>
+      ) : null}
+      {keysOpen ? (
+        <Popover anchor={bar} returnTo={moreBtn} place={{ side: 'above', gap: 8 }} onDismiss={() => setKeysOpen(false)} className="fb-keys" role="dialog" aria-label="Canvas keys">
+          <dl>
+            {CANVAS_KEYS.map(([k, w]) => (
+              <div key={k}>
+                <dt>
+                  <kbd>{k}</kbd>
+                </dt>
+                <dd>{w}</dd>
+              </div>
+            ))}
+          </dl>
+        </Popover>
       ) : null}
     </div>
   );

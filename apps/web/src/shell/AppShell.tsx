@@ -9,7 +9,7 @@
  *  outside a project (Projects, Assistant settings) show no project places, only the way back. */
 import { useProjectName } from '../store/projects';
 import { KEYS, readText, writeText } from '../storage';
-import type { CSSProperties, ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { editor, useEditor } from '../store/editor';
 import { ProjectSwitcher } from './ProjectSwitcher';
@@ -21,6 +21,7 @@ import { openHref } from '../runs/notify';
 import { projects } from '../store/projects';
 import { Picker } from '../ui/Picker';
 import { Icon } from '../ui/Icon';
+import { Popover } from '../ui/layer';
 import type { IconName } from '../ui/icons';
 import { ClaudePanel } from '../claude/ClaudePanel';
 import { useChat } from '../claude/chat';
@@ -43,49 +44,30 @@ export function applyTheme(t: Theme) {
 }
 
 /** The sidebar foot's Preferences: this browser's theme and the Assistant's settings (yours, not
- *  the project's; the project's settings have their own row). Drawn fixed beside its button so the
+ *  the project's; the project's settings have their own row). A popover beside its button, so the
  *  sidebar's scroll box never clips it. */
 function PreferencesMenu({ rail, tip }: { rail: boolean; tip: (label: string) => Record<string, string> }) {
   const [theme, setTheme] = useState<Theme>(() => (readPref(THEME_KEY) as Theme) || 'system');
-  const [at, setAt] = useState<CSSProperties | null>(null);
-  const box = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLElement>(null);
   const btn = useRef<HTMLButtonElement>(null);
   const route = useEditor((s) => s.route);
-  const open = at !== null;
   useEffect(() => {
     applyTheme(theme);
     writePref(THEME_KEY, theme === 'system' ? null : theme);
   }, [theme]);
-  useEffect(() => setAt(null), [route]);
+  useEffect(() => setOpen(false), [route]);
   useEffect(() => {
-    if (!open) return;
-    box.current?.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]')?.focus();
-    const away = (e: Event) => box.current && !box.current.contains(e.target as Node) && setAt(null);
-    const esc = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      setAt(null);
-      btn.current?.focus();
-    };
-    document.addEventListener('pointerdown', away);
-    document.addEventListener('keydown', esc);
-    return () => {
-      document.removeEventListener('pointerdown', away);
-      document.removeEventListener('keydown', esc);
-    };
+    if (open) box.current?.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]')?.focus();
   }, [open]);
-  const toggle = () => {
-    if (open || !btn.current) return setAt(null);
-    const r = btn.current.getBoundingClientRect();
-    setAt(rail ? { left: r.right + 8, bottom: window.innerHeight - r.bottom } : { left: r.left, bottom: window.innerHeight - r.top + 6 });
-  };
   return (
-    <div className="fb-smenu" ref={box}>
-      <button ref={btn} type="button" className={`x-item${route.screen === 'settings' ? ' is-on' : ''}`} aria-expanded={open} aria-haspopup="menu" onClick={toggle} {...tip('Preferences')}>
+    <div className="fb-smenu">
+      <button ref={btn} type="button" className={`x-item${route.screen === 'settings' ? ' is-on' : ''}`} aria-expanded={open} aria-haspopup="menu" onClick={() => setOpen(!open)} {...tip('Preferences')}>
         <Icon name="theme" className="x-g" />
         <span className="x-t">Preferences</span>
       </button>
-      {at ? (
-        <div className="x-pop" role="menu" aria-label="Preferences" style={at}>
+      {open ? (
+        <Popover ref={box} anchor={btn} place={rail ? { side: 'right', align: 'end', gap: 8 } : { side: 'above', align: 'start', gap: 6 }} onDismiss={() => setOpen(false)} className="x-pop" role="menu" aria-label="Preferences">
           <div className="x-row" role="group" aria-label="Theme">
             <span className="x-l">Theme</span>
             <span className="x-seg">
@@ -99,7 +81,7 @@ function PreferencesMenu({ rail, tip }: { rail: boolean; tip: (label: string) =>
           <a role="menuitem" className="x-link" href={href({ screen: 'settings' })}>
             Assistant settings
           </a>
-        </div>
+        </Popover>
       ) : null}
     </div>
   );
@@ -172,7 +154,8 @@ function ToastView() {
   }, [t]);
   if (!t) return null;
   return (
-    <div className="fb-toast" role="status">
+    // In the top layer: above every panel and menu, and above a dialog that opened before it.
+    <Popover className="fb-toast" role="status">
       <span>{t.text}</span>
       {t.action ? (
         <button
@@ -198,7 +181,7 @@ function ToastView() {
       <button type="button" aria-label="Dismiss" onClick={() => editor().getState().setUi({ toast: null })}>
         <Icon name="close" size={14} />
       </button>
-    </div>
+    </Popover>
   );
 }
 

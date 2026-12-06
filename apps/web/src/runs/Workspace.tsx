@@ -129,6 +129,15 @@ export function Workspace(p: WorkspaceProps) {
     setPicked({ step: at.step, ...(at.lane ? { lane: at.lane } : {}) });
     return true;
   };
+  // A request link that comes while the page is open (the Inbox, a notification, another link) opens
+  // that request's own place, found by its id: the place the page had picked is no answer to it.
+  const linkedTo = useRef(p.item);
+  useEffect(() => {
+    if (p.item === undefined || p.item === linkedTo.current) return;
+    linkedTo.current = p.item;
+    openPlace(p.item);
+    // only a new link moves the page: the run changing under it does not
+  }, [p.item]);
   // Ask: a side talk, in the middle like any agent. About the request you were looking at, if any.
   const ask = (o: { tid?: string; item?: NeedsItem }) => {
     const back = 'talk' in sel ? sel.back : sel;

@@ -22,6 +22,7 @@ for `tests/e2e`. Without it the suite skips and says why.
 | `mini.test.ts` | mini | Import → Run → agent writes → gate → Approve → done; run tokens; the files the step made. Runs on a real agent too. |
 | `gate-loop.test.ts` | mini | Reject with a note: the note reaches the agent word for word (S01), the try counter moves (S02), tokens add up across tries (S19). |
 | `question.test.ts` | mini | An agent's question shows as a card; the typed answer reaches the same session; the step finishes. |
+| `question-links.test.ts` | mini | Two agents of one run each ask at once (ask-two.json); a link to either request opens that request by its id, from the other's selection and on a fresh load (QA P9-2). |
 | `copies.test.ts` | copies | A dispatch of 3 copies of a nested workflow, 2 at a time (counted by agent turns, S12), each with a check loop; copies named by item (S24); per-agent tokens. |
 | `first-wins.test.ts` | ui/first-wins | `join: first`: the first copy wins, the others get an ACP cancel and never show as done. |
 | `nested.test.ts` | ui/nested-polish | A nested workflow inside a nested workflow, in parallel copies, with its own check loop (S34). |

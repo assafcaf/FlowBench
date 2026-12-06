@@ -76,7 +76,7 @@ describe.skipIf(skip !== undefined)('a new person builds a fan-out workflow on s
     await page.locator('.fb-block[data-step="planner"]').click();
     await typeOutput(page, 'request', 'tasks');
     // the Gate is named after what it decides on, now that it takes tasks (ADR-0052)
-    await page.locator('.fb-block[data-step="approve"] .x-name', { hasText: 'Approve tasks' }).waitFor();
+    await expect.poll(() => page.locator('.fb-block[data-step="approve"] .x-name').innerText()).toBe('Approve tasks');
     await page.locator('.fb-block[data-step="approve"]').click();
     await expect.poll(() => page.locator(SELECTORS.inspector).innerText()).toMatch(/request\s*tasks/);
 

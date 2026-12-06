@@ -309,10 +309,12 @@ export interface ContractsInput {
   kept: string | undefined;
   /** Main's `shapes.json`: its text, `absent` when main has none yet, or why it could not be read. */
   base: { text: string } | { absent: true } | { unreadable: string };
+  /** The services' request doors (`REQUEST_DOORS`), read. */
+  doors?: readonly { path: string; text: string }[];
 }
 
 export function checkContracts(i: ContractsInput): Finding[] {
-  const out: Finding[] = [];
+  const out: Finding[] = [...checkRequestDirections(i.doors ?? [], i.now)];
   for (const f of i.sources) {
     if (!i.listed.includes(f) && !i.notContracts.includes(f)) out.push({ rule: 'A8', where: `packages/contracts/src/${f}`, message: 'is not in CONTRACT_FILES (packages/contracts/src/shapes.ts). List it with the version it speaks, so its shapes are kept and compared.' });
   }
@@ -323,5 +325,35 @@ export function checkContracts(i: ContractsInput): Finding[] {
   const base = readShapes(i.base.text);
   if (base === undefined) return [...out, { rule: 'A8', where: SHAPES_FILE, message: 'on main is not a shapes file, so this tree cannot be compared with it.' }];
   for (const [file, c] of Object.entries(i.now)) out.push(...checkVersionRule(`packages/contracts/src/${file}`, base[file], c));
+  return out;
+}
+
+/** The files where a service reads what it is asked: its HTTP routes, its live stream, its worker channel. */
+export const REQUEST_DOORS = (path: string): boolean => /^packages\/[^/]+\/src\/http\.ts$/u.test(path) || path === 'packages/gateway/src/live.ts' || path === 'packages/engine-server/src/channel.ts';
+
+const STRICT_READ = /\b(?:check|readCommand)\(\s*([A-Z][A-Za-z0-9]*)\s*,|\b([A-Z][A-Za-z0-9]*)\.safeParse\(/gu;
+
+/**
+ * Every contract shape a service reads strictly at its door (a request body, a query, a path part,
+ * a header, a worker message) is a command, and says so (`.meta({ direction: 'command' })`), so
+ * the version rule holds it to what a command may change: an unmarked one could add a required
+ * field without the check noticing (tech-lead ruling on ADR-0055).
+ */
+export function checkRequestDirections(doors: readonly { path: string; text: string }[], shapes: Readonly<Record<string, ContractShape>>): Finding[] {
+  const direction = new Map<string, Direction>();
+  for (const c of Object.values(shapes)) for (const [name, s] of Object.entries(c.schemas)) direction.set(name, directionOf(s));
+  const out: Finding[] = [];
+  const seen = new Set<string>();
+  for (const d of doors) {
+    const lines = d.text.split('\n');
+    lines.forEach((line, i) => {
+      for (const m of line.matchAll(STRICT_READ)) {
+        const name = m[1] ?? m[2];
+        if (name === undefined || direction.get(name) !== 'answer' || seen.has(name)) continue;
+        seen.add(name);
+        out.push({ rule: 'A8', where: `${d.path}:${String(i + 1)}`, message: `reads ${name} strictly, as what the service is asked, but ${name} is not marked a command. Add .meta({ direction: 'command' }) where it is defined, so the version rule holds it to what a command may change.` });
+      }
+    });
+  }
   return out;
 }

@@ -17,6 +17,16 @@ x-image: &build
   # A TLS-inspecting proxy's CA (FLOWBENCH_PROXY_CA in .env, docs/docker.md "Behind a company
   # proxy"), trusted while npm installs; the default is an empty file, which the build skips.
   secrets: [ca]
+  # the commit the images are built from (npm run docker:up and docker:dev set it): each image's
+  # io.flowbench.commit label, and the `build` its service names in /readyz (ADR-0055)
+  args:
+    FLOWBENCH_COMMIT: ${FLOWBENCH_COMMIT:-unknown}
+
+# The deployment shape this compose file sets up (ADR-0055 item 5), passed to every service. It is
+# DEPLOYMENT_VERSION in packages/service-node/src/deployment.ts: change this file or .env*.example
+# and bump both (npm run check:standard says so). A service whose code expects another refuses to
+# serve and says to run npm run docker:dev (or docker:up) again.
+x-deployment: &deployment "1"
 
 # The ACP agent the engine and the Assistant start (ADR-0026) is Claude Code's ACP adapter unless
 # .env names another; it is installed in the images from the lockfile. It signs in with
@@ -48,6 +58,7 @@ services:
     depends_on:
       keys: { condition: service_completed_successfully }
     environment:
+      FLOWBENCH_DEPLOYMENT: *deployment
       FLOWBENCH_ENGINE_TOKEN_FILE: /data/keys/engine.token
       FLOWBENCH_ENGINE_REPOS: ${FLOWBENCH_ENGINE_REPOS:-{}}
       # ADR-0044: every git repository in /repos is a repository by its folder's name, found when a run names it
@@ -92,6 +103,7 @@ services:
     depends_on:
       keys: { condition: service_completed_successfully }
     environment:
+      FLOWBENCH_DEPLOYMENT: *deployment
       FLOWBENCH_ASSISTANT_TOKEN_FILE: /data/keys/assistant.token
       FLOWBENCH_ASSISTANT_AGENT: ${FLOWBENCH_ASSISTANT_AGENT:-{"command":"claude-agent-acp","args":[],"env":{"ENABLE_CLAUDEAI_MCP_SERVERS":"false"},"meta":{"claudeCode":{"options":{"settingSources":["project"],"agent":"{agent}"}}}}}
       FLOWBENCH_ASSISTANT_PROFILES: ${FLOWBENCH_ASSISTANT_PROFILES:-{"run-ask":{"description":"Questions about a run, beside it","needsRef":true},"run-review":{"description":"A look back at a run, with the person","needsRef":true,"instructions":"/app/packages/stack/profiles/run-review.md"},"find":{"description":"Picks the workflows that fit a use case, from the ones Find sends","needsRef":false,"instructions":"/app/packages/stack/profiles/find.md"},"editor":{"description":"The editor's Assistant, about a project","needsRef":true,"instructions":"/data/assistant/editor.md","servers":["flowbench"],"allow":["flowbench"],"gate":{"server":"flowbench","reads":["compile_preview","describe","explain_rule","get_example","get_schema","list_examples","list_library","validate"]},"reads":{"folders":["/repos"],"ask":true}}}}
@@ -121,6 +133,7 @@ services:
       engine: { condition: service_healthy }
       assistant: { condition: service_healthy }
     environment:
+      FLOWBENCH_DEPLOYMENT: *deployment
       FLOWBENCH_GATEWAY_ENGINE_URL: http://engine:7431
       FLOWBENCH_GATEWAY_ENGINE_TOKEN_FILE: /data/keys/engine.token
       FLOWBENCH_GATEWAY_ASSISTANT_URL: http://assistant:7432
@@ -148,6 +161,7 @@ services:
       keys: { condition: service_completed_successfully }
       gateway: { condition: service_healthy }
     environment:
+      FLOWBENCH_DEPLOYMENT: *deployment
       FLOWBENCH_GATEWAY_URL: http://gateway:7430
       FLOWBENCH_WEB_TOKEN_FILE: /data/web-token/web.token
       FLOWBENCH_ENGINE_REPOS: ${FLOWBENCH_ENGINE_REPOS:-{}}

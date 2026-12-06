@@ -27,7 +27,7 @@ export const WorkerHello = z.strictObject({
   contract: z.string().min(1),
   client: z.string().min(1),
   capabilities: z.array(z.string().min(1)),
-});
+}).meta({ direction: 'command' });
 export type WorkerHello = z.infer<typeof WorkerHello>;
 
 /**
@@ -52,7 +52,7 @@ export const ToWorker = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('answer'), call, ask: n, option: z.string().min(1).optional() }),
   /** The person's words for the working agent. */
   z.strictObject({ type: z.literal('steer'), call, text: z.string().min(1) }),
-]);
+]).meta({ direction: 'command' });
 export type ToWorker = z.infer<typeof ToWorker>;
 
 /** What a worker sends the engine. */
@@ -64,5 +64,5 @@ export const FromWorker = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('steerable'), call, steerable: z.boolean() }),
   z.strictObject({ type: z.literal('done'), call, result: EffectResult }),
   z.strictObject({ type: z.literal('failed'), call, error: z.string().min(1) }),
-]);
+]).meta({ direction: 'command' });
 export type FromWorker = z.infer<typeof FromWorker>;

@@ -58,7 +58,7 @@ export const ProfileName = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/, 'a profile
 /** What a conversation is about: an id of another service (a project, a run). Never a path. */
 export const Ref = z.string().regex(/^[A-Za-z0-9_.:-]{1,200}$/, 'a ref is 1 to 200 letters, digits, ".", ":", "_" or "-"');
 /** A conversation's id, a turn's id, a question's id. */
-export const ConversationId = z.string().regex(/^[A-Za-z0-9_-]{1,100}$/, 'an id is 1 to 100 letters, digits, "-" or "_"');
+export const ConversationId = z.string().regex(/^[A-Za-z0-9_-]{1,100}$/, 'an id is 1 to 100 letters, digits, "-" or "_"').meta({ direction: 'command' });
 export const TurnId = ConversationId;
 export const QuestionId = ConversationId;
 
@@ -69,7 +69,7 @@ const base64 = (max: number) => z.string().max(max).regex(/^[A-Za-z0-9+/]*={0,2}
 const fileName = z.string().min(1).max(255).regex(/^[^\0/\\]+$/, 'a file name has no "/", "\\" or NUL');
 
 /** `POST /v1/conversations`: a new conversation of a profile, maybe about something. */
-export const NewConversation = z.strictObject({ profile: ProfileName, ref: Ref.optional(), title: title.optional() });
+export const NewConversation = z.strictObject({ profile: ProfileName, ref: Ref.optional(), title: title.optional() }).meta({ direction: 'command' });
 export type NewConversation = z.infer<typeof NewConversation>;
 
 /** Where a conversation is: waiting for the person, or in a turn. */
@@ -98,7 +98,7 @@ export const ConversationPageQuery = z.strictObject({
   /** The `next` of the page before. */
   before: ConversationId.optional(),
   limit: z.coerce.number().int().min(1).max(ASSISTANT_LIMITS.conversationPage).default(ASSISTANT_LIMITS.defaultConversationPage),
-});
+}).meta({ direction: 'command' });
 export type ConversationPageQuery = z.infer<typeof ConversationPageQuery>;
 export const ConversationPage = z.strictObject({ conversations: z.array(Conversation).max(ASSISTANT_LIMITS.conversationPage), next: ConversationId.optional() });
 export type ConversationPage = z.infer<typeof ConversationPage>;
@@ -134,7 +134,7 @@ export const SendMessage = z
   .refine((m) => m.attachments.reduce((n, a) => n + (a.kind === 'text' ? a.text.length : a.data.length), 0) <= ASSISTANT_LIMITS.attachmentsChars, {
     error: `the attachments together are larger than ${String(ASSISTANT_LIMITS.attachmentsChars)} characters`,
     path: ['attachments'],
-  });
+  }).meta({ direction: 'command' });
 export type SendMessage = z.infer<typeof SendMessage>;
 export type SendMessageInput = z.input<typeof SendMessage>;
 
@@ -143,7 +143,7 @@ export const TurnAnswer = z.strictObject({ conversation: ConversationId, turn: T
 export type TurnAnswer = z.infer<typeof TurnAnswer>;
 
 /** `POST /v1/conversations/<id>/answers`: the person's answer to a question (`option: null` declines it). */
-export const QuestionAnswer = z.strictObject({ question: QuestionId, option: z.string().min(1).max(ASSISTANT_LIMITS.idChars).nullable() });
+export const QuestionAnswer = z.strictObject({ question: QuestionId, option: z.string().min(1).max(ASSISTANT_LIMITS.idChars).nullable() }).meta({ direction: 'command' });
 export type QuestionAnswer = z.infer<typeof QuestionAnswer>;
 
 /** A profile as a client may list it (`GET /v1/profiles`): its name and what it is for. Never its configuration. */
@@ -162,7 +162,7 @@ export type ProfileList = z.infer<typeof ProfileList>;
 /** 1.1 `GET /v1/read-grants`, `DELETE /v1/read-grants?folder=`: the folders a person told the Assistant it may always read. */
 export const ReadGrants = z.strictObject({ folders: z.array(z.string().min(1).max(4096)).max(1000) });
 export type ReadGrants = z.infer<typeof ReadGrants>;
-export const ForgetReadGrant = z.strictObject({ folder: z.string().min(1).max(4096) });
+export const ForgetReadGrant = z.strictObject({ folder: z.string().min(1).max(4096) }).meta({ direction: 'command' });
 
 /** 1.3: a model the agent offers, as the agent names it (ACP's model option). */
 export const ModelChoice = z.strictObject({ value: z.string().min(1).max(200), name: z.string().min(1).max(200), description: z.string().min(1).max(500).optional() });
@@ -193,7 +193,7 @@ export type AgentCheck = z.infer<typeof AgentCheck>;
  * 1.3 `GET /v1/settings`, `PUT /v1/settings`: what a person chose for their own conversations.
  * `model`: the model each new turn's session is set to when the agent offers it; null keeps the agent's own default.
  */
-export const AssistantSettings = z.strictObject({ model: z.string().min(1).max(200).nullable() });
+export const AssistantSettings = z.strictObject({ model: z.string().min(1).max(200).nullable() }).meta({ direction: 'command' });
 export type AssistantSettings = z.infer<typeof AssistantSettings>;
 
 /** 1.1: what a question is about: a permission the agent asked (`permission`), a read outside the open folders (`read`), or a change while the turn may only read (`edit-mode`). */
@@ -271,7 +271,7 @@ export type AssistantEvent = z.infer<typeof AssistantEvent>;
 export type AssistantEventType = AssistantEvent['type'];
 
 /** `GET /v1/conversations/<id>/events`: events with seq above `after`, at most `limit`. */
-export const AssistantEventPageQuery = z.strictObject({ after: z.coerce.number().int().nonnegative().default(0), limit: z.coerce.number().int().min(1).max(ASSISTANT_LIMITS.page).default(ASSISTANT_LIMITS.defaultPage) });
+export const AssistantEventPageQuery = z.strictObject({ after: z.coerce.number().int().nonnegative().default(0), limit: z.coerce.number().int().min(1).max(ASSISTANT_LIMITS.page).default(ASSISTANT_LIMITS.defaultPage) }).meta({ direction: 'command' });
 export const AssistantEventPage = z.strictObject({ conversation: ConversationId, events: z.array(AssistantEvent).max(ASSISTANT_LIMITS.page), last: seq });
 export type AssistantEventPage = z.infer<typeof AssistantEventPage>;
 

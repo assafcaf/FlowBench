@@ -10,9 +10,10 @@
 import { randomUUID } from 'node:crypto';
 import { findProgram } from '@flowbench/agent-acp';
 import { checkRuntime } from '@flowbench/contracts';
-import { dropFirst, readSecretFile } from '@flowbench/service-node';
+import { deploymentOf, dropFirst, readSecretFile, refuseOldSetup } from '@flowbench/service-node';
 import { acpCheck, acpTurns } from './acp.js';
-import { assistantConfig } from './config.js';
+import { DEFAULT_HOST, DEFAULT_PORT, assistantConfig } from './config.js';
+import { ASSISTANT_VERSION } from './http.js';
 import { checkFolder, startAssistant } from './server.js';
 
 const EX_CONFIG = 78;
@@ -26,6 +27,8 @@ function log(level: 'info' | 'error', what: string, error?: unknown): void {
 async function main(): Promise<void> {
   // started as root in a container: become the user first, before anything is opened (ADR-0054)
   if (!dropFirst('Assistant')) return;
+  // ADR-0055: a setup older or newer than this code is refused before the configuration is read
+  if (await refuseOldSetup({ service: 'assistant', version: ASSISTANT_VERSION, env: process.env, prefix: 'FLOWBENCH_ASSISTANT_', host: DEFAULT_HOST, port: DEFAULT_PORT, log: (what) => { log('error', what); } })) return;
   const runtime = checkRuntime(process.versions.node);
   if (!runtime.ok) {
     log('error', runtime.error.message);
@@ -47,7 +50,9 @@ async function main(): Promise<void> {
     process.exitCode = EX_CONFIG;
     return;
   }
+  const build = deploymentOf(process.env).build;
   const assistant = await startAssistant(cfg, {
+    ...(build !== undefined ? { build } : {}),
     token,
     runner: acpTurns({ agent: cfg.agent, env: process.env }),
     check: acpCheck({ agent: cfg.agent, env: process.env, cwd: checkFolder(cfg.dataDir) }),

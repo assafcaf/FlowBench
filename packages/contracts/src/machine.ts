@@ -84,7 +84,7 @@ export const ReadinessAsk = z.strictObject({
   programs: z.array(name).max(500).default([]),
   harnesses: z.array(HarnessId).max(20).optional(),
   fresh: z.boolean().default(false),
-});
+}).meta({ direction: 'command' });
 export type ReadinessAsk = z.infer<typeof ReadinessAsk>;
 
 /** A harness's agent as the setup store holds it (ADR-0026, ADR-0043), with an optional readiness command (ADR-0046 §3). */
@@ -94,7 +94,7 @@ export const SetupHarness = z.strictObject({
   env: z.record(z.string().min(1).max(200), z.string().max(4000)).default({}),
   /** A program whose exit code says whether the agent is signed in (0 = signed in), e.g. `codex login status`. */
   readiness: z.strictObject({ command: name, args: z.array(z.string().max(4000)).max(100).default([]) }).optional(),
-});
+}).meta({ direction: 'command' });
 export type SetupHarness = z.infer<typeof SetupHarness>;
 
 /** `GET /v1/setup`: what the machine is set up with. Secret values are never read back. */
@@ -105,7 +105,7 @@ export const SetupView = z.strictObject({
 export type SetupView = z.infer<typeof SetupView>;
 
 /** `PUT /v1/setup/secrets/<name>`: a secret's value, written and never read back (ADR-0023). */
-export const SecretWrite = z.strictObject({ value: z.string().min(1).max(16 * 1024) });
+export const SecretWrite = z.strictObject({ value: z.string().min(1).max(16 * 1024) }).meta({ direction: 'command' });
 export type SecretWrite = z.infer<typeof SecretWrite>;
 
 /** What a version or a run's plan needs of the machine it runs on. */

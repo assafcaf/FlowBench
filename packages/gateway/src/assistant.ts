@@ -68,10 +68,9 @@ export class AssistantLink {
     private readonly mint: (person: string) => string,
   ) {}
 
-  /** `/readyz` of the Assistant, as one of the Gateway's readiness checks. */
-  /** The Assistant's readiness, and whether it speaks the Gateway's major of its contract (ADR-0055). */
-  async ready(): Promise<Probe> {
-    return probeService('assistant', this.url, [ASSISTANT_CONTRACT]);
+  /** The Assistant's readiness, whether it speaks the Gateway's major of its contract, and whether its image is the Gateway's build (ADR-0055). */
+  async ready(build?: string): Promise<Probe> {
+    return probeService('assistant', this.url, [ASSISTANT_CONTRACT], build);
   }
 
   /** Pass a person's request on (`rest` is the path after the prefix, with its query). */

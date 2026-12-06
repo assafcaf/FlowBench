@@ -66,11 +66,11 @@ describe('an engine answer the Gateway cannot read (ADR-0055)', () => {
 });
 
 describe('readiness compares contracts on every check (ADR-0055)', () => {
-  const at = async (body: unknown, status = 200): Promise<{ probe: (wants: string[]) => ReturnType<typeof probeService>; close: () => Promise<void> }> => {
+  const at = async (body: unknown, status = 200): Promise<{ url: string; probe: (wants: string[]) => ReturnType<typeof probeService>; close: () => Promise<void> }> => {
     const s = await serve((_req, res) => {
       json(res, status, body);
     });
-    return { probe: (wants) => probeService('engine', s.url, wants), close: s.close };
+    return { url: s.url, probe: (wants) => probeService('engine', s.url, wants), close: s.close };
   };
 
   it('is ready when the engine speaks the same majors at a minor at least the Gateway\'s', async () => {
@@ -108,5 +108,20 @@ describe('readiness compares contracts on every check (ADR-0055)', () => {
       await notJson.close();
     }
     expect(await probeService('assistant', 'http://127.0.0.1:1', [ASSISTANT_CONTRACT])).toMatchObject({ name: 'assistant', ok: false, reason: expect.stringMatching(/^The Assistant at http:\/\/127\.0\.0\.1:1 does not answer/) as string });
+  });
+
+  it('a service that is not ready says why in its own words; an image built from another commit than the Gateway\'s is named (ADR-0055 item 5)', async () => {
+    const refusing = await at({ service: 'engine', version: '0.1.0', ready: false, checks: [{ name: 'deployment', ok: false, reason: 'FlowBench was updated but started with its old setup: run npm run docker:dev again.' }] }, 503);
+    const other = await at({ ...readyz([ENGINE_API_CONTRACT]), build: 'a'.repeat(40) });
+    try {
+      expect(await refusing.probe([ENGINE_API_CONTRACT])).toEqual({ name: 'engine', ok: false, reason: 'The engine is not ready: FlowBench was updated but started with its old setup: run npm run docker:dev again.' });
+      expect(await probeService('engine', other.url, [ENGINE_API_CONTRACT], 'b'.repeat(40))).toEqual({ name: 'engine', ok: false, reason: 'The engine\'s image was built from aaaaaaa, the Gateway\'s from bbbbbbb: run npm run docker:up (or npm run docker:dev) again, so every image is built from the same checkout.' });
+      expect(await probeService('engine', other.url, [ENGINE_API_CONTRACT], 'a'.repeat(40))).toEqual({ name: 'engine', ok: true });
+      // off containers nobody names a build: nothing to compare
+      expect(await probeService('engine', other.url, [ENGINE_API_CONTRACT])).toEqual({ name: 'engine', ok: true });
+    } finally {
+      await refusing.close();
+      await other.close();
+    }
   });
 });

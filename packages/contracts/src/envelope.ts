@@ -45,7 +45,7 @@ export const Hello = z.strictObject({
   contract: ContractVersion,
   client: z.string().min(1),
   capabilities: z.array(z.string()).default([]),
-});
+}).meta({ direction: 'command' });
 export type Hello = z.infer<typeof Hello>;
 
 export type HelloAnswer =

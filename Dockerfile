@@ -87,6 +87,11 @@ ENV FLOWBENCH_OWN="/data/gateway /data/registry /data/library /data/web-token" \
 EXPOSE 7430
 HEALTHCHECK --interval=10s --timeout=5s --start-period=60s --retries=6 \
   CMD ["node", "-e", "fetch('http://127.0.0.1:7430/livez').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+# the commit this image was built from (ADR-0055): its label, and /readyz's `build`. Last, so a new
+# commit rebuilds only these layers
+ARG FLOWBENCH_COMMIT=unknown
+LABEL io.flowbench.commit=$FLOWBENCH_COMMIT
+ENV FLOWBENCH_COMMIT=$FLOWBENCH_COMMIT
 CMD ["node", "packages/stack/dist/gateway.mjs"]
 
 # ── the engine and its workers in one process (ADR-0032): agent turns, scripts, git.
@@ -107,6 +112,11 @@ ENV PATH=/app/node_modules/.bin:/opt/flowbench-agents/node_modules/.bin:$PATH \
 EXPOSE 7431
 HEALTHCHECK --interval=10s --timeout=5s --start-period=60s --retries=6 \
   CMD ["node", "-e", "fetch('http://127.0.0.1:7431/livez').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+# the commit this image was built from (ADR-0055): its label, and /readyz's `build`. Last, so a new
+# commit rebuilds only these layers
+ARG FLOWBENCH_COMMIT=unknown
+LABEL io.flowbench.commit=$FLOWBENCH_COMMIT
+ENV FLOWBENCH_COMMIT=$FLOWBENCH_COMMIT
 CMD ["node", "packages/stack/dist/engine.mjs"]
 
 # ── the Assistant: a person's conversations with an ACP agent.
@@ -122,6 +132,11 @@ ENV PATH=/app/node_modules/.bin:$PATH \
 EXPOSE 7432
 HEALTHCHECK --interval=10s --timeout=5s --start-period=60s --retries=6 \
   CMD ["node", "-e", "fetch('http://127.0.0.1:7432/livez').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+# the commit this image was built from (ADR-0055): its label, and /readyz's `build`. Last, so a new
+# commit rebuilds only these layers
+ARG FLOWBENCH_COMMIT=unknown
+LABEL io.flowbench.commit=$FLOWBENCH_COMMIT
+ENV FLOWBENCH_COMMIT=$FLOWBENCH_COMMIT
 CMD ["node", "packages/stack/dist/assistant.mjs"]
 
 # ── the web app's server: the editor, the Run dialog, the door to the Gateway.
@@ -138,4 +153,9 @@ ENV PATH=/app/node_modules/.bin:$PATH \
 EXPOSE 5173
 HEALTHCHECK --interval=10s --timeout=5s --start-period=120s --retries=6 \
   CMD ["node", "-e", "fetch('http://127.0.0.1:5173/').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+# the commit this image was built from (ADR-0055): its label, and /readyz's `build`. Last, so a new
+# commit rebuilds only these layers
+ARG FLOWBENCH_COMMIT=unknown
+LABEL io.flowbench.commit=$FLOWBENCH_COMMIT
+ENV FLOWBENCH_COMMIT=$FLOWBENCH_COMMIT
 CMD ["node", "packages/stack/dist/web.mjs"]

@@ -20,7 +20,7 @@ The platform owns the infrastructure; the person owns their repository. Writing 
 ## Decision
 
 1. **A run is a pinned version, a repository and a base commit.** Nothing else about the person's working tree matters: uncommitted changes are not part of a run, and the dialog says so ("Runs from main @ 3f2a1c0; your uncommitted changes are not included").
-2. **The engine dresses the run, not the repository.** After it makes the run's checkout from the base commit, it applies the compiler's dress plan (ADR-0014) there, with the engine target (ADR-0047), and commits it as the first commit of the run's branch. That branch is the platform's; the person's branches are never written.
+2. **The engine dresses the run, not the repository, and the harness never enters the run's history.** After it makes the run's checkout from the base commit, it applies the compiler's dress plan (ADR-0014), with the engine target (ADR-0047), as an overlay: in the checkout and in every worktree it makes, new harness files are excluded through the engine's own clone's exclude file, and tracked files the dress changes or removes are marked skip-worktree. So no commit, by the engine or by the workflow, can take the harness: a branch, merge or pull request the workflow makes from the run carries only the run's work, never FlowBench's files. The dress is recorded in `RunStarted` (its effects and hash), and the run page shows it.
 3. **Preflight proves the run before anything is written anywhere**: the version compiles against this machine (ADR-0046), a dry dress plan of the base commit has no conflict with the repository's own files, and the start facts bind. The dialog's stages are Check → Start; Dress and Commit leave the dialog.
 4. **The dialog changes nothing in the repository.** No init, stash, switch, undress. A folder that is not a usable repository says why and how to fix it outside the app. A worktree or submodule whose main repository is outside the folder is its own state ("can't run here"), never offered init.
 5. **Installing a harness into a repository** (for people who run Claude Code by hand) is a separate, explicit action on the project: it makes a branch with the dressed files for the person to merge, and removing one lists the files and asks first.
@@ -30,11 +30,11 @@ The platform owns the infrastructure; the person owns their repository. Writing 
 ## Consequences
 
 - The whole "Dressed with another harness" class disappears: each run's harness lives on its own branch.
-- The run's first commit makes the harness used by that run visible and diffable.
+- The harness a run used is visible on the run page, from its `RunStarted`, and never in the repository's history.
 - Repository scans need only branches and commits, not `git status`, so the dialog lists repositories at once (QA #6).
 - Old runs that started from a dressed base keep working: the dress plan of an already-dressed base is empty.
 
 ## Alternatives considered
 
 - **Keep dressing the person's branch, but only after preflight**: removes the half-written start, keeps every other bug in the list.
-- **Lay the harness down uncommitted in the run checkout**: the agents' own commits would then sweep it up, or every commit would need an exclusion list.
+- **Commit the harness as the run branch's first commit**: simple and diffable, but every branch, merge or pull request the workflow makes from the run then carries FlowBench's files into the person's repository.

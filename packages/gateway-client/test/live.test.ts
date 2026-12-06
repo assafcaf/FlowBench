@@ -168,7 +168,14 @@ describe('LiveLink (LV1–LV5)', () => {
     g.write('event: live\ndata: not json\n\n');
     await g.until(() => g.opens === 5);
     g.hello();
-    g.write('event: frame\ndata: {"kind":"nope"}\n\n');
+    // ADR-0055: a kind of frame a newer Gateway added is skipped, the stream goes on
+    g.write('event: frame\ndata: {"kind":"nope","topic":"run:a"}\n\n');
+    g.frame({ kind: 'subscribed', topic: 'run:a', after: 1 });
+    g.frame(ev('run:a', 2));
+    await g.until(() => seqs(heard, 'run:a').includes(2));
+    expect(g.opens).toBe(5);
+    // a frame of a known kind that breaks its shape is a break
+    g.write('event: frame\ndata: {"kind":"event","topic":"run:a"}\n\n');
     await g.until(() => g.opens === 6);
     g.refuseOpen = 1;
     g.end();

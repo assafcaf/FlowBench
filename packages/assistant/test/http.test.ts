@@ -97,6 +97,8 @@ describe('the Assistant over HTTP', () => {
     const u = await up();
     expect(await fetch(`${u.a.url}/livez`).then((r) => r.status)).toBe(200);
     const ready = await fetch(`${u.a.url}/readyz`);
+    // ADR-0055: every answer names the contract it is in
+    expect(ready.headers.get('flowbench-contract')).toBe(ASSISTANT_CONTRACT);
     expect(ready.status).toBe(200);
     expect(await ready.json()).toMatchObject({ service: 'assistant', ready: true, checks: [{ name: 'store', ok: true }, { name: 'runner', ok: true }] });
     u.ready.probe = { name: 'runner', ok: false, reason: 'not installed' };

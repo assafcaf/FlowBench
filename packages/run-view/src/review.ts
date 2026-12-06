@@ -13,7 +13,7 @@
  * Generic: it reads only the engine's events and the plan inside RunStarted, so it works for any
  * workflow and any harness. Pure (R7): no clock, no randomness, no I/O.
  */
-import { checkEvent, checkRunPlan, type EngineEvent, type InstanceId, type PlanStep, type PlanWf, type RunPlanContract } from '@flowbench/contracts';
+import { isImportedStart, isSkipped, readEngineEvent, checkRunPlan, type EngineEvent, type InstanceId, type PlanStep, type PlanWf, type RunPlanContract } from '@flowbench/contracts';
 import { EngineFault, TERMINAL, apply as applyCore, emptyState, instId, openerOf, parseInst, scopeChain, type RunState as CoreState } from '@flowbench/engine';
 import { endState } from './end.js';
 import { RunViewFault, VIEW_LIMITS, room } from './fault.js';
@@ -244,13 +244,21 @@ export class ReviewFold {
   }
 
   private applyNow(line: unknown): void {
-    const r = checkEvent(line);
+    // an imported run's log (import/0) is not an engine log: importedView reads it
+    if (isImportedStart(line)) throw new RunViewFault('invalid', 'this is an imported run\'s log (import/0): it is read as an imported run, not folded as an engine log.');
+    // ADR-0055: the view reads the log as a client: an event type a newer engine added keeps its place and changes nothing
+    const r = readEngineEvent(line);
     if (!r.ok) throw new RunViewFault('invalid', `a line is not a valid engine event: ${r.error.message}`);
     const e = r.value;
     const next = this.core.seq + 1;
     if (e.seq < next) throw new RunViewFault('repeat', `seq ${String(e.seq)} came again after seq ${String(this.core.seq)}.`);
     if (e.seq > next) throw new RunViewFault('gap', `seq ${String(e.seq)} came after seq ${String(this.core.seq)}; seq ${String(next)} is missing.`);
     room(this.core.seq, REVIEW_LIMITS.events, 'The events of the run');
+    if (isSkipped(e)) {
+      this.core.seq = e.seq;
+      this.lastAt = e.at;
+      return;
+    }
     if (e.type === 'RunStarted') {
       const plan = checkRunPlan(e.plan, e.workflow);
       if (!plan.ok) throw new RunViewFault('invalid', `the plan in RunStarted does not hold: ${plan.error.message}`);

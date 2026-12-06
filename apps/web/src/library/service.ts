@@ -4,7 +4,7 @@
  * its own document (`doc.library`); the Library is where copies come from ("From the Library") and
  * go back to ("Save to the Library"). Every answer is proven with `LibraryAnswers[type]`.
  */
-import { LibraryAnswers, isLibraryCommand, type Definition, type EntityKind, type EntityMatch, type LibraryAnswer, type LibraryCommands, type LibraryQueries, type LibraryRequestType } from '@flowbench/contracts';
+import { LibraryAnswers, isLibraryCommand, readAnswer, type Definition, type EntityKind, type EntityMatch, type LibraryAnswer, type LibraryCommands, type LibraryQueries, type LibraryRequestType } from '@flowbench/contracts';
 import type { z } from 'zod';
 import { fetchTransport, RegistryError } from '../registry/client';
 
@@ -26,9 +26,10 @@ export type Shared = LibraryAnswer<'entity.list'>['items'][number];
 export function libraryClient(transport: LibraryTransport = fetchTransport(LIBRARY_DOOR, undefined, 'Library'), newKey: () => string = () => crypto.randomUUID()) {
   async function ask<T extends LibraryRequestType>(type: T, body: BodyOf<T>): Promise<LibraryAnswer<T>> {
     const raw = await transport({ type, v: 1, body }, isLibraryCommand(type) ? newKey() : undefined);
-    const proven = LibraryAnswers[type].safeParse(raw);
-    if (!proven.success) throw new RegistryError({ code: 'unavailable', message: `The Library answered ${type} in a shape this app does not read: ${proven.error.issues[0]?.message ?? 'unknown'}. Nothing here was changed.`, retryable: false });
-    return proven.data as LibraryAnswer<T>;
+    // ADR-0055: a field a newer Library added is dropped, never a reason to refuse its answer
+    const proven = readAnswer(LibraryAnswers[type], raw);
+    if (!proven.ok) throw new RegistryError({ code: 'unavailable', message: `The Library answered ${type} in a shape this app does not read: ${proven.error.message} Nothing here was changed.`, retryable: false });
+    return proven.value as LibraryAnswer<T>;
   }
   return {
     /** Every live entity of a kind, in name order. */

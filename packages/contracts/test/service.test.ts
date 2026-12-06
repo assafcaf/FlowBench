@@ -95,12 +95,13 @@ describe('health probes', () => {
   });
 
   it('is ready only when every check passes', () => {
-    const up = readiness('engine', '0.1.0', [{ name: 'store', ok: true }]);
+    const up = readiness('engine', '0.1.0', [{ name: 'store', ok: true }], ['engine-api/1.6', 'engine/1.0']);
     expect(up.ok && up.value.ready).toBe(true);
+    expect(up.ok && up.value.contracts).toEqual(['engine-api/1.6', 'engine/1.0']);
     const down = readiness('engine', '0.1.0', [
       { name: 'store', ok: true },
       { name: 'workers', ok: false, reason: 'no agent runner answers' },
-    ]);
+    ], ['engine-api/1.6']);
     expect(down.ok && down.value.ready).toBe(false);
     if (down.ok) expect(Readiness.parse(down.value)).toEqual(down.value);
   });
@@ -109,8 +110,16 @@ describe('health probes', () => {
     const r = readiness('engine', '0.1.0', [
       { name: 'store', ok: true },
       { name: 'store', ok: true },
-    ]);
+    ], ['engine-api/1.6']);
     expect(r.ok).toBe(false);
+  });
+
+  it('names the contracts the service speaks (ADR-0055): at least one, each a version', () => {
+    expect(readiness('engine', '0.1.0', [], []).ok).toBe(false);
+    const bad = readiness('engine', '0.1.0', [], ['engine api 1']);
+    expect(bad.ok ? '' : bad.error.message).toMatch(/it named engine api 1/);
+    // a service from before ADR-0055 names none, and is still read
+    expect(Readiness.safeParse({ service: 'engine', version: '0.1.0', ready: true, checks: [] }).success).toBe(true);
   });
 
   it('requires a reason for a failing check', () => {

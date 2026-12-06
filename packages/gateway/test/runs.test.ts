@@ -2,9 +2,10 @@ import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { GATEWAY_LIMITS, IMPORT_CONTRACT } from '@flowbench/contracts';
-import { TableRegistry, V1, newKey, plan, settled, startOf, world } from './support.js';
+import { TableRegistry, V1, newKey, plan, settled, folderOf, startOf, world } from './support.js';
 
 type Started = { runId: string; seq: number };
+
 
 describe('a person\'s runs (GW4, GW5, GW6)', () => {
   it('start asks the Registry for the version\'s plan, then the engine, as the person; the run is theirs', async () => {
@@ -82,7 +83,8 @@ describe('a person\'s runs (GW4, GW5, GW6)', () => {
       const dana = await w.signIn('dana');
       const runId = ((await w.call('/v1/runs', { method: 'POST', session: assaf, key: newKey(), body: startOf(w.base) })).body as Started).runId;
       await settled(w, runId);
-      writeFileSync(join(w.engineData, 'runs', runId, 'checkout', '.work', 'runs', runId, 'note.md'), 'One. Two. Three.\n');
+      // an operator finds the run's folder in what the engine says of the run (ADR-0049)
+      writeFileSync(join(await folderOf(w, assaf, runId), 'checkout', '.work', 'runs', runId, 'note.md'), 'One. Two. Three.\n');
       expect(await w.call(`/v1/runs/${runId}/files?path=note.md`, { session: assaf })).toMatchObject({ status: 200, body: { kind: 'file', path: 'note.md', text: 'One. Two. Three.\n' } });
       expect(await w.call(`/v1/runs/${runId}/files`, { session: assaf })).toMatchObject({ status: 200, body: { kind: 'folder', entries: expect.arrayContaining([expect.objectContaining({ path: 'note.md' })]) as unknown } });
       expect(await w.call(`/v1/runs/${runId}/files?path=gone.md`, { session: assaf })).toMatchObject({ status: 404 });
@@ -102,10 +104,12 @@ describe('a person\'s runs (GW4, GW5, GW6)', () => {
       const body = startOf(w.base);
       const runId = ((await w.call('/v1/runs', { method: 'POST', session: assaf, key, body })).body as Started).runId;
       await settled(w, runId);
+      const folder = await folderOf(w, assaf, runId);
+      expect(existsSync(folder)).toBe(true);
       expect(await w.call(`/v1/runs/${runId}`, { method: 'DELETE', session: dana })).toMatchObject({ status: 404, body: { message: `You have no run ${runId}.` } });
       expect(await w.call(`/v1/runs/${runId}?branches=yes`, { method: 'DELETE', session: assaf })).toMatchObject({ status: 400 });
       expect(await w.call(`/v1/runs/${runId}?branches=true`, { method: 'DELETE', session: assaf })).toMatchObject({ status: 200, body: { runId, removed: { files: true, branches: [expect.any(String)] } } });
-      expect(existsSync(join(w.engineData, 'runs', runId))).toBe(false);
+      expect(existsSync(folder)).toBe(false);
       // gone for the person: not in the list, not found, and its key does not start it again
       expect(((await w.call('/v1/runs', { session: assaf })).body as { runs: unknown[] }).runs).toEqual([]);
       expect(await w.call(`/v1/runs/${runId}`, { session: assaf })).toMatchObject({ status: 404 });

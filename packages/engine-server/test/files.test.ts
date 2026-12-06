@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { ENGINE_API_LIMITS, RunFilesQuery } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
 import { runFiles } from '../src/files.js';
-import { command, engine, settled, startBody } from './support.js';
+import { command, engine, placeOf, settled, startBody } from './support.js';
 
 const tmp = (): string => mkdtempSync(join(tmpdir(), 'fb-files-'));
 const posix = process.platform !== 'win32';
@@ -91,7 +91,7 @@ describe("a run's own files (ES25)", () => {
     try {
       await e.send(command('start', 'run1', startBody(e.clone.base)));
       await settled(e, 'run1');
-      writeFileSync(join(e.cfg.dataDir, 'runs', 'run1', 'checkout', '.work', 'runs', 'run1', 'hello.md'), 'hi\n');
+      writeFileSync(join(placeOf(e.cfg.dataDir, 'run1'), 'checkout', '.work', 'runs', 'run1', 'hello.md'), 'hi\n');
       expect(await e.get('/v1/runs/run1/files?path=hello.md')).toMatchObject({ status: 200, body: { kind: 'file', text: 'hi\n' } });
       expect(await e.get('/v1/runs/run1/files')).toMatchObject({ status: 200, body: { kind: 'folder', path: '' } });
       expect(await e.get('/v1/runs/nobody/files')).toMatchObject({ status: 404, body: { message: 'There is no run nobody.' } });

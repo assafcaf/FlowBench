@@ -50,6 +50,12 @@ interface Held {
   old?: { lines: ImportedEvent[]; page?: { run: RunView; lines: TranscriptLine[] } };
 }
 
+/** The run as the fold has it, plus where the engine keeps it on its disk, when the engine names that (ADR-0049). */
+function withFolder<R extends { engineFolder?: string }>(r: R, m: MyRun): R {
+  const folder = m.engine?.folder;
+  return folder === undefined ? r : { ...r, engineFolder: folder };
+}
+
 /** The wait before the `n`th try (1, 2, …): 2 s, doubling, at most a minute. */
 export const backoffMs = (n: number): number => Math.min(2000 * 2 ** (n - 1), 60_000);
 
@@ -153,7 +159,7 @@ export class RunsSource {
           // only a run whose log grew past what the fold holds is read again (the list names each
           // run's last event); a finished run's summary does not change: read it once
           if (h.fold.seq === 0 || (!FINISHED.has(h.fold.summary().state) && behind(m, h.fold.seq))) await this.catchUp(h);
-          out.push(h.fold.summary());
+          out.push(withFolder(h.fold.summary(), m));
         }),
     );
     for (const r of out) {
@@ -176,7 +182,8 @@ export class RunsSource {
     if (h.old?.page) return h.old.page;
     const v = h.fold.view();
     const as = this.continuedAs(runId);
-    return as === undefined ? v : { ...v, run: { ...v.run, continuedAs: as } };
+    const run = withFolder(v.run, h.mine);
+    return { ...v, run: as === undefined ? run : { ...run, continuedAs: as } };
   }
 
   private async find(runId: string): Promise<Held> {

@@ -15,6 +15,7 @@ function flaky(): { store: SqliteLogStore; breaks: { on: boolean } } {
 
 function host(store: SqliteLogStore, clock: TestClock, reports: string[]): RunHost {
   return new RunHost({
+    folderOf: (runId) => `/data/places/${runId}`,
     store,
     // workers that never answer: every write in these tests is one the test made
     workers: () => ({ perform: () => new Promise<never>(() => undefined) }),

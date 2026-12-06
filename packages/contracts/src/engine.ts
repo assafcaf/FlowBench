@@ -11,16 +11,17 @@
 import { z } from 'zod';
 import { check, fail, ok, sameMajor, type Result } from './envelope.js';
 import { Effect } from './compiler.js';
-import { readAnswer, readEvent, type SkippedEvent } from './readers.js';
+import { mustUnderstand, readAnswer, readEvent, type SkippedEvent } from './readers.js';
 import { PLAN_LIMITS, PlanServer, RunPlanSchema } from './runplan.js';
 
 // 1.1: RunStarted carries the run folder's layout (ADR-0049).
 // 1.2: a halt names its kind, `HaltResumed` (ADR-0051), tool calls reported from their start (`call`, `status`).
 // 1.3: a run's plan pins its tool servers, and a turn effect names the ones it gets (ADR-0047). A log started at 1.0, 1.1 or 1.2 stays readable.
-// 1.4: RunStarted carries the run's dress, its harness overlay (ADR-0048, ADR-0056). Logs started at 1.0 to 1.3 stay readable.
-export const ENGINE_CONTRACT = 'engine/1.4';
+// 1.4: RunStarted carries the run's dress, its harness overlay (ADR-0048, ADR-0056).
+// 1.5: RunStarted.layout 3, an opaque run folder; `layout` is must-understand (ADR-0049 amendment 1, ADR-0055). Logs started at 1.0 to 1.4 stay readable.
+export const ENGINE_CONTRACT = 'engine/1.5';
 /** Every event contract a run's log may name in its RunStarted: a minor only adds. */
-export const ENGINE_CONTRACTS = ['engine/1.0', 'engine/1.1', 'engine/1.2', 'engine/1.3', ENGINE_CONTRACT] as const;
+export const ENGINE_CONTRACTS = ['engine/1.0', 'engine/1.1', 'engine/1.2', 'engine/1.3', 'engine/1.4', ENGINE_CONTRACT] as const;
 
 export type ScopeId = string;
 export type InstanceId = string;
@@ -68,12 +69,17 @@ export const StartDress = z.strictObject({
 export type StartDress = z.infer<typeof StartDress>;
 
 /**
- * The layout of a run's own folder (ADR-0049): 2 = the run's files are a real folder at
- * `<checkout>/.work/runs/<run>/`. A run whose RunStarted names none started before it and keeps its
- * files in `<run folder>/files/`. A new run always records the current one.
+ * The layout of a run's own folder (ADR-0049): 2 = `<data>/runs/<run>/`, its files a real folder at
+ * `<checkout>/.work/runs/<run>/`; 3 = the same inside an opaque folder `<data>/places/<id>/` that
+ * names neither `runs/` nor the run, so no absolute path an agent sees shares a segment with a plan
+ * path. A run whose RunStarted names none started before both and keeps its files in
+ * `<data>/runs/<run>/files/`. A new run always records the current one.
+ *
+ * Must-understand (ADR-0055 item 1): a reader that meets a layout it does not know refuses the
+ * record and says to update, never looks for the run in a folder of a layout it does know.
  */
-export const RUN_LAYOUT = 2;
-export const RunLayout = z.literal(RUN_LAYOUT);
+export const RUN_LAYOUT = 3;
+export const RunLayout = mustUnderstand([2, RUN_LAYOUT], (v) => `This run was started by a newer engine (layout ${v}): update FlowBench.`);
 export type RunLayout = z.infer<typeof RunLayout>;
 
 /** A capability the plan's steps need, bound to the servers that provide it for this run (resolved before the start, frozen). */

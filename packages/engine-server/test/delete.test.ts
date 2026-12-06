@@ -5,12 +5,13 @@ import type { EngineEvent } from '@flowbench/contracts';
 import { SqliteLogStore } from '@flowbench/engine-node';
 import { describe, expect, it } from 'vitest';
 import { RunHost, type HostOptions } from '../src/index.js';
-import { TestClock, command, engine, settled, sh, startBody, tmp } from './support.js';
+import { TestClock, command, engine, placeOf, settled, sh, startBody, tmp } from './support.js';
 
 const BASE = 'a'.repeat(40);
 
 function host(store: SqliteLogStore, clear: HostOptions['clear'], clock = new TestClock()): RunHost {
   return new RunHost({
+    folderOf: (runId) => `/data/places/${runId}`,
     store,
     workers: () => ({ perform: () => new Promise<never>(() => undefined) }),
     clock,
@@ -127,7 +128,7 @@ describe('deleting a run (ES26)', () => {
     try {
       await e.send(command('start', 'run1', startBody(e.clone.base)));
       await settled(e, 'run1');
-      const dir = join(e.cfg.dataDir, 'runs', 'run1');
+      const dir = placeOf(e.cfg.dataDir, 'run1');
       expect(existsSync(dir)).toBe(true);
       expect(e.host.get('run1')?.state.ended).toBeTruthy();
       expect(await e.del('/v1/runs/run1?branches=maybe')).toMatchObject({ status: 400 });

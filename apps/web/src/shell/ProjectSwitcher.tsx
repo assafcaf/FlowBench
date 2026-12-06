@@ -7,7 +7,8 @@ import { useProjectName } from '../store/projects';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { editor, useEditor } from '../store/editor';
 import { exampleDoc, readFile, saveFile } from '../store/persist';
-import { createProject, openProject, useProjects } from '../store/projects';
+import { createProject, openProject, projectDoc, sharedIds, useProjects } from '../store/projects';
+import { tellApart } from '../project/sameName';
 import { href } from '../store/route';
 import { Icon } from '../ui/Icon';
 import { Popover } from '../ui/layer';
@@ -33,6 +34,7 @@ export function ProjectSwitcher({ rail }: { rail: boolean }) {
   // Another project's run that needs you stays said here, not only in a toast that fades (design-2 §2).
   const runs = useRuns((s) => s.runs);
   const need = useMemo(() => openByProject(runs), [runs]);
+  const shared = useMemo(() => sharedIds(items), [items]);
   const route = useEditor((s) => s.route);
   const btn = useRef<HTMLButtonElement>(null);
   const file = useRef<HTMLInputElement>(null);
@@ -131,7 +133,17 @@ export function ProjectSwitcher({ rail }: { rail: boolean }) {
                 }}
               >
                 {p.id === current ? <Icon name="check" className="x-mg" /> : <Icon name="project" className="x-mg" />}
-                <span className="x-pn">{p.id === current ? name : p.name}</span>
+                {shared.has(p.id) ? (
+                  // A name another project shares: marked, with what differs on a second line.
+                  <span className="x-pt">
+                    <span className="x-pn">
+                      {p.id === current ? name : p.name} <span className="x-same">Same name</span>
+                    </span>
+                    <span className="x-tell">{tellApart(p, projectDoc(p.id), runs)}</span>
+                  </span>
+                ) : (
+                  <span className="x-pn">{p.id === current ? name : p.name}</span>
+                )}
                 {p.id !== current && need.get(p.id) ? <span className="x-need">{needWord(need.get(p.id)!)}</span> : null}
               </button>
             </li>

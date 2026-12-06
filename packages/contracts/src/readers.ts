@@ -81,6 +81,20 @@ function field(shape: Readonly<Record<string, Schema>>, k: string): Schema {
   return f;
 }
 
+/** The marker a must-understand field carries into the contract's shape (ADR-0055 item 1). */
+export const MUST_UNDERSTAND = 'mustUnderstand';
+
+/**
+ * A field whose value changes what the whole record means (ADR-0055 item 1), such as a run folder's
+ * layout: a reader that meets a value it does not know refuses the record with `refusal(value)`,
+ * in plain words, and never reads past it (which a tolerant reader would do with a field it does
+ * not know). So a newer minor may add a value here: older readers fail loudly by design. Like a
+ * critical extension of a certificate. The contract check counts a new value as additive.
+ */
+export function mustUnderstand<const V extends readonly [z.core.util.Literal, ...z.core.util.Literal[]]>(values: V, refusal: (value: string) => string): z.ZodLiteral<V[number]> {
+  return z.literal(values, { error: (iss) => refusal(String(iss.input)) }).meta({ [MUST_UNDERSTAND]: true });
+}
+
 /** Read a command (or any request a service is asked to act on): unknown fields are refused, naming them. */
 export function readCommand<S extends z.ZodType>(schema: S, body: unknown): Result<z.infer<S>> {
   return check(schema, body);

@@ -343,7 +343,8 @@ describe('a run started before ADR-0048 (no dress) keeps working where it was', 
       await settled(b, 'run1');
       expect((await b.get('/v1/runs')).body).toMatchObject({ runs: [{ runId: 'run1', status: 'ended' }] });
       // its checkout was a worktree of the person's repository, on its branch there
-      expect(sh(c.dir, 'worktree', 'list', '--porcelain')).toContain(join(data, 'runs', 'run1', 'checkout'));
+      // git names it with forward slashes and the long folder names, so the run's own part is compared
+      expect(sh(c.dir, 'worktree', 'list', '--porcelain')).toMatch(/^worktree .*\/runs\/run1\/checkout$/m);
       expect(sh(c.dir, 'branch', '--list', 'flowbench/old').trim()).toMatch(/flowbench\/old$/);
     } finally {
       await b.close();

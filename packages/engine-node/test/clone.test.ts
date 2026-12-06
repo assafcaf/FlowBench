@@ -117,12 +117,15 @@ describe('the run\'s harness, laid over its checkout and never committed (ADR-00
     expect(stateOf(src)).toEqual(before);
     expect(sh(src, 'rev-parse', 'flowbench/run-1').trim()).toBe(base);
 
-    // the harness is there, modes as the effects say: exec, plain, and keep (the person's executable stays executable)
+    // the harness is there, modes as the effects say: exec, plain, and keep (the person's executable
+    // stays executable); a Windows file has no mode bits, so there only the content is the effect's
+    const modeOf = (p: string) => (process.platform === 'win32' ? undefined : statSync(join(place.checkout, p)).mode & 0o777);
+    const posix = (m: number) => (process.platform === 'win32' ? undefined : m);
     expect(readFileSync(join(place.checkout, '.claude/agents/planner.md'), 'utf8')).toBe('# planner\n');
-    expect(statSync(join(place.checkout, '.flowbench/scripts/check.sh')).mode & 0o777).toBe(0o755);
-    expect(statSync(join(place.checkout, '.claude/agents/planner.md')).mode & 0o777).toBe(0o644);
+    expect(modeOf('.flowbench/scripts/check.sh')).toBe(posix(0o755));
+    expect(modeOf('.claude/agents/planner.md')).toBe(posix(0o644));
     expect(readFileSync(join(place.checkout, 'bin/go.sh'), 'utf8')).toBe('echo go, dressed\n');
-    expect(statSync(join(place.checkout, 'bin/go.sh')).mode & 0o777).toBe(0o755);
+    expect(modeOf('bin/go.sh')).toBe(posix(0o755));
     expect(existsSync(join(place.checkout, '.flowbench/dress.pending.json'))).toBe(false);
     // the uncommitted work is not in the run
     expect(existsSync(join(place.checkout, 'draft.md'))).toBe(false);

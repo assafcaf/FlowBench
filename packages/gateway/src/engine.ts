@@ -1,5 +1,5 @@
 /**
- * The engine as the Gateway reaches it (`engine-api/1.5`, ADR-0024): every request with the service
+ * The engine as the Gateway reaches it (`engine-api/1.6`, ADR-0024): every request with the service
  * token and the contract header, every answer proven before it is used (R4). A refusal the engine
  * gives travels on as it is; an engine that does not answer is `unavailable`, naming its URL.
  */
@@ -15,6 +15,8 @@ import {
   RunDeleted,
   RunFilesAnswer,
   RunLookupAnswer,
+  RepoReadAnswer,
+  StartCheckAnswer,
   ServiceErrorSchema,
   check,
   fail,
@@ -23,6 +25,8 @@ import {
   type Probe,
   type Result,
   type RunFilesQuery,
+  type RepoReadInput,
+  type StartCheckInput,
   type EngineImport,
   type RunSummary,
 } from '@flowbench/contracts';
@@ -66,6 +70,22 @@ export class EngineClient {
     if (!r.ok) return r;
     const a = check(CommandAnswer, r.value);
     return a.ok ? a : this.broken('a command', a.error.message);
+  }
+
+  /** 1.6 (ADR-0056): the engine fetches the repository into its clone and answers what a dress reads at `at`. */
+  async read(q: RepoReadInput): Promise<Result<RepoReadAnswer>> {
+    const r = await this.call('/v1/repos/read', { method: 'POST', body: JSON.stringify(q) });
+    if (!r.ok) return r;
+    const a = check(RepoReadAnswer, r.value);
+    return a.ok ? a : this.broken('a repository read', a.error.message);
+  }
+
+  /** 1.6 (ADR-0048 item 3): why the engine could not start this plan on this repository now (admission's own reasons). */
+  async check(q: StartCheckInput): Promise<Result<string[]>> {
+    const r = await this.call('/v1/check', { method: 'POST', body: JSON.stringify(q) });
+    if (!r.ok) return r;
+    const a = check(StartCheckAnswer, r.value);
+    return a.ok ? ok(a.value.problems) : this.broken('a start check', a.error.message);
   }
 
   /** What the engine's agent needs of a workflow (ES28): the harness target it reads. */
@@ -172,7 +192,7 @@ export class EngineClient {
   }
 
   private broken(what: string, why: string): Result<never> {
-    return fail('unavailable', `The engine at ${this.url} answered ${what} with something engine-api/1.5 does not allow: ${why}.`);
+    return fail('unavailable', `The engine at ${this.url} answered ${what} with something ${ENGINE_API_CONTRACT} does not allow: ${why}.`);
   }
 }
 

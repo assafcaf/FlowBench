@@ -1,0 +1,181 @@
+/**
+ * ADR-0048 and ADR-0056 at the engine's door: a start lays the run's harness down on its own branch,
+ * from the engine's own clone, before the run's log exists; the person's repository is only read
+ * (and shown the run's branch). The repository read and the start check answer what a dress plan
+ * and the Run dialog need. The person commits what a run left uncommitted, never the engine.
+ */
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { checkEvent, type Effect, type EngineEvent } from '@flowbench/contracts';
+import { fingerprint } from '@flowbench/service-node';
+import { agent, clone, command, engine, settled, sh, startBody, writingRunner } from './support.js';
+
+const EFFECTS: Effect[] = [
+  { op: 'write', path: '.flowbench/lock.json', content: '{"format":"flowbench.lock/v2"}\n', mode: 'plain' },
+  { op: 'write', path: '.claude/agents/a-write.md', content: '# write\n', mode: 'plain' },
+];
+const dress = (effects: Effect[] = EFFECTS) => ({ effects, hash: fingerprint(effects), message: 'Dress with demo 1.0 (#00000000)' });
+
+/** The person's repository as a run must leave it: every ref but the run's own, HEAD, and the working tree. */
+const stateOf = (dir: string) => ({
+  refs: sh(dir, 'for-each-ref', '--format=%(refname) %(objectname)').split('\n').filter((l) => l !== '' && !l.startsWith('refs/heads/flowbench/')),
+  head: sh(dir, 'symbolic-ref', 'HEAD'),
+  status: sh(dir, 'status', '--porcelain=v1', '--untracked-files=all'),
+});
+
+async function events(e: Awaited<ReturnType<typeof engine>>, runId: string): Promise<EngineEvent[]> {
+  const page = await e.get(`/v1/runs/${runId}/events?limit=1000`);
+  return (page.body as { events: unknown[] }).events.map((x) => {
+    const r = checkEvent(x);
+    if (!r.ok) throw new Error(r.error.message);
+    return r.value;
+  });
+}
+
+describe('a start lays the harness down on the run branch (ADR-0048)', () => {
+  it('commits the dress as the run branch\'s first commit, records it, runs on it, and leaves the person\'s repository as it was', async () => {
+    const c = clone();
+    // the person is mid-edit: none of it reaches the run, and none of it is touched
+    writeFileSync(join(c.dir, 'README.md'), 'being edited\n');
+    writeFileSync(join(c.dir, 'draft.md'), 'not committed\n');
+    const before = stateOf(c.dir);
+    const e = await engine({ clone: c, runner: writingRunner() });
+    try {
+      const r = await e.send(command('start', 'r1', startBody(c.base, [agent('write')], { place: { repo: 'demo', base: c.base, baseRef: 'main', branch: 'flowbench/run-1' }, dress: dress() })));
+      expect(r.status).toBe(200);
+      await settled(e, 'r1');
+      const log = await events(e, 'r1');
+      const started = log[0];
+      if (started?.type !== 'RunStarted') throw new Error('no RunStarted');
+      const start = started.place.start ?? '';
+      expect(start).toMatch(/^[0-9a-f]{40}$/);
+      expect(start).not.toBe(c.base);
+      expect(started.dress).toEqual({ hash: fingerprint(EFFECTS), effects: 2 });
+      // the run branch, shown in the person's repository: the dress on the base, then the run's work
+      expect(sh(c.dir, 'rev-list', '--parents', '-n', '1', start).trim().split(' ')).toEqual([start, c.base]);
+      expect(sh(c.dir, 'show', `${start}:.claude/agents/a-write.md`)).toBe('# write\n');
+      expect(sh(c.dir, 'log', '--format=%s', `${c.base}..flowbench/run-1`).trim().split('\n').at(-1)).toBe('Dress with demo 1.0 (#00000000)');
+      expect(stateOf(c.dir)).toEqual(before);
+      expect(readFileSync(join(c.dir, 'README.md'), 'utf8')).toBe('being edited\n');
+      // the run worked in the engine's own clone, not in a worktree of the person's repository
+      expect(sh(c.dir, 'worktree', 'list').trim().split('\n')).toHaveLength(1);
+      expect(existsSync(join(e.cfg.dataDir, 'clones', 'demo.git', 'HEAD'))).toBe(true);
+      const end = log.find((x) => x.type === 'RunEnded');
+      expect(end).toBeDefined();
+      // the work is counted from the run's start: the dress is not the run's work
+      const work = log.flatMap((x) => (x.type === 'EffectDone' && x.result.kind === 'work' ? [x.result] : []));
+      expect(work.at(-1)).toMatchObject({ branch: 'flowbench/run-1', commits: 0, dirty: 1 });
+    } finally {
+      await e.close();
+    }
+  });
+
+  it('refuses a dress whose hash is not its effects\', a branch outside flowbench/ and a base the repository does not have, leaving nothing behind', async () => {
+    const c = clone();
+    const e = await engine({ clone: c });
+    try {
+      const bad = await e.send(command('start', 'r1', startBody(c.base, [agent('write')], { dress: { ...dress(), hash: fingerprint([]) } })));
+      expect(bad.body).toMatchObject({ code: 'invalid', message: expect.stringContaining('Plan the dress again') as string });
+      const outside = await e.send(command('start', 'r2', startBody(c.base, [agent('write')], { place: { repo: 'demo', base: c.base, branch: 'main' } })));
+      expect(outside.body).toMatchObject({ code: 'invalid', message: 'A run branch is under flowbench/; main is not.' });
+      const gone = await e.send(command('start', 'r3', startBody('f'.repeat(40), [agent('write')], { dress: dress() })));
+      expect(gone.body).toMatchObject({ code: 'refused', message: expect.stringContaining('has no commit') as string });
+      const caller = await e.send(command('start', 'r4', startBody(c.base, [agent('write')], { place: { repo: 'demo', base: c.base, branch: 'flowbench/x', start: c.base } })));
+      expect(caller.body).toMatchObject({ code: 'invalid' });
+      for (const id of ['r1', 'r2', 'r3', 'r4']) expect(existsSync(join(e.cfg.dataDir, 'runs', id, 'checkout'))).toBe(false);
+      expect(sh(c.dir, 'branch', '--list', 'flowbench/*').trim()).toBe('');
+      expect((await e.get('/v1/runs')).body).toMatchObject({ runs: [] });
+    } finally {
+      await e.close();
+    }
+  });
+
+  it('a start asked again after its answer was lost lays nothing down twice', async () => {
+    const c = clone();
+    const e = await engine({ clone: c, runner: writingRunner() });
+    try {
+      const cmd = command('start', 'r1', startBody(c.base, [agent('write')], { dress: dress() }));
+      expect((await e.send(cmd)).status).toBe(200);
+      await settled(e, 'r1');
+      expect((await e.send(cmd)).status).toBe(200);
+      expect(sh(c.dir, 'log', '--format=%s', `${c.base}..flowbench/run`).match(/Dress with/g)).toHaveLength(1);
+    } finally {
+      await e.close();
+    }
+  });
+});
+
+describe('what the Run dialog asks the engine (engine-api/1.6)', () => {
+  it('reads a branch or a commit as the person\'s repository holds it now, never their working tree', async () => {
+    const c = clone();
+    const e = await engine({ clone: c });
+    try {
+      writeFileSync(join(c.dir, 'README.md'), 'uncommitted\n');
+      const r = await e.post('/v1/repos/read', { repo: 'demo', at: 'main', paths: ['README.md', 'nope.md'] });
+      expect(r).toEqual({ status: 200, body: { repo: 'demo', commit: c.base, snapshot: { locks: [], files: { 'README.md': 'hello\n' }, base: [], git: { isRepo: true, dirtyPaths: [] } } } });
+      // a commit made since is fetched at the next read
+      sh(c.dir, 'commit', '-qam', 'more');
+      const head = sh(c.dir, 'rev-parse', 'HEAD').trim();
+      expect((await e.post('/v1/repos/read', { repo: 'demo', at: 'main' })).body).toMatchObject({ commit: head });
+      expect((await e.post('/v1/repos/read', { repo: 'demo', at: c.base, paths: ['README.md'] })).body).toMatchObject({ commit: c.base, snapshot: { files: { 'README.md': 'hello\n' } } });
+      expect((await e.post('/v1/repos/read', { repo: 'demo', at: 'nope' })).body).toMatchObject({ code: 'not_found' });
+      expect((await e.post('/v1/repos/read', { repo: 'other', at: 'main' })).body).toMatchObject({ code: 'refused' });
+      expect((await e.post('/v1/repos/read', { repo: 'demo', at: '--upload-pack=x' })).status).toBe(400);
+      expect((await e.post('/v1/repos/read', { repo: 'demo', at: 'main', paths: ['../x'] })).status).toBe(400);
+    } finally {
+      await e.close();
+    }
+  });
+
+  it('the start check gives admission\'s own reasons, all of them', async () => {
+    const c = clone();
+    const e = await engine({ clone: c });
+    try {
+      const ok = await e.post('/v1/check', { repo: 'demo', plan: startBody(c.base).plan, bindings: [] });
+      expect(ok).toEqual({ status: 200, body: { problems: [] } });
+      const bad = await e.post('/v1/check', { repo: 'other', plan: startBody(c.base, [{ ...agent('write'), harness: 'pi' }]).plan, bindings: [{ capability: 'tracker', servers: ['jira'] }] });
+      const problems = (bad.body as { problems: string[] }).problems;
+      expect(problems).toHaveLength(3);
+      expect(problems[0]).toContain('no clone of the repository "other"');
+      expect(problems[2]).toContain('runs agents on "pi"');
+      // the start refuses for the same reasons, in the same words
+      const start = await e.send(command('start', 'r1', startBody(c.base, [{ ...agent('write'), harness: 'pi' }], { place: { repo: 'other', base: c.base, branch: 'flowbench/r' }, bindings: [{ capability: 'tracker', servers: ['jira'] }] })));
+      expect(start.body).toMatchObject({ code: 'refused', message: `${problems.join(' ')} Then start the run again.` });
+    } finally {
+      await e.close();
+    }
+  });
+});
+
+describe('what a run leaves uncommitted is the person\'s to commit (ADR-0048 item 6)', () => {
+  it('commitWork after the end commits it on the run branch with their words, shows it in their repository, and reads the checkout again', async () => {
+    const c = clone();
+    // the agent writes its output and one file it never commits
+    const runner = writingRunner([], (call) => {
+      writeFileSync(join(call.cwd, 'left.txt'), 'left\n');
+      return Promise.resolve({ stopReason: 'end_turn', last: 'Done.', session: 's1' });
+    });
+    const e = await engine({ clone: c, runner });
+    try {
+      expect((await e.send(command('commitWork', 'r1', { message: 'too early' }))).status).not.toBe(200);
+      await e.send(command('start', 'r1', startBody(c.base, [agent('write')], { dress: dress() })));
+      await settled(e, 'r1');
+      const ended = await events(e, 'r1');
+      const left = ended.flatMap((x) => (x.type === 'EffectDone' && x.result.kind === 'work' ? [x.result] : []));
+      expect(left.at(-1)?.dirty).toBe(2);
+      const r = await e.send(command('commitWork', 'r1', { message: 'Keep what the run left' }));
+      expect(r.status).toBe(200);
+      await settled(e, 'r1');
+      const log = await events(e, 'r1');
+      const work = log.flatMap((x) => (x.type === 'EffectDone' && x.result.kind === 'work' ? [x.result] : []));
+      expect(work.at(-1)).toMatchObject({ dirty: 0, branch: 'flowbench/run' });
+      expect(sh(c.dir, 'log', '-1', '--format=%s', 'flowbench/run').trim()).toBe('Keep what the run left');
+      expect(sh(c.dir, 'show', 'flowbench/run:left.txt')).toBe('left\n');
+      // nothing left: a second ask is refused, and the same key answers the same
+      expect((await e.send(command('commitWork', 'r1', { message: 'again' }))).body).toMatchObject({ code: 'conflict' });
+    } finally {
+      await e.close();
+    }
+  });
+});

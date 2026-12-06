@@ -244,35 +244,21 @@ describe('CONT3–4: the start', () => {
     expect(r).toMatchObject({ ok: true });
     const s = started[0]!;
     expect(s).toMatchObject({ dir: d, project: 'p1', version: 5, inputs: { request: 'a note on tea' }, params: { lang: 'en' } });
-    expect(s.continues).toMatchObject({ run: 'old', commit: work, carry: ['main:start', 'main:write'] });
-    const base = s.continues!.base;
-    // CONT3: the base has the dress of v5 (on main) and the run's work (its branch) as parents
-    expect(sh(d, 'rev-list', '--parents', '-n', '1', base).split(' ').slice(1)).toEqual([sh(d, 'rev-parse', 'main'), work]);
-    expect(sh(d, 'show', `${base}:note.md`)).toBe('A note.');
-    expect(sh(d, 'show', `${base}:.flowbench/manifest.json`)).toContain('Ship this note?');
-    // the person's checkout is not touched by the merge
+    // CONT3 (ADR-0048): the old run's head travels as it is; the engine merges it onto the new run's branch
+    expect(s.continues).toEqual({ run: 'old', commit: work, carry: ['main:start', 'main:write'] });
+    // the person's checkout is not touched
     expect(sh(d, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('main');
     expect(sh(d, 'status', '--porcelain')).toBe('');
   });
 
-  it('CONT4: work that conflicts with the new version stops the start, naming the file; a head that holds the work is the base', async () => {
-    const d = repo();
-    await dressed(d);
-    runBranch(d, 'flowbench/run-f', 'README.md', '# Theirs\n');
-    writeFileSync(join(d, 'README.md'), '# Ours\n');
-    sh(d, 'commit', '-q', '-am', 'ours');
-    const { launcher, started } = setup(d, { events: log({ branch: 'flowbench/run-f', done: ['start', 'write'] }) });
-    const p = await launcher.plan(cont(edit((x) => (x.workflows[0]!.steps[3]!['question'] = 'Ship this note?'))));
-    const r = await launcher.launch({ token: p.token, inputs: {} });
-    expect(r).toMatchObject({ ok: false, error: expect.stringContaining('conflicts with the new version in README.md') });
-    expect(started).toHaveLength(0);
-
+  it('CONT4: the old run\'s work is merged by the engine, not here: the launcher passes the old head as it is', async () => {
     const e = repo();
     await dressed(e);
     sh(e, 'branch', 'flowbench/run-g');
     const g = setup(e, { events: log({ branch: 'flowbench/run-g', done: ['start', 'write'] }) });
     const q = await g.launcher.plan(cont(edit((x) => (x.workflows[0]!.steps[3]!['question'] = 'Ship this note?'))));
     expect(await g.launcher.launch({ token: q.token, inputs: {} })).toMatchObject({ ok: true });
-    expect(g.started[0]!.continues!.base).toBe(sh(e, 'rev-parse', 'main'));
+    expect(g.started[0]!.continues).toEqual({ run: 'old', commit: sh(e, 'rev-parse', 'flowbench/run-g'), carry: ['main:start', 'main:write'] });
+    expect(g.started[0]!.continues).not.toHaveProperty('base');
   });
 });

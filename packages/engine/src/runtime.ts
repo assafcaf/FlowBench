@@ -9,7 +9,7 @@
  * Nothing is kept beside the log: after a crash, `open` folds it again and appends `Resumed`,
  * which gives up what was in flight; the scheduler asks for it again.
  */
-import { Abandon, Answer, ContractError, Resume, Stop, ENGINE_CONTRACT, Message, Progress, Retry, StartRun, check, checkResult, checkRunPlan, checkEvent, type StartRunInput, type RunPlace, type RunPlanContract, type EffectInput, type EffectResult, type PlanRoute, type PlanStep, type EngineEvent, type EngineEventBody, type InstanceId, type ServiceError } from '@flowbench/contracts';
+import { Abandon, Answer, CommitWork, ContractError, Resume, Stop, ENGINE_CONTRACT, Message, Progress, Retry, StartRun, check, checkResult, checkRunPlan, checkEvent, type StartRunInput, type RunPlace, type RunPlanContract, type EffectInput, type EffectResult, type PlanRoute, type PlanStep, type EngineEvent, type EngineEventBody, type InstanceId, type ServiceError } from '@flowbench/contracts';
 import { decide, wentBack } from './decide.js';
 import { EngineFault, must } from './fault.js';
 import { parseInst } from './ids.js';
@@ -175,6 +175,7 @@ export class Run {
         ...(c.restartOf !== undefined ? { restartOf: c.restartOf } : {}),
         ...(c.continues ? { continues: { run: c.continues.run, commit: c.continues.commit, carry: [...c.continues.carry] } } : {}),
         ...(c.key !== undefined ? { key: c.key } : {}),
+        ...(c.dress !== undefined ? { dress: { hash: c.dress.hash, effects: c.dress.effects.length } } : {}),
       },
     ]);
     await this.pumpNow();
@@ -288,6 +289,27 @@ export class Run {
       await this.commit([{ type: 'RunEnded', result: 'abandoned', notice: `The run was given up: ${c.why}`, why: c.why, ...(cmd.by ? { by: cmd.by } : {}), ...(c.key !== undefined ? { key: c.key } : {}) }]);
       for (const ctl of this.running.values()) ctl.abort();
       this.dropAsks();
+    });
+  }
+
+  /**
+   * The person commits what the run left uncommitted (ADR-0048 item 6): only after the run ended,
+   * and only when the engine's last reading of the checkout found something uncommitted. It is an
+   * effect like any git move (the workspace worker commits, then reads the checkout again), so the
+   * log says what was committed and what is left.
+   */
+  commitWork(cmd: CommitWork & { by?: string }): Promise<void> {
+    return this.serial(async () => {
+      const c = proven(check(CommitWork, { message: cmd.message, ...(cmd.key !== undefined ? { key: cmd.key } : {}) }));
+      if (this.repeat(c.key, 'EffectRequested')) return;
+      if (!this.state.runId) refuse('conflict', 'The run has not started.');
+      if (!this.state.ended) refuse('conflict', 'The run has not ended. While it works, what it commits is up to its workflow.');
+      if (inFlight(this.state).length) refuse('conflict', 'The engine is still reading what the run left. Try again in a moment.');
+      const last = [...this.state.effects.values()].reverse().find((e) => e.input.kind === 'work' && e.result !== undefined);
+      const left = last?.result?.kind === 'work' ? last.result.dirty : 0;
+      if (left === 0) refuse('conflict', "Nothing is left uncommitted in the run's checkout.");
+      await this.commit([{ type: 'EffectRequested', id: `fx${String(this.state.seq + 1)}`, input: { kind: 'work', commit: { message: c.message, ...(cmd.by !== undefined ? { by: cmd.by } : {}) } }, ...(c.key !== undefined ? { key: c.key } : {}) }]);
+      await this.pumpNow();
     });
   }
 

@@ -10,6 +10,7 @@
  */
 import { z } from 'zod';
 import { check, fail, ok, type Result } from './envelope.js';
+import { Effect } from './compiler.js';
 import { PLAN_LIMITS, RunPlanSchema } from './runplan.js';
 
 export const ENGINE_CONTRACT = 'engine/1.0';
@@ -35,8 +36,36 @@ export const RunPlace = z.strictObject({
   /** The branch `base` was taken from (its tip when the run started), when the run started on one: run.env's `base`, which scripts compare with a branch name (docs/fb-sh-contract.md); `base` itself is run.env's `base_commit`. */
   baseRef: z.string().min(1).regex(/^[^\r\n]+$/, 'a branch name is one line').optional(),
   branch: z.string().min(1),
+  /**
+   * ADR-0048: the commit the run's own work starts from: `base` with the run's harness committed on
+   * the run branch by the engine (and, for a continue, the old run's work merged in). Set by the
+   * engine when it lays the harness down, never by a caller; absent on runs started before.
+   */
+  start: z.string().regex(/^([0-9a-f]{40}|[0-9a-f]{64})$/, 'a start is a full commit id').optional(),
 });
 export type RunPlace = z.infer<typeof RunPlace>;
+
+/** A start's dress (ADR-0048, ADR-0056): bounds, each an assumption in docs/assumptions.md (P21). */
+export const DRESS_LIMITS = {
+  /** P21: effects one dress may carry. */
+  effects: 10_000,
+  /** The commit message of the run branch's first commit. */
+  messageChars: 500,
+} as const;
+
+/**
+ * The harness laid down on the run's branch (ADR-0048 item 2): the compiler's dress plan of the
+ * run's base, as the changes an applier makes (contracts `Effect`, ADR-0014), in order, and the
+ * message of the commit that holds them. `hash` is the fingerprint of `effects` (SHA-256 over their
+ * JSON with keys sorted, `sha256:` + 64 hex): the engine proves it before it applies them, and keeps
+ * it in `RunStarted`.
+ */
+export const StartDress = z.strictObject({
+  effects: z.array(Effect).max(DRESS_LIMITS.effects),
+  hash: z.string().regex(/^sha256:[0-9a-f]{64}$/, 'a hash is "sha256:" and 64 lowercase hex digits'),
+  message: z.string().min(1).max(DRESS_LIMITS.messageChars).regex(/^[^\r\n]+$/, 'a commit message here is one line'),
+});
+export type StartDress = z.infer<typeof StartDress>;
 
 /** A capability the plan's steps need, bound to the servers that provide it for this run (resolved before the start, frozen). */
 export const Binding = z.strictObject({ capability: z.string().min(1), servers: z.array(z.string().min(1)).min(1) });
@@ -74,6 +103,8 @@ export const StartRun = z.object({
   /** A run that goes on from another on a newer version (F6): its steps in `carry` are not run again; each is recorded as carried from `run` at `commit`. */
   continues: z.strictObject({ run: z.string().min(1), commit: z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/), carry: z.array(z.string().min(1)).min(1) }).optional(),
   key: z.string().min(1).max(200).optional(),
+  /** ADR-0048: the harness the engine lays down on the run branch before the run starts. Absent: the base holds it already (a run started before ADR-0048). */
+  dress: StartDress.optional(),
 });
 export type StartRun = z.infer<typeof StartRun>;
 /** A start command as a caller writes it: inputs and params may be left out (they default to none). */
@@ -103,8 +134,15 @@ export type Resume = z.infer<typeof Resume>;
 /** The person gives the run up (F6): it ends `abandoned`, saying why; what is in flight is told to stop. */
 export const Abandon = z.object({ why: z.string().min(1), key });
 export type Abandon = z.infer<typeof Abandon>;
+/**
+ * The person commits what the workflow left uncommitted in the run's checkout when the run ended
+ * (ADR-0048 item 6): onto the run's branch, with their message. The engine never does it on the
+ * workflow's behalf; this is the person's own act.
+ */
+export const CommitWork = z.object({ message: z.string().min(1).max(DRESS_LIMITS.messageChars).regex(/^[^\r\n]+$/, 'a commit message here is one line'), key });
+export type CommitWork = z.infer<typeof CommitWork>;
 
-export const EngineCommands = { start: StartRun, answer: Answer, retry: Retry, message: Message, stop: Stop, resume: Resume, abandon: Abandon } as const;
+export const EngineCommands = { start: StartRun, answer: Answer, retry: Retry, message: Message, stop: Stop, resume: Resume, abandon: Abandon, commitWork: CommitWork } as const;
 
 /* ─────────── effects: what the engine asks a worker to do ─────────── */
 
@@ -180,8 +218,8 @@ export const EffectInput = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('integrate'), inst, branches: z.array(nonEmpty).min(1) }),
   /** Merge what each copy wrote (`tpl` with `{n}`) into the block's output, in copy order, each under its item. */
   z.strictObject({ kind: z.literal('gather'), inst, out: nonEmpty, tpl: nonEmpty, copies: z.array(z.strictObject({ n: z.number().int().positive(), line: str.optional() })).min(1) }),
-  /** What the repository holds as the run ends. */
-  z.strictObject({ kind: z.literal('work') }),
+  /** What the repository holds as the run ends; with `commit`, after the person's commit of what was left uncommitted (`commitWork`). */
+  z.strictObject({ kind: z.literal('work'), commit: z.strictObject({ message: nonEmpty, by: nonEmpty.optional() }).optional() }),
   /**
    * A message connection (ADR-0019): the note at `file`, written by `inst`, into the live session of
    * `to`'s turn now in flight. The worker delivers it as written, or says it could not.
@@ -265,6 +303,8 @@ export const EngineEventBody = z.discriminatedUnion('type', [
     restartOf: nonEmpty.optional(),
     continues: z.strictObject({ run: nonEmpty, commit: z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/), carry: z.array(inst).min(1) }).optional(),
     key: nonEmpty.optional(),
+    /** ADR-0048: the harness laid down on the run branch, by its hash and size (the changes themselves are the branch's first commit). */
+    dress: z.strictObject({ hash: StartDress.shape.hash, effects: z.number().int().nonnegative() }).optional(),
   }),
   z.strictObject({ type: z.literal('ScopeOpened'), scope: nonEmpty, workflow: nonEmpty, parent: inst.optional(), copy: Copy.optional() }),
   z.strictObject({ type: z.literal('StepSkipped'), inst }),
@@ -280,7 +320,8 @@ export const EngineEventBody = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('WaitingForSlot'), inst, group: nonEmpty, max: z.number().int().positive() }),
   z.strictObject({ type: z.literal('SlotTaken'), inst, group: nonEmpty }),
   z.strictObject({ type: z.literal('SlotGiven'), inst, group: nonEmpty }),
-  z.strictObject({ type: z.literal('EffectRequested'), id: nonEmpty, inst: inst.optional(), input: EffectInput }),
+  /** `key`: only on the effect a person's command asks for (`commitWork`), its idempotency key. */
+  z.strictObject({ type: z.literal('EffectRequested'), id: nonEmpty, inst: inst.optional(), input: EffectInput, key: nonEmpty.optional() }),
   z.strictObject({ type: z.literal('EffectDone'), id: nonEmpty, result: EffectResult }),
   /** The worker could not do it (not the step's failure: the platform's). */
   z.strictObject({ type: z.literal('EffectFailed'), id: nonEmpty, error: nonEmpty }),

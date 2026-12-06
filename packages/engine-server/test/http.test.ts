@@ -40,9 +40,9 @@ describe('the engine over HTTP', () => {
     const plain = await engine({ clone: c });
     try {
       const r = await plain.send(command('start', 'r1', startBody(c.base, [{ ...agent('write'), harness: 'pi' }])));
-      expect(r.body).toMatchObject({ code: 'refused', message: 'This run\'s workflow runs agents on "pi", and this engine runs none for it (it runs "claude"). Add it to FLOWBENCH_ENGINE_AGENTS, then start the run again.' });
+      expect(r.body).toMatchObject({ code: 'refused', message: 'This run\'s workflow runs agents on "pi", and this engine runs none for it (it runs "claude"). Add it to FLOWBENCH_ENGINE_AGENTS. Then start the run again.' });
       const two = await plain.send(command('start', 'r3', startBody(c.base, [{ ...agent('write'), harness: 'pi' }, { ...agent('polish'), harness: 'codex' }])));
-      expect(two.body).toMatchObject({ code: 'refused', message: 'This run\'s workflow runs agents on "pi", "codex", and this engine runs none for them (it runs "claude"). Add them to FLOWBENCH_ENGINE_AGENTS, then start the run again.' });
+      expect(two.body).toMatchObject({ code: 'refused', message: 'This run\'s workflow runs agents on "pi", "codex", and this engine runs none for them (it runs "claude"). Add them to FLOWBENCH_ENGINE_AGENTS. Then start the run again.' });
     } finally {
       await plain.close();
     }
@@ -147,7 +147,7 @@ describe('the engine over HTTP', () => {
       expect(await e.send(command('start', 'run1', 'nope'))).toMatchObject({ status: 400, body: { code: 'invalid', message: 'A start command body is an object.' } });
       expect(await e.send(command('start', 'run1', { ...startBody(e.clone.base), runId: 'other' }))).toMatchObject({ status: 400, body: { message: 'The body names run other, the command run run1.' } });
       expect(await e.send(command('start', 'bad id', {}))).toMatchObject({ status: 400 });
-      const big = await fetch(`${e.url}/v1/commands`, { method: 'POST', headers: { authorization: `Bearer ${TOKEN}`, 'flowbench-contract': ENGINE_API_CONTRACT }, body: 'x'.repeat(ENGINE_API_LIMITS.bodyBytes + 1) });
+      const big = await fetch(`${e.url}/v1/commands`, { method: 'POST', headers: { authorization: `Bearer ${TOKEN}`, 'flowbench-contract': ENGINE_API_CONTRACT }, body: 'x'.repeat(ENGINE_API_LIMITS.commandBytes + 1) });
       expect(big.status).toBe(413);
       const bad = await fetch(`${e.url}/v1/commands`, { method: 'POST', headers: { authorization: `Bearer ${TOKEN}`, 'flowbench-contract': ENGINE_API_CONTRACT }, body: '{nope' });
       expect(await bad.json()).toMatchObject({ code: 'invalid', message: 'The body is not JSON.' });
@@ -221,7 +221,7 @@ describe('the engine over HTTP', () => {
       expect((await e.get(`/v1/runs?limit=${String(ENGINE_API_LIMITS.page + 1)}`)).status).toBe(400);
       expect((await e.get('/v1/runs/r1/events?limit=0')).status).toBe(400);
       for (const id of ['a1', 'a2', 'a3']) {
-        await e.send(command('start', id, startBody(e.clone.base, undefined, { place: { repo: 'demo', base: e.clone.base, branch: `b-${id}` } })));
+        await e.send(command('start', id, startBody(e.clone.base, undefined, { place: { repo: 'demo', base: e.clone.base, branch: `flowbench/b-${id}` } })));
         await settled(e, id);
       }
       const first = await e.get('/v1/runs?limit=2');

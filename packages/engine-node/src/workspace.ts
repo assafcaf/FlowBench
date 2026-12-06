@@ -26,42 +26,131 @@ export interface RunPlace {
   checkout: string;
   /** Where each instance attempt's worktree is made. */
   worktrees: string;
-  /** The commit the run branch started from: what the run committed is counted from here. */
+  /** The commit the run is pinned to (the person's commit it started from). */
   base: string;
+  /**
+   * The commit the run's own work starts from (ADR-0048): `base` with the harness the engine laid
+   * down committed on it, and for a run that continues another, that run's work merged in. What the
+   * run committed is counted from here. `base` itself for a run started before ADR-0048.
+   */
+  start: string;
 }
 
 /** The layout of a run's own folder (ADR-0022): `<dir>/files`, `<dir>/checkout`, `<dir>/wt`. */
-export function runPlaceIn(dir: string, runId: string, base: string): RunPlace {
-  return { runId, files: join(dir, 'files'), checkout: join(dir, 'checkout'), worktrees: join(dir, 'wt'), base };
+export function runPlaceIn(dir: string, runId: string, base: string, start: string = base): RunPlace {
+  return { runId, files: join(dir, 'files'), checkout: join(dir, 'checkout'), worktrees: join(dir, 'wt'), base, start };
 }
 
 /**
- * Make the run's own folder from the repository's clone (ADR-0022): the checkout is a git
+ * Make the run's own folder from the repository's clone (ADR-0022, ADR-0054): the checkout is a git
  * worktree of `clone` on `branch`, started at `base`. Asked again (a restart), it answers the
  * folder already made after proving it is on `branch`. A `branch` that already exists in the clone
- * is taken only when it still points at `base` (a start cut off by a crash); any other is refused,
- * so a run never takes over someone's branch.
+ * is taken only when it points at `start` (the run's first commits made, then a crash took the
+ * folder) or at `base` (a start cut off by a crash); any other is refused, so a run never takes
+ * over someone's branch.
  */
-export async function makeRunPlace(clone: string, dir: string, runId: string, pin: { base: string; branch: string }, git: Git = machineGit): Promise<RunPlace> {
-  const place = runPlaceIn(dir, runId, pin.base);
+export async function makeRunPlace(clone: string, dir: string, runId: string, pin: { base: string; branch: string; start?: string | undefined }, git: Git = machineGit): Promise<RunPlace> {
+  const start = pin.start ?? pin.base;
+  const place = runPlaceIn(dir, runId, pin.base, start);
   if (existsSync(place.checkout)) {
     const on = (await gitOk(git, place.checkout, ['rev-parse', '--abbrev-ref', 'HEAD'], `Could not read the branch of ${place.checkout}`)).trim();
     if (on !== pin.branch) throw new Error(`${place.checkout} is there but is on ${on}, not the run branch ${pin.branch}.`);
     return place;
   }
   if (!existsSync(clone)) throw new Error(`The repository clone ${clone} is not there.`);
-  const base = (await gitOk(git, clone, ['rev-parse', '--verify', '--quiet', `${pin.base}^{commit}`], `The clone ${clone} has no commit ${pin.base}`)).trim();
-  if (base !== pin.base) throw new Error(`The clone ${clone} names ${pin.base} as ${base}; a run starts only from a full commit id.`);
+  for (const c of new Set([pin.base, start])) {
+    const full = (await gitOk(git, clone, ['rev-parse', '--verify', '--quiet', `${c}^{commit}`], `The clone ${clone} has no commit ${c}`)).trim();
+    if (full !== c) throw new Error(`The clone ${clone} names ${c} as ${full}; a run starts only from a full commit id.`);
+  }
   mkdirSync(dir, { recursive: true });
   const had = await git(clone, ['rev-parse', '--verify', '--quiet', `refs/heads/${pin.branch}`]);
   if (had.code === 0) {
-    if (had.stdout.trim() !== pin.base) throw new Error(`The branch ${pin.branch} already exists in ${clone} and has moved from ${pin.base}. Pick another run branch.`);
+    const at = had.stdout.trim();
+    if (at !== start && at !== pin.base) throw new Error(`The branch ${pin.branch} already exists in ${clone} and has moved from ${start}. Pick another run branch.`);
     await gitOk(git, clone, ['worktree', 'add', place.checkout, pin.branch], `Could not check out ${pin.branch} for run ${runId}`);
   } else if (had.code === 1) {
-    await gitOk(git, clone, ['worktree', 'add', '-b', pin.branch, place.checkout, pin.base], `Could not make the run branch ${pin.branch} for run ${runId}`);
+    await gitOk(git, clone, ['worktree', 'add', '-b', pin.branch, place.checkout, start], `Could not make the run branch ${pin.branch} for run ${runId}`);
   } else throw new Error(`Could not tell whether ${clone} has a branch ${pin.branch}: ${gitSaid(had)}`);
   mkdirSync(place.files, { recursive: true });
   return place;
+}
+
+/** A change the compiler's dress plan asks for (contracts `Effect`, ADR-0014): the applier decides nothing. */
+export type DressEffect = { op: 'write'; path: string; content: string; mode: 'exec' | 'plain' | 'keep' } | { op: 'remove'; path: string } | { op: 'removeTree'; path: string };
+
+/**
+ * Where a dress effect's path is in `root`: never in `.git`, never outside `root` (also through a
+ * link the repository holds), else an error naming it (SE4).
+ */
+function inside(root: string, path: string): string {
+  const parts = path.split('/');
+  if (parts.some((p) => p === '' || p === '.' || p === '..') || isAbsolute(path) || path.includes('\\')) throw new Error(`The dress names ${JSON.stringify(path)}, which is not a path inside the repository.`);
+  if (parts[0]?.toLowerCase() === '.git') throw new Error(`The dress names ${path}, inside git's own folder.`);
+  const abs = join(root, ...parts);
+  // the nearest folder that exists on the way must be inside the root as the disk resolves it
+  let at = dirname(abs);
+  while (!existsSync(at)) at = dirname(at);
+  const real = realpathSync.native(at);
+  const top = realpathSync.native(root);
+  const rel = relative(top, real);
+  if (rel.startsWith('..') || isAbsolute(rel)) throw new Error(`The dress names ${path}, which leads outside the run's checkout through a link.`);
+  return abs;
+}
+
+/** Remove the folders `from` up to `root` that are empty now (the contract's rule after a removal). */
+function pruneEmpty(root: string, from: string): void {
+  for (let at = from; at !== root && relative(root, at) !== '' && !relative(root, at).startsWith('..'); at = dirname(at)) {
+    const entries = unlessAbsent(() => readdirSync(at));
+    if (entries === undefined) continue;
+    if (entries.length > 0) return;
+    rmSync(at, { recursive: true });
+  }
+}
+
+/** Apply a dress plan's effects in `root`, in order (contracts `Effect`): each write whole (a side file, then a rename), each mode as said. */
+export function applyEffects(root: string, effects: readonly DressEffect[]): void {
+  for (const e of effects) {
+    const abs = inside(root, e.path);
+    switch (e.op) {
+      case 'write': {
+        const had = unlessAbsent(() => statSync(abs));
+        if (had?.isDirectory() === true) throw new Error(`The dress writes ${e.path}, and the repository has a folder there.`);
+        const mode = e.mode === 'exec' ? 0o755 : e.mode === 'plain' ? 0o644 : had !== undefined ? had.mode & 0o777 : 0o644;
+        writeIfChanged(abs, e.content, mode, true);
+        break;
+      }
+      case 'remove':
+        rmSync(abs, { force: true });
+        pruneEmpty(root, dirname(abs));
+        break;
+      case 'removeTree':
+        rmSync(abs, { recursive: true, force: true });
+        pruneEmpty(root, dirname(abs));
+        break;
+    }
+  }
+}
+
+/**
+ * Lay the run's harness down on its branch (ADR-0048 item 2): apply the dress `effects` in the run
+ * checkout and commit them as `message` (nothing when they change nothing: a base dressed with this
+ * harness already). Then, for a run that continues another, merge that run's work (`carry`, a
+ * commit) the same way; a conflict is refused, naming the files, and nothing is left half done.
+ * Answers the commit the run's own work starts from. Done once, before the run's log exists: the
+ * caller removes the folder when this throws.
+ */
+export async function layDown(place: RunPlace, o: { effects: readonly DressEffect[]; message: string; carry?: { commit: string; message: string } | undefined }, git: Git = machineGit): Promise<string> {
+  const co = place.checkout;
+  applyEffects(co, o.effects);
+  await commitAll(co, o.message, git);
+  if (o.carry !== undefined) {
+    const m = await git(co, ['merge', '--no-ff', '--no-edit', '-q', '-m', o.carry.message, o.carry.commit]);
+    if (m.code !== 0) {
+      const files = (await gitOk(git, co, ['diff', '--name-only', '--diff-filter=U'], `Could not list what conflicts in ${co}`)).split(/\r?\n/).filter(Boolean);
+      throw new Error(files.length > 0 ? `The run's work conflicts with the new version in ${files.slice(0, 5).join(', ')}${files.length > 5 ? ` and ${String(files.length - 5)} more` : ''}. Restart it from scratch instead, or merge its branch by hand.` : `Could not merge the run's work: ${gitSaid(m)}`);
+    }
+  }
+  return (await gitOk(git, co, ['rev-parse', 'HEAD'], `Could not read the head of ${co}`)).trim();
 }
 
 /**
@@ -176,10 +265,13 @@ function sameFolder(a: string, b: string): boolean {
 /** A path as bash on this machine reads it: Git Bash takes `D:/x`, and a backslash is no separator to bash. */
 const forBash = (p: string): string => (sep === '\\' ? p.split(sep).join('/') : p);
 
-/** Write `text` to `file` unless it holds it already (a side file, then a rename: a reader never sees half). */
-function writeIfChanged(file: string, text: string, mode?: number): void {
+/** Write `text` to `file` unless it holds it already (a side file, then a rename: a reader never sees half); `always` sets `mode` on a file that holds it too. */
+function writeIfChanged(file: string, text: string, mode?: number, always = false): void {
   const had = unlessAbsent(() => readFileSync(file, 'utf8'));
-  if (had === text) return;
+  if (had === text) {
+    if (always && mode !== undefined) chmodSync(file, mode);
+    return;
+  }
   mkdirSync(dirname(file), { recursive: true });
   const tmp = `${file}.${String(process.pid)}.tmp`;
   writeFileSync(tmp, text);
@@ -398,7 +490,11 @@ export class Workspace {
           return { kind: 'list', lines: text === undefined ? null : itemsIn(text, e.match, e.max) };
         });
       case 'work':
-        return this.one(() => this.work(), signal);
+        return this.one(async () => {
+          // the person's own commit of what the run left (ADR-0048 item 6): what is staged is theirs, said in their words
+          if (e.commit !== undefined) await commitAll(this.place.checkout, e.commit.message, this.git);
+          return this.work();
+        }, signal);
     }
   }
 
@@ -501,7 +597,7 @@ export class Workspace {
       .filter((l) => l.trim() && !/ \.work\//.test(l)).length;
     const b = (await gitOk(this.git, co, ['rev-parse', '--abbrev-ref', 'HEAD'], `Could not read the branch of ${co}`)).trim();
     if (!b || b === 'HEAD') return { kind: 'work', dirty };
-    const commits = Number((await gitOk(this.git, co, ['rev-list', '--count', `${this.place.base}..HEAD`], `Could not count the commits since ${this.place.base}`)).trim());
+    const commits = Number((await gitOk(this.git, co, ['rev-list', '--count', `${this.place.start}..HEAD`], `Could not count the commits since ${this.place.start}`)).trim());
     return { kind: 'work', branch: b, dirty, commits };
   }
 }

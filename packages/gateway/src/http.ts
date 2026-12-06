@@ -27,6 +27,7 @@ import {
   RunId,
   SignIn,
   StartRequest,
+  PreflightRequest,
   StreamFrom,
   check,
   fail,
@@ -190,6 +191,16 @@ async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse):
     const start = check(StartRequest, body.json);
     if (!start.ok) return error(res, start.error);
     return reply(res, await o.gateway.start(by, key.value, start.value));
+  }
+
+  if (path === '/v1/runs/preflight') {
+    // gateway/1.5 (ADR-0048 item 3): what a start would check, with nothing written
+    if (method !== 'POST') return wrongMethod(res, 'POST');
+    const body = await readBody(req, res, GATEWAY_LIMITS.bodyBytes);
+    if (body === ANSWERED) return body;
+    const q = check(PreflightRequest, body.json);
+    if (!q.ok) return error(res, q.error);
+    return reply(res, await o.gateway.preflight(q.value));
   }
 
   if (path === '/v1/runs/import') {

@@ -1,5 +1,5 @@
 /**
- * The Gateway's API, `gateway/1.4` (docs/engine-service-spec.md §6, ADR-0024): how a person's
+ * The Gateway's API, `gateway/1.5` (docs/engine-service-spec.md §6, ADR-0024): how a person's
  * client (the web app, the CLI, MCP) reaches FlowBench. A person signs in with an access token
  * issued to them and gets a session; every request after that carries the session. The Gateway
  * fills who acts, keeps each person to their own runs, starts a run from a published version,
@@ -10,9 +10,10 @@
  */
 import { z } from 'zod';
 import { Binding, EngineCommands, RunPlace, StartRun } from './engine.js';
-import { RunId, RunSummary, type EngineCommandType } from './engine-api.js';
+import { RepoAt, RunId, RunSummary, type EngineCommandType } from './engine-api.js';
+import { DressOptions } from './compiler.js';
 
-export const GATEWAY_CONTRACT = 'gateway/1.4';
+export const GATEWAY_CONTRACT = 'gateway/1.5';
 export const GATEWAY_SERVICE = 'gateway';
 
 /** The header a request names its idempotency key in (every POST but sign-in, GW6). */
@@ -82,8 +83,53 @@ export const StartRequest = z.strictObject({
   secrets: StartRun.shape.secrets,
   restartOf: RunId.optional(),
   continues: StartRun.shape.continues,
+  /**
+   * gateway/1.5 (ADR-0048, ADR-0056): how the harness is laid down on the run's branch. `set`: the
+   * repository settings written when the dress makes `.flowbench/config.env`; `replace`: run on the
+   * harness's version of the person's files that conflict with it (theirs stay on their branch).
+   */
+  dress: z.strictObject({ set: DressOptions.shape.set, replace: z.boolean().optional() }).optional(),
 });
 export type StartRequest = z.infer<typeof StartRequest>;
+
+/**
+ * `POST /v1/runs/preflight` (gateway/1.5, ADR-0048 item 3): everything a start checks, with nothing
+ * written anywhere: the version's plan, whether the engine can run it on the repository with these
+ * bindings (the start's own admission), and the dress of the base (`at`: a branch of the person's
+ * repository, or a commit) planned by the Compiler. The start runs the same checks again.
+ */
+export const PreflightRequest = z.strictObject({
+  project: StartRequest.shape.project,
+  version: StartRequest.shape.version,
+  workflow: StartRequest.shape.workflow,
+  repo: z.string().min(1).max(200),
+  at: RepoAt,
+  bindings: StartRequest.shape.bindings,
+  dress: StartRequest.shape.dress,
+});
+export type PreflightRequest = z.infer<typeof PreflightRequest>;
+export type PreflightRequestInput = z.input<typeof PreflightRequest>;
+
+const DressFile = z.strictObject({ path: z.string().min(1), action: z.enum(['create', 'update', 'merge', 'delete']) });
+export const PreflightAnswer = z.strictObject({
+  /** Nothing stops a start. */
+  ok: z.boolean(),
+  /** The commit `at` named: the run's base. */
+  commit: z.string().regex(/^([0-9a-f]{40}|[0-9a-f]{64})$/).optional(),
+  /** Why the engine could not start it now (admission's own words). */
+  problems: z.array(z.string().min(1)),
+  /** The harness laid down on the run branch, and what it changes there. */
+  dress: z
+    .strictObject({
+      harness: z.strictObject({ name: z.string(), version: z.string(), hash: z.string() }),
+      replaced: z.strictObject({ name: z.string(), version: z.string() }).optional(),
+      files: z.array(DressFile),
+      conflicts: z.array(z.strictObject({ path: z.string().min(1), reason: z.string() })),
+      blockers: z.array(z.string()),
+    })
+    .optional(),
+});
+export type PreflightAnswer = z.infer<typeof PreflightAnswer>;
 export type StartRequestInput = z.input<typeof StartRequest>;
 
 /** The engine commands a person sends to a run: every one but `start`. */

@@ -27,6 +27,11 @@ export interface NodeWorkersOptions {
   machine?: NodeJS.ProcessEnv;
   /** The run kit's text (ADR-0035); default: the one this package ships (RUN_KIT_SH). */
   kit?: string;
+  /**
+   * ADR-0048 item 6: show the run branch in the person's repository after each move of it (a commit,
+   * an integration, the end's reading and the person's commit). A failure fails that effect, named.
+   */
+  mirror?: () => Promise<void>;
 }
 
 export function nodeWorkers(o: NodeWorkersOptions): Workers & { workspace: Workspace } {
@@ -69,14 +74,18 @@ export function nodeWorkers(o: NodeWorkersOptions): Workers & { workspace: Works
         case 'check':
           return runScript(ws, e, ctx.signal, { env, tools: o.tools });
         case 'commit':
+        case 'integrate':
+        case 'work':
+          return ws.perform(e, ctx.signal).then(async (r) => {
+            if (o.mirror !== undefined) await o.mirror();
+            return r;
+          });
         case 'worktree':
         case 'snapshot':
         case 'files':
         case 'save':
-        case 'integrate':
         case 'gather':
         case 'list':
-        case 'work':
           return ws.perform(e, ctx.signal);
       }
     },

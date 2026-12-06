@@ -37,6 +37,13 @@ export interface HostOptions {
   onEvents?: (runId: string, events: readonly EngineEvent[]) => void;
   /** Whether this engine can run a start as asked (its repository is one it knows): a refusal names why. */
   admit: (start: z.infer<typeof StartBody>) => Result<undefined>;
+  /**
+   * ADR-0048: make the run's checkout from the engine's clone and lay its harness down there as the
+   * run branch's first commit, before the run's log exists. Answers the commit the run's own work
+   * starts from, or why it could not (nothing of the run is left behind then). Absent: the engine
+   * makes the checkout at the first effect, from the base as it is.
+   */
+  layDown?: (runId: string, start: z.infer<typeof StartBody>) => Promise<Result<string>>;
   /** Remove a run's own folder and, when named, its branches (ES26); throws a named error when it cannot. */
   clear: (runId: string, repo: string | undefined, branches: readonly string[]) => Promise<{ files: boolean; branches: string[] }>;
   /** A run was deleted: its streams end. */
@@ -207,6 +214,15 @@ export class RunHost {
       if (!held.ok) return held;
       const run = held.value;
       try {
+        // a start not yet in the log lays the harness down first: the run's first event names the commit it made
+        if (proven.value.type === 'start' && run.state.runId === '' && this.o.layDown !== undefined) {
+          const laid = await this.o.layDown(req.runId, proven.value.body);
+          if (!laid.ok) {
+            await this.letGo(req.runId, run);
+            return laid;
+          }
+          proven.value.body.place = { ...proven.value.body.place, start: laid.value };
+        }
         await apply(run, proven.value, by, req.idempotencyKey);
         return ok({ runId: req.runId, seq: run.state.seq });
       } catch (e) {
@@ -428,6 +444,7 @@ type Proven =
   | { type: 'retry'; body: z.infer<typeof EngineCommands.retry> }
   | { type: 'message'; body: z.infer<typeof EngineCommands.message> }
   | { type: 'abandon'; body: z.infer<typeof EngineCommands.abandon> }
+  | { type: 'commitWork'; body: z.infer<typeof EngineCommands.commitWork> }
   | { type: 'stop' }
   | { type: 'resume' };
 
@@ -444,6 +461,7 @@ function prove(type: EngineCommandType, req: CommandRequest): Result<Proven> {
       if (typeof body !== 'object' || body === null || Array.isArray(body)) return fail('invalid', 'A start command body is an object.');
       if ('runId' in body && body.runId !== req.runId) return fail('invalid', `The body names run ${String(body.runId)}, the command run ${req.runId}.`);
       const r = check(StartBody, body);
+      if (r.ok && r.value.place.start !== undefined) return fail('invalid', "A start does not name place.start: the engine sets it when it lays the run's harness down.");
       return r.ok ? ok({ type, body: r.value }) : r;
     }
     case 'answer': {
@@ -460,6 +478,10 @@ function prove(type: EngineCommandType, req: CommandRequest): Result<Proven> {
     }
     case 'abandon': {
       const r = check(EngineCommands.abandon, req.body);
+      return r.ok ? ok({ type, body: r.value }) : r;
+    }
+    case 'commitWork': {
+      const r = check(EngineCommands.commitWork, req.body);
       return r.ok ? ok({ type, body: r.value }) : r;
     }
     case 'stop': {
@@ -486,6 +508,8 @@ function apply(run: Run, c: Proven, by: string, key: string): Promise<void> {
       return run.message({ ...c.body, by, key });
     case 'abandon':
       return run.abandon({ ...c.body, by, key });
+    case 'commitWork':
+      return run.commitWork({ ...c.body, by, key });
     case 'stop':
       return run.stop({ key });
     case 'resume':

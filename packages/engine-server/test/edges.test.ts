@@ -28,7 +28,7 @@ describe('the engine at its edges', () => {
       // a body that says nothing of its size and grows past the bound
       const big = new ReadableStream<Uint8Array>({
         start(c) {
-          c.enqueue(new Uint8Array(ENGINE_API_LIMITS.bodyBytes));
+          c.enqueue(new Uint8Array(ENGINE_API_LIMITS.commandBytes));
           c.enqueue(new Uint8Array(16));
           c.close();
         },

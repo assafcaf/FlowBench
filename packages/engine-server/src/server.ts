@@ -7,13 +7,14 @@
  * listen. Order at shutdown (ES3): stop listening, end streams, close runs, give back leases,
  * close stores.
  */
+import { existsSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { join } from 'node:path';
-import { fail, ok, planHarnesses, type Probe, type RunPlace as RunPin } from '@flowbench/contracts';
+import { DRESS_BASE_DIRS, DRESS_STATE_PATHS, fail, ok, planHarnesses, type Binding, type Probe, type RepoRead, type RepoReadAnswer, type Result, type RunPlace as RunPin, type RunPlanContract, type StartRun } from '@flowbench/contracts';
 import { agentsByHarness, bindingGaps, harnessOf } from '@flowbench/agent-acp';
-import { repoFolder, urlOf } from '@flowbench/service-node';
+import { fingerprint, repoFolder, urlOf } from '@flowbench/service-node';
 import type { Workers } from '@flowbench/engine';
-import { SqliteLogStore, makeRunPlace, nodeWorkers, removeRunPlace, runPlaceIn, type MachineTools, type TurnRunner } from '@flowbench/engine-node';
+import { SqliteLogStore, cloneIn, commitIn, readAt, dropMirror, layDown, makeRunPlace, mirrorBranch, nodeWorkers, removeRunPlace, runPlaceIn, syncClone, type MachineTools, type TurnRunner } from '@flowbench/engine-node';
 import { CommandStore, Idempotent, KEY_DAYS } from './commands.js';
 import type { EngineConfig } from './config.js';
 import { CallSecrets, guarded } from './guard.js';
@@ -69,15 +70,103 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
   const runner = d.runner(calls);
   const secrets = secretsIn(cfg.secretsDir, d.posix);
 
+  /**
+   * The engine's own clone of a repository (ADR-0054 item 2), fetched from the person's folder now:
+   * a run is checked and started from what the person's repository holds at this moment.
+   */
+  const fetched = async (repo: string): Promise<Result<{ source: string; clone: string }>> => {
+    const source = repoOf(repo);
+    if (source === undefined) return fail('refused', `This engine has no clone of the repository "${repo}". ${ADD_IT} Then start the run again.`);
+    try {
+      return ok({ source, clone: await syncClone(source, cloneIn(cfg.dataDir, repo)) });
+    } catch (e) {
+      return fail('refused', `Could not bring ${repo} up to date in the engine's clone: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
+  /**
+   * ADR-0048 item 3: why a run of `plan` on `repo` with `bindings` could not start here now. The
+   * Run dialog asks it (`/v1/check`) and admission runs it, so both refuse for the same reasons.
+   */
+  const startProblems = (repo: string, plan: RunPlanContract, bindings: readonly Binding[]): string[] => {
+    const problems: string[] = [];
+    if (repoOf(repo) === undefined) problems.push(`This engine has no clone of the repository "${repo}". ${ADD_IT}`);
+    // ADR-0037: every server the run binds is one this engine can start now
+    problems.push(...bindingGaps(cfg.servers, bindings, d.env));
+    // ADR-0043: every harness the plan names has an agent here
+    const missing = planHarnesses(plan).filter((h) => !harnesses.includes(h));
+    if (missing.length > 0) problems.push(`This run's workflow runs agents on ${missing.map((h) => `"${h}"`).join(', ')}, and this engine runs none for ${missing.length > 1 ? 'them' : 'it'} (it runs ${harnesses.map((h) => `"${h}"`).join(', ')}). Add ${missing.length > 1 ? 'them' : 'it'} to FLOWBENCH_ENGINE_AGENTS.`);
+    return problems;
+  };
+
+  /** 1.6 (ADR-0056): what a dress plan reads, at a commit or branch of the repository as the person's folder holds it now. */
+  const readRepo = async (q: RepoRead): Promise<Result<RepoReadAnswer>> => {
+    const at = await fetched(q.repo);
+    if (!at.ok) return at;
+    const { clone } = at.value;
+    try {
+      const commit = await commitIn(clone, q.at);
+      if (commit === undefined) return fail('not_found', `${q.repo} has no branch or commit "${q.at}".`);
+      const r = await readAt(clone, commit, [...new Set([...DRESS_STATE_PATHS, ...q.paths])], DRESS_BASE_DIRS);
+      const locks = DRESS_STATE_PATHS.flatMap((path) => (Object.hasOwn(r.files, path) ? [{ path, text: r.files[path] ?? '' }] : []));
+      const files = Object.fromEntries(q.paths.flatMap((p) => (Object.hasOwn(r.files, p) ? [[p, r.files[p] ?? '']] : [])));
+      const base = Object.entries(r.under).flatMap(([path, text]) => {
+        const dir = DRESS_BASE_DIRS.find((d) => path.startsWith(d));
+        return dir === undefined ? [] : [{ dir, path: path.slice(dir.length), text }];
+      });
+      return ok({ repo: q.repo, commit, snapshot: { locks, files, base, git: { isRepo: true, dirtyPaths: [] } } });
+    } catch (e) {
+      return fail('unavailable', `Could not read ${q.repo} at ${q.at}: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
+  /** ADR-0048: the run's checkout from the engine's clone, its harness laid down as the run branch's first commit, and the branch shown in the person's repository. */
+  const layRunDown = async (runId: string, start: Omit<StartRun, 'runId'>): Promise<Result<string>> => {
+    const at = await fetched(start.place.repo);
+    if (!at.ok) return at;
+    const { source, clone } = at.value;
+    const dress = start.dress;
+    if (dress !== undefined) {
+      const hash = fingerprint(dress.effects);
+      if (hash !== dress.hash) return fail('invalid', `The start's dress says its hash is ${dress.hash}, and its effects hash to ${hash}. Plan the dress again.`);
+    }
+    const dir = runDir(runId);
+    const branch = start.place.branch;
+    // the run branch is the platform's: shown in the person's repository, so only under flowbench/, where no branch of theirs is
+    if (!branch.startsWith('flowbench/')) return fail('invalid', `A run branch is under flowbench/; ${branch} is not.`);
+    try {
+      // a start cut short before its log was written left a folder and a branch: they go, and it is made again
+      await removeRunPlace(clone, dir, [branch]);
+      const place = await makeRunPlace(clone, dir, runId, { base: start.place.base, branch });
+      const c = start.continues;
+      const head = await layDown(place, {
+        effects: dress?.effects ?? [],
+        message: dress?.message ?? 'FlowBench: run harness',
+        ...(c !== undefined ? { carry: { commit: c.commit, message: `Continue ${c.run}: its work` } } : {}),
+      });
+      await mirrorBranch(clone, source, branch);
+      return ok(head);
+    } catch (e) {
+      await removeRunPlace(clone, dir, [branch]).catch((r: unknown) => {
+        d.report(`Run ${runId}: could not remove what a refused start left`, r);
+      });
+      return fail('refused', `The run could not start: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
   /** The workers of one run: its own folder is made (or found again) before its first effect, in the place the run is pinned to. */
   const workersFor = (runId: string): Workers => {
     let ready: Promise<Workers> | undefined;
     const get = (pin: RunPin): Promise<Workers> =>
       (ready ??= (async () => {
-        const clone = repoOf(pin.repo);
-        if (clone === undefined) throw new Error(`This engine has no clone of the repository "${pin.repo}". ${ADD_IT}`);
-        const place = await makeRunPlace(clone, runDir(runId), runId, { base: pin.base, branch: pin.branch });
-        return guarded(nodeWorkers({ place, runner, tools: d.tools }), { turnDeadlineMs: cfg.turnDeadlineMs, effectDeadlineMs: cfg.effectDeadlineMs, secrets, calls });
+        const source = repoOf(pin.repo);
+        if (source === undefined) throw new Error(`This engine has no clone of the repository "${pin.repo}". ${ADD_IT}`);
+        // ADR-0048: a run with a start was made from the engine's clone; one started before works in a worktree of the person's repository
+        const ours = pin.start !== undefined;
+        const clone = ours ? cloneIn(cfg.dataDir, pin.repo) : source;
+        const place = await makeRunPlace(clone, runDir(runId), runId, { base: pin.base, branch: pin.branch, start: pin.start });
+        const mirror = ours ? () => mirrorBranch(clone, source, pin.branch) : undefined;
+        return guarded(nodeWorkers({ place, runner, tools: d.tools, ...(mirror !== undefined ? { mirror } : {}) }), { turnDeadlineMs: cfg.turnDeadlineMs, effectDeadlineMs: cfg.effectDeadlineMs, secrets, calls });
       })());
     return {
       perform: async (e, ctx) => {
@@ -94,6 +183,26 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
     };
   };
 
+  /**
+   * ES26 with ADR-0048: the run's folder, its branches in the engine's clone, and their copies in the
+   * person's repository (the mirrors, and the branches of a run started before, which lived there).
+   */
+  const clear = async (runId: string, repo: string | undefined, branches: readonly string[]): Promise<{ files: boolean; branches: string[] }> => {
+    const source = repo === undefined ? undefined : repoOf(repo);
+    const clone = repo === undefined ? undefined : cloneIn(cfg.dataDir, repo);
+    const ours = clone !== undefined && existsSync(clone) ? clone : undefined;
+    if (ours === undefined && source === undefined && branches.length > 0) throw new Error(`This engine has no clone of the run's repository, so it cannot delete its branches (${branches.join(', ')}). Delete the run keeping its branches.`);
+    const gone = await removeRunPlace(ours ?? source, runDir(runId), ours !== undefined ? branches : []);
+    const deleted = new Set(gone.branches);
+    if (source !== undefined) {
+      // a run started before ADR-0048 had its worktrees in the person's repository
+      const old = await removeRunPlace(source, runDir(runId), []);
+      for (const b of branches) if (await dropMirror(source, b)) deleted.add(b);
+      return { files: gone.files || old.files, branches: [...deleted] };
+    }
+    return { files: gone.files, branches: [...deleted] };
+  };
+
   const hub = new StreamHub((id, after, limit) => store.page(id, after, limit), d.report);
   const host = new RunHost({
     store,
@@ -104,25 +213,21 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
     onEvents: (id, evs) => {
       hub.publish(id, evs);
     },
-    clear: (runId, repo, branches) => removeRunPlace(repo === undefined ? undefined : repoOf(repo), runDir(runId), branches),
+    clear,
+    layDown: layRunDown,
     onDeleted: (runId) => {
       hub.end(runId);
     },
     admit: (start) => {
-      if (repoOf(start.place.repo) === undefined) return fail('refused', `This engine has no clone of the repository "${start.place.repo}". ${ADD_IT} Then start the run again.`);
-      // ADR-0037: every server the run binds is one this engine can start now, or nothing starts
-      const gaps = bindingGaps(cfg.servers, start.bindings, d.env);
-      if (gaps.length > 0) return fail('refused', `${gaps.join(' ')} Then start the run again.`);
-      // ADR-0043: every harness the plan names has an agent here, or nothing starts
-      const missing = planHarnesses(start.plan).filter((h) => !harnesses.includes(h));
-      return missing.length === 0 ? ok(undefined) : fail('refused', `This run's workflow runs agents on ${missing.map((h) => `"${h}"`).join(', ')}, and this engine runs none for ${missing.length > 1 ? 'them' : 'it'} (it runs ${harnesses.map((h) => `"${h}"`).join(', ')}). Add ${missing.length > 1 ? 'them' : 'it'} to FLOWBENCH_ENGINE_AGENTS, then start the run again.`);
+      const problems = startProblems(start.place.repo, start.plan, start.bindings);
+      return problems.length === 0 ? ok(undefined) : fail('refused', `${problems.join(' ')} Then start the run again.`);
     },
   });
   const idempotent = new Idempotent(commands, () => d.clock.ms());
   commands.forget(d.clock.ms() - KEY_DAYS * 24 * HOUR);
   await host.sweep();
 
-  const server: Server = createServer(engineApi({ host, hub, idempotent, filesOf: (runId) => runPlaceIn(runDir(runId), runId, '').files, agent: { target: harnessOf(cfg.agent), harnesses }, token: d.token, probes: async () => [await d.runnerReady()], report: d.report }));
+  const server: Server = createServer(engineApi({ host, hub, idempotent, read: readRepo, check: (c) => startProblems(c.repo, c.plan, c.bindings), filesOf: (runId) => runPlaceIn(runDir(runId), runId, '').files, agent: { target: harnessOf(cfg.agent), harnesses }, token: d.token, probes: async () => [await d.runnerReady()], report: d.report }));
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(cfg.port, cfg.host, () => {

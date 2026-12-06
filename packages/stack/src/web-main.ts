@@ -30,7 +30,9 @@ try {
 }
 const host = process.env['FLOWBENCH_WEB_HOST'] ?? '0.0.0.0';
 const port = process.env['FLOWBENCH_WEB_PORT'] ?? '5173';
-const web = spawn(process.execPath, [join(ROOT, 'node_modules', 'vite', 'bin', 'vite.js'), '--port', port, '--strictPort', '--host', host], {
+// the config is loaded through tsx (`native`), not bundled into a file written beside it: the
+// server runs as the repositories folder's owner (ADR-0054), who may not write in the image's /app
+const web = spawn(process.execPath, ['--import', 'tsx', join(ROOT, 'node_modules', 'vite', 'bin', 'vite.js'), '--configLoader', 'native', '--port', port, '--strictPort', '--host', host], {
   cwd: join(ROOT, 'apps', 'web'),
   stdio: 'inherit',
   env: {

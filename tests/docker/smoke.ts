@@ -4,7 +4,8 @@
  *
  * 1. A fresh git repository and the mock ACP agent's behaviour file go in a folder that becomes
  *    FLOWBENCH_REPOS_DIR; the engine and the Assistant run the mock agent (no model, no cost).
- * 2. `docker compose up --build --wait`: every service healthy.
+ * 2. `docker compose up --build --wait`: every service healthy, each running as the repositories
+ *    folder's owner (no chmod), and none's environment readable by that user (ADR-0040, ADR-0054).
  * 3. Through the published Gateway: sign in with the web token the Gateway issued, create the mini
  *    project (the Compiler compiles it inside the Gateway), start v1 on the repository, follow
  *    the events (answering the gate) until the run ends; it must end in success.
@@ -21,7 +22,7 @@
  * Each wait is bounded (compose's --wait, the run's limit); nothing sleeps for a guessed time.
  */
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -56,9 +57,8 @@ git('commit', '-qm', 'first');
 const base = git('rev-parse', 'HEAD');
 mkdirSync(join(reposDir, '.mock'));
 writeFileSync(join(reposDir, '.mock', 'script.json'), JSON.stringify({ default: [{ say: 'Wrote the note.', write: 'outputs', usage: { inputTokens: 1200, outputTokens: 300 } }] }));
-// the containers run as uid 1000; the host's user may be another (a CI runner is 1001)
-execFileSync('chmod', ['-R', 'a+rwX', reposDir]);
-chmodSync(reposDir, 0o777);
+// no chmod: the containers become the folder's owner (ADR-0054), whatever uid it is (a CI runner is 1001)
+const OWNER = `${String(process.getuid?.() ?? 1000)}:${String(process.getgid?.() ?? 1000)}`;
 
 const agent = JSON.stringify({ command: 'node', args: ['/app/packages/testkit/src/acp/mock-agent.mjs'], env: { FB_MOCK_SCRIPT: '/repos/.mock/script.json' } });
 const env: NodeJS.ProcessEnv = {
@@ -73,6 +73,9 @@ const env: NodeJS.ProcessEnv = {
   FLOWBENCH_PERSON: 'smoke',
 };
 const compose = (...args: string[]): string => execFileSync('docker', ['compose', '-f', join(ROOT, 'compose.yaml'), ...args], { cwd: ROOT, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 64 * 1024 * 1024 });
+
+/** As the service's user: tries to read the service process's environment (the agents' view). */
+const ENVIRON_CHECK = `for p in /proc/[0-9]*; do pid=\${p#/proc/}; [ "$pid" = "$$" ] && continue; [ "$(stat -c %U $p 2>/dev/null)" = node ] || continue; tr '\\0' ' ' < $p/cmdline | grep -q '^node --import tsx' || continue; if cat $p/environ > /dev/null 2>&1; then echo "readable pid $pid"; else echo "not readable pid $pid"; fi; break; done`;
 
 /** How long the published port may take to reach the Gateway after compose says it is healthy. */
 const PUBLISH_LIMIT_MS = 60_000;
@@ -175,6 +178,15 @@ async function main(): Promise<void> {
     step('2. docker compose up --build --wait');
     compose('up', '-d', '--build', '--wait', '--wait-timeout', '300');
     check(true, 'every service is healthy');
+    // the user is the folder's owner (root runs as the image's user), and each service changed
+    // user itself: its environment (tokens) is not readable by what it starts as that user
+    const want = OWNER.startsWith('0:') ? undefined : OWNER;
+    for (const svc of ['engine', 'assistant', 'gateway', 'web']) {
+      const ids = compose('exec', '-T', svc, 'sh', '-c', 'echo "$(id -u node):$(id -g node)"').trim();
+      check(want === undefined || ids === want, `${svc} runs as the repositories folder's owner (${ids})`);
+      const seen = compose('exec', '-T', '-u', 'node', svc, 'sh', '-c', ENVIRON_CHECK).trim();
+      check(/^not readable pid \d+$/.test(seen), `${svc}'s environment is not readable by its own user (${seen})`);
+    }
 
     step('3. one run end to end through the Gateway');
     const c = await signedIn();

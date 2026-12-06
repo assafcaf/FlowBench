@@ -1,9 +1,12 @@
 /**
  * Runs, live (docs/cutover-spec.md). Runs come from the Gateway: the list is read again every few
  * seconds while runs move, less often while nothing does, never while the page is hidden
- * (`nextListWait`), and the open run's page follows its own event stream, folded in the browser
- * (runs-client). The studio's /runs/stream carries only the Run dialog's launch progress.
- * `reduceRuns` is the pure part. Nothing here keeps a copy that must persist.
+ * (`nextListWait`), to find runs this page does not know yet. Every run that is not settled, and
+ * the open one, is followed live over the browser's one stream (ADR-0050) and folded in the browser
+ * (runs-client); each event redraws, in one update, the run's row, its open requests (the Inbox
+ * and the badges) and its page when open (`reduceFold`): what needs you is read from the same fold
+ * the run page shows, never from a list of its own. `reduceRuns` and `reduceFold` are the pure
+ * part. Nothing here keeps a copy that must persist.
  */
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import { useStore } from 'zustand';
@@ -52,6 +55,7 @@ const STAGES = ['compile', 'agents', 'check', 'start'] as const;
 export const mergeStep = (steps: LaunchStep[] | undefined, step: LaunchStep): LaunchStep[] =>
   [...(steps ?? []).filter((x) => x.stage !== step.stage), step].sort((a, b) => STAGES.indexOf(a.stage) - STAGES.indexOf(b.stage));
 
+const openOf = (items: NeedsItem[]): NeedsItem[] => items.filter((i) => !i.answered && !i.expired);
 const newestFirst = (a: RunSummary, b: RunSummary) => Date.parse(b.startedAt) - Date.parse(a.startedAt);
 const later = (a: string | undefined, b: string): string => (a && Date.parse(a) > Date.parse(b) ? a : b);
 
@@ -85,6 +89,22 @@ export function reduceRuns(s: RunsState, e: RunEvent): RunsState {
     return { ...s, view: { ...s.view, talkLines: { ...s.view.talkLines, [e.tid]: [...have, e.line] } } };
   }
   return { ...s, view: { ...s.view, lines: [...s.view.lines, e.line], lastEventAt: later(s.view.lastEventAt, e.line.at) } };
+}
+
+/**
+ * A run's fold, as it stands now, into everything that shows it, in one update: its row (a run the
+ * list does not hold yet waits for the list), its open requests (the Inbox reads these), and its
+ * page when it is the open one. The run page and the Inbox so never disagree, not even for a tick.
+ */
+export function reduceFold(s: RunsState, now: { summary: RunSummary; run: RunView; lines: TranscriptLine[] }): RunsState {
+  const rid = now.summary.rid;
+  const runs = s.runs.some((r) => r.rid === rid) ? s.runs.map((r) => (r.rid === rid ? now.summary : r)) : s.runs;
+  const open = openOf(now.run.items);
+  const items = { ...s.items };
+  if (open.length) items[rid] = open;
+  else delete items[rid];
+  const view = s.view?.rid === rid ? { ...s.view, run: now.run, lines: now.lines, lastEventAt: now.run.lastEventAt ?? s.view.lastEventAt } : s.view;
+  return { ...s, runs, items, view };
 }
 
 const unlink = (r: RunSummary, rid: string): RunSummary => {
@@ -157,11 +177,11 @@ export const useRuns = <T>(sel: (s: RunsState) => T): T => useStore(runsStore(),
 
 /* ───────── actions ───────── */
 
-const openOf = (items: NeedsItem[]) => items.filter((i) => !i.answered && !i.expired);
-
 /** Reads a run's items; keeps its open ones for the list. */
 export async function loadItems(rid: string): Promise<NeedsItem[]> {
-  const items = (await getRun(rid)).run.items;
+  const read = (await getRun(rid)).run.items;
+  // a run followed live has a fold that may be newer than the read that was in flight: the fold wins
+  const items = runsSource().now(rid)?.run.items ?? read;
   const st = runsStore();
   const open = openOf(items);
   const next = { ...st.getState().items };
@@ -171,13 +191,29 @@ export async function loadItems(rid: string): Promise<NeedsItem[]> {
   return items;
 }
 
+/**
+ * The open items of the listed runs. The list caught each run's fold up, so they are drawn from it
+ * with nothing read again (every tab of a browser reads its list, and a read per open run per tab
+ * held the requests a page needs); only a run with no fold here (an imported one) is read.
+ */
+async function itemsOf(runs: RunSummary[]): Promise<void> {
+  const unread: string[] = [];
+  for (const r of runs) {
+    if (r.open === 0) continue;
+    if (runsSource().now(r.rid) !== undefined) draw(r.rid);
+    else unread.push(r.rid);
+  }
+  await Promise.all(unread.map((rid) => loadItems(rid).catch(() => [])));
+}
+
 export async function loadRuns(): Promise<void> {
   pollSoon();
   const st = runsStore();
   try {
     const runs = (await listRuns()).sort(newestFirst);
     st.setState({ runs, loaded: true, error: undefined, offline: false });
-    await Promise.all(runs.filter((r) => r.open > 0).map((r) => loadItems(r.rid).catch(() => [])));
+    await itemsOf(runs);
+    watchLive(runs);
   } catch (e) {
     st.setState({ loaded: true, error: (e as Error).message, offline: true });
   }
@@ -201,8 +237,11 @@ export async function loadView(rid: string): Promise<void> {
   if (st.getState().view?.rid !== rid) st.setState({ view: { rid, lines: [] } });
   const n = ++viewing;
   try {
-    const { run, lines, talks, earlier } = await getRun(rid);
+    const read = await getRun(rid);
     if (n !== viewing || st.getState().view?.rid !== rid) return;
+    const { talks, earlier } = read;
+    // events drawn while the read was in flight are already in the fold: never draw the older read over them
+    const { run, lines } = runsSource().now(rid) ?? read;
     const last = [run.lastEventAt, lines[lines.length - 1]?.at].filter((x): x is string => !!x).reduce<string | undefined>((a, b) => later(a, b), undefined);
     const open = openOf(run.items);
     const items = { ...st.getState().items };
@@ -240,8 +279,8 @@ export async function loadEarlier(rid: string, lane: string): Promise<void> {
 }
 
 export function closeView(): void {
-  following?.stop.abort();
-  following = undefined;
+  // the run is still followed while it is not settled: its row and the Inbox stay live
+  viewed = undefined;
   talking?.stop.abort();
   talking = undefined;
   runsStore().setState({ view: null });
@@ -333,7 +372,8 @@ async function refreshList(): Promise<boolean> {
   // the first read, or the first since a read failed (under load a read can fail once): the list is taken whole, and the page is back
   if (!st.getState().loaded || st.getState().offline) {
     st.setState({ runs: runs.sort(newestFirst), loaded: true, error: undefined, offline: false, live: 'open' });
-    await Promise.all(runs.filter((r) => r.open > 0).map((r) => loadItems(r.rid).catch(() => [])));
+    await itemsOf(runs);
+    watchLive(runs);
     return true;
   }
   if (st.getState().live !== 'open') st.setState({ live: 'open' });
@@ -347,33 +387,69 @@ async function refreshList(): Promise<boolean> {
     if (now.view?.rid !== run.rid && prev && run.open > 0 && run.open < prev.open) void loadItems(run.rid).catch(() => []);
     void notifier?.summary(prev, run);
   }
+  watchLive(runs);
   return moved;
 }
 
-let following: { rid: string; stop: AbortController } | undefined;
-/** The run page follows its run's stream: every event folds into the view at once. */
-export function followView(rid: string): void {
-  if (following?.rid === rid) return;
-  following?.stop.abort();
-  const stop = new AbortController();
-  following = { rid, stop };
+/** The runs followed live, each with what stops it: every run not settled, and the open one. */
+const watching = new Map<string, AbortController>();
+/** The run whose page is open (its link's state is the page's "Reconnecting…"). */
+let viewed: string | undefined;
+
+/** Draws a run from its fold into its row, the Inbox and its page at once; tells the notifier what moved. */
+function draw(rid: string): void {
+  const now = runsSource().now(rid);
+  if (now === undefined) return;
   const st = runsStore();
-  const src = runsSource();
-  const draw = () => {
-    const fold = src.foldOf(rid);
-    const v = st.getState().view;
-    if (!fold || v?.rid !== rid) return;
-    const { run, lines } = fold.view();
-    st.setState({ view: { ...v, run, lines, lastEventAt: run.lastEventAt ?? v.lastEventAt } });
-  };
-  src
-    .follow(rid, stop.signal, draw, (link) => {
-      if (following?.rid === rid) st.setState({ live: link });
+  const prev = st.getState().runs.find((r) => r.rid === rid);
+  st.setState(reduceFold(st.getState(), now));
+  if (prev !== undefined && JSON.stringify(prev) !== JSON.stringify(now.summary)) void notifier?.summary(prev, now.summary);
+}
+
+/** Follows one run's stream (once at a time per run) until it settles or the page goes. */
+function watch(rid: string): void {
+  if (watching.has(rid)) return;
+  const stop = new AbortController();
+  watching.set(rid, stop);
+  const st = runsStore();
+  runsSource()
+    .follow(
+      rid,
+      stop.signal,
+      () => {
+        draw(rid);
+      },
+      (link) => {
+        if (viewed === rid) st.setState({ live: link });
+      },
+    )
+    .then(() => {
+      draw(rid);
     })
     .catch((e: unknown) => {
       const v = st.getState().view;
       if (v?.rid === rid && !stop.signal.aborted) st.setState({ view: { ...v, error: (e as Error).message } });
+    })
+    .finally(() => {
+      if (watching.get(rid) === stop) watching.delete(rid);
     });
+}
+
+/** Every run the list shows that is not settled is followed live; a run gone from the list is let go. */
+function watchLive(runs: RunSummary[]): void {
+  for (const r of runs) if (!SETTLED.has(r.state)) watch(r.rid);
+  for (const [rid, stop] of watching) {
+    if (rid !== viewed && !runs.some((r) => r.rid === rid)) {
+      stop.abort();
+      watching.delete(rid);
+    }
+  }
+}
+
+/** The run page follows its run's stream: every event folds into the view, its row and the Inbox at once. */
+export function followView(rid: string): void {
+  viewed = rid;
+  watch(rid);
 }
 
 /**

@@ -54,6 +54,7 @@ export interface Page {
     up(): Promise<void>;
   };
   evaluate<R>(fn: () => R): Promise<R>;
+  evaluate<R, A>(fn: (arg: A) => R, arg: A): Promise<R>;
   waitForResponse(pred: (r: { url(): string; status(): number; request(): { method(): string } }) => boolean, o?: { timeout?: number }): Promise<{ status(): number }>;
   /** HTTP in the page's own session (its cookies): only support/log.ts uses it, to read facts. */
   request: { get(url: string, o?: { headers?: Record<string, string> }): Promise<{ ok(): boolean; status(): number; text(): Promise<string>; json(): Promise<unknown> }> };

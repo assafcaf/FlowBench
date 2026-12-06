@@ -113,7 +113,8 @@ export class RunsSource {
         }
         for (;;) {
           const page = unwrap(await this.gw.events(h.mine.runId, h.fold.seq, EVENT_PAGE));
-          for (const e of page.events) this.fold(h, e);
+          // events the stream folded while this page was on its way are skipped, never applied twice
+          for (const e of page.events) if (e.seq > h.fold.seq) this.fold(h, e);
           if (!more(page, h.fold.seq)) return;
         }
       } finally {
@@ -207,6 +208,23 @@ export class RunsSource {
       for (const e of page.events) f.apply(e);
       if (!more(page, f.seq)) return f.review();
     }
+  }
+
+  /**
+   * What a run held here shows now, from its fold, with nothing read: its row (as `list` gives it)
+   * and its page (as `get` gives it). Everything that shows a run draws from this one place, so the
+   * row, the Inbox and the run page change together.
+   */
+  now(runId: string): { summary: RunSummary; run: RunView; lines: TranscriptLine[] } | undefined {
+    const h = this.held.get(runId);
+    if (h === undefined) return undefined;
+    if (h.old) return h.old.page ? { summary: h.old.page.run, ...h.old.page } : undefined;
+    // a run held but not read yet has nothing to show
+    if (h.fold.seq === 0) return undefined;
+    const as = this.continuedAs(runId);
+    const summary = h.fold.summary();
+    const v = h.fold.view();
+    return as === undefined ? { summary, ...v } : { summary: { ...summary, continuedAs: as }, run: { ...v.run, continuedAs: as }, lines: v.lines };
   }
 
   /** The fold that holds a run (after `get`). */

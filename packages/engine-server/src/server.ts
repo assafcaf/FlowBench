@@ -9,7 +9,7 @@
  */
 import { createServer, type Server } from 'node:http';
 import { join } from 'node:path';
-import { checkEvent, factsOfServer, fail, machineGaps, ok, type MachineDemand, type Probe, type RunLayout, type RunPlace as RunPin, type RunPlanContract } from '@flowbench/contracts';
+import { checkEvent, factsOfServer, fail, machineGaps, ok, type MachineDemand, type Probe, type RunLayout, type RunPlace as RunPin, type RunPlanContract, type Build } from '@flowbench/contracts';
 import { factsOf, harnessOf, type ServerDefs } from '@flowbench/agent-acp';
 import { repoFolder, urlOf } from '@flowbench/service-node';
 import type { Workers } from '@flowbench/engine';
@@ -28,7 +28,7 @@ const ADD_IT = 'Add it from the Run dialog, put it in the repositories folder (F
 
 export interface EngineDeps {
   /** The commit this process's image was built from (`FLOWBENCH_COMMIT`), named in `/readyz`. */
-  build?: string;
+  build?: () => Build;
   /** Runs agent turns. It reads the secret values of its call from `calls`. */
   runner: (calls: CallSecrets) => TurnRunner;
   /** Whether the runner can start an agent now (the `runner` readiness check). */

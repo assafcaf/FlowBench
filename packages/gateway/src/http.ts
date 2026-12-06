@@ -45,8 +45,7 @@ import {
   readiness,
   welcome,
   type Probe,
-  type Result,
-} from '@flowbench/contracts';
+  type Result, type Build } from '@flowbench/contracts';
 import { ANSWERED, bearer, error, header, query, readBody, send, wrongMethod, type Answered } from '@flowbench/service-node';
 import { ASSISTANT_PREFIX, type AssistantLink } from './assistant.js';
 import { GRANT_CALLS, type Acting, type Gateway } from './gateway.js';
@@ -65,7 +64,7 @@ export interface ApiOptions {
   /** Readiness checks: the store, the engine, the Registry. */
   probes: () => Promise<Probe[]>;
   /** The commit this service's image was built from, named in `/readyz` (ADR-0055). */
-  build?: string;
+  build?: () => Build;
   report: (what: string, error: unknown) => void;
   /** The Assistant, when this Gateway has one (docs/assistant-spec.md §6). */
   assistant?: AssistantLink;
@@ -96,7 +95,7 @@ async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse):
   // GW1: the probes need no session and no contract
   if (path === HEALTH_PATHS.live && method === 'GET') return send(res, 200, { live: true });
   if (path === HEALTH_PATHS.ready && method === 'GET') {
-    const r = readiness(GATEWAY_SERVICE, GATEWAY_VERSION, await o.probes(), GATEWAY_SPEAKS, o.build);
+    const r = readiness(GATEWAY_SERVICE, GATEWAY_VERSION, await o.probes(), GATEWAY_SPEAKS, o.build?.());
     if (!r.ok) throw new Error(r.error.message);
     return send(res, r.value.ready ? 200 : 503, r.value);
   }

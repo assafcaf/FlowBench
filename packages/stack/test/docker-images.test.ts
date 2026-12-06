@@ -2,21 +2,28 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  CODE_FILE,
   composeDeployment,
   createPruner,
+  DEPLOYMENT_SOURCE,
   danglingArgs,
   eventsArgs,
   IMAGE_LABEL,
   idsOf,
   inspectArgs,
+  isSetupFile,
   parseCommand,
   PRUNE_SETTLE_MS,
   pruneArgs,
+  restartNote,
   runningArgs,
   runningInspectArgs,
   runningOf,
+  setupChanges,
+  setupOf,
   staleNotes,
   unlabelledFlowBench,
+  updatePlan,
   USAGE,
 } from '../src/docker-images.js';
 
@@ -119,6 +126,8 @@ describe('FlowBench images (docker-images)', () => {
     expect(parseCommand(['up'])).toEqual({ kind: 'up', compose: ['compose', 'up', '-d', '--build', '--wait'] });
     expect(parseCommand(['up', 'engine'])).toEqual({ kind: 'up', compose: ['compose', 'up', '-d', '--build', '--wait', 'engine'] });
     expect(parseCommand(['dev'])).toEqual({ kind: 'dev', compose: ['compose', '-f', 'compose.yaml', '-f', 'compose.dev.yaml', 'up', '--build', '--watch'] });
+    expect(parseCommand(['update'])).toEqual({ kind: 'update', up: ['compose', 'up', '-d', '--build', '--wait'], dev: ['compose', '-f', 'compose.yaml', '-f', 'compose.dev.yaml', 'up', '--build', '--watch'] });
+    expect(parseCommand(['update', 'engine'])).toBeUndefined();
     expect(parseCommand([])).toBeUndefined();
     expect(parseCommand(['rmi'])).toBeUndefined();
     expect(USAGE).toContain('prune');
@@ -183,7 +192,8 @@ describe('FlowBench images (docker-images)', () => {
 
 describe('a running FlowBench older than the checkout is named, never run stale (ADR-0055)', () => {
   const env = (d?: number): string => JSON.stringify(['PATH=/usr/bin', ...(d === undefined ? [] : [`FLOWBENCH_DEPLOYMENT=${String(d)}`])]);
-  const line = (name: string, commit: string | undefined, d?: number): string => `${JSON.stringify(`/${name}`)} ${JSON.stringify({ 'io.flowbench.project': 'flowbench', ...(commit !== undefined ? { 'io.flowbench.commit': commit } : {}) })} ${env(d)}`;
+  const line = (name: string, commit: string | undefined, d?: number, files?: string): string =>
+    `${JSON.stringify(`/${name}`)} ${JSON.stringify({ 'io.flowbench.project': 'flowbench', ...(commit !== undefined ? { 'io.flowbench.commit': commit } : {}), ...(files !== undefined ? { 'com.docker.compose.project.config_files': files } : {}) })} ${env(d)}`;
   const A = 'a'.repeat(40);
   const B = 'b'.repeat(40);
 
@@ -192,11 +202,14 @@ describe('a running FlowBench older than the checkout is named, never run stale 
     expect(composeDeployment('services: {}')).toBeUndefined();
     expect(runningArgs('fb')).toEqual(['ps', '--quiet', '--filter', `label=${IMAGE_LABEL}`, '--filter', 'label=com.docker.compose.project=fb']);
     expect(runningInspectArgs(['x'])).toEqual(['inspect', '--format', '{{json .Name}} {{json .Config.Labels}} {{json .Config.Env}}', 'x']);
-    expect(runningOf([line('fb-engine-1', A, 1), line('fb-web-1', undefined), line('fb-gw-1', 'unknown', 2)].join('\n'))).toEqual([
-      { name: 'fb-engine-1', commit: A, deployment: 1 },
-      { name: 'fb-web-1', commit: undefined, deployment: 0 },
-      { name: 'fb-gw-1', commit: undefined, deployment: 2 },
+    expect(runningOf([line('fb-engine-1', A, 1, 'D:\\fb\\compose.yaml,D:\\fb\\compose.dev.yaml'), line('fb-web-1', undefined), line('fb-gw-1', 'unknown', 2, '/fb/compose.yaml')].join('\n'))).toEqual([
+      { name: 'fb-engine-1', commit: A, deployment: 1, dev: true },
+      { name: 'fb-web-1', commit: undefined, deployment: 0, dev: false },
+      { name: 'fb-gw-1', commit: undefined, deployment: 2, dev: false },
     ]);
+    // a deployment that is not a number reads as the oldest
+    expect(runningOf(`"/fb-x-1" ${JSON.stringify({ 'io.flowbench.project': 'flowbench' })} ${JSON.stringify(['FLOWBENCH_DEPLOYMENT=x'])}`)).toEqual([{ name: 'fb-x-1', commit: undefined, deployment: 0, dev: false }]);
+    expect(staleNotes(runningOf(line('fb-engine-1', 'v1', 3)), { commit: 'v2', deployment: 3 }, false)).toEqual(['The running images were built from v1; this checkout is v2: rebuilding them.']);
     expect(() => runningOf('not docker')).toThrow(/not a container/);
   });
 
@@ -211,5 +224,39 @@ describe('a running FlowBench older than the checkout is named, never run stale 
     expect(staleNotes(running, { commit: A, deployment: 0 }, true)).toEqual([]);
     // outside a git checkout nothing is compared by commit
     expect(staleNotes(running, { commit: undefined, deployment: 0 }, true)).toEqual([]);
+  });
+});
+
+describe('docker:dev keeps its setup, and npm run update is one command (ADR-0055 item 5)', () => {
+  it('IMG12: the setup is the compose files, .env, the tool servers\' env file and the deployment version', () => {
+    for (const f of ['compose.yaml', 'compose.dev.yaml', 'compose.override.yml', '.env', 'docker/tools.env', DEPLOYMENT_SOURCE, '.\\compose.yaml']) expect(isSetupFile(f)).toBe(true);
+    for (const f of ['.env.example', 'README.md', 'docker/entrypoint.sh', 'packages/service-node/src/index.ts', 'compose.yaml.bak', CODE_FILE]) expect(isSetupFile(f)).toBe(false);
+    // the code's deployment source counts only for its version; line ends do not count
+    const before = setupOf({ 'compose.yaml': 'a\r\nb\n', [DEPLOYMENT_SOURCE]: '// x\nexport const DEPLOYMENT_VERSION = 3;\n', 'README.md': 'ignored' });
+    expect(before).toEqual({ 'compose.yaml': 'a\nb\n', [DEPLOYMENT_SOURCE]: '3' });
+    expect(setupChanges(before, setupOf({ 'compose.yaml': 'a\nb\n', [DEPLOYMENT_SOURCE]: '// y\nexport const DEPLOYMENT_VERSION = 3;\n' }))).toEqual([]);
+    expect(setupChanges(before, setupOf({ 'compose.yaml': 'a\nb\n', [DEPLOYMENT_SOURCE]: 'export const DEPLOYMENT_VERSION = 4;', '.env': 'X=1' }))).toEqual(['.env', DEPLOYMENT_SOURCE]);
+    // a file that went counts; one that cannot be read reads as empty
+    expect(setupChanges(before, setupOf({ [DEPLOYMENT_SOURCE]: 'export const DEPLOYMENT_VERSION = 3;', '.env': undefined }))).toEqual(['compose.yaml']);
+    expect(setupOf({ [DEPLOYMENT_SOURCE]: 'no version here' })).toEqual({ [DEPLOYMENT_SOURCE]: '' });
+    expect(restartNote(['.env', 'compose.yaml'])).toBe('the setup changed (.env, compose.yaml): starting FlowBench again from this checkout. Runs in progress wait and go on once it is up.');
+  });
+
+  it('IMG13: update starts the stack, leaves it to a docker:dev that runs, or takes over one from before it could restart itself', () => {
+    const up = { name: 'fb-engine-1', commit: undefined, deployment: 3, dev: false };
+    const dev = { ...up, dev: true };
+    expect(updatePlan([], false)).toBe('up');
+    expect(updatePlan([up], true)).toBe('up');
+    expect(updatePlan([dev, up], true)).toBe('dev-runs');
+    expect(updatePlan([dev], false)).toBe('dev');
+  });
+
+  it('IMG14: the dev compose file names the code file to every service, and the file is never committed or built in', () => {
+    const devYaml = readFileSync(join(ROOT, 'compose.dev.yaml'), 'utf8');
+    expect(devYaml).toContain(`FLOWBENCH_CODE_FILE: /app/${CODE_FILE}`);
+    expect(devYaml.match(/environment: \*dev-env|<<: \*dev-env/gu)).toHaveLength(4);
+    expect(readFileSync(join(ROOT, '.gitignore'), 'utf8')).toContain(`/${CODE_FILE}`);
+    expect(readFileSync(join(ROOT, '.dockerignore'), 'utf8')).toContain(CODE_FILE);
+    expect((JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { scripts: Record<string, string> }).scripts['update']).toBe('node packages/stack/src/docker-images-main.ts update');
   });
 });

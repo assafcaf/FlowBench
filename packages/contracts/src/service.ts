@@ -110,17 +110,45 @@ export const Readiness = z.object({
   ready: z.boolean(),
   checks: z.array(Probe),
   contracts: z.array(ContractVersion).optional(),
-  /** The commit the service's image was built from (ADR-0055 item 5); absent off containers. */
+  /** The commit the service's image was built from (ADR-0055 item 5); absent off containers. Kept for readers before `image`: the same value. */
   build: z.string().min(1).max(80).optional(),
+  /** The commit the service's image was built from (ADR-0055 item 5); absent off containers. */
+  image: z.string().min(1).max(80).optional(),
+  /** The commit of the code the process runs: the image's, or in dev mode the synced checkout's, which moves ahead of the image. */
+  code: z.string().min(1).max(80).optional(),
 });
 export type Readiness = z.infer<typeof Readiness>;
+
+/** What a service knows of the commits it runs (ADR-0055 item 5): its image's, and its code's when that is known apart from it. */
+export interface Build {
+  image?: string;
+  code?: string;
+}
+
+/** The commit a service runs, for comparing two services: its code's, else its image's, else the older `build`. */
+export const runsCode = (r: Pick<Readiness, 'build' | 'image' | 'code'>): string | undefined => r.code ?? r.image ?? r.build;
+
+const shortCommit = (c: string): string => (/^[0-9a-f]{40}$/u.test(c) ? c.slice(0, 7) : c);
+
+/** A service's commits in words: "code X", or "code X (image Y, dev sync)" when the synced code moved ahead of its image. */
+export function buildText(r: Pick<Readiness, 'build' | 'image' | 'code'>): string | undefined {
+  const image = r.image ?? r.build;
+  const code = r.code ?? image;
+  if (code === undefined) return undefined;
+  return image !== undefined && image !== code ? `code ${shortCommit(code)} (image ${shortCommit(image)}, dev sync)` : `code ${shortCommit(code)}`;
+}
+
+/** A build as `/readyz` names it: `build` and `image` the image's commit, `code` the code's when it is known. */
+export function buildFields(b: Build): Pick<Readiness, 'build' | 'image' | 'code'> {
+  return { ...(b.image !== undefined ? { build: b.image, image: b.image } : {}), ...(b.code !== undefined ? { code: b.code } : {}) };
+}
 
 /**
  * Build the readiness answer. A service declares its checks in its failure model, and names the
  * contracts it speaks; the answer is ready when every check passes. Two checks with the same name are refused, because the
- * answer could not say which one failed. `build` is the commit the image was built from, when one is known.
+ * answer could not say which one failed. `build` names the commits it runs, when they are known.
  */
-export function readiness(service: string, version: string, checks: readonly Probe[], contracts: readonly string[], build?: string): Result<Readiness> {
+export function readiness(service: string, version: string, checks: readonly Probe[], contracts: readonly string[], build: Build = {}): Result<Readiness> {
   const seen = new Set<string>();
   for (const c of checks) {
     if (seen.has(c.name)) return fail('invalid', `Two readiness checks are named "${c.name}". Give each check its own name.`);
@@ -128,5 +156,5 @@ export function readiness(service: string, version: string, checks: readonly Pro
   }
   const named = z.array(ContractVersion).min(1).safeParse(contracts);
   if (!named.success) return fail('invalid', `A service names at least one contract it speaks, each as <service>/<major>.<minor>; it named ${contracts.length === 0 ? 'none' : contracts.join(', ')}.`);
-  return ok({ service, version, ready: checks.every((c) => c.ok), checks: [...checks], contracts: named.data, ...(build !== undefined ? { build } : {}) });
+  return ok({ service, version, ready: checks.every((c) => c.ok), checks: [...checks], contracts: named.data, ...buildFields(build) });
 }

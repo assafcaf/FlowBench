@@ -92,7 +92,7 @@ describe('the Gateway adapter of the drafts port', () => {
   });
 
   it('a refused grant is refused, telling what to do, and never shows the grant (WT11)', async () => {
-    const g = await gateway(() => json(401, { code: 'refused', message: `Bad token ${GRANT.slice(0, 3)}`, retryable: false }));
+    const g = await gateway(() => json(401, { code: 'refused', message: `Bad token ${GRANT.slice(0, 3)}`, retryable: false, reason: 'session' }));
     const r = await drafts(g.url).read('demo');
     expect(r.ok ? undefined : r.error.code).toBe('refused');
     expect(r.ok ? '' : r.error.message).toContain('grant');

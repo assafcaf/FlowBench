@@ -32,7 +32,7 @@ import {
   readiness,
   welcome,
   type Probe,
-} from '@flowbench/contracts';
+  REASONS, type Build } from '@flowbench/contracts';
 import { ANSWERED, bearer, digest, error, header, query, readBody, sameSecret, send, wrongMethod, type Answered } from '@flowbench/service-node';
 import type { CommandResult, Idempotent } from './commands.js';
 import { runFiles } from './files.js';
@@ -59,7 +59,7 @@ export interface ApiOptions {
   /** Readiness checks besides the host's own (the agent runner). */
   probes: () => Promise<Probe[]>;
   /** The commit this service's image was built from, named in `/readyz` (ADR-0055). */
-  build?: string;
+  build?: () => Build;
   report: (what: string, error: unknown) => void;
 }
 
@@ -85,14 +85,14 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
   // ES4: the probes need no token and no contract
   if (path === HEALTH_PATHS.live && method === 'GET') return send(res, 200, { live: true });
   if (path === HEALTH_PATHS.ready && method === 'GET') {
-    const r = readiness('engine', ENGINE_VERSION, [...o.host.probes(), ...(await o.probes())], ENGINE_SPEAKS, o.build);
+    const r = readiness('engine', ENGINE_VERSION, [...o.host.probes(), ...(await o.probes())], ENGINE_SPEAKS, o.build?.());
     // two checks with one name is this process's own bug: a 500, reported, never an answer about the caller
     if (!r.ok) throw new Error(r.error.message);
     return send(res, r.value.ready ? 200 : 503, r.value);
   }
 
   // the token: compared in constant time over its digest, so neither its value nor its length leaks
-  if (!sameSecret(bearer(req), want)) return send(res, 401, { code: 'refused', message: 'Sign in: this engine answers only the Gateway.', retryable: false });
+  if (!sameSecret(bearer(req), want)) return send(res, 401, { code: 'refused', message: 'Sign in: this engine answers only the Gateway.', retryable: false, reason: REASONS.token });
 
   // the contract: the same major, at the same or an older minor
   const contract = header(req, CONTRACT_HEADER);

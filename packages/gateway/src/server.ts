@@ -6,7 +6,7 @@
  */
 import { createServer } from 'node:http';
 import { join } from 'node:path';
-import type { Probe } from '@flowbench/contracts';
+import type { Probe, Build } from '@flowbench/contracts';
 import { mintLaunchGrant, urlOf } from '@flowbench/service-node';
 import type { GatewayConfig } from './config.js';
 import { AssistantLink } from './assistant.js';
@@ -26,7 +26,7 @@ export const SWEEP_MS = 60 * 60 * 1000;
 
 export interface GatewayDeps {
   /** The commit this process's image was built from (`FLOWBENCH_COMMIT`), named in `/readyz`. */
-  build?: string;
+  build?: () => Build;
   /** The engine's service token (read from its file by the composition root). */
   engineToken: string;
   /** The Assistant's service token, when the configuration names an Assistant. */
@@ -94,7 +94,7 @@ export async function startGateway(cfg: GatewayConfig, d: GatewayDeps): Promise<
         ...(assistant !== undefined ? { assistant } : {}),
         ...(launcher !== undefined ? { launcher } : {}),
         ...(d.build !== undefined ? { build: d.build } : {}),
-        probes: async () => [storeProbe(), await engine.ready(d.build), await plans.ready(), ...(d.library ? [await libraryProbe(d.library)] : []), ...(assistant !== undefined ? [await assistant.ready(d.build)] : [])],
+        probes: async () => [storeProbe(), await engine.ready(d.build?.()), await plans.ready(), ...(d.library ? [await libraryProbe(d.library)] : []), ...(assistant !== undefined ? [await assistant.ready(d.build?.())] : [])],
       }),
     );
     const stopSweep = d.every(SWEEP_MS, () => {

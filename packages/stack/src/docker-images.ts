@@ -84,15 +84,22 @@ function hasLabel(config: unknown): boolean {
 export type Command =
   | { readonly kind: 'prune'; readonly unlabelled: boolean }
   | { readonly kind: 'up'; readonly compose: readonly string[] }
-  | { readonly kind: 'dev'; readonly compose: readonly string[] };
+  | { readonly kind: 'dev'; readonly compose: readonly string[] }
+  | { readonly kind: 'update'; readonly up: readonly string[]; readonly dev: readonly string[] };
 
 export const USAGE = [
   'Usage:',
   '  docker-images prune [--unlabelled]   remove FlowBench\'s untagged images no container uses',
   '                                        (--unlabelled: also those built before images were labelled)',
   '  docker-images up [compose args]       docker compose up -d --build --wait, then prune',
-  '  docker-images dev [compose args]      dev mode (compose.dev.yaml, up --build --watch), pruning after every rebuild',
+  '  docker-images dev [compose args]      dev mode (compose.dev.yaml, up --build --watch), pruning after every rebuild;',
+  '                                        it starts the stack again by itself when the setup changes',
+  '  docker-images update                  git pull, then up (or, when dev mode runs, leaves it to it)',
 ].join('\n');
+
+const upArgs = (rest: readonly string[]): readonly string[] => ['compose', 'up', '-d', '--build', '--wait', ...rest];
+// always built (ADR-0055): the build cache makes an unchanged image cheap, and a changed one is never run stale
+const devArgs = (rest: readonly string[]): readonly string[] => ['compose', '-f', 'compose.yaml', '-f', 'compose.dev.yaml', 'up', '--build', '--watch', ...rest];
 
 /** Reads the command line; `undefined` when it is not one this tool knows (print `USAGE`). */
 export function parseCommand(argv: readonly string[]): Command | undefined {
@@ -102,9 +109,9 @@ export function parseCommand(argv: readonly string[]): Command | undefined {
     if (rest.length === 1 && rest[0] === '--unlabelled') return { kind: 'prune', unlabelled: true };
     return undefined;
   }
-  if (verb === 'up') return { kind: 'up', compose: ['compose', 'up', '-d', '--build', '--wait', ...rest] };
-  // always built (ADR-0055): the build cache makes an unchanged image cheap, and a changed one is never run stale
-  if (verb === 'dev') return { kind: 'dev', compose: ['compose', '-f', 'compose.yaml', '-f', 'compose.dev.yaml', 'up', '--build', '--watch', ...rest] };
+  if (verb === 'up') return { kind: 'up', compose: upArgs(rest) };
+  if (verb === 'dev') return { kind: 'dev', compose: devArgs(rest) };
+  if (verb === 'update' && rest.length === 0) return { kind: 'update', up: upArgs([]), dev: devArgs([]) };
   return undefined;
 }
 
@@ -162,6 +169,9 @@ export function createPruner<H>(prune: () => Promise<void>, timer: Timer<H>, set
   };
 }
 
+/** The label compose puts on a container: the compose files it was started from, comma-separated. */
+export const COMPOSE_FILES_LABEL = 'com.docker.compose.project.config_files';
+
 /** The label an image carries: the commit it was built from (the Dockerfile's FLOWBENCH_COMMIT, ADR-0055). */
 export const COMMIT_LABEL_KEY = 'io.flowbench.commit';
 
@@ -188,6 +198,8 @@ export interface Running {
   readonly commit: string | undefined;
   /** 0: started by a compose file from before deployments were versioned. */
   readonly deployment: number;
+  /** Started in dev mode (its compose files include compose.dev.yaml). */
+  readonly dev: boolean;
 }
 
 /** The containers in `runningInspectArgs` output. A line that is not what docker prints is refused. */
@@ -201,7 +213,9 @@ export function runningOf(lines: string): readonly Running[] {
     const commit = isRecord(labels) && typeof labels[COMMIT_LABEL_KEY] === 'string' && labels[COMMIT_LABEL_KEY] !== 'unknown' ? labels[COMMIT_LABEL_KEY] : undefined;
     const set = Array.isArray(env) ? env.find((e): e is string => typeof e === 'string' && e.startsWith('FLOWBENCH_DEPLOYMENT=')) : undefined;
     const deployment = set === undefined ? 0 : Number(set.slice('FLOWBENCH_DEPLOYMENT='.length));
-    return { name: typeof name === 'string' ? name.replace(/^\//u, '') : String(name), commit, deployment: Number.isInteger(deployment) ? deployment : 0 };
+    const files = isRecord(labels) && typeof labels[COMPOSE_FILES_LABEL] === 'string' ? labels[COMPOSE_FILES_LABEL] : '';
+    const dev = files.split(',').some((f) => /(?:^|[\\/])compose\.dev\.ya?ml$/u.test(f.trim()));
+    return { name: typeof name === 'string' ? name.replace(/^\//u, '') : String(name), commit, deployment: Number.isInteger(deployment) ? deployment : 0, dev };
   });
 }
 
@@ -221,4 +235,63 @@ export function staleNotes(running: readonly Running[], want: { readonly commit:
   const builds = [...new Set(running.map((r) => r.commit ?? 'an unnamed commit'))].filter((c) => want.commit !== undefined && c !== want.commit);
   if (builds.length > 0) notes.push(`The running images were built from ${builds.map(short).join(', ')}; this checkout is ${short(want.commit ?? '')}: rebuilding them.`);
   return notes;
+}
+
+/* ─────────── the setup docker:dev keeps (ADR-0055 item 5) ─────────── */
+
+/** Where the files of the setup live, relative to the checkout: what `docker:dev` watches. */
+export const SETUP_DIRS = ['.', 'docker', 'packages/service-node/src'] as const;
+
+/**
+ * Whether a file is part of the setup the stack was started with: a change to it takes effect only
+ * when the stack starts again. The compose files, the person's .env, the tool servers' env file and
+ * the code's deployment version.
+ */
+export function isSetupFile(rel: string): boolean {
+  const path = rel.split('\\').join('/').replace(/^\.\//u, '');
+  return /^compose(?:\.[A-Za-z0-9_-]+)*\.ya?ml$/u.test(path) || path === '.env' || path === 'docker/tools.env' || path === DEPLOYMENT_SOURCE;
+}
+
+/** The file that holds the code's `DEPLOYMENT_VERSION`. */
+export const DEPLOYMENT_SOURCE = 'packages/service-node/src/deployment.ts';
+
+/** A setup as compared: each file's text (line ends as \n), and of the deployment source only its version. */
+export function setupOf(files: Readonly<Record<string, string | undefined>>): Readonly<Record<string, string>> {
+  const out: Record<string, string> = {};
+  for (const [path, text] of Object.entries(files)) {
+    if (!isSetupFile(path)) continue;
+    if (text === undefined) out[path] = '';
+    else if (path === DEPLOYMENT_SOURCE) out[path] = /export const DEPLOYMENT_VERSION = (\d+);/u.exec(text)?.[1] ?? '';
+    else out[path] = text.replace(/\r\n/gu, '\n');
+  }
+  return out;
+}
+
+/** The files whose setup changed between two readings, sorted: a file that came or went counts. */
+export function setupChanges(before: Readonly<Record<string, string>>, after: Readonly<Record<string, string>>): readonly string[] {
+  const names = new Set([...Object.keys(before), ...Object.keys(after)]);
+  return [...names].filter((n) => (before[n] ?? '') !== (after[n] ?? '')).sort();
+}
+
+/** What `docker:dev` says when it starts the stack again. */
+export function restartNote(changed: readonly string[]): string {
+  return `the setup changed (${changed.join(', ')}): starting FlowBench again from this checkout. Runs in progress wait and go on once it is up.`;
+}
+
+/** Dev mode: the synced file where docker:dev writes the commit of the checkout (FLOWBENCH_CODE_FILE in compose.dev.yaml). */
+export const CODE_FILE = 'packages/.flowbench-code';
+
+/** The file a running `docker:dev` keeps its process id in, so `update` knows it is there. */
+export const DEV_PID_FILE = '.work/docker-dev.pid';
+
+/**
+ * What `npm run update` does after it pulled: start or refresh the stack (`up`), leave it to the
+ * `docker:dev` that runs (it syncs the code and starts again when the setup changed), or become that
+ * `docker:dev` when one started before it could restart itself runs (its containers are dev ones).
+ */
+export function updatePlan(running: readonly Running[], devAlive: boolean): 'up' | 'dev-runs' | 'dev' {
+  const dev = running.some((r) => r.dev);
+  if (dev && devAlive) return 'dev-runs';
+  if (dev) return 'dev';
+  return 'up';
 }

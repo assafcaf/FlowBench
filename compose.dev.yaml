@@ -13,6 +13,11 @@
 # docker/ (entrypoint, build) rebuilds the images. node_modules is never synced: each image keeps its own,
 # installed for Linux.
 
+# the commit of the checkout the code was synced from, written by npm run docker:dev into a synced
+# file, so /readyz names the code a service runs (`code`) apart from its image's (ADR-0055)
+x-dev-env: &dev-env
+  FLOWBENCH_CODE_FILE: /app/packages/.flowbench-code
+
 x-dev-watch: &dev-watch
   - action: sync
     path: ./packages
@@ -42,11 +47,13 @@ x-dev-watch: &dev-watch
 
 services:
   engine:
+    environment: *dev-env
     command: ["node", "node_modules/tsx/dist/cli.mjs", "watch", "--clear-screen=false", "packages/engine-server/src/main.ts"]
     develop: { watch: *dev-watch }
 
   assistant:
     environment:
+      <<: *dev-env
       # the workflow tools from their sources, so an edit reaches them (the image runs the built ones)
       FLOWBENCH_ASSISTANT_SERVERS: ${FLOWBENCH_ASSISTANT_SERVERS:-{"flowbench":{"type":"stdio","command":"/usr/local/bin/node","args":["/app/node_modules/tsx/dist/cli.mjs","/app/packages/mcp/src/draft-main.ts","--project","{param:ref}","--grant-file","{param:grantFile}","--mode-file","{param:modeFile}"],"env":{"FLOWBENCH_TOOLS_GATEWAY_URL":"http://gateway:7430"}}}}
     # the editor's instructions first, as compose.yaml does
@@ -54,10 +61,12 @@ services:
     develop: { watch: *dev-watch }
 
   gateway:
+    environment: *dev-env
     command: ["node", "node_modules/tsx/dist/cli.mjs", "watch", "--clear-screen=false", "packages/stack/src/gateway-main.ts"]
     develop: { watch: *dev-watch }
 
   web:
+    environment: *dev-env
     # Vite's dev server (the image serves the built app instead): it reloads the page itself; its
     # server-side code (the door, the Run dialog, the studio) is loaded again before the next request
     # after a package change (apps/web/vite.config.ts, ADR-0055)

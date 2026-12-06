@@ -10,6 +10,7 @@
 import type {
   ReadinessAsk} from '@flowbench/contracts';
 import {
+  asServiceError,
   CLIENT_HEADER,
   CONTRACT_HEADER,
   CommandAnswer,
@@ -392,7 +393,7 @@ export class GatewayClient {
       return fail(res.status >= 500 ? 'unavailable' : 'invalid', `The Gateway answered ${String(res.status)} with no error in ${GATEWAY_CONTRACT}'s shape.`);
     }
     const e = readAnswer(ServiceErrorSchema, json);
-    if (e.ok) return { ok: false, error: { code: e.value.code, message: e.value.message, retryable: e.value.retryable, ...(e.value.details !== undefined ? { details: e.value.details } : {}) } };
+    if (e.ok) return { ok: false, error: asServiceError(e.value) };
     return fail(res.status >= 500 ? 'unavailable' : 'invalid', `The Gateway answered ${String(res.status)} with no error in ${GATEWAY_CONTRACT}'s shape.`);
   }
 

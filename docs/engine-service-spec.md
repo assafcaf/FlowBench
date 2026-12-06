@@ -106,7 +106,7 @@ Every request except the probes carries `Authorization: Bearer <service token>` 
 
 ## 6. The Gateway (`gateway/1.6`, `packages/gateway`, ADR-0024)
 
-`gateway/1.7` (ADR-0051): the run command `resumeHalt`; `retry` stays as its deprecated alias.
+`gateway/1.7` (ADR-0051): the run command `resumeHalt`; `retry` stays as its deprecated alias. `gateway/1.8` (ADR-0055): a ServiceError may name its `reason` (`deployment`, `token`, `session`, `grant`); a client explains a refusal from it, never from the HTTP status.
 
 The Gateway is how a person's client (web, CLI, MCP) reaches FlowBench: `contracts/src/gateway-api.ts`. It decides who a request is and what they may touch; everything about a run is the engine's, passed on as the engine answered. Choices it makes on its own are rows **GA** in `docs/assumptions.md`; its failure model is `docs/failure-modes/gateway.md`.
 
@@ -127,7 +127,7 @@ The Gateway is how a person's client (web, CLI, MCP) reaches FlowBench: `contrac
 | `GET /v1/live`, `POST /v1/live/<stream>` | The live stream (GW17, gateway/1.5, ADR-0050): one server-sent-event stream per client, split by topic; a `LiveChange` subscribes topics from a seq and unsubscribes them. |
 | `POST /v1/launch/folders/create`, `…/folders/clone`, `…/folders/clone/dismiss` | A new repository, or a clone of a public https address, in the launcher's repositories folder (GW16, gateway/1.4, ADR-0044). |
 
-Every request but the probes names `flowbench-contract: gateway/1.7` (or an older minor: `gateway/1.6` lacks only `resumeHalt`, `gateway/1.5` also the machine's readiness and setup routes, `gateway/1.4` lacks the live stream and still has `GET /v1/launch/stream`, `gateway/1.3` lacks only the three adding routes, `gateway/1.2` also `/v1/engine/agent`, `gateway/1.1` also `/v1/launch`, `gateway/1.0` also `/v1/registry`); every POST but sign-in, sign-out, a Registry query and a live change carries `idempotency-key`; a client may name itself in `flowbench-client`.
+Every request but the probes names `flowbench-contract: gateway/1.8` (or an older minor: `gateway/1.7` reads no `reason`, `gateway/1.6` lacks only `resumeHalt`, `gateway/1.5` also the machine's readiness and setup routes, `gateway/1.4` lacks the live stream and still has `GET /v1/launch/stream`, `gateway/1.3` lacks only the three adding routes, `gateway/1.2` also `/v1/engine/agent`, `gateway/1.1` also `/v1/launch`, `gateway/1.0` also `/v1/registry`); every POST but sign-in, sign-out, a Registry query and a live change carries `idempotency-key`; a client may name itself in `flowbench-client`.
 
 | # | Rule | Proven by |
 |---|---|---|

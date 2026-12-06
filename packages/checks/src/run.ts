@@ -12,12 +12,13 @@ import { checkJoined } from './joined.js';
 import { checkContracts, REQUEST_DOORS, SHAPES_FILE, writeShapes } from './contracts.js';
 import { checkDeployment, DEPLOYMENT_FILE, DEPLOYMENT_SHAPE } from './deployment.js';
 import { checkOverlays } from './overlays.js';
+import { checkReasons, type CodeFile } from './reasons.js';
 import type { StandardPackage } from './policy.js';
 import { checkNpmrc, checkPins, checkRegister, checkRuntimeFacts, ciNodeMatrix, parseRegister } from './stack.js';
 import { checkTrace } from './trace.js';
 import { asManifest, decisionFiles, fileOnMain, readManifest, readPolicy, readText, sourceFiles, tsFiles, uiFiles, workspaceDirs } from './tree.js';
 
-export const CHECKS = ['architecture', 'contracts', 'decisions', 'deployment', 'stack', 'overlays'] as const;
+export const CHECKS = ['architecture', 'contracts', 'decisions', 'deployment', 'stack', 'overlays', 'reasons'] as const;
 
 /** Where main is, for the contracts check (ADR-0055): `origin/main` unless FLOWBENCH_CONTRACTS_BASE names another. */
 export const DEFAULT_BASE = 'origin/main';
@@ -111,6 +112,18 @@ export function overlays(root: string): Finding[] {
   return checkOverlays(UI_ROOTS.flatMap((d) => uiFiles(root, d)));
 }
 
+/** The code that answers or reads answers: every workspace's src, and the web app's own server. */
+function clientCode(root: string): CodeFile[] {
+  const rootManifest = readManifest(root, 'package.json');
+  const dirs = [...workspaceDirs(root, rootManifest.workspaces ?? []).map((d) => `${d}/src`), 'apps/web/server'].filter((d) => existsSync(join(root, d)));
+  return dirs.flatMap((d) => sourceFiles(root, d).map((f) => ({ path: `${d}/${f.path}`, text: readText(root, `${d}/${f.path}`) ?? '' })));
+}
+
+/** A10 (ADR-0055): a client explains a refusal from the reason in its body, never from the HTTP status. */
+export function reasons(root: string): Finding[] {
+  return checkReasons(clientCode(root));
+}
+
 /** A8 (ADR-0055): the kept shapes match the contracts, and each contract's version follows its changes since main. */
 export function contracts(root: string, base: string = DEFAULT_BASE): Finding[] {
   // a tree with no contracts package has nothing to keep (the checks' own test trees)
@@ -167,6 +180,8 @@ export function runCheck(name: CheckName, root: string, base: string = DEFAULT_B
       return stack(root);
     case 'overlays':
       return overlays(root);
+    case 'reasons':
+      return reasons(root);
   }
 }
 

@@ -1,5 +1,5 @@
 /**
- * The Gateway's API, `gateway/1.7` (docs/engine-service-spec.md §6, ADR-0024): how a person's
+ * The Gateway's API, `gateway/1.8` (docs/engine-service-spec.md §6, ADR-0024): how a person's
  * client (the web app, the CLI, MCP) reaches FlowBench. A person signs in with an access token
  * issued to them and gets a session; every request after that carries the session. The Gateway
  * fills who acts, keeps each person to their own runs, starts a run from a published version,
@@ -16,7 +16,8 @@ import { Binding, EngineCommands, RunPlace, StartRun } from './engine.js';
 import { RunId, RunSummary, type EngineCommandType } from './engine-api.js';
 
 // 1.7: the run command `resumeHalt` (ADR-0051); `retry` stays as its deprecated alias.
-export const GATEWAY_CONTRACT = 'gateway/1.7';
+// 1.8: a ServiceError may name its `reason` (ADR-0055): clients explain a refusal from it.
+export const GATEWAY_CONTRACT = 'gateway/1.8';
 export const GATEWAY_SERVICE = 'gateway';
 
 /** The header a request names its idempotency key in (every POST but sign-in, GW6). */

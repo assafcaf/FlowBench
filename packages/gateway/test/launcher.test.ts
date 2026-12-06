@@ -63,6 +63,11 @@ async function launcher(seen: Seen[]): Promise<string> {
         res.end('{"ok":false}');
         return;
       }
+      if (req.url === '/fb/said/runs/stream') {
+        res.writeHead(403, { 'content-type': 'application/json' });
+        res.end('{"ok":false,"error":"Runs can only be changed from the FlowBench app."}');
+        return;
+      }
       if (req.url === '/fb/runs/launch') {
         res.writeHead(409, { 'content-type': 'application/json' });
         res.end('{"ok":false,"error":"The repo changed since you looked."}');
@@ -115,7 +120,11 @@ describe('the Run dialog through the Gateway (GW14)', () => {
     expect(up.ok && (await up.value.text())).toBe('data: {"type":"launch"}\n\n');
     expect(seen.map((x) => [x.url, x.grant])).toEqual([['/fb/runs/stream', 'assaf GET /runs/stream']]);
     const json = new LauncherLink(`${url}/elsewhere`, () => 'g');
-    expect(await json.open('assaf', new AbortController().signal)).toMatchObject({ ok: false, error: { code: 'refused', message: expect.stringContaining('HTTP 403') as unknown } });
+    // no words in its answer: what came is named, never a cause guessed from the 403 (A10)
+    expect(await json.open('assaf', new AbortController().signal)).toMatchObject({ ok: false, error: { code: 'unavailable', message: expect.stringContaining('HTTP 403') as unknown } });
+    // its own words: passed on as its refusal
+    const said = new LauncherLink(`${url}/said`, () => 'g');
+    expect(await said.open('assaf', new AbortController().signal)).toEqual({ ok: false, error: { code: 'refused', message: 'Runs can only be changed from the FlowBench app.', retryable: false } });
     const other = new LauncherLink(`${url}/other`, () => 'g');
     expect(await other.open('assaf', new AbortController().signal)).toMatchObject({ ok: false, error: { code: 'unavailable', message: expect.stringContaining('no stream') as unknown } });
     const down = new LauncherLink('http://127.0.0.1:1/fb', () => 'g');

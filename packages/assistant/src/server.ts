@@ -8,7 +8,7 @@
 import { mkdir } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
-import type { Probe } from '@flowbench/contracts';
+import type { Probe, Build } from '@flowbench/contracts';
 import { urlOf } from '@flowbench/service-node';
 import { Assistant } from './assistant.js';
 import type { AssistantConfig } from './config.js';
@@ -33,7 +33,7 @@ export const checkFolder =
 
 export interface ProcessDeps {
   /** The commit this process's image was built from (`FLOWBENCH_COMMIT`), named in `/readyz`. */
-  build?: string;
+  build?: () => Build;
   token: string;
   runner: TurnRunner;
   /** Starts the configured agent and reads what it offers (AS18; `acpCheck` in `checkFolder`). */

@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ENGINE_API_CONTRACT, type CommandRequest, type EngineCommandType, type PlanAgent, type PlanStep, type Probe, type RunPlanContract, type StartRunInput } from '@flowbench/contracts';
+import { ENGINE_API_CONTRACT, type Build, type CommandRequest, type EngineCommandType, type PlanAgent, type PlanStep, type Probe, type RunPlanContract, type StartRunInput } from '@flowbench/contracts';
 import type { TurnCall, TurnEnd, TurnRunner } from '@flowbench/engine-node';
 import { serverFacts } from '@flowbench/agent-acp';
 import { afterEach, expect } from 'vitest';
@@ -161,7 +161,7 @@ export function testMachine(cfg: EngineConfig, o: { env?: Record<string, string>
   });
 }
 
-export async function engine(o: { env?: Record<string, string>; runner?: TurnRunner; dataDir?: string; clone?: { dir: string; base: string }; cfg?: Partial<EngineConfig>; ready?: Probe; clock?: TestClock; probe?: MachineOptions['probe']; missing?: readonly string[]; build?: string } = {}): Promise<TestEngine> {
+export async function engine(o: { env?: Record<string, string>; runner?: TurnRunner; dataDir?: string; clone?: { dir: string; base: string }; cfg?: Partial<EngineConfig>; ready?: Probe; clock?: TestClock; probe?: MachineOptions['probe']; missing?: readonly string[]; build?: Build } = {}): Promise<TestEngine> {
   const c = o.clone ?? clone();
   const cfg = config(o.dataDir ?? tmp('fb-data-'), { demo: c.dir }, o.cfg);
   const clock = o.clock ?? new TestClock();
@@ -186,7 +186,7 @@ export async function engine(o: { env?: Record<string, string>; runner?: TurnRun
     },
     posix: process.platform !== 'win32',
     report: (what, error) => reported.push({ what, error }),
-    ...(o.build !== undefined ? { build: o.build } : {}),
+    ...(o.build !== undefined ? { build: () => o.build ?? {} } : {}),
   });
   const headers = { authorization: `Bearer ${TOKEN}`, 'flowbench-contract': ENGINE_API_CONTRACT, 'content-type': 'application/json' };
   const call = async (path: string, init: RequestInit): Promise<{ status: number; body: unknown }> => {

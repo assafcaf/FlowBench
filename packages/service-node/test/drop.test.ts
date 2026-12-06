@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { describe, expect, it } from 'vitest';
-import { dropFromEnv, dropTo, parseRunAs, type Identity } from '../src/drop.js';
+import { describe, expect, it, vi } from 'vitest';
+import { dropFirst, dropFromEnv, dropTo, parseRunAs, processIdentity, type Identity } from '../src/drop.js';
 
 /** A process identity that records the calls; `uid` changes when setuid succeeds. */
 function identity(o: { platform?: NodeJS.Platform; uid: number; name: string; fail?: string }): Identity & { calls: string[] } {
@@ -64,6 +64,47 @@ describe('every service gives up root itself (drop.ts, ADR-0054)', () => {
     const r = dropFromEnv('engine', { FLOWBENCH_RUN_AS: '1001:1001', FLOWBENCH_RUN_AS_WHY: 'the owner of the repositories folder' }, identity({ uid: 0, name: 'node' }));
     expect(r).toEqual({ ok: true, lines: ['Runs as 1001:1001: the owner of the repositories folder.'] });
     expect(dropFromEnv('engine', { FLOWBENCH_RUN_AS: '0:0' }, identity({ uid: 0, name: 'root' })).ok).toBe(false);
+  });
+
+  it('a main drops first: says who and why, or stops with exit 78', () => {
+    const said: string[] = [];
+    const write = vi.spyOn(process.stderr, 'write').mockImplementation((t) => (said.push(String(t)), true));
+    const was = process.exitCode;
+    try {
+      expect(dropFirst('engine', { FLOWBENCH_RUN_AS: 'not a user' })).toBe(false);
+      expect(process.exitCode).toBe(78);
+      expect(said.join('')).toContain('give uid:gid');
+      process.exitCode = was;
+      expect(dropFirst('engine', {})).toBe(true);
+      expect(process.exitCode).toBe(was);
+    } finally {
+      write.mockRestore();
+      process.exitCode = was;
+    }
+  });
+
+  it('this process\'s calls are the process\'s own (set calls stubbed here)', () => {
+    const id = processIdentity();
+    expect(id.platform).toBe(process.platform);
+    expect(id.getuid()).toBe(process.getuid?.() ?? -1);
+    expect(typeof id.username()).toBe('string');
+    if (process.platform === 'win32') return;
+    const calls: string[] = [];
+    const stubs = [
+      vi.spyOn(process, 'setgroups').mockImplementation((g) => void calls.push(`groups ${g.join()}`)),
+      vi.spyOn(process, 'initgroups').mockImplementation((u) => void calls.push(`init ${String(u)}`)),
+      vi.spyOn(process, 'setgid').mockImplementation((g) => void calls.push(`gid ${String(g)}`)),
+      vi.spyOn(process, 'setuid').mockImplementation((u) => void calls.push(`uid ${String(u)}`)),
+    ];
+    try {
+      id.setgroups([5]);
+      id.initgroups('a', 'a');
+      id.setgid(5);
+      id.setuid(6);
+    } finally {
+      for (const s of stubs) s.mockRestore();
+    }
+    expect(calls).toEqual(['groups 5', 'init a', 'gid 5', 'uid 6']);
   });
 
   // The reason the drop is in the service's own process: a process that changed user itself is

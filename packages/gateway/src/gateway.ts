@@ -41,7 +41,7 @@ import { createHash } from 'node:crypto';
 import { fingerprint } from '@flowbench/service-node';
 import { planRunDress, type CompilerPort, type PlannedDress } from './dress.js';
 import type { EngineClient } from './engine.js';
-import type { Plans } from './plans.js';
+import type { Plans, RunnableVersion } from './plans.js';
 import { askLibrary, type LibraryPort } from './library.js';
 import { askRegistry, type RegistryPort } from './registry.js';
 import type { GatewayStore, RunRecord } from './store.js';
@@ -200,7 +200,20 @@ export class Gateway {
     if (rec.fingerprint !== fp) return reused(key);
     // a key whose run was deleted never starts it again (ES26)
     if (rec.deletedAt !== undefined) return fail('conflict', `The idempotency key "${key}" started run ${rec.run}, which you deleted. Use a new key to start a new run.`);
-    const p = plan.value;
+    const answer = await this.launch(by, scoped, rec.run, workflow, plan.value, req);
+    // a start that made no run leaves no record: a refusal answers the start, it is not a run (QA P6-4)
+    if (!answer.ok) await this.forgetIfNone(scoped, rec.run);
+    return answer;
+  }
+
+  /** Mark refused a start whose run the engine does not have; one it cannot answer for stays a run, so the same key reaches it again. */
+  private async forgetIfNone(key: string, runId: string): Promise<void> {
+    const found = await this.d.engine.lookup([runId]);
+    if (found.ok && found.value.length === 0) this.d.store.refuse(key, runId, this.d.now());
+  }
+
+  /** Plan the dress of a claimed start and send it to the engine. */
+  private async launch(by: Acting, scoped: string, runId: string, workflow: string, p: RunnableVersion, req: StartRequest): Promise<Result<CommandAnswer>> {
     // ADR-0048: the harness is laid over the run's checkout, planned from its base, never written into the person's repository
     let dress: StartDress | undefined;
     if (this.d.compiler !== undefined) {
@@ -217,7 +230,7 @@ export class Gateway {
       at: iso(this.d.now()),
       by,
       idempotencyKey: scoped,
-      runId: rec.run,
+      runId,
       body: {
         plan: p.plan,
         project: p.project,

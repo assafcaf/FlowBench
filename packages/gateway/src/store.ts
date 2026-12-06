@@ -11,14 +11,14 @@ import { dirname } from 'node:path';
 import Database from 'better-sqlite3';
 import { z } from 'zod';
 
-const SCHEMA_VERSION = '2';
+const SCHEMA_VERSION = '3';
 
 /** The SHA-256 hex digest a secret is kept and looked up by. */
 export const keep = (secret: string): string => createHash('sha256').update(secret).digest('hex');
 
 const PersonRow = z.object({ person: z.string().min(1) });
 const SessionRow = z.object({ person: z.string().min(1), expires_at: z.number().int() });
-const RunRow = z.object({ n: z.number().int(), run: z.string().min(1), person: z.string().min(1), fingerprint: z.string().min(1), project: z.string().min(1).nullable(), version: z.number().int().nullable(), created_at: z.number().int(), deleted_at: z.number().int().nullable() });
+const RunRow = z.object({ n: z.number().int(), run: z.string().min(1), person: z.string().min(1), fingerprint: z.string().min(1), project: z.string().min(1).nullable(), version: z.number().int().nullable(), created_at: z.number().int(), deleted_at: z.number().int().nullable(), refused_at: z.number().int().nullable() });
 const NRow = z.object({ n: z.number().int() });
 
 /** A run as the Gateway recorded its start. */
@@ -90,7 +90,8 @@ export class GatewayStore {
           project     TEXT,
           version     INTEGER,
           created_at  INTEGER NOT NULL,
-          deleted_at  INTEGER
+          deleted_at  INTEGER,
+          refused_at  INTEGER
         );
         CREATE INDEX IF NOT EXISTS runs_person ON runs (person, n);
       `);
@@ -116,8 +117,14 @@ export class GatewayStore {
           DROP TABLE runs;
           ALTER TABLE runs_2 RENAME TO runs;
           CREATE INDEX IF NOT EXISTS runs_person ON runs (person, n);
-          UPDATE meta SET v = '${SCHEMA_VERSION}' WHERE k = 'schema';
+          UPDATE meta SET v = '2' WHERE k = 'schema';
         `);
+      }).immediate();
+      // schema 2 → 3: a start the engine refused keeps its key's record, marked, and names no run (QA P6-4)
+      this.db.transaction(() => {
+        const v2 = proven(z.object({ v: z.string() }), this.db.prepare(`SELECT v FROM meta WHERE k = 'schema'`).get(), 'its schema version').v;
+        if (v2 !== '2') return;
+        this.db.exec(`ALTER TABLE runs ADD COLUMN refused_at INTEGER; UPDATE meta SET v = '3' WHERE k = 'schema';`);
       }).immediate();
       const v = proven(z.object({ v: z.string() }), this.db.prepare(`SELECT v FROM meta WHERE k = 'schema'`).get(), 'its schema version').v;
       if (v !== SCHEMA_VERSION) throw new Error(`The Gateway database ${path} has schema ${v}; this Gateway reads schema ${SCHEMA_VERSION}.`);
@@ -231,9 +238,17 @@ export class GatewayStore {
     this.db.prepare('DELETE FROM runs WHERE key = ? AND run = ?').run(key, run);
   }
 
-  /** The run, if the Gateway started it. */
+  /**
+   * A start the engine refused, with no run there (QA P6-4): the key keeps its record, so asking
+   * again answers the same refusal, but it names no run: no list shows it and no command reaches it.
+   */
+  refuse(key: string, run: string, at: number): void {
+    this.db.prepare('UPDATE runs SET refused_at = ? WHERE key = ? AND run = ? AND refused_at IS NULL').run(at, key, run);
+  }
+
+  /** The run, if the Gateway started it (a refused start is none). */
   run(run: string): RunRecord | undefined {
-    const row: unknown = this.db.prepare('SELECT * FROM runs WHERE run = ?').get(run);
+    const row: unknown = this.db.prepare('SELECT * FROM runs WHERE run = ? AND refused_at IS NULL').get(run);
     return row === undefined ? undefined : record(proven(RunRow, row, 'a run'));
   }
 
@@ -252,7 +267,7 @@ export class GatewayStore {
       below = proven(NRow, row, 'a run number').n;
     }
     return this.db
-      .prepare('SELECT * FROM runs WHERE person = ? AND n < ? AND deleted_at IS NULL ORDER BY n DESC LIMIT ?')
+      .prepare('SELECT * FROM runs WHERE person = ? AND n < ? AND deleted_at IS NULL AND refused_at IS NULL ORDER BY n DESC LIMIT ?')
       .all(person, below, limit)
       .map((r) => record(proven(RunRow, r, 'a run')));
   }

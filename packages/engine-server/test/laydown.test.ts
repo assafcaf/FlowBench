@@ -8,9 +8,9 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
-import { checkEvent, type Effect, type EngineEvent } from '@flowbench/contracts';
+import { ENGINE_API_CONTRACT, checkEvent, type Effect, type EngineEvent } from '@flowbench/contracts';
 import { fingerprint } from '@flowbench/service-node';
-import { agent, clone, command, engine, settled, sh, startBody, tmp, writingRunner } from './support.js';
+import { TOKEN, agent, clone, command, engine, settled, sh, startBody, tmp, writingRunner } from './support.js';
 
 const EFFECTS: Effect[] = [
   { op: 'write', path: '.flowbench/lock.json', content: '{"format":"flowbench.lock/v2"}\n', mode: 'plain' },
@@ -168,6 +168,19 @@ describe('what the Run dialog asks the engine (engine-api/1.9)', () => {
     }
   });
 
+  it('refuses what is not a read or a check, before anything is fetched', async () => {
+    const e = await engine();
+    try {
+      const raw = (path: string, body: string) => fetch(`${e.url}${path}`, { method: 'POST', headers: { authorization: `Bearer ${TOKEN}`, 'flowbench-contract': ENGINE_API_CONTRACT }, body });
+      for (const path of ['/v1/repos/read', '/v1/check']) {
+        expect((await e.get(path)).status).toBe(405);
+        expect(await (await raw(path, '{nope')).json()).toMatchObject({ code: 'invalid', message: 'The body is not JSON.' });
+        expect(await e.post(path, { repo: 'demo' })).toMatchObject({ status: 400, body: { code: 'invalid' } });
+      }
+    } finally {
+      await e.close();
+    }
+  });
   it('the start check gives admission\'s own reasons, all of them', async () => {
     const c = clone();
     const e = await engine({ clone: c });

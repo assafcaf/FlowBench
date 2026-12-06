@@ -107,6 +107,9 @@ describe('routes', () => {
     expect(parseLocation('#/settings')).toEqual({ project: null, route: { screen: 'settings' } });
     expect(href({ screen: 'settings' }, 'ship')).toBe('#/settings');
     expect(href({ screen: 'projects' }, 'ship')).toBe('#/projects');
+    // New project lands on the list with the name field focused.
+    expect(parseLocation('#/projects/new').route).toEqual({ screen: 'projects', create: true });
+    expect(href({ screen: 'projects', create: true }, 'ship')).toBe('#/projects/new');
     expect(parseLocation('#/p/ship/versions/3/vs/1').route).toEqual({ screen: 'version', n: 3, vs: 1 });
     expect(parseLocation('#/p/ship/versions/latest').route.screen).toBe('notfound');
     // Not-found inside a project keeps the project.

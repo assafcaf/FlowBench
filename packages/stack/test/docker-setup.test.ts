@@ -17,19 +17,18 @@ describe('what docker:up checks before the stack starts', () => {
     expect(plan).toEqual({ ok: false, error: expect.stringContaining('There is no .env here. Copy the example and fill it in first: cp .env.example .env') as string });
   });
 
-  it('makes a repositories folder that is missing, as the person, so Docker does not make it as root', () => {
+  it('says that a missing repositories folder is made empty at start (the entrypoint gives it to the user, not root)', () => {
     expect(planSetup(facts('FLOWBENCH_REPOS_DIR=./repos\nCLAUDE_CODE_OAUTH_TOKEN=t', { exists: () => false }))).toEqual({
       ok: true,
       repos: join(DIR, 'repos'),
-      makeRepos: true,
-      notes: [`The repositories folder ${join(DIR, 'repos')} does not exist yet: it is made now, empty. Add repositories from the Run dialog, or put clones there.`],
+      notes: [`The repositories folder ${join(DIR, 'repos')} does not exist yet: it is made empty when FlowBench starts. Add repositories from the Run dialog, or put clones there.`],
       url: 'http://127.0.0.1:5180',
     });
   });
 
   it('reads the folder and the port as compose does: the shell wins over .env, compose.yaml\'s defaults fill the rest; absolute and Windows paths stay as written', () => {
     const plan = planSetup(facts('FLOWBENCH_REPOS_DIR=/srv/repos\nFLOWBENCH_WEB_PUBLISH=5190\nANTHROPIC_API_KEY=k', { shell: { FLOWBENCH_WEB_PUBLISH: '6000', FLOWBENCH_REPOS_DIR: '' } }));
-    expect(plan).toMatchObject({ ok: true, repos: '/srv/repos', makeRepos: false, notes: [], url: 'http://127.0.0.1:6000' });
+    expect(plan).toMatchObject({ ok: true, repos: '/srv/repos', notes: [], url: 'http://127.0.0.1:6000' });
     expect(planSetup(facts('FLOWBENCH_REPOS_DIR=D:/programing/FlowBench/repos\nCLAUDE_CODE_OAUTH_TOKEN=t'))).toMatchObject({ repos: 'D:/programing/FlowBench/repos' });
     expect(planSetup(facts('CLAUDE_CODE_OAUTH_TOKEN=t'))).toMatchObject({ repos: join(DIR, 'repos'), url: 'http://127.0.0.1:5180' });
     expect(reposOf(DIR, 'FLOWBENCH_REPOS_DIR=../repos', {})).toBe(resolve(DIR, '..', 'repos'));

@@ -10,7 +10,7 @@
 import { randomUUID } from 'node:crypto';
 import { findProgram } from '@flowbench/agent-acp';
 import { checkRuntime } from '@flowbench/contracts';
-import { readSecretFile } from '@flowbench/service-node';
+import { dropFirst, readSecretFile } from '@flowbench/service-node';
 import { acpCheck, acpTurns } from './acp.js';
 import { assistantConfig } from './config.js';
 import { checkFolder, startAssistant } from './server.js';
@@ -24,6 +24,8 @@ function log(level: 'info' | 'error', what: string, error?: unknown): void {
 }
 
 async function main(): Promise<void> {
+  // started as root in a container: become the user first, before anything is opened (ADR-0054)
+  if (!dropFirst('Assistant')) return;
   const runtime = checkRuntime(process.versions.node);
   if (!runtime.ok) {
     log('error', runtime.error.message);

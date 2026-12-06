@@ -56,6 +56,8 @@ export interface HandlerOptions {
   addHow?: string;
   /** ADR-0044: the repositories folder; default FLOWBENCH_REPOS_ROOT. Unset: none (repositories come from FLOWBENCH_READ_DIRS and the computer's folder picker). */
   root?: string;
+  /** What the app shows for `root` (the host folder a container mounts there); default FLOWBENCH_REPOS_LABEL, else `root`. */
+  rootLabel?: string;
   /** ADR-0033: take the Run dialog's routes from the Gateway, with a launch grant. Unset: only this machine is served. */
   grants?: LaunchGrants;
 }
@@ -136,7 +138,9 @@ export function claudeMiddleware(opts: HandlerOptions = {}) {
       repos: config,
       ...(root !== undefined ? { root } : {}),
     });
-  const rootRepos = root !== undefined ? createRootRepos(root) : undefined;
+  // what the app shows for the folder: the person's own path (a container sees the host's folder as /repos, ADR-0054)
+  const label = opts.rootLabel ?? process.env.FLOWBENCH_REPOS_LABEL;
+  const rootRepos = root !== undefined ? createRootRepos(root, label !== undefined ? { label } : {}) : undefined;
   const launcher = opts.launcher ?? createLauncher(runs, { ...(opts.start ? { start: opts.start } : {}), ...(opts.engine ? { engine: opts.engine } : {}) });
   const repos = opts.repos ?? createRepos(runs);
   const addHow = opts.addHow ?? process.env.FLOWBENCH_ADD_REPO_HOW ?? ADD_REPO_HOW;

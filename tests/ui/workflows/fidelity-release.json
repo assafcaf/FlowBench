@@ -1,0 +1,450 @@
+{
+  "format": "flowbench.workflow/v1",
+  "harness": {
+    "name": "release-review",
+    "version": "0.1.0",
+    "description": "Plan a release, change code and docs side by side, test, package, then decide to ship, rework or drop."
+  },
+  "params": [],
+  "library": {
+    "agents": [
+      {
+        "name": "planner",
+        "description": "Plans a release",
+        "system": "You plan a small release as a short list.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "coder",
+        "description": "Changes the code",
+        "system": "You make the smallest code change that does the plan.",
+        "model": "sonnet",
+        "tools": [
+          "Read",
+          "Write",
+          "Edit",
+          "Bash"
+        ]
+      },
+      {
+        "name": "scribe",
+        "description": "Writes docs",
+        "system": "You write short user-facing notes.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "announcer",
+        "description": "Writes the announcement",
+        "system": "You write a one-paragraph release announcement.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      }
+    ],
+    "skills": [],
+    "rules": [],
+    "artifacts": [
+      {
+        "name": "request",
+        "description": "What the person asked for",
+        "format": "markdown",
+        "path": ".work/runs/{run}/request.md"
+      },
+      {
+        "name": "plan",
+        "description": "The release plan",
+        "format": "markdown",
+        "path": ".work/runs/{run}/plan.md"
+      },
+      {
+        "name": "change",
+        "description": "What changed in the code",
+        "format": "markdown",
+        "path": ".work/runs/{run}/change.md"
+      },
+      {
+        "name": "docs",
+        "description": "What changed for users",
+        "format": "markdown",
+        "path": ".work/runs/{run}/docs.md"
+      },
+      {
+        "name": "build",
+        "description": "The packaged build note",
+        "format": "markdown",
+        "path": ".work/runs/{run}/build.md"
+      },
+      {
+        "name": "news",
+        "description": "The release announcement",
+        "format": "markdown",
+        "path": ".work/runs/{run}/news.md"
+      },
+      {
+        "name": "report",
+        "description": "Why a check failed",
+        "format": "markdown",
+        "path": ".work/runs/{run}/reports/{step}-{attempt}.md"
+      }
+    ],
+    "scripts": [
+      {
+        "name": "has-ok",
+        "description": "Passes when the change says OK",
+        "runtime": "bash",
+        "body": "set -euo pipefail\nin=\"${1:?usage: has-ok <change> <report>}\"\nout=\"${2:?usage: has-ok <change> <report>}\"\nif grep -q \"OK\" \"$in\"; then exit 0; fi\nmkdir -p \"$(dirname \"$out\")\"\necho \"missing-ok-marker: $(basename \"$in\") has no OK line\" >\"$out\"\nexit 1\n"
+      },
+      {
+        "name": "package",
+        "description": "Packages the change into a build note",
+        "runtime": "bash",
+        "body": "set -euo pipefail\nin=\"${1:?usage: package <change> <build>}\"\nout=\"${2:?usage: package <change> <build>}\"\nmkdir -p \"$(dirname \"$out\")\"\n{ echo \"# Build\"; echo \"lines: $(wc -l <\"$in\" | tr -d \" \")\"; } >\"$out\"\n"
+      }
+    ]
+  },
+  "workflows": [
+    {
+      "id": "main",
+      "name": "Release review",
+      "description": "",
+      "steps": [
+        {
+          "id": "start",
+          "name": "Start",
+          "kind": "trigger",
+          "on": "manual",
+          "command": "release-review",
+          "outputs": [
+            {
+              "name": "request",
+              "artifact": "request"
+            }
+          ]
+        },
+        {
+          "id": "plan",
+          "name": "Plan the release",
+          "kind": "agent",
+          "agent": "planner",
+          "task": "RELEASE-PLAN: plan the release the request asks for.",
+          "inputs": [
+            {
+              "name": "request",
+              "artifact": "request"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "plan",
+              "artifact": "plan"
+            }
+          ]
+        },
+        {
+          "id": "code",
+          "name": "Change the code",
+          "kind": "agent",
+          "agent": "coder",
+          "task": "RELEASE-CODE: change the code as the plan says, and end the change note with a line OK when done.",
+          "inputs": [
+            {
+              "name": "plan",
+              "artifact": "plan"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "change",
+              "artifact": "change"
+            }
+          ]
+        },
+        {
+          "id": "docs",
+          "name": "Write the docs",
+          "kind": "agent",
+          "agent": "scribe",
+          "task": "RELEASE-DOCS: write the user notes for the plan.",
+          "inputs": [
+            {
+              "name": "plan",
+              "artifact": "plan"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "docs",
+              "artifact": "docs"
+            }
+          ]
+        },
+        {
+          "id": "tests",
+          "name": "Change says OK?",
+          "kind": "check",
+          "script": "has-ok",
+          "args": [
+            "{{in.in}}",
+            "{{out.fail}}"
+          ]
+        },
+        {
+          "id": "pack",
+          "name": "Package",
+          "kind": "script",
+          "script": "package",
+          "args": [
+            "{{in.change}}",
+            "{{out.build}}"
+          ],
+          "inputs": [
+            {
+              "name": "change",
+              "artifact": "change"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "build",
+              "artifact": "build"
+            }
+          ]
+        },
+        {
+          "id": "news",
+          "name": "Announce",
+          "kind": "agent",
+          "agent": "announcer",
+          "task": "RELEASE-NEWS: announce the release from the docs.",
+          "inputs": [
+            {
+              "name": "docs",
+              "artifact": "docs"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "news",
+              "artifact": "news"
+            }
+          ]
+        },
+        {
+          "id": "review",
+          "name": "Ship it?",
+          "kind": "gate",
+          "question": "Ship this release?",
+          "decisions": [
+            "ship",
+            "rework",
+            "drop"
+          ],
+          "inputs": [
+            {
+              "name": "build",
+              "artifact": "build"
+            },
+            {
+              "name": "news",
+              "artifact": "news"
+            }
+          ]
+        },
+        {
+          "id": "done",
+          "name": "Shipped",
+          "kind": "end",
+          "result": "success",
+          "inputs": [
+            {
+              "name": "build",
+              "artifact": "build"
+            }
+          ]
+        },
+        {
+          "id": "dropped",
+          "name": "Dropped",
+          "kind": "end",
+          "result": "cancelled",
+          "inputs": [
+            {
+              "name": "build",
+              "artifact": "build"
+            }
+          ]
+        }
+      ],
+      "connections": [
+        {
+          "id": "r1",
+          "kind": "handoff",
+          "from": {
+            "step": "start",
+            "port": "request"
+          },
+          "to": {
+            "step": "plan",
+            "port": "request"
+          }
+        },
+        {
+          "id": "r2",
+          "kind": "handoff",
+          "from": {
+            "step": "plan",
+            "port": "plan"
+          },
+          "to": {
+            "step": "code",
+            "port": "plan"
+          }
+        },
+        {
+          "id": "r3",
+          "kind": "handoff",
+          "from": {
+            "step": "plan",
+            "port": "plan"
+          },
+          "to": {
+            "step": "docs",
+            "port": "plan"
+          }
+        },
+        {
+          "id": "r4",
+          "kind": "handoff",
+          "from": {
+            "step": "code",
+            "port": "change"
+          },
+          "to": {
+            "step": "tests",
+            "port": "in"
+          }
+        },
+        {
+          "id": "r5",
+          "kind": "loop",
+          "from": {
+            "step": "tests",
+            "port": "fail"
+          },
+          "to": {
+            "step": "code",
+            "port": "plan"
+          },
+          "maxAttempts": 1
+        },
+        {
+          "id": "r6",
+          "kind": "handoff",
+          "from": {
+            "step": "tests",
+            "port": "pass"
+          },
+          "to": {
+            "step": "pack",
+            "port": "change"
+          }
+        },
+        {
+          "id": "r7",
+          "kind": "handoff",
+          "from": {
+            "step": "docs",
+            "port": "docs"
+          },
+          "to": {
+            "step": "news",
+            "port": "docs"
+          }
+        },
+        {
+          "id": "r8",
+          "kind": "after",
+          "from": {
+            "step": "pack"
+          },
+          "to": {
+            "step": "news"
+          }
+        },
+        {
+          "id": "r9",
+          "kind": "handoff",
+          "from": {
+            "step": "pack",
+            "port": "build"
+          },
+          "to": {
+            "step": "review",
+            "port": "build"
+          }
+        },
+        {
+          "id": "r10",
+          "kind": "handoff",
+          "from": {
+            "step": "news",
+            "port": "news"
+          },
+          "to": {
+            "step": "review",
+            "port": "news"
+          }
+        },
+        {
+          "id": "r11",
+          "kind": "handoff",
+          "from": {
+            "step": "review",
+            "port": "ship"
+          },
+          "to": {
+            "step": "done",
+            "port": "build"
+          }
+        },
+        {
+          "id": "r12",
+          "kind": "handoff",
+          "from": {
+            "step": "review",
+            "port": "drop"
+          },
+          "to": {
+            "step": "dropped",
+            "port": "build"
+          }
+        },
+        {
+          "id": "r13",
+          "kind": "loop",
+          "from": {
+            "step": "review",
+            "port": "rework"
+          },
+          "to": {
+            "step": "plan",
+            "port": "request"
+          },
+          "maxAttempts": 1,
+          "onExhausted": "dropped"
+        }
+      ]
+    }
+  ],
+  "root": "main"
+}

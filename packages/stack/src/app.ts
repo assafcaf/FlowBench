@@ -16,7 +16,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { delimiter, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { acpRunner, findProgram } from '@flowbench/agent-acp';
 import { acpCheck, acpTurns, assistantConfig, checkFolder, startAssistant } from '@flowbench/assistant';
 import { checkRuntime } from '@flowbench/contracts';
@@ -190,6 +190,7 @@ export async function startApp(env: Env, deps: AppDeps = {}): Promise<RunningApp
     const engine: RunningEngine = await startEngine(cfg, {
       runner: (calls) => make((id) => calls.of(id)).run,
       runnerReady: () => make(() => new Map()).ready(),
+      signIn: (cwd) => make(() => new Map()).signIn(cwd),
       token: engineToken,
       tools: { platform: process.platform, bash: cfg.bash, python: cfg.python ?? findPython() },
       clock: { ms: () => Date.now(), iso: now },
@@ -286,9 +287,11 @@ export async function startApp(env: Env, deps: AppDeps = {}): Promise<RunningApp
     const webDir = deps.webDir ?? join(ROOT, 'apps', 'web');
     // vite's own script under this Node: no shell, no .cmd shim (Windows refuses to spawn those)
     const vite = join(ROOT, 'node_modules', 'vite', 'bin', 'vite.js');
-    const web = spawn(process.execPath, [vite, '--port', String(port), '--strictPort', '--host', '127.0.0.1'], {
+    // with-parent.mjs: the dev server ends with this process, however it ends (a crash leaves no orphan)
+    const withParent = pathToFileURL(join(ROOT, 'packages', 'stack', 'src', 'with-parent.mjs')).href;
+    const web = spawn(process.execPath, ['--import', withParent, vite, '--port', String(port), '--strictPort', '--host', '127.0.0.1'], {
       cwd: webDir,
-      stdio: 'ignore',
+      stdio: ['pipe', 'ignore', 'ignore'],
       windowsHide: true,
       env: {
         ...process.env,

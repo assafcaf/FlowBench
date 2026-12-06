@@ -13,7 +13,7 @@ import { RepoPath, RepoSnapshot } from './compiler.js';
 import { Binding, EngineCommands } from './engine.js';
 import { RunPlanSchema } from './runplan.js';
 
-export const ENGINE_API_CONTRACT = 'engine-api/1.6';
+export const ENGINE_API_CONTRACT = 'engine-api/1.7';
 export const ENGINE_API_SERVICE = 'engine-api';
 
 /** The header every request names its contract in, and the one that carries the service token. */
@@ -26,9 +26,9 @@ export const CONTRACT_HEADER = 'flowbench-contract';
 export const ENGINE_API_LIMITS = {
   /** P4: a request body, as JSON text in UTF-8. */
   bodyBytes: 1024 * 1024,
-  /** P4 (1.6, ADR-0056): a command body, which for a start carries the harness laid down on the run branch, as JSON text in UTF-8. */
+  /** P4 (1.7, ADR-0056): a command body, which for a start carries the harness laid down on the run branch, as JSON text in UTF-8. */
   commandBytes: 16 * 1024 * 1024,
-  /** P21 (1.6): paths one repository read may name. */
+  /** P21 (1.7): paths one repository read may name. */
   readPaths: 5000,
   /** ES9: items in one page. */
   page: 1000,
@@ -113,8 +113,20 @@ export type RunLookupAnswer = z.infer<typeof RunLookupAnswer>;
  * configuration: `target`, the compile target whose harness files its default agent reads (a plan
  * step that names no harness runs on it), and (1.5, ADR-0043) `harnesses`, every harness it runs
  * an agent for, that one first. The Run dialog checks a version's plan names only those.
+ *
+ * (1.6) `signIn`: for each harness, whether its agent is signed in, as the agent itself says over
+ * ACP `auth/status` (`signed-out` only when it says so; `unknown` when it does not answer). The Run
+ * dialog refuses a run whose agents are signed out before anything is written.
  */
-export const EngineAgent = z.strictObject({ target: z.string().min(1).max(40), harnesses: z.array(z.string().min(1).max(40)).min(1).max(20).optional() });
+export const SignInState = z.enum(['signed-in', 'signed-out', 'unknown']);
+export type SignInState = z.infer<typeof SignInState>;
+export const HarnessSignIn = z.strictObject({ harness: z.string().min(1).max(40), state: SignInState });
+export type HarnessSignIn = z.infer<typeof HarnessSignIn>;
+export const EngineAgent = z.strictObject({
+  target: z.string().min(1).max(40),
+  harnesses: z.array(z.string().min(1).max(40)).min(1).max(20).optional(),
+  signIn: z.array(HarnessSignIn).max(20).optional(),
+});
 export type EngineAgent = z.infer<typeof EngineAgent>;
 
 /** `GET /v1/runs/<id>/events`: events with seq above `after`, at most `limit`. */
@@ -173,13 +185,13 @@ export const StreamFrom = z.coerce.number().int().nonnegative();
 export const HTTP_STATUS = { invalid: 400, incompatible: 400, not_found: 404, conflict: 409, refused: 422, unavailable: 503 } as const satisfies Record<ErrorCode, number>;
 
 /**
- * A branch name or a full commit id, as a read or a start names where it begins (1.6): one line, no
+ * A branch name or a full commit id, as a read or a start names where it begins (1.7): one line, no
  * space, never an option (a leading "-"), never climbing (".."). git's own rules refuse the rest.
  */
 export const RepoAt = z.string().min(1).max(250).regex(/^(?!-)[^\s\0~^:?*[\\]+$/, 'a branch name or a commit id: no spaces and none of ~ ^ : ? * [ \\').refine((s) => !s.includes('..') && !s.endsWith('.lock') && !s.endsWith('/') && !s.startsWith('/'), 'not a branch name git takes');
 
 /**
- * `POST /v1/repos/read` (1.6, ADR-0056): the engine fetches the person's repository into its own
+ * `POST /v1/repos/read` (1.7, ADR-0056): the engine fetches the person's repository into its own
  * clone (ADR-0054 item 2), then answers what `at` holds: the commit it names, every dress state file
  * and every file under a base-copy folder (`DRESS_STATE_PATHS`, `DRESS_BASE_DIRS`), and the files at
  * `paths` that exist there. This is what a dress plan reads (the compiler's `dress.reads`); a
@@ -197,7 +209,7 @@ export const RepoReadAnswer = z.strictObject({
 export type RepoReadAnswer = z.infer<typeof RepoReadAnswer>;
 
 /**
- * `POST /v1/check` (1.6, ADR-0048 item 3): whether this engine can start a run of `plan` on `repo`
+ * `POST /v1/check` (1.7, ADR-0048 item 3): whether this engine can start a run of `plan` on `repo`
  * with `bindings` now: the same function a start's admission runs, so the Run dialog and the start
  * refuse for the same reasons. Each problem says what is wrong and how to fix it.
  */

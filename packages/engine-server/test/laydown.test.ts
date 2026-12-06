@@ -106,7 +106,7 @@ describe('a start lays the harness down on the run branch (ADR-0048)', () => {
   });
 });
 
-describe('what the Run dialog asks the engine (engine-api/1.6)', () => {
+describe('what the Run dialog asks the engine (engine-api/1.7)', () => {
   it('reads a branch or a commit as the person\'s repository holds it now, never their working tree', async () => {
     const c = clone();
     const e = await engine({ clone: c });

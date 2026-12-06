@@ -127,7 +127,7 @@ describe('the engine as the Gateway reaches it', () => {
     try {
       answer = (res) => res.writeHead(200).end('not json');
       expect(await client.lookup(['r1'])).toMatchObject({ ok: false, error: { code: 'unavailable', message: expect.stringContaining('its answer is not JSON') as string } });
-      expect(await client.hello()).toMatchObject({ ok: false, error: { message: expect.stringContaining('hello with something engine-api/1.6 does not allow: its answer is not JSON') as string } });
+      expect(await client.hello()).toMatchObject({ ok: false, error: { message: expect.stringContaining('hello with something engine-api/1.7 does not allow: its answer is not JSON') as string } });
       answer = json(200, { runs: [{ nope: 1 }] });
       expect(await client.lookup(['r1'])).toMatchObject({ ok: false, error: { code: 'unavailable', message: expect.stringContaining('a lookup') as string } });
       expect(await client.lookup([])).toEqual({ ok: true, value: [] });

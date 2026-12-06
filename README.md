@@ -17,14 +17,37 @@ own files are merged, never silently overwritten, and `undress` puts the repo ba
 
 ## Setup
 
-How to install FlowBench on a fresh machine (Windows, macOS or Linux). [Quick start](#quick-start)
-below is the short version.
+Pick one way to run it:
+
+| Way | What you get | Start here |
+|---|---|---|
+| **Docker** (recommended) | Everything: projects, the editor, runs, the Assistant. Works the same on Windows, macOS and Linux. | [docs/docker.md](docs/docker.md), "Start" (below in short) |
+| `npm run app` | The same services as one process, no containers | [`.env.app.example`](.env.app.example) |
+| `npm run dev` | The editor, the compiler and the CLI only: **Run** needs one of the two above | the steps below |
+
+### With Docker, in short
+
+```sh
+git clone https://github.com/assafcaf/FlowBench.git
+cd FlowBench
+cp .env.example .env        # Windows: copy .env.example .env
+#   in .env: CLAUDE_CODE_OAUTH_TOKEN=<from `claude setup-token`> (or ANTHROPIC_API_KEY=...)
+npm run docker:up           # checks the setup, builds, starts; ends with "FlowBench is running at http://127.0.0.1:5180"
+```
+
+Needs Docker Desktop 4.24+ (or Docker Engine with compose 2.22+) and Node 24.11+ for `npm run
+docker:up` (without Node: `mkdir repos`, then `docker compose up -d --build --wait`). Open
+<http://127.0.0.1:5180>, make a project (**All projects · New project**), open a workflow and press
+**Run**: the dialog clones or creates a repository for you. Sign-in, ports, a company proxy, Linux
+folder permissions and upgrades: [docs/docker.md](docs/docker.md).
+
+The rest of this section sets up the editor and CLI from source.
 
 ### 1. What you need
 
 | Tool | Version | Check | Why |
 |---|---|---|---|
-| [Node.js](https://nodejs.org) (with npm) | 20 or newer (22.13+ recommended) | `node -v` | builds and runs everything |
+| [Node.js](https://nodejs.org) (with npm) | 24.11 or newer (`.nvmrc`) | `node -v` | builds and runs everything |
 | git | 2.28 or newer | `git --version` | dressing works on git repos |
 | bash | macOS/Linux bash, or Git Bash on Windows ([Git for Windows](https://git-scm.com/download/win)) | `bash --version` | the harness runtime `fb.sh`, `npm run demo` |
 | An AI agent, signed in | [Claude Code](https://docs.claude.com/en/docs/claude-code), Codex, Pi or Gemini CLI | | the editor's agent panel, and running a dressed repo (Claude Code, Codex or Pi) |
@@ -37,7 +60,6 @@ PowerShell.
 ```sh
 git clone https://github.com/assafcaf/FlowBench.git
 cd FlowBench
-git checkout claude/project-thread-tqr82t     # the branch this README describes, until it is merged
 npm install                                   # all workspaces, incl. the Claude Code ACP agent
 npm run build                                 # the kit, the flowbench CLI and the MCP server
 ```
@@ -120,7 +142,9 @@ start `claude` and type the workflow's entry command, e.g. `/ship <request>`.
 
 ### 5a. Run a workflow from the app
 
-Start the editor with `npm run dev`, open a workflow and press **Run**. Under the repository list,
+With FlowBench running (Docker or `npm run app`; see [Setup](#setup)), open a workflow and press
+**Run**. In Docker the list is the repositories folder, and **Clone a repository…** and **New
+repository…** add to it ([docs/docker.md](docs/docker.md), "The Run dialog"). Without containers, under the repository list,
 **Add a folder…** opens your computer's folder picker, and **New repository…** makes an empty one
 (git on main, a README, a first commit) beside your other repos or where you choose. Added repos are
 kept in `.flowbench/config.json` (`runs.repos`). You can also list repos when the app starts:

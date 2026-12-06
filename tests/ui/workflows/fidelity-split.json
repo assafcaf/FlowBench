@@ -1,0 +1,219 @@
+{
+  "format": "flowbench.workflow/v1",
+  "harness": {
+    "name": "ticket-split",
+    "version": "0.1.0",
+    "description": "Split a ticket into tasks, do each task in its own worktree three at a time, then tally."
+  },
+  "params": [],
+  "library": {
+    "agents": [
+      {
+        "name": "splitter",
+        "description": "Splits a ticket",
+        "system": "You split a ticket into small tasks, one per line.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "worker",
+        "description": "Does one task",
+        "system": "You do one small task.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write",
+          "Edit"
+        ],
+        "workspace": "worktree"
+      }
+    ],
+    "skills": [],
+    "rules": [],
+    "artifacts": [
+      {
+        "name": "request",
+        "description": "The ticket",
+        "format": "markdown",
+        "path": ".work/runs/{run}/request.md"
+      },
+      {
+        "name": "tasks",
+        "description": "One task per line: `- <task>`",
+        "format": "markdown",
+        "path": ".work/runs/{run}/tasks.md",
+        "items": "^- "
+      },
+      {
+        "name": "result",
+        "description": "What one task did",
+        "format": "markdown",
+        "path": ".work/runs/{run}/result-{item}.md"
+      },
+      {
+        "name": "tally",
+        "description": "How many tasks finished",
+        "format": "markdown",
+        "path": ".work/runs/{run}/tally.md"
+      }
+    ],
+    "scripts": [
+      {
+        "name": "tally",
+        "description": "Counts the task results",
+        "runtime": "bash",
+        "body": "set -euo pipefail\nout=\"${1:?usage: tally <out>}\"\nmkdir -p \"$(dirname \"$out\")\"\nn=$(ls \"$(dirname \"$out\")\"/result-*.md 2>/dev/null | wc -l | tr -d \" \")\necho \"results: $n\" >\"$out\"\n"
+      }
+    ]
+  },
+  "workflows": [
+    {
+      "id": "main",
+      "name": "Ticket split",
+      "description": "",
+      "steps": [
+        {
+          "id": "start",
+          "name": "Start",
+          "kind": "trigger",
+          "on": "manual",
+          "command": "ticket-split",
+          "outputs": [
+            {
+              "name": "request",
+              "artifact": "request"
+            }
+          ]
+        },
+        {
+          "id": "split",
+          "name": "Split the ticket",
+          "kind": "agent",
+          "agent": "splitter",
+          "task": "SPLIT-TICKET: split the ticket into tasks.",
+          "inputs": [
+            {
+              "name": "request",
+              "artifact": "request"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "tasks",
+              "artifact": "tasks"
+            }
+          ]
+        },
+        {
+          "id": "do",
+          "name": "Do one task",
+          "kind": "agent",
+          "agent": "worker",
+          "task": "DO-TASK: do your one task.",
+          "inputs": [
+            {
+              "name": "tasks",
+              "artifact": "tasks"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "result",
+              "artifact": "result"
+            }
+          ]
+        },
+        {
+          "id": "tally",
+          "name": "Tally",
+          "kind": "script",
+          "script": "tally",
+          "args": [
+            "{{out.tally}}"
+          ],
+          "inputs": [
+            {
+              "name": "result",
+              "artifact": "result"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "tally",
+              "artifact": "tally"
+            }
+          ]
+        },
+        {
+          "id": "done",
+          "name": "Done",
+          "kind": "end",
+          "result": "success",
+          "inputs": [
+            {
+              "name": "tally",
+              "artifact": "tally"
+            }
+          ]
+        }
+      ],
+      "connections": [
+        {
+          "id": "t1",
+          "kind": "handoff",
+          "from": {
+            "step": "start",
+            "port": "request"
+          },
+          "to": {
+            "step": "split",
+            "port": "request"
+          }
+        },
+        {
+          "id": "t2",
+          "kind": "dispatch",
+          "from": {
+            "step": "split",
+            "port": "tasks"
+          },
+          "to": {
+            "step": "do",
+            "port": "tasks"
+          },
+          "forEach": "tasks",
+          "fanOut": 3,
+          "join": "all"
+        },
+        {
+          "id": "t3",
+          "kind": "handoff",
+          "from": {
+            "step": "do",
+            "port": "result"
+          },
+          "to": {
+            "step": "tally",
+            "port": "result"
+          }
+        },
+        {
+          "id": "t4",
+          "kind": "handoff",
+          "from": {
+            "step": "tally",
+            "port": "tally"
+          },
+          "to": {
+            "step": "done",
+            "port": "tally"
+          }
+        }
+      ]
+    }
+  ],
+  "root": "main"
+}

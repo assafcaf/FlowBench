@@ -56,7 +56,7 @@ export const backoffMs = (n: number): number => Math.min(2000 * 2 ** (n - 1), 60
 /** Waits `backoffMs(n)`. */
 export const backoff = (n: number): Promise<void> => new Promise<void>((r) => setTimeout(r, backoffMs(n)));
 
-const FINISHED = new Set(['done', 'failed', 'abandoned']);
+const FINISHED = new Set(['done', 'failed', 'cancelled', 'abandoned']);
 
 /**
  * Whether another page follows one that brought the reader to `seq`: the log's last seq is past it,

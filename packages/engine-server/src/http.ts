@@ -47,11 +47,11 @@ export interface ApiOptions {
   filesOf: (runId: string) => string;
   /** The service token the Gateway presents (ADR-0024). */
   token: string;
-  /** ES28: what the engine's agent needs of a workflow (`GET /v1/agent`), from its configuration. */
-  agent: EngineAgent;
-  /** 1.6 (ADR-0056): fetch a repository into the engine's clone and read what a dress plan reads at a commit or branch. */
+  /** ES28: what the engine's agent needs of a workflow (`GET /v1/agent`), from its configuration, and (1.6) whether each is signed in. */
+  agent: () => Promise<EngineAgent>;
+  /** 1.7 (ADR-0056): fetch a repository into the engine's clone and read what a dress plan reads at a commit or branch. */
   read: (r: RepoRead) => Promise<Result<RepoReadAnswer>>;
-  /** 1.6 (ADR-0048 item 3): why this engine could not start a run of a plan on a repository with its bindings now; admission runs the same. */
+  /** 1.7 (ADR-0048 item 3): why this engine could not start a run of a plan on a repository with its bindings now; admission runs the same. */
   check: (c: StartCheck) => string[];
   /** Readiness checks besides the host's own (the agent runner). */
   probes: () => Promise<Probe[]>;
@@ -134,7 +134,7 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
 
   if (path === '/v1/agent') {
     if (method !== 'GET') return wrongMethod(res, 'GET');
-    return send(res, 200, o.agent);
+    return send(res, 200, await o.agent());
   }
 
   if (path === '/v1/runs') {

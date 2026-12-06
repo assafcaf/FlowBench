@@ -11,6 +11,7 @@
 import { checkEvent, checkRunPlan, type EffectInput, type EngineEvent, type InstanceId, type PlanStep, type PlanWf, type RunPlanContract, type ScopeId } from '@flowbench/contracts';
 import { EngineFault, apply as applyCore, childScope, emptyState, inFlight, instId, label, parseInst, type InstState, type RunState as CoreState } from '@flowbench/engine';
 import type { AnswerOption, CopyMerge, CopyPass, CopyRow, CopySet, Lane, NeedsItem, PlanEntry, RunState, RunSummary, RunView, StepRow, StepStatus, TranscriptLine } from '@flowbench/schema/runs';
+import { endState } from './end.js';
 import { LIMIT_NAMES, RunViewFault, VIEW_LIMITS, need, room, type ViewLimits } from './fault.js';
 import { answerLabel, copyLabel, firstLine, itemTitle, outputPaths, short, shown, sumTokens, type RawTokens } from './words.js';
 
@@ -28,6 +29,7 @@ export const HALT_ABANDON = 'abandon';
 export const REPLY = 'reply';
 /** The result a run given up ends with (the engine's `abandon` command). */
 const ABANDONED = 'abandoned';
+
 
 /** The engine command a person's answer on the run page becomes (`commandFor`). */
 export type EngineCommandFor =
@@ -134,6 +136,8 @@ export class RunFold {
 
   /** Gates whose answer sent the run back (the loop forgot them): shown as rejected until they are reached again. */
   private readonly rejected = new Map<InstanceId, { decision: string; comment?: string; at: string }>();
+  /** Steps whose answer or result ran out of tries and jumped on (Jumped.from): they finished, so they are not shown as skipped. */
+  private readonly jumpedFrom = new Set<InstanceId>();
   private readonly limits: ViewLimits;
 
   constructor(private readonly o: RunFoldOptions = {}) {
@@ -217,6 +221,7 @@ export class RunFold {
       case 'InstanceReady': {
         this.putInst(e.inst, { startedAt: e.at, ...(e.line !== undefined ? { line: e.line } : {}) });
         this.rejected.delete(e.inst);
+        this.jumpedFrom.delete(e.inst);
         const p = parseInst(e.inst);
         const st = this.stepOf(e.inst);
         if (st.kind === 'workflow' && st.copies && p.n === undefined) this.newPass(e.inst, e.attempt, e.at);
@@ -251,7 +256,8 @@ export class RunFold {
       case 'Jumped':
         for (const k of e.skipped) {
           this.ended(k, e.at);
-          this.milestone(e.at, 'step', k, ['skip']);
+          if (k === e.from) this.jumpedFrom.add(k);
+          this.milestone(e.at, 'step', k, [k === e.from ? (this.failedScript(k) ? 'failed' : 'done') : 'skip']);
         }
         break;
       case 'Halted': {
@@ -794,7 +800,7 @@ export class RunFold {
     const { steps, copies } = this.stepRows();
     const items = this.itemList();
     const summary = this.summaryOf(steps, items);
-    const finished = summary.state === 'done' || summary.state === 'failed' || summary.state === 'abandoned';
+    const finished = summary.state === 'done' || summary.state === 'failed' || summary.state === 'cancelled' || summary.state === 'abandoned';
     const turning = !finished && !this.core.stopped && inFlight(this.core).some((ef) => ef.input.kind === 'turn');
     const request = this.request();
     const run: RunView = {
@@ -823,11 +829,11 @@ export class RunFold {
     let state: RunState;
     if (this.core.faulted !== undefined) state = 'failed';
     else if (this.core.ended?.result === ABANDONED) state = 'abandoned';
-    else if (this.core.ended) state = /failure|cancel/i.test(this.core.ended.result) ? 'failed' : 'done';
+    else if (this.core.ended) state = endState(this.core.ended.result);
     else if (this.core.stopped) state = 'stopped';
     else if (open.length) state = 'needs-you';
     else state = 'running';
-    const finished = state === 'done' || state === 'failed' || state === 'abandoned';
+    const finished = state === 'done' || state === 'failed' || state === 'cancelled' || state === 'abandoned';
     const note = this.core.faulted ?? (state === 'abandoned' ? this.core.ended?.why : undefined) ?? (finished ? undefined : halt?.item.question);
     const current = finished ? undefined : steps.find((s) => s.status === 'start')?.name;
     const entry = this.plan().entries.find((x) => x.workflow === this.core.workflow);
@@ -963,7 +969,8 @@ export class RunFold {
     // a trigger fired when its scope opened: the engine records nothing more for it
     const opened = !st && p.kind === 'trigger' && this.core.scopes.has(parseInst(inst).scope) ? this.scopes.get(parseInst(inst).scope)?.at : undefined;
     if (opened !== undefined) return { key, name: p.name, kind: kind ?? p.kind, depth, status: 'done', startedAt: opened, endedAt: opened };
-    const status = statusOf(st, this.failedScript(inst));
+    // the step that decided a jump (an answered gate, a failed check) finished: done or failed, never skipped
+    const status = st?.status === 'skipped' && this.jumpedFrom.has(inst) ? (this.failedScript(inst) ? 'failed' : 'done') : statusOf(st, this.failedScript(inst));
     // a run that ended (abandoned, failed, done) or faulted waits on nobody, whatever its steps' marks say
     const over = this.core.ended !== undefined || this.core.faulted !== undefined;
     const waiting = !over && (st?.status === 'waiting-person' || st?.status === 'halted');

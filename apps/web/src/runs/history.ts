@@ -16,6 +16,7 @@ export const STATE_FILTERS: Array<{ value: '' | RunState; label: string }> = [
   { value: 'running', label: 'Running' },
   { value: 'failed', label: 'Failed' },
   { value: 'done', label: 'Done' },
+  { value: 'cancelled', label: 'Cancelled' },
 ];
 
 /** The query the server gets: the state filter as `is:` and the words as typed. */

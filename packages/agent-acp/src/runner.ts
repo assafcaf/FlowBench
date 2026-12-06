@@ -14,7 +14,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { client, methods, ndJsonStream, PROTOCOL_VERSION, type ClientApp, type ClientContext, type InitializeResponse, type McpServer, type NewSessionRequest, type Stream } from '@agentclientprotocol/sdk';
-import type { Probe } from '@flowbench/contracts';
+import type { HarnessSignIn, Probe, SignInState } from '@flowbench/contracts';
 import type { TurnCall, TurnEnd, TurnRunner } from '@flowbench/engine-node';
 import { agentEnv, agentsByHarness, fillEnv, fillJson, fillParams, fillVars, harnessOf, usesRole, type AgentCommand, type AgentCommands, type ServerDefs, type TurnVars } from './config.js';
 import { Story, detailOf, modelOf, selectChoices, tokensOf } from './updates.js';
@@ -23,6 +23,12 @@ import { Story, detailOf, modelOf, selectChoices, tokensOf } from './updates.js'
 export const STOP_GRACE_MS = 2_000;
 /** The last 4,000 characters of the agent's stderr are kept, to say why it stopped. */
 export const STDERR_TAIL = 4_000;
+/** How long a sign-in check waits for an agent to start, initialize and answer `auth/status`. */
+export const SIGN_IN_DEADLINE_MS = 20_000;
+/** ACP's `auth/status` request (unstable in the SDK we pin, hence named here): whether the agent can start sessions without a sign-in. */
+export const AUTH_STATUS_METHOD = 'auth/status';
+/** The JSON-RPC code ACP gives `authRequired`: the agent needs a sign-in before it can work. */
+export const AUTH_REQUIRED_CODE = -32000;
 /** The ACP extension request that puts the person's words into a running turn. */
 export const STEER_METHOD = '_session/steering';
 
@@ -68,6 +74,8 @@ export interface AcpRunnerOptions {
 export interface AcpRunner {
   run: TurnRunner;
   ready(): Promise<Probe>;
+  /** Whether each harness's agent is signed in, as it says itself (`signInOf`), in the order of `agentsByHarness`. */
+  signIn(cwd: string): Promise<HarnessSignIn[]>;
 }
 
 /** Start the agent process and wrap its stdio as an ACP stream; `exited` rejects when it ends, with its last stderr lines. */
@@ -125,7 +133,58 @@ export function acpRunner(o: AcpRunnerOptions): AcpRunner {
       return { name: 'runner', ok: false, reason: `The agent program${missing.length > 1 ? 's' : ''} ${missing.join(', ')} ${missing.length > 1 ? 'are' : 'is'} not installed on this machine. Install ${missing.length > 1 ? 'them' : 'it'}, or take ${missing.length > 1 ? 'them' : 'it'} out of FLOWBENCH_ENGINE_AGENT / FLOWBENCH_ENGINE_AGENTS.` };
     },
     run: async (c) => turn(o, agentFor(agents, o.agent, c.harness), connect, c),
+    signIn: async (cwd) => Promise.all([...agents].map(async ([harness, a]) => ({ harness, state: await signInOf(o, a, connect, cwd) }))),
   };
+}
+
+/**
+ * Whether one agent is signed in, as the agent itself says (ACP `auth/status`, advertised as
+ * `agentCapabilities.auth.status`): started in `cwd`, initialized, asked, closed. No session is
+ * opened and no prompt sent, so no tokens are spent. Harness-agnostic: an agent that does not
+ * advertise the method, does not answer in time, or cannot start is `unknown`, never `signed-out`:
+ * only the agent's own word stops a run before it starts. Never throws.
+ */
+export async function signInOf(o: Pick<AcpRunnerOptions, 'env' | 'servers'>, cmd: AgentCommand, connect: Connect, cwd: string, deadlineMs = SIGN_IN_DEADLINE_MS): Promise<SignInState> {
+  let conn: Connection | undefined;
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    // no agent, role or run yet: the turn variables are empty, so a command that names them still starts
+    const vars: TurnVars = { agent: '', cwd, roleFile: '', role: '' };
+    const app = client({ name: 'flowbench-engine' });
+    conn = connect(app, {
+      command: fillVars(cmd.command, vars),
+      args: cmd.args.map((a) => fillVars(a, vars)),
+      cwd,
+      env: { ...agentEnv(o.env, o.servers), ...Object.fromEntries(Object.entries(cmd.env).map(([k, v]) => [k, fillVars(v, vars)])) },
+    });
+    const c = conn;
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        reject(new Error('late'));
+      }, deadlineMs);
+    });
+    const race = <T>(p: Promise<T>): Promise<T> => Promise.race([p, c.exited, late]);
+    const init = await race(c.agent.request(methods.agent.initialize, { protocolVersion: PROTOCOL_VERSION, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: 'flowbench-engine', version: '0.1.0' } }));
+    const auth: unknown = init.agentCapabilities?.auth;
+    if (!isRecord(auth) || !isRecord(auth['status'])) return 'unknown';
+    const r: unknown = await race(c.agent.request(AUTH_STATUS_METHOD, {}));
+    const state = isRecord(r) ? r['state'] : undefined;
+    return state === 'unauthenticated' ? 'signed-out' : state === 'authenticated' || state === 'not_required' ? 'signed-in' : 'unknown';
+  } catch {
+    return 'unknown';
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    conn?.close();
+  }
+}
+
+/** A turn's failure in people's words: an agent that says it needs a sign-in (ACP `authRequired`) names where to give it. */
+export function turnError(e: unknown, harness: string): Error {
+  const code = isRecord(e) ? e['code'] : undefined;
+  if (code === AUTH_REQUIRED_CODE) {
+    return new Error(`The ${harness} agent is not signed in where FlowBench runs it (${message(e)}). Sign it in (docs/docker.md, "Sign in"), then Retry.`, { cause: e });
+  }
+  return e instanceof Error ? e : new Error(message(e), { cause: e });
 }
 
 /** The agent that runs a turn: the one serving its harness, else (no harness named) the default. */
@@ -278,8 +337,7 @@ async function turn(o: AcpRunnerOptions, cmd: AgentCommand, connect: Connect, c:
   } catch (e) {
     for (const r of story.end()) c.ctx.progress(r);
     if (isStopped()) throw new Error('Stopped.', { cause: e });
-    const why = await conn.explain(e);
-    throw why instanceof Error ? why : new Error(message(why), { cause: e });
+    throw turnError(await conn.explain(e), harness);
   } finally {
     ended = true;
     c.ctx.signal.removeEventListener('abort', onStop);

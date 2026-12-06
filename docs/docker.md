@@ -31,17 +31,49 @@ volumes: engine · assistant · gateway · registry · library · web · keys ·
 
 ## Start
 
-1. Docker Desktop (Windows, macOS) or Docker Engine with compose v2 (Linux).
-2. `cp .env.example .env`, then set:
-   - `FLOWBENCH_REPOS_DIR`: the folder holding your repositories (Windows: `D:/programing/FlowBench/repos`).
+What you need: Docker Desktop 4.24 or later (Windows, macOS) or Docker Engine with compose v2.22+
+(Linux), git, about 4 GB of free memory and 6 GB of disk for the images, and Node 24.11 or later
+for the `npm run docker:*` helpers (without Node, use the plain `docker compose` lines below).
+
+1. Get the code: `git clone https://github.com/assafcaf/FlowBench.git`, then `cd FlowBench`.
+2. `cp .env.example .env` (Windows: `copy .env.example .env`), then set:
+   - `FLOWBENCH_REPOS_DIR`: the folder holding your repositories (default `./repos`; Windows:
+     `D:/programing/FlowBench/repos`, forward slashes). It may be empty: add repositories from the app.
+   - Your agent's sign-in: `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) or
+     `ANTHROPIC_API_KEY`. See "Sign in".
    - Optional, `FLOWBENCH_ENGINE_REPOS`: a repository under another name than its folder's, at `/repos/<folder>`, for example `{"org/app":"/repos/app"}`. Every git repository in the folder is already one by its folder's name (ADR-0044).
-   - `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) or `ANTHROPIC_API_KEY`.
-3. `npm run docker:up` (`docker compose up -d --build --wait`, then the old images are removed:
-   see "Old images"), then open http://127.0.0.1:5180.
+3. `npm run docker:up`. It checks the setup first (no `.env` stops it; a missing repositories
+   folder is made, so you own it; a missing sign-in is said), then runs
+   `docker compose up -d --build --wait` and removes old images (see "Old images"). The first build
+   takes a few minutes. It ends with `FlowBench is running at http://127.0.0.1:5180`.
+   Without Node: `mkdir repos` (the folder `.env` names), then `docker compose up -d --build --wait`.
+4. Open http://127.0.0.1:5180. The example project opens; make your own under **All projects ·
+   New project**, open a workflow and press **Run**.
+
+**Is it up?** `docker compose ps` lists `engine`, `assistant`, `gateway` and `web` as `healthy`, and
+`keys` as exited (0): it runs once. `curl http://127.0.0.1:7430/livez` answers `{"live":true}`.
 
 `docker compose logs -f engine` follows one service; `docker compose restart engine` restarts one
 without touching the others; `docker compose down` stops all and keeps every volume;
-`docker compose down -v` also deletes the data.
+`docker compose down -v` also deletes the data. After you change `.env`, run `npm run docker:up`
+(or `docker compose up -d`) again: `restart` keeps the old settings.
+
+**Upgrade:** `git pull`, then `npm run docker:up`. Your projects, versions and runs live in the
+volumes and are kept. Compare `.env` with `.env.example` for new settings.
+
+## Sign in
+
+Runs and the Assistant start Claude Code by default, which signs in with one of:
+
+- `CLAUDE_CODE_OAUTH_TOKEN`: your Claude subscription. Run `claude setup-token` on any machine
+  where Claude Code is installed and paste the token it prints.
+- `ANTHROPIC_API_KEY`: a key from the Anthropic Console.
+
+Put it in `.env` and run `npm run docker:up` again. To check: Assistant settings (⚙ in the editor's
+Assistant) says **Works** and lists the models; with no sign-in it says the agent is not signed in.
+The Run dialog asks the engine's agents the same before it writes anything, and refuses a run whose
+agents say they are not signed in, naming them (ADR-0045). Codex and Pi sign in as "Codex and Pi"
+says.
 
 ## The Run dialog
 
@@ -169,17 +201,26 @@ no `npm ci` is needed. Extra arguments go to compose: `npm run docker:up -- engi
 
 - **Ports.** 5180 and 7430 by default (`FLOWBENCH_WEB_PUBLISH`, `FLOWBENCH_GATEWAY_PUBLISH`), so the
   dev previews on 5175/5176 keep working beside it.
-- **Repositories on Linux.** The containers run as uid 1000. If your user is another uid, give it
-  write access: `chmod -R a+rwX <repos folder>` or `setfacl -R -m u:1000:rwX <repos folder>`.
+- **Repositories on Linux.** The containers run as uid 1000. If your user is another uid, or Docker
+  made the folder (as root, when it did not exist), give uid 1000 write access:
+  `chmod -R a+rwX <repos folder>` or `sudo chown -R 1000 <repos folder>`. The Run dialog says so
+  when it cannot write there. `npm run docker:up` makes a missing folder as you.
   Docker Desktop (Windows, macOS) needs nothing.
+- **Ports in use.** Another program on 5180 or 7430 stops `up` with "port is already allocated":
+  set `FLOWBENCH_WEB_PUBLISH` or `FLOWBENCH_GATEWAY_PUBLISH` in `.env` and run it again.
 - **Windows line endings.** The engine works in its own checkout inside its volume. Keep
   `core.autocrlf=false` in repositories whose scripts must stay LF, as for the dev previews.
 - **Another agent.** `FLOWBENCH_ENGINE_AGENT` and `FLOWBENCH_ASSISTANT_AGENT` take any ACP agent
   (ADR-0026). Name the harness the engine's agent reads with `"target"` (default `claude`). For
   more harnesses side by side use `FLOWBENCH_ENGINE_AGENTS` (see "Codex and Pi"). Its program must
   be in the image (the lockfiles' agents are).
-- **Behind a TLS-inspecting proxy.** Build with the proxy's CA as a build secret:
-  `docker build --secret id=ca,src=<ca.pem> ...` (npm trusts it while installing).
+- **Behind a company proxy.** If the build stops with `SELF_SIGNED_CERT_IN_CHAIN` or `unable to get
+  local issuer certificate` while npm installs, or a run halts with "Self-signed certificate
+  detected", your network inspects TLS. Set `FLOWBENCH_PROXY_CA` in `.env` to the proxy's CA
+  certificate (a PEM file) and run `npm run docker:up` again: the build trusts it while npm installs
+  (it is never kept in an image), and the engine, the Assistant and the web app trust it beside the
+  usual authorities (`NODE_EXTRA_CA_CERTS`), so the agents reach their APIs. Docker itself needs the
+  proxy set in Docker Desktop (Settings · Resources · Proxies) or the daemon's configuration.
 - **Harness test.** `npm run docker:harnesses` runs one run whose first step's agent runs on Codex
   and whose second runs on Pi, in the shipped compose with its shipped `FLOWBENCH_ENGINE_AGENTS`,
   through the Run dialog. A fake model inside the engine container plays the model for both, so

@@ -25,8 +25,8 @@ export function ProjectPage() {
   );
 }
 
-/** Every project. */
-export function ProjectsPage() {
+/** Every project. `create`: arrived from New project, so the name field has the focus. */
+export function ProjectsPage({ create }: { create?: boolean } = {}) {
   const items = useProjects((r) => r.items);
   const current = useProjects((r) => r.current);
   useEditor((s) => s.doc); // the open project's card follows edits
@@ -42,7 +42,7 @@ export function ProjectsPage() {
           setName('');
         }}
       >
-        <input className="fb-input" value={name} placeholder="New project name" aria-label="New project name" onChange={(e) => setName(e.target.value)} />
+        <input className="fb-input" autoFocus={create} value={name} placeholder="New project name" aria-label="New project name" onChange={(e) => setName(e.target.value)} />
         <Button kind="primary" small type="submit" disabled={!name.trim()}>
           + New project
         </Button>

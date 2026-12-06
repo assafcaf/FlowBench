@@ -56,7 +56,7 @@ export function createFolders(o: Pick<RunManagerOptions, 'readDirs' | 'repos' | 
         dressed: !!m,
         ...(recent.includes(path) ? { recent: true as const } : {}),
         ...(fromApp.has(path) && !fromEnv.some((d) => inside(d, path) && inside(path, d)) ? { added: true as const } : {}),
-        git: { repo: g.repo, ...(g.branch ? { branch: g.branch } : {}), dirty: g.dirty.length, ...(base ? { base } : {}) },
+        git: { repo: g.repo, ...(g.branch ? { branch: g.branch } : {}), dirty: g.dirty.length, ...(base ? { base } : {}), ...(g.outside !== undefined ? { outside: g.outside } : {}) },
         commands: [],
       };
       const lock = lockHarness(path);

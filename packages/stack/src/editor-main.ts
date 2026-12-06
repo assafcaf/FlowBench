@@ -8,12 +8,15 @@
 import { writeFile } from 'node:fs/promises';
 import { isAbsolute, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { dropFirst } from '@flowbench/service-node';
 import { editorInstructions } from './editor.js';
 
 /** This repository: packages/stack/src → its root. */
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', '..', '..');
 const [file, ...folders] = process.argv.slice(2);
-if (file === undefined || !isAbsolute(file)) {
+if (!dropFirst('editor instructions job')) {
+  // could not become the user it was named (FLOWBENCH_RUN_AS): said, exit 78
+} else if (file === undefined || !isAbsolute(file)) {
   process.stderr.write('Name the file for the editor\'s instructions (an absolute path), then the folders it reads without asking.\n');
   process.exitCode = 78;
 } else {

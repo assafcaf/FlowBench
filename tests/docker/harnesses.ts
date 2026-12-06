@@ -23,7 +23,7 @@
  * Each wait is bounded (compose's --wait, the run's limit); nothing sleeps for a guessed time.
  */
 import { execFileSync } from 'node:child_process';
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -61,9 +61,8 @@ git('add', '.');
 git('commit', '-qm', 'first');
 mkdirSync(join(reposDir, '.fake'));
 copyFileSync(join(ROOT, 'tests/docker/fake-model.mjs'), join(reposDir, '.fake', 'fake-model.mjs'));
-// the containers run as uid 1000; the host's user may be another (a CI runner is 1001)
-execFileSync('chmod', ['-R', 'a+rwX', reposDir]);
-chmodSync(reposDir, 0o777);
+// no chmod: the containers become the folder's owner (ADR-0054); only a test run as root needs one
+if (process.getuid?.() === 0) execFileSync('chmod', ['-R', 'a+rwX', reposDir]);
 
 // the default agent and the Assistant's are the mock (this run has no Claude Code step); Codex and
 // Pi come from compose.yaml's own FLOWBENCH_ENGINE_AGENTS, which is left unset here on purpose

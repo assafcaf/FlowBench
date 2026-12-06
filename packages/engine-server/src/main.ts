@@ -8,13 +8,11 @@
  * after the configuration was read; 0 after an orderly shutdown.
  */
 import { randomBytes } from 'node:crypto';
-import { userInfo } from 'node:os';
 import { acpRunner, findProgram } from '@flowbench/agent-acp';
 import { checkRuntime } from '@flowbench/contracts';
 import { findPython } from '@flowbench/engine-node';
 import { engineConfig } from './config.js';
-import { dropTo } from './drop.js';
-import { readSecretFile } from '@flowbench/service-node';
+import { dropFirst, readSecretFile } from '@flowbench/service-node';
 import { startEngine, type Every } from './server.js';
 
 const EX_CONFIG = 78;
@@ -35,6 +33,8 @@ const every: Every = (ms, f) => {
 };
 
 async function main(): Promise<void> {
+  // root is given up before anything is opened: the data, the agents, the scripts (ADR-0040, ADR-0054)
+  if (!dropFirst('engine')) return;
   const runtime = checkRuntime(process.versions.node);
   if (!runtime.ok) {
     log('error', runtime.error.message);
@@ -57,21 +57,6 @@ async function main(): Promise<void> {
     process.exitCode = EX_CONFIG;
     return;
   }
-  // root is given up before anything is opened: the data, the agents, the scripts (ADR-0040)
-  const dropped = dropTo(cfg.user, {
-    platform: process.platform,
-    getuid: () => process.getuid?.() ?? -1,
-    username: () => userInfo().username,
-    initgroups: (u, g) => process.initgroups?.(u, g),
-    setgid: (g) => process.setgid?.(g),
-    setuid: (u) => process.setuid?.(u),
-  });
-  if (!dropped.ok) {
-    log('error', dropped.error);
-    process.exitCode = EX_CONFIG;
-    return;
-  }
-  if (dropped.note !== undefined) log('info', dropped.note);
   const make = (secretsOf: (call: string) => ReadonlyMap<string, string>) =>
     acpRunner({ agent: cfg.agent, agents: cfg.agents, servers: cfg.servers, secretsOf, env: process.env, installed: async (a) => (await findProgram(a.command, process.env, process.platform)) !== undefined });
   const engine = await startEngine(cfg, {

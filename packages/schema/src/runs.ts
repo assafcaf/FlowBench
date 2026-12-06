@@ -320,11 +320,12 @@ export interface RepoClone {
 /** `GET /runs/folders` rows. */
 export interface FolderInfo {
   path: string;
+  shown?: string;              // the path as the person knows it, when the server sees it elsewhere (a container's /repos/x is the host's folder, ADR-0054)
   name: string;
   dressed: boolean;
   recent?: true;               // in runs.recent[project]
   added?: true;                // added in the app (config.json runs.repos), so it can be taken off the list there
-  git: { repo: boolean; branch?: string; dirty: number; base?: string }; // base: the default branch, when on a run branch
+  git: { repo: boolean; branch?: string; dirty: number; base?: string; outside?: string }; // base: the default branch, when on a run branch; outside: `.git` points outside the folder (a worktree or submodule) and git can't follow it: can't run here
   harness?: { name: string; version: string; hash?: string };   // hash from .flowbench/lock.json
   open?: { rid: string; runId: string; state: RunState; count: number };  // the newest unfinished run here, and how many there are (a new run still starts: each has its own worktree)
   commands: FolderCommand[];

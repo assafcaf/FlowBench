@@ -68,7 +68,6 @@ const Schema = z.object({
   FLOWBENCH_ENGINE_PYTHON: z.string().min(1).optional(),
   FLOWBENCH_ENGINE_AGENT: jsonVar(AgentCommand, 'a JSON object naming the ACP agent: {"command", "args", "env", "meta", "options", "target"}'),
   FLOWBENCH_ENGINE_AGENTS: jsonVar(AgentCommands, 'a JSON object of harness (a target id such as "codex") to an ACP agent: {"command", "args", "env", "meta", "options"}').default({}),
-  FLOWBENCH_ENGINE_USER: z.string().regex(/^[a-z_][a-z0-9_-]{0,31}$/, 'a user name such as "node"').optional(),
   FLOWBENCH_ENGINE_SERVERS: jsonVar(ServerDefs, 'a JSON object of tool server name to {"type": "stdio", "command", …} or {"type": "http", "url", …}').default({}),
 });
 
@@ -97,8 +96,6 @@ export interface EngineConfig {
   agents: AgentCommands;
   /** The tool servers runs may bind, by name. */
   servers: ServerDefs;
-  /** Started as root, the user the engine becomes before it opens anything (`dropTo`, ADR-0040). */
-  user: string | undefined;
 }
 
 /**
@@ -134,7 +131,6 @@ export function engineConfig(env: Readonly<Record<string, string | undefined>>, 
       agent: c.FLOWBENCH_ENGINE_AGENT,
       agents: c.FLOWBENCH_ENGINE_AGENTS,
       servers: c.FLOWBENCH_ENGINE_SERVERS,
-      user: c.FLOWBENCH_ENGINE_USER,
     },
   };
 }

@@ -4,6 +4,7 @@
  * reaches the Gateway (containers, a server). Clones under way and failed ones are listed under the
  * repositories until they finish or are dismissed.
  */
+import { repoNameProblem } from '@flowbench/contracts';
 import type { RepoClone } from '@flowbench/schema';
 import { Button } from '../ui/controls';
 import { Icon } from '../ui/Icon';
@@ -11,6 +12,7 @@ import type { Adder } from './useFolders';
 
 export function AddInFolder({
   into,
+  taken,
   clones,
   adder,
   setAdder,
@@ -21,6 +23,8 @@ export function AddInFolder({
   onDismiss,
 }: {
   into: string;
+  /** The repositories already there: a name one of them has is refused as you type. */
+  taken: string[];
   clones: RepoClone[];
   adder: Adder | undefined;
   setAdder: (a: Adder | undefined) => void;
@@ -31,6 +35,9 @@ export function AddInFolder({
   onDismiss: (name: string) => void;
 }) {
   const sep = into.includes('\\') ? '\\' : '/';
+  // The server's own name rule, checked as you type (an empty clone name means "from the address").
+  const typed = adder && adder.name.trim() ? repoNameProblem(adder.name, taken) : undefined;
+  const msg = adder?.error ?? typed;
   return (
     <>
       {clones.length ? (
@@ -82,17 +89,23 @@ export function AddInFolder({
               {adder.name.trim() ? <strong>{sep + adder.name.trim()}</strong> : null}
             </span>
           </div>
-          <p className="x-quiet x-cap">{adder.kind === 'clone' ? 'A public repository, cloned into FlowBench\'s repositories folder.' : 'A new folder there, with git on main, a README and a first commit.'}</p>
-          {adder.error ? (
-            <p className="x-err" role="alert">
-              <Icon name="error" size={14} /> {adder.error}
-            </p>
-          ) : null}
+          {/* one reserved line: what it makes, or why the name cannot be used (no jump as you type) */}
+          <p className={msg ? 'x-err x-cap' : 'x-quiet x-cap'} aria-live="polite">
+            {msg ? (
+              <>
+                <Icon name="error" size={14} /> {msg}
+              </>
+            ) : adder.kind === 'clone' ? (
+              'A public repository, cloned into FlowBench\'s repositories folder.'
+            ) : (
+              'A new folder there, with git on main, a README and a first commit.'
+            )}
+          </p>
           <div className="x-newacts">
             <Button size="md" onClick={() => setAdder(undefined)} disabled={busy}>
               Cancel
             </Button>
-            <Button size="md" type="submit" disabled={busy || (adder.kind === 'clone' ? !adder.url.trim() : !adder.name.trim())}>
+            <Button size="md" type="submit" disabled={busy || !!typed || (adder.kind === 'clone' ? !adder.url.trim() : !adder.name.trim())}>
               {busy ? (adder.kind === 'clone' ? 'Starting…' : 'Creating…') : adder.kind === 'clone' ? 'Clone' : 'Create'}
             </Button>
           </div>

@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { RepoClone } from '@flowbench/schema';
 import { errorText } from '../server/http';
 import { addFolder, cloneRepo, createRepo, dismissClone, fixFolder, newRepo, pickPlace, readFolders, removeFolder, type RunFolder } from './api';
-import { folderOrder, folderState, repoNameProblem, type FolderState } from './dialogModel';
+import { defaultFolder, folderOrder, folderState, repoNameProblem, type FolderState } from './dialogModel';
 
 export type FolderFix = 'switch' | 'undress' | 'init' | 'stash' | 'remove';
 
@@ -60,7 +60,7 @@ export function useFolders({ project, harness, folder }: { project: string; harn
         if (done) setFixNote({ path: done.path, text: `Cloned ${done.name}.` });
         const target = done ? done.path : want;
         const keep = !pick && !done;
-        const next = (sorted.find((f) => f.path === target && ok(f)) ?? sorted.find((f) => f.recent && ok(f)))?.path;
+        const next = defaultFolder(sorted, ok, target);
         setPath((cur) => (keep && cur !== undefined && sorted.some((f) => f.path === cur && ok(f)) ? cur : next));
         // a repo just added but blocked (not a git repo yet): its row is shown, its fix next to it
         if (target && !next) document.querySelector<HTMLElement>(`[data-folder="${CSS.escape(target)}"]`)?.scrollIntoView({ block: 'nearest' });

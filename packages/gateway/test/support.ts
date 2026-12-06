@@ -146,7 +146,6 @@ export async function world(o: { hold?: boolean; registry?: TableRegistry; libra
       agent: { command: 'agent', args: [], env: {} },
       agents: {},
       servers: {},
-      user: undefined,
     },
     {
       runner: () => runner({ hold: o.hold === true }),

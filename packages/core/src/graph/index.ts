@@ -30,3 +30,4 @@ export {
   type StepPorts,
 } from './ports.js';
 export { adoptDerived, baseName, namesIn, stepName, shownName, stepNames, withStepNames } from './names.js';
+export { hasWork, isStarted } from './work.js';

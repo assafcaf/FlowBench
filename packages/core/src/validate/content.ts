@@ -1,7 +1,7 @@
 /** Content rules: C24, F12, C4, F9 (item patterns), F13, F14, F15, F16, F19, F31–F33 (required fields). */
-import type { DiagnosticTarget, Slug } from '@flowbench/schema';
+import type { DiagnosticTarget, Slug, Step } from '@flowbench/schema';
 import type { WorkflowGraph } from '../graph/index.js';
-import { downstreamOf } from '../graph/index.js';
+import { downstreamOf, hasWork, isStarted } from '../graph/index.js';
 import { delegatedPaths } from '../text/delegate.js';
 import { paramRefs } from '../text/params.js';
 import { HOOK_EVENTS, KNOWN_TOOLS, MODEL_ALIASES, MODEL_ID_RE } from './rules.js';
@@ -206,15 +206,26 @@ const PLUMBING = /(^|[^A-Za-z0-9_.-])(?:\.flowbench\/bin\/|fb\.sh\b|SCRIPT OK\b)
  * that itself goes looking for a tool, or stops. Plumbing in a user's text is an error, never
  * the user's intent.
  */
+const startedWithWork = (g: { steps: readonly Step[] }): boolean => isStarted(g) && hasWork(g);
+
 /**
  * Required fields (QA (p)): a workflow does some work, and an agent step says what. An empty
  * stub compiles to a run that does nothing, so it is an error (not runnable). An agent with no
  * role prompt still runs, from its task alone, so that is a warning.
+ *
+ * Runnability is per entry (QA P13-1, ADR-0048 amendment): a run starts at one started workflow.
+ * An empty started workflow that no block runs blocks only itself while another started workflow
+ * has steps (F34, a warning; it is left out of the plan's entries). With no started workflow that
+ * has steps, or when a block runs it, an empty workflow is F31: the version is not runnable.
  */
 function checkRequired(ctx: Ctx): void {
+  const others = [...ctx.workflows()].some(({ g }) => startedWithWork(g));
   for (const { wf, wi, g } of ctx.workflows()) {
-    // F31
-    if (!g.steps.some((s) => s.kind !== 'trigger' && s.kind !== 'end')) {
+    if (!hasWork(g) && others && isStarted(g) && !ctx.usedAsBlock(wf.id)) {
+      // F34
+      ctx.report('F34', { workflow: wf.id, pointer: `/workflows/${wi}/steps` }, `"${wf.name}" has no step between its Trigger and its End, so it cannot be started; runs start at the other started workflows. Add a block on its wire to run it.`);
+    } else if (!hasWork(g)) {
+      // F31
       ctx.report('F31', { workflow: wf.id, pointer: `/workflows/${wi}/steps` }, `"${wf.name}" has no step between its Trigger and its End, so a run of it would do nothing. Add a block on the wire.`);
     }
     for (const s of g.steps) {

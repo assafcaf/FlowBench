@@ -86,6 +86,7 @@ async function main(): Promise<void> {
     report: (what, error) => {
       log('error', what, error);
     },
+    env: process.env,
   });
   process.stdout.write(`${JSON.stringify({ at: new Date().toISOString(), level: 'info', what: 'listening', url: engine.url, instance: cfg.instance })}\n`);
 

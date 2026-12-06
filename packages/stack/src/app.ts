@@ -197,6 +197,7 @@ export async function startApp(env: Env, deps: AppDeps = {}): Promise<RunningApp
       every,
       posix: process.platform !== 'win32',
       report,
+      env: process.env,
     });
     closers.push(() => engine.close());
 

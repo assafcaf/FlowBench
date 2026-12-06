@@ -26,13 +26,13 @@ Claude Code / Claude Desktop ──stdio──▶ flowbench-mcp ──HTTP (loca
 | `get_run` | Shows one run: the steps, who works inside them now, what waits on a person, its files and the last transcript lines. `detail: summary \| full`. | read-only |
 | `list_needs` | Lists everything open that waits on a person: gates, halts, questions and permissions. Each item comes with its answer options. | read-only |
 | `answer_need` | Answers one item with an option id. A question takes the reply as text. A wrong option is refused, and the refusal lists the valid ones. | write |
-| `start_run` | Starts a run. In a dressed repo pass `repo` (+ `command`). From an app project pass `repo` + `project` + `workflow` (as `find_workflow` gives them). From a workflow file pass `repo` + `file`, and the app compiles, checks, dresses, commits, preflights and starts it. `dryRun` writes nothing. | write |
+| `start_run` | Starts a run. In a dressed repo pass `repo` (+ `command`). From an app project pass `repo` + `project` + `workflow` (as `find_workflow` gives them). From a workflow file pass `repo` + `file`, and the app compiles, checks, dresses, commits, preflights and starts it. `dryRun` writes nothing and lists the repo `settings` the run asks for (a step's need lists its plugin choices and the one the repo points at); pass them as `settings` (e.g. `{"use_tracker": "jira"}`), saved to the repo's `.flowbench/config.env`, as the Run dialog does. | write |
 | `wait_for_run` | Blocks until the run needs someone, stops or ends. With `until: change` it returns on any step change instead. Without `run`, it waits on every unfinished run. Default 90 s, up to 600 s. | read-only |
 | `message_run` | Steers the orchestrator, or one agent inside a step (`agent` = a lane id from `get_run`). `now` interrupts the current turn. | write |
 | `read_run_file` | Reads a file the run wrote (or lists a folder), in 30,000-character pages using `offset`. | read-only |
 | `stop_run` / `resume_run` | Stops the current turn, or carries on from where it stopped. | idempotent |
 | `restart_run` | Starts the run over from scratch as a new run, linked to the old one. | write |
-| `continue_run` | Continues an unfinished run on a newer version of its workflow (its project's newest saved version): a linked run that keeps the finished steps that still hold. `dryRun` lists each step as keep, again, new or gone; `keep` keeps a step that changed itself. See docs/runs-update.md. | write |
+| `continue_run` | Continues an unfinished run on a newer version of its workflow (its project's newest saved version): a linked run that keeps the finished steps that still hold. `dryRun` lists each step as keep, again, new or gone; `keep` keeps a step that changed itself; `settings` as for `start_run`. See docs/runs-update.md. | write |
 | `abandon_run` | Ends the run for good, with a reason. | destructive |
 
 A run can be named by its rid, its fb.sh run id or `#n`. Every answer is short JSON with a `next` hint.

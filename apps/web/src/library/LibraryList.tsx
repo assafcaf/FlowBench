@@ -17,6 +17,7 @@ import { useDiagnostics } from '../validate/diagnostics';
 import { PluginGallery, pluginFacts } from './plugins';
 import { problemsOf, referencedBy } from './Relations';
 import { FromLibrary } from './Shared';
+import { DEFAULT_MODEL } from './content';
 import './library.css';
 
 export const LIB_TABS: EntityKind[] = ['agent', 'skill', 'plugin', 'rule', 'artifact', 'script'];
@@ -129,14 +130,14 @@ function NewEntity({ kind }: { kind: EntityKind }) {
 const usedWords = (r: LibRow) => (r.used ? `used in ${r.used} block${r.used > 1 ? 's' : ''}` : r.refs ? `used by ${r.refs} in the Library` : 'unused');
 
 /** What a card says about its entity at a glance (model, format, runtime…), as plain words. */
-function facts(doc: WorkflowFile, kind: EntityKind, name: string): string[] {
+export function facts(doc: WorkflowFile, kind: EntityKind, name: string): string[] {
   const e = entityOf(doc, kind, name);
   if (!e) return [];
   const n = (k: number, w: string) => `${k} ${w}${k === 1 ? '' : 's'}`;
   switch (kind) {
     case 'agent': {
       const a = e as AgentDef;
-      return [a.model ?? 'inherit', a.skills?.length ? n(a.skills.length, 'skill') : '', a.rules?.length ? n(a.rules.length, 'rule') : ''].filter(Boolean);
+      return [a.model === undefined || a.model === 'inherit' ? DEFAULT_MODEL : a.model, a.skills?.length ? n(a.skills.length, 'skill') : '', a.rules?.length ? n(a.rules.length, 'rule') : ''].filter(Boolean);
     }
     case 'skill':
       return [{ auto: 'Agent only', manual: 'You only', both: 'Agent or you' }[(e as SkillDef).invocation ?? 'both']];

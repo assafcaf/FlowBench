@@ -19,6 +19,8 @@ export const TabMsg = z.discriminatedUnion('t', [
   z.strictObject({ t: z.literal('remove'), tab: Tab, id: ReaderId }),
   /** The tab is going away: every reader of its goes. */
   z.strictObject({ t: z.literal('bye'), tab: Tab }),
+  /** Is a host there? It answers `hi`: a way to the host that stays silent is not one. */
+  z.strictObject({ t: z.literal('hello'), tab: Tab }),
 ]);
 export type TabMsg = z.infer<typeof TabMsg>;
 
@@ -34,8 +36,10 @@ export const HostMsg = z.discriminatedUnion('t', [
   z.strictObject({ t: z.literal('frame'), tab: Tab, id: ReaderId, f: Frame }),
   /** A new host took over (the leader tab changed): every tab asks again for what it reads. */
   z.strictObject({ t: z.literal('host') }),
+  /** The answer to a tab's `hello`. */
+  z.strictObject({ t: z.literal('hi'), tab: Tab }),
 ]);
-export type HostMsg = { t: 'frame'; tab: string; id: string; f: TopicFrame } | { t: 'host' };
+export type HostMsg = { t: 'frame'; tab: string; id: string; f: TopicFrame } | { t: 'host' } | { t: 'hi'; tab: string };
 
 /** The lock a tab holds while it lives; the host waits on it to learn that the tab is gone. */
 export const tabLock = (tab: string): string => `flowbench-live-tab:${tab}`;
@@ -55,7 +59,7 @@ export function frameOf(f: z.infer<typeof Frame>): TopicFrame {
 export function hostMsg(data: unknown): HostMsg | undefined {
   const m = HostMsg.safeParse(data);
   if (!m.success) return undefined;
-  return m.data.t === 'host' ? m.data : { ...m.data, f: frameOf(m.data.f) };
+  return m.data.t === 'frame' ? { ...m.data, f: frameOf(m.data.f) } : m.data;
 }
 
 /** What a tab said, proven; undefined when it is not a tab message. */

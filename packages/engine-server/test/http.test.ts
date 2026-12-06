@@ -2,7 +2,7 @@ import { ENGINE_API_CONTRACT, ENGINE_API_LIMITS, ENGINE_CONTRACT, checkEvent, ty
 import type { TurnCall } from '@flowbench/engine-node';
 import { existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { TOKEN, agent, clone, command, engine, settled, startBody, writingRunner } from './support.js';
+import { TOKEN, agent, clone, command, engine, placeOf, settled, startBody, writingRunner } from './support.js';
 
 const types = (events: unknown): string[] =>
   (events as unknown[]).map((l) => {
@@ -25,7 +25,8 @@ describe('the engine over HTTP', () => {
       expect(types(evs).at(-1)).toBe('RunEnded');
       expect((page.body as { last: number }).last).toBe(evs.at(-1)?.seq);
       const list = await e.get('/v1/runs');
-      expect(list.body).toEqual({ runs: [{ runId: 'run1', status: 'ended', seq: evs.length, workflow: 'main', project: 'p1', startedAt: evs[0]?.at }] });
+      // the run's folder on the engine's disk is named for an operator (ADR-0049)
+      expect(list.body).toEqual({ runs: [{ runId: 'run1', status: 'ended', seq: evs.length, workflow: 'main', project: 'p1', startedAt: evs[0]?.at, folder: placeOf(e.cfg.dataDir, 'run1') }] });
       // a page after the end is empty, and its last is where the client already is
       expect((await e.get(`/v1/runs/run1/events?after=${String(evs.length)}`)).body).toEqual({ runId: 'run1', events: [], last: evs.length });
       // a page shorter than the log names the log's last seq (1.4), so a reader knows to read on
@@ -259,7 +260,7 @@ describe('the engine over HTTP', () => {
       // ADR-0055: a command is read strictly: a field the engine does not know (a misspelt one) is refused, never dropped
       expect(await e.send({ ...command('stop', 'run1', {}), idempotencyKeys: 'k' } as never)).toMatchObject({ status: 400, body: { code: 'invalid', message: expect.stringContaining('idempotencyKeys') as string } });
       expect(await e.send(command('retry', 'run1', { inst: 'main:x', insts: 'main:y' }))).toMatchObject({ status: 400, body: { code: 'invalid', message: expect.stringContaining('insts') as string } });
-      const big = await fetch(`${e.url}/v1/commands`, { method: 'POST', headers: { authorization: `Bearer ${TOKEN}`, 'flowbench-contract': ENGINE_API_CONTRACT }, body: 'x'.repeat(ENGINE_API_LIMITS.bodyBytes + 1) });
+      const big = await fetch(`${e.url}/v1/commands`, { method: 'POST', headers: { authorization: `Bearer ${TOKEN}`, 'flowbench-contract': ENGINE_API_CONTRACT }, body: 'x'.repeat(ENGINE_API_LIMITS.commandBytes + 1) });
       expect(big.status).toBe(413);
       const bad = await fetch(`${e.url}/v1/commands`, { method: 'POST', headers: { authorization: `Bearer ${TOKEN}`, 'flowbench-contract': ENGINE_API_CONTRACT }, body: '{nope' });
       expect(await bad.json()).toMatchObject({ code: 'invalid', message: 'The body is not JSON.' });
@@ -333,7 +334,7 @@ describe('the engine over HTTP', () => {
       expect((await e.get(`/v1/runs?limit=${String(ENGINE_API_LIMITS.page + 1)}`)).status).toBe(400);
       expect((await e.get('/v1/runs/r1/events?limit=0')).status).toBe(400);
       for (const id of ['a1', 'a2', 'a3']) {
-        await e.send(command('start', id, startBody(e.clone.base, undefined, { place: { repo: 'demo', base: e.clone.base, branch: `b-${id}` } })));
+        await e.send(command('start', id, startBody(e.clone.base, undefined, { place: { repo: 'demo', base: e.clone.base, branch: `flowbench/b-${id}` } })));
         await settled(e, id);
       }
       const first = await e.get('/v1/runs?limit=2');

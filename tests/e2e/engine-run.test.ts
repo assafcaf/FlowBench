@@ -160,7 +160,12 @@ describe('a dressed harness runs end to end on the engine', { timeout: 180_000 }
     expect((prepare?.['input'] as { args: string[] }).args).toEqual([`.work/runs/${runId}/spec.md`, `.work/runs/${runId}/build.md`]);
 
     // what the run wrote is in its own files: the start input, the script's report, what fb.sh put
-    const files = join(data, 'engine', 'runs', runId, 'checkout', '.work', 'runs', runId);
+    // an operator finds the run's folder in what the engine says of the run (ADR-0049): an opaque name, no run id in it
+    const summary = (await (await fetch(`${web}/__flowbench/gateway/v1/runs/${runId}`, { headers })).json()) as { engine: { folder?: string } | null };
+    const folder = summary.engine?.folder ?? '';
+    expect(folder.startsWith(join(data, 'engine', 'places'))).toBe(true);
+    expect(folder.split('/')).not.toContain(runId);
+    const files = join(folder, 'checkout', '.work', 'runs', runId);
     expect(readFileSync(join(files, 'request.md'), 'utf8')).toBe(REQUEST);
     expect(readFileSync(join(files, 'build.md'), 'utf8')).toBe(`# Build\ntest_command: ${TEST_COMMAND}\nbranch: flowbench/run-e2e\nspec: # Spec: a feature flag\n`);
     expect(readFileSync(join(files, 'rounds', '1.md'), 'utf8')).toBe('round 1\n');
@@ -183,6 +188,9 @@ describe('a dressed harness runs end to end on the engine', { timeout: 180_000 }
     expect(git(repo, 'log', '--name-only', '--format=', `${base}..flowbench/run-e2e`).split('\n').filter((l) => l.startsWith('.work'))).toEqual([]);
     expect(git(repo, 'rev-parse', '--abbrev-ref', 'HEAD').trim()).toBe('main');
     expect(readdirSync(repo).includes('.work')).toBe(false);
+    // ADR-0048: the run never wrote the person's repository: main where it was, nothing staged or changed
+    expect(git(repo, 'rev-parse', 'main').trim()).toBe(base);
+    expect(git(repo, 'status', '--porcelain=v1', '--untracked-files=all')).toBe('');
   });
 
   it('a Library plugin\'s server needs no engine configuration: the plan names its missing secret, and once it is set the turn gets the server (ADR-0047, QA P5-6)', async () => {

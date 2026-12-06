@@ -32,6 +32,8 @@ export interface ProjectMeta {
   id: string;
   name: string;
   updatedAt: number;
+  /** When it was made (ms): tells apart two projects that share a name. */
+  createdAt: number;
   /** The revision the list was read at (a delete names it). */
   revision: number;
 }
@@ -44,6 +46,23 @@ interface ProjectsState {
 
 export const projects = createStore<ProjectsState>()(() => ({ current: '', items: [], docs: {} }));
 export const useProjects = <T,>(sel: (r: ProjectsState) => T): T => useStore(projects, sel);
+
+/** Names two or more live projects share (compared as the Registry compares them, G17), each with
+ *  its projects in list order. Projects made before names were unique keep theirs: nothing renames
+ *  them, the list asks the person to. */
+export function sharedNames(items: ReadonlyArray<Pick<ProjectMeta, 'id' | 'name'>>): Array<{ name: string; key: string; ids: string[] }> {
+  const by = new Map<string, { name: string; key: string; ids: string[] }>();
+  for (const p of items) {
+    const k = projectNameKey(p.name);
+    const seen = by.get(k);
+    if (seen) seen.ids.push(p.id);
+    else by.set(k, { name: p.name.trim(), key: k, ids: [p.id] });
+  }
+  return [...by.values()].filter((g) => g.ids.length > 1);
+}
+
+/** The ids of every project whose name another project shares. */
+export const sharedIds = (items: ReadonlyArray<Pick<ProjectMeta, 'id' | 'name'>>): Set<string> => new Set(sharedNames(items).flatMap((g) => g.ids));
 
 /* ───────── the Registry ───────── */
 
@@ -104,7 +123,7 @@ export async function readProject(id: string): Promise<Loaded> {
 export async function refreshProjects(): Promise<void> {
   const [list, cat] = await Promise.all([client.listProjects(), client.catalog()]);
   projects.setState({
-    items: list.map((p) => ({ id: p.project, name: p.name, updatedAt: Date.parse(p.updatedAt), revision: p.revision })),
+    items: list.map((p) => ({ id: p.project, name: p.name, updatedAt: Date.parse(p.updatedAt), createdAt: Date.parse(p.createdAt), revision: p.revision })),
     docs: Object.fromEntries(cat.map((c) => [c.project, fromDoc(c.doc)])),
   });
 }
@@ -121,12 +140,18 @@ export function suggestedName(e: unknown): string | undefined {
   return typeof s === 'string' ? s : undefined;
 }
 
-/** Renames the open project (ADR-0052: free text). A name another project uses is refused, with
- *  the Registry's suggestion offered. */
-export async function renameProject(name: string): Promise<void> {
+/** Why a rename was refused, said under the name field (it keeps what was typed), with the Registry's free name when it has one. */
+export interface RenameRefusal {
+  message: string;
+  suggestion?: string;
+}
+
+/** Renames the open project (ADR-0052: free text). A name another project uses is refused: the
+ *  refusal comes back, with the Registry's suggestion, for the field to say under what was typed. */
+export async function renameProject(name: string): Promise<RenameRefusal | undefined> {
   const p = open;
   const st = editor().getState();
-  if (!p) return;
+  if (!p) return { message: 'No project is open.' };
   try {
     await flushRegistry();
     const r = await client.renameProject(p.id, p.revision, name);
@@ -134,10 +159,10 @@ export async function renameProject(name: string): Promise<void> {
     p.name = r.name;
     await refreshProjects();
     st.toast(`Renamed the project to "${r.name}"`);
+    return undefined;
   } catch (e) {
     const other = suggestedName(e);
-    if (other) st.toast(`Not renamed. ${said(e)}`, { label: `Use "${other}"`, run: () => void renameProject(other) });
-    else st.toast(`Not renamed. ${said(e)}`);
+    return { message: `Not renamed. ${said(e)}`, ...(other ? { suggestion: other } : {}) };
   }
 }
 

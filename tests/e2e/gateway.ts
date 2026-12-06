@@ -159,6 +159,9 @@ export async function gatewayRuns(ctx: any, st: GatewayState): Promise<void> {
   const mine = (r: EngineRun) => ({ runId: r.runId, project: r.project, version: r.version, createdAt: r.createdAt, engine: { runId: r.runId, status: status(r), seq: r.log.length, workflow: 'ship', project: r.project, startedAt: r.createdAt } });
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   await ctx.route('**/__flowbench/gateway/v1/me', (route: any) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ person: st.person, expiresAt: new Date(Date.now() + 3_600_000).toISOString() }) }));
+  // the live stream (ADR-0050), when the tab holds it (its SharedWorker's requests pass these routes by): held open, silent
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  await ctx.route('**/__flowbench/gateway/v1/live', () => new Promise(() => undefined));
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   await ctx.route('**/__flowbench/gateway/v1/runs**', async (route: any) => {
     const req = route.request();

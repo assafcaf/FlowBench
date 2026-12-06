@@ -2,21 +2,21 @@
  * The Run dialog's pure parts (design-2 §1): why Run cannot run, each repo row's state, the
  * primary's label, the file folds and the stage rows while a launch runs.
  */
-import { hasErrors, validate } from '@flowbench/core';
 import type { Slug, WorkflowFile } from '@flowbench/schema';
 import type { IconName } from '../ui/icons';
 import { wfOf } from '../store/ops';
 import { isStarted } from '../shell/wfTree';
 import type { LaunchPlan, LaunchStage, LaunchStep, RunFolder, StageState } from './api';
 import { nameOf } from '../store/names';
+import { versionBlocker } from '../validate/diagnostics';
 
 /** Why Run cannot run now, in words (undefined: it can). Checked in this order. */
 export function runBlocker(o: { offline?: boolean; version?: { n: number; doc: WorkflowFile }; workflow: Slug }): string | undefined {
   if (o.offline) return 'The runs service does not answer. Check that FlowBench is running';
   if (!o.version || !wfOf(o.version.doc, o.workflow)) return 'Save a version to run it';
   if (!isStarted(o.version.doc, o.workflow)) return 'Add a Trigger to run it';
-  if (hasErrors(validate(o.version.doc))) return `v${o.version.n} has errors. Fix them and save a version`;
-  return undefined;
+  // The same words Save version said (QA phase 6): a to-do is quoted, never called an error.
+  return versionBlocker(o.version.n, o.version.doc);
 }
 
 /** The button's tooltip: what it runs (the saved version), and what a draft leaves out. */

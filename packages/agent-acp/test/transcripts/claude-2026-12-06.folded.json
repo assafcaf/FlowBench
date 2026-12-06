@@ -1,0 +1,138 @@
+{
+  "reports": [
+    {
+      "kind": "usage",
+      "used": 18014,
+      "size": 1000000
+    },
+    {
+      "kind": "tool",
+      "name": "Read File",
+      "call": "toolu_01XotLjw4fm22S8r4jQUJgCU",
+      "status": "pending",
+      "tool": "Read",
+      "act": "read"
+    },
+    {
+      "kind": "tool",
+      "name": "Read README.md",
+      "call": "toolu_01XotLjw4fm22S8r4jQUJgCU",
+      "status": "pending",
+      "tool": "Read",
+      "act": "read",
+      "paths": [
+        "/tmp/fb-record-4630Ir/README.md"
+      ]
+    },
+    {
+      "kind": "usage",
+      "used": 18064,
+      "size": 1000000
+    },
+    {
+      "kind": "tool",
+      "name": "Read README.md",
+      "call": "toolu_01XotLjw4fm22S8r4jQUJgCU",
+      "status": "completed",
+      "ok": true,
+      "tool": "Read",
+      "act": "read",
+      "paths": [
+        "/tmp/fb-record-4630Ir/README.md"
+      ]
+    },
+    {
+      "kind": "usage",
+      "used": 18118,
+      "size": 1000000
+    },
+    {
+      "kind": "tool",
+      "name": "Preparing file…",
+      "call": "toolu_012xPASLUDUcBYF9qpM4nuo1",
+      "status": "pending",
+      "tool": "Write",
+      "act": "edit"
+    },
+    {
+      "kind": "tool",
+      "name": "Write notes.md",
+      "call": "toolu_012xPASLUDUcBYF9qpM4nuo1",
+      "status": "pending",
+      "tool": "Write",
+      "act": "edit",
+      "paths": [
+        "/tmp/fb-record-4630Ir/notes.md"
+      ]
+    },
+    {
+      "kind": "usage",
+      "used": 18211,
+      "size": 1000000
+    },
+    {
+      "kind": "tool",
+      "name": "Write notes.md",
+      "call": "toolu_012xPASLUDUcBYF9qpM4nuo1",
+      "status": "completed",
+      "ok": true,
+      "tool": "Write",
+      "act": "edit",
+      "paths": [
+        "/tmp/fb-record-4630Ir/notes.md"
+      ]
+    },
+    {
+      "kind": "usage",
+      "used": 18276,
+      "size": 1000000
+    },
+    {
+      "kind": "tool",
+      "name": "Bash",
+      "call": "toolu_01U6G3w5VPzYwKxv3Gmvw2TM",
+      "status": "pending",
+      "tool": "Bash",
+      "act": "execute"
+    },
+    {
+      "kind": "tool",
+      "name": "ls",
+      "call": "toolu_01U6G3w5VPzYwKxv3Gmvw2TM",
+      "status": "pending",
+      "tool": "Bash",
+      "act": "execute"
+    },
+    {
+      "kind": "usage",
+      "used": 18334,
+      "size": 1000000
+    },
+    {
+      "kind": "tool",
+      "name": "ls",
+      "call": "toolu_01U6G3w5VPzYwKxv3Gmvw2TM",
+      "status": "completed",
+      "ok": true,
+      "tool": "Bash",
+      "act": "execute"
+    },
+    {
+      "kind": "usage",
+      "used": 18426,
+      "size": 1000000
+    },
+    {
+      "kind": "text",
+      "text": "I read `README.md`, wrote `notes.md` with a one-line summary (\"Owls is a small app that lists owls seen in the garden at night.\"), and ran `ls`. It shows `README.md` and `notes.md`. I'm done."
+    }
+  ],
+  "last": "I read `README.md`, wrote `notes.md` with a one-line summary (\"Owls is a small app that lists owls seen in the garden at night.\"), and ran `ls`. It shows `README.md` and `notes.md`. I'm done.",
+  "tokens": {
+    "input": 8,
+    "output": 328,
+    "cacheRead": 66198,
+    "cacheWrite": 6501
+  },
+  "model": "claude-sonnet-5-5"
+}

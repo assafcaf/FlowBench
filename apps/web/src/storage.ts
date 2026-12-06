@@ -15,6 +15,7 @@ export const KEYS = {
   assistantFull: 'flowbench.claude.full',
   talkWidth: 'flowbench.talk.width',
   talkWide: 'flowbench.talk.wide',
+  bandHeight: 'flowbench.runGraph.height',
   lastCompile: 'flowbench.lastCompile.v1',
   /** The project this browser opened last (the Registry keeps the projects). */
   openProject: 'flowbench.openProject',

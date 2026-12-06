@@ -9,6 +9,7 @@ const BASE = 'a'.repeat(40);
 
 function host(store: SqliteLogStore, clock = new TestClock()): RunHost {
   return new RunHost({
+    folderOf: (runId) => `/data/places/${runId}`,
     store,
     workers: () => ({ perform: () => new Promise<never>(() => undefined) }),
     clock,

@@ -37,7 +37,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { currentWorkflow, editor, useEditor } from '../store/editor';
 import { publishShown } from '../store/watch';
 import { addConnection, inputFor, outputFor, setPosition, wfOf, type WireEnd } from '../store/ops';
-import { useDiagnostics, errorsOf, warningsOf } from '../validate/diagnostics';
+import { useDiagnostics, errorsOf, runTodosOf, warningsOf } from '../validate/diagnostics';
 import { ValidateDrawer } from '../validate/ValidateDrawer';
 import { enterWorkflow } from './actions';
 import { useTrail } from '../shell/WorkflowNav';
@@ -275,6 +275,7 @@ function CanvasInner() {
   // The same count, in the same words, as the header uses everywhere else (the whole project).
   const errs = errorsOf(diags).length;
   const warns = warningsOf(diags).length;
+  const todos = runTodosOf(doc).length;
   const [keysOpen, setKeysOpen] = useState(false);
   const minimap = useLayout((s) => s.minimap);
 
@@ -372,9 +373,9 @@ function CanvasInner() {
       <MoreRight clear={clearArea} />
       <div className="fb-cbar is-bottom">
         <CanvasToolbar fit={() => fit()} keysOpen={keysOpen} setKeysOpen={setKeysOpen} />
-        <button type="button" className={`fb-probs${drawer ? ' is-on' : ''}`} onClick={() => editor().getState().setUi({ drawer: !drawer })} aria-expanded={drawer} data-status={errs ? 'errors' : warns ? 'warnings' : 'ok'}>
-          <Icon name={errs ? 'error' : warns ? 'warn' : 'check'} size={14} className={errs ? 'st-err' : warns ? 'st-warn' : 'st-ok'} />
-          {statusWords(errs, warns)}
+        <button type="button" className={`fb-probs${drawer ? ' is-on' : ''}`} onClick={() => editor().getState().setUi({ drawer: !drawer })} aria-expanded={drawer} data-status={errs ? 'errors' : todos ? 'todos' : warns ? 'warnings' : 'ok'}>
+          <Icon name={errs ? 'error' : todos ? 'todo' : warns ? 'warn' : 'check'} size={14} className={errs ? 'st-err' : todos ? 'st-todo' : warns ? 'st-warn' : 'st-ok'} />
+          {statusWords(errs, warns, todos)}
         </button>
       </div>
 

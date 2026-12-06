@@ -370,7 +370,7 @@ describe('one harness\'s agent checked now (ADR-0046)', () => {
     expect(await probe(fake({}), codex, {}, exits(0))).toMatchObject({ command: 'codex-acp', signIn: 'signed-in', signInBy: 'command' });
     expect(ran).toEqual([{ command: 'codex', args: ['login', 'status'], cwd: '/d' }]);
     expect(await probe(fake({}), codex, {}, exits(1))).toMatchObject({ signIn: 'signed-out', signInBy: 'command' });
-    expect(await probe(fake({}), codex, {}, exits(undefined))).toMatchObject({ signIn: 'unknown', signInBy: 'command', reason: 'its readiness command "codex" could not run' });
+    expect(await probe(fake({}), codex, {}, exits(undefined))).toMatchObject({ signIn: 'unknown', signInBy: 'command', reason: 'its readiness command "codex" could not run or did not end in time' });
     // an agent that answers auth/status is asked, never its command
     ran.length = 0;
     expect(await probe(fake({ auth: 'authenticated' }), codex, {}, exits(1))).toMatchObject({ signIn: 'signed-in', signInBy: 'agent' });

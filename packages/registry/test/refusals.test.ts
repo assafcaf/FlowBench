@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { KEY_DAYS, Registry, SqliteRegistryStore, keptSince, type RegistryStore } from '../src/index.js';
 import { changed, clock, doc, envelope, goldenDefinitions, ids, rig } from './support.js';
 
-const create = (r: ReturnType<typeof rig>, project = 'mini') => r.must('project.create', { project, name: 'Mini', doc: doc(), note: '' });
+const create = (r: ReturnType<typeof rig>, project = 'mini') => r.must('project.create', { project, name: project === 'mini' ? 'Mini' : `Mini ${project}`, doc: doc(), note: '' });
 
 async function refused(p: Promise<{ ok: true } | { ok: false; error: { code: string; message: string } }>): Promise<{ code: string; message: string }> {
   const r = await p;
@@ -219,8 +219,8 @@ describe('idempotency (G7)', () => {
     expect((await r.must('project.create', body, { key: 'same' })).revision).toBe(1);
     expect((await r.must('events.read', { after: 0 })).items).toHaveLength(1);
     // another key made the project meanwhile: taken
-    race = () => r.registry.handle(envelope('project.create', { ...body, project: 'two' }));
-    expect((await refused(r.send('project.create', { ...body, project: 'two' }))).message).toContain('is taken');
+    race = () => r.registry.handle(envelope('project.create', { ...body, project: 'two', name: 'Two' }));
+    expect((await refused(r.send('project.create', { ...body, project: 'two', name: 'Two' }))).message).toContain('is taken');
     // the project moved on meanwhile: stale
     await r.must('draft.save', { project: 'mini', expectedRevision: 1, doc: changed(doc(), 'a') });
     race = () => r.registry.handle(envelope('project.rename', { project: 'mini', expectedRevision: 2, name: 'Raced' }));
@@ -296,7 +296,7 @@ describe('failures that are not the caller\'s', () => {
     const store = new SqliteRegistryStore(':memory:');
     const errors: Error[] = [];
     const registry = new Registry({ store, definitions: goldenDefinitions(), now: clock(), newId: ids(), onError: (e) => errors.push(e), version: '0.1.0' });
-    expect(await registry.ready()).toEqual({ ok: true, value: { service: 'registry', version: '0.1.0', ready: true, checks: [{ name: 'database', ok: true }] } });
+    expect(await registry.ready()).toEqual({ ok: true, value: { service: 'registry', version: '0.1.0', ready: true, checks: [{ name: 'database', ok: true }], contracts: [REGISTRY_CONTRACT] } });
     store.close();
     const r = await registry.handle(envelope('project.list', {}));
     expect(r.ok ? '' : r.error.code).toBe('unavailable');
@@ -352,5 +352,100 @@ describe('failures that are not the caller\'s', () => {
     expect(registry.hello({ service: 'registry', contract: 'registry/1.0', client: 'web', capabilities: [] }).ok).toBe(true);
     expect(registry.hello({ service: 'registry', contract: 'registry/1.1', client: 'web', capabilities: [] }).ok).toBe(true);
     expect(registry.hello({ service: 'registry', contract: 'registry/2.0', client: 'web', capabilities: [] }).ok).toBe(false);
+  });
+});
+
+describe('project names (G17, ADR-0052)', () => {
+  const make = (r: ReturnType<typeof rig>, name: string, project?: string) => r.send('project.create', { ...(project ? { project } : {}), name, doc: doc(), note: '' });
+
+  it('a project made without an id gets one from the Registry; its name stays as typed', async () => {
+    const r = rig();
+    const p = await r.must('project.create', { name: 'Ship it: payments', doc: doc(), note: '' });
+    expect(p.project).toMatch(/^[a-z0-9][a-z0-9-]{0,63}$/);
+    expect(p.name).toBe('Ship it: payments');
+  });
+
+  it('a name a live project uses is refused on create, whatever its case and spacing, with a free one to use (REG61)', async () => {
+    const r = rig();
+    await r.must('project.create', { name: 'Ship', doc: doc(), note: '' });
+    await r.must('project.create', { name: 'Ship 2', doc: doc(), note: '' });
+    const again = await make(r, '  sHIP ');
+    expect(again.ok).toBe(false);
+    if (again.ok) return;
+    expect(again.error.code).toBe('refused');
+    expect(again.error.message).toBe('A project named "sHIP" already exists. Pick another name, such as "sHIP 3".');
+    expect(again.error.details).toEqual({ suggestion: 'sHIP 3' });
+  });
+
+  it('a numbered name suggests the next free number of its base', async () => {
+    const r = rig();
+    await r.must('project.create', { name: 'ship 2', doc: doc(), note: '' });
+    const again = await make(r, 'Ship 2');
+    expect(again.ok ? undefined : again.error.details).toEqual({ suggestion: 'Ship 3' });
+  });
+
+  it('rename and import are refused the same way; renaming to its own name in another case is allowed', async () => {
+    const r = rig();
+    const a = await r.must('project.create', { name: 'Alpha', doc: doc(), note: '' });
+    const b = await r.must('project.create', { name: 'Beta', doc: doc(), note: '' });
+    expect((await refused(r.send('project.rename', { project: b.project, expectedRevision: 1, name: 'ALPHA' }))).message).toContain('"ALPHA" already exists');
+    expect((await r.must('project.rename', { project: a.project, expectedRevision: 1, name: 'alpha' })).name).toBe('alpha');
+    const imp = await r.send('project.import', { project: 'old', name: 'beta', versions: [{ version: 1, at: '2026-11-20T10:00:00.000Z', note: '', doc: doc() }], draft: doc() });
+    expect(imp.ok ? '' : imp.error.message).toContain('"beta" already exists');
+  });
+
+  it('a deleted project frees its name, never its id', async () => {
+    const r = rig();
+    const a = await r.must('project.create', { project: 'one', name: 'One', doc: doc(), note: '' });
+    await r.must('project.delete', { project: a.project, expectedRevision: 1 });
+    expect((await r.must('project.create', { name: 'One', doc: doc(), note: '' })).name).toBe('One');
+    expect((await refused(make(r, 'Other', 'one'))).message).toContain('is taken');
+  });
+});
+
+describe('the starter project (G18, ADR-0052)', () => {
+  const starter = (r: ReturnType<typeof rig>, name = 'pad-like') => r.must('project.starter', { name, doc: doc(), note: 'Starting point' });
+
+  it('is made once, as p1, and every later ask gets that same project (REG62)', async () => {
+    const r = rig();
+    const first = await starter(r);
+    expect(first).toMatchObject({ made: true, project: { project: 'p1', name: 'pad-like', revision: 1, latest: 1 } });
+    const again = await starter(r, 'Another name');
+    expect(again).toEqual({ made: false, project: first.project });
+    expect((await r.must('project.list', { limit: 10 })).items.map((p) => p.project)).toEqual(['p1']);
+  });
+
+  it('asked by many tabs at once, makes one project and gives each the same answer', async () => {
+    const r = rig();
+    const answers = await Promise.all([1, 2, 3, 4].map(() => starter(r)));
+    expect(answers.filter((a) => a.made)).toHaveLength(1);
+    expect(new Set(answers.map((a) => a.project.project))).toEqual(new Set(['p1']));
+    expect((await r.must('project.list', { limit: 10 })).items).toHaveLength(1);
+  });
+
+  it('a starter that read no project but lost the write to another gets the other one', async () => {
+    // The store says "no project" once after one exists: the read-then-write race, made certain.
+    class Blind extends SqliteRegistryStore {
+      blind = 1;
+      override projects(after: string | undefined, limit: number) {
+        return this.blind-- > 0 ? Promise.resolve([]) : super.projects(after, limit);
+      }
+    }
+    const r = rig({ store: new Blind(':memory:') });
+    const other = await r.must('project.create', { project: 'theirs', name: 'Theirs', doc: doc(), note: '' });
+    expect(await starter(r)).toEqual({ made: false, project: other });
+    expect((await r.must('project.list', { limit: 10 })).items.map((p) => p.project)).toEqual(['theirs']);
+  });
+
+  it('is not made when any live project exists, and takes a new id when p1 was used and deleted', async () => {
+    const r = rig();
+    const mine = await r.must('project.create', { name: 'Mine', doc: doc(), note: '' });
+    expect(await starter(r)).toEqual({ made: false, project: mine });
+    const r2 = rig();
+    await r2.must('project.create', { project: 'p1', name: 'Old', doc: doc(), note: '' });
+    await r2.must('project.delete', { project: 'p1', expectedRevision: 1 });
+    const made = await starter(r2);
+    expect(made.made).toBe(true);
+    expect(made.project.project).not.toBe('p1');
   });
 });

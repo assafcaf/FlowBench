@@ -8,7 +8,7 @@
  * out twice. What the engine's state does not keep (when things happened, what agents said, the
  * tries a loop has gone back) is kept here, every list bounded (R5).
  */
-import { checkEvent, checkRunPlan, type EffectInput, type EngineEvent, type InstanceId, type PlanStep, type PlanWf, type RunPlanContract, type ScopeId } from '@flowbench/contracts';
+import { isImportedStart, isSkipped, readEngineEvent, checkRunPlan, type EffectInput, type EngineEvent, type InstanceId, type PlanStep, type PlanWf, type RunPlanContract, type ScopeId } from '@flowbench/contracts';
 import { EngineFault, apply as applyCore, childScope, emptyState, haltActions, haltTarget, inFlight, instId, label, parseInst, planStep, type HaltOption, type InstState, type RunState as CoreState } from '@flowbench/engine';
 import type { AnswerOption, CopyMerge, CopyPass, CopyRow, CopySet, Lane, NeedsItem, PlanEntry, RunState, RunSummary, RunView, StepRef, StepRow, StepStatus, TranscriptLine } from '@flowbench/schema/runs';
 import { endState } from './end.js';
@@ -176,13 +176,21 @@ export class RunFold {
   }
 
   private applyNow(line: unknown): void {
-    const r = checkEvent(line);
+    // an imported run's log (import/0) is not an engine log: importedView reads it
+    if (isImportedStart(line)) throw new RunViewFault('invalid', 'this is an imported run\'s log (import/0): it is read as an imported run, not folded as an engine log.');
+    // ADR-0055: the view reads the log as a client: an event type a newer engine added keeps its place and changes nothing
+    const r = readEngineEvent(line);
     if (!r.ok) throw new RunViewFault('invalid', `a line is not a valid engine event: ${r.error.message}`);
     const e = r.value;
     const next = this.core.seq + 1;
     if (e.seq < next) throw new RunViewFault('repeat', `seq ${String(e.seq)} came again after seq ${String(this.core.seq)}.`);
     if (e.seq > next) throw new RunViewFault('gap', `seq ${String(e.seq)} came after seq ${String(this.core.seq)}; seq ${String(next)} is missing.`);
     room(this.core.seq, this.limits.events, 'The events of the run');
+    if (isSkipped(e)) {
+      this.core.seq = e.seq;
+      this.lastAt = e.at;
+      return;
+    }
     if (e.type === 'RunStarted') {
       const plan = checkRunPlan(e.plan, e.workflow);
       if (!plan.ok) throw new RunViewFault('invalid', `the plan in RunStarted does not hold: ${plan.error.message}`);

@@ -18,7 +18,8 @@ import { useStore } from 'zustand';
 import { editor, type Draft, type EditorState } from './editor';
 import { changeSummary, exampleDoc, layoutOnly, type SavedVersion } from './persist';
 import { newWorkflow } from '@flowbench/core';
-import { newLayout, slugify, uniqueName } from './ops';
+import { newLayout, slugify } from './ops';
+import { projectNameKey } from '@flowbench/contracts';
 import { versions } from './versions';
 import type { Route } from './route';
 import { fromDoc, registryClient, RegistryError, type RegistryClient } from '../registry/client';
@@ -107,21 +108,51 @@ export async function refreshProjects(): Promise<void> {
   });
 }
 
-/** Make a project; a taken id (ids are never reused) moves on to the next free one. */
-async function makeProject(name: string, doc: WorkflowFile, want = slugify(name, 'project').slice(0, 60)): Promise<string> {
-  const taken = projects.getState().items.map((p) => p.id);
-  let id = uniqueName(want, taken);
-  for (let i = 0; ; i++) {
-    try {
-      await client.createProject(id, (doc.harness.name || name).trim() || id, doc, 'Starting point');
-      return id;
-    } catch (e) {
-      if (i >= 5 || !(e instanceof RegistryError) || e.code !== 'refused' || !/taken/.test(e.message)) throw e;
-      taken.push(id);
-      id = uniqueName(want, taken);
-    }
+/** Make a project named `name` as typed; the Registry makes its id (ADR-0052). */
+async function makeProject(name: string, doc: WorkflowFile): Promise<string> {
+  return (await client.createProject(undefined, name.trim(), doc, 'Starting point')).project;
+}
+
+/** The free name the Registry suggests when a name is in use (G17), if that is why it refused. */
+export function suggestedName(e: unknown): string | undefined {
+  if (!(e instanceof RegistryError) || e.code !== 'refused') return undefined;
+  const s = e.error.details?.['suggestion'];
+  return typeof s === 'string' ? s : undefined;
+}
+
+/** Renames the open project (ADR-0052: free text). A name another project uses is refused, with
+ *  the Registry's suggestion offered. */
+export async function renameProject(name: string): Promise<void> {
+  const p = open;
+  const st = editor().getState();
+  if (!p) return;
+  try {
+    await flushRegistry();
+    const r = await client.renameProject(p.id, p.revision, name);
+    p.revision = r.revision;
+    p.name = r.name;
+    await refreshProjects();
+    st.toast(`Renamed the project to "${r.name}"`);
+  } catch (e) {
+    const other = suggestedName(e);
+    if (other) st.toast(`Not renamed. ${said(e)}`, { label: `Use "${other}"`, run: () => void renameProject(other) });
+    else st.toast(`Not renamed. ${said(e)}`);
   }
 }
+
+/** `name`, or the first free "<name> <n>" when a project in the list has it (the Registry's own rule, G17). */
+function freeName(name: string): string {
+  const key = projectNameKey;
+  const used = new Set(projects.getState().items.map((p) => key(p.name)));
+  if (!used.has(key(name))) return name.trim();
+  const base = name.trim().replace(/\s+\d+$/u, '');
+  let n = 2;
+  while (used.has(key(`${base} ${String(n)}`))) n++; // ends: each pass skips one used name
+  return `${base} ${String(n)}`;
+}
+
+/** The open project's name, as the person typed it (never its id or its harness name). */
+export const useProjectName = (): string => useProjects((r) => r.items.find((p) => p.id === r.current)?.name ?? '');
 
 /**
  * First load: import this browser's old storage once, read the projects (an empty Registry gets
@@ -132,9 +163,9 @@ export async function bootRegistry(o: { storage?: KeyStore | undefined; preferre
   const report = await importLegacy(client, o.storage, exampleDoc());
   await refreshProjects();
   if (!projects.getState().items.length) {
-    // The example, as project p1 (the id the old app gave the first project).
+    // The example as the starter project: the Registry makes it once, and every tab that asks gets that one (G18).
     const d = exampleDoc();
-    await makeProject(d.harness.name, d, 'p1');
+    await client.starterProject(d.harness.name, d, 'Starting point');
     await refreshProjects();
   }
   const items = projects.getState().items;
@@ -220,13 +251,6 @@ async function publish(doc: WorkflowFile, note: string): Promise<void> {
   versions.getState().set([{ id: `${p.id}@v${v.version}`, n: v.version, at: Date.parse(v.publishedAt), note: v.note, hash: v.hash, doc }, ...versions.getState().list]);
   // The number is the Registry's (another tab may have saved meanwhile): said only now that it is known.
   editor().getState().toast(`Saved ${versionWord(v.version)}`);
-  // The project's name follows its harness name.
-  const name = doc.harness.name.trim();
-  if (name && name !== p.name) {
-    const r = await client.renameProject(p.id, p.revision, name);
-    p.revision = r.revision;
-    p.name = r.name;
-  }
   void refreshProjects().catch(() => {});
 }
 
@@ -375,16 +399,34 @@ export function openProjectAt(id: string, route: Route): Promise<boolean> | void
   return openProject(id, route);
 }
 
-/** Create a project and open it. Resolves with its id (undefined when it was not made). */
-export async function createProject(name: string, doc: WorkflowFile = blankProject(name)): Promise<string | undefined> {
+/**
+ * Create a project and open it. Resolves with its id (undefined when it was not made). A name in
+ * use (G17) is said, with the Registry's free one offered; with `freeName` (a name nobody typed:
+ * the example, a file's name) that free one is taken at once.
+ */
+/** How many names one free-name create tries before it gives up and says so (every loop bounded). */
+export const FREE_NAME_TRIES = 10;
+
+export async function createProject(name: string, doc: WorkflowFile = blankProject(name), o: { freeName?: boolean; tried?: number } = {}): Promise<string | undefined> {
   if (refuseWhileDraft()) return undefined;
   let id: string;
   try {
     await flushRegistry();
-    id = await makeProject(name, doc);
+    id = await makeProject(o.freeName ? freeName(name) : name, doc);
     await refreshProjects();
   } catch (e) {
-    editor().getState().toast(`The project was not made. ${said(e)}`);
+    const other = suggestedName(e);
+    // Another tab took the name meanwhile: take the Registry's suggestion, still as a free name, so a
+    // third tab taking that one too is answered the same way, up to FREE_NAME_TRIES names.
+    const tried = (o.tried ?? 0) + 1;
+    if (other && o.freeName && tried < FREE_NAME_TRIES) return createProject(other, doc, { ...o, tried });
+    if (other && o.freeName) {
+      editor().getState().toast(`The project was not made: ${String(FREE_NAME_TRIES)} free names in a row were taken by others meanwhile. Try again.`);
+      return undefined;
+    }
+    // A name in use: say so, and offer the free one the Registry suggests (G17).
+    if (other) editor().getState().toast(`The project was not made. ${said(e)}`, { label: `Use "${other}"`, run: () => void createProject(other, doc) });
+    else editor().getState().toast(`The project was not made. ${said(e)}`);
     return undefined;
   }
   return (await openProject(id)) ? id : undefined;

@@ -24,12 +24,23 @@ export function parseVersion(v: string): Version | undefined {
   return { service, major: Number(major), minor: Number(g?.['minor'] ?? 0) };
 }
 
+/**
+ * A version of the same service and major as `version`, at any minor (ADR-0055): what a record
+ * names as the contract that wrote it, so a newer minor reads an older one's records and back.
+ */
+export function sameMajor(version: string): z.ZodString {
+  const want = parseVersion(version);
+  if (want === undefined) throw new Error(`sameMajor(): "${version}" is not <service>/<major>.<minor>`);
+  const label = `${want.service}/${String(want.major)}`;
+  return z.string().regex(new RegExp(`^${want.service}/${String(want.major)}(\\.\\d+)?$`), `a ${label} version (${label}.<minor>)`);
+}
+
 /** Who sends: the client (web, cli, mcp, a service) and, when a person acted, who. */
-export const Actor = z.object({ client: z.string().min(1), person: z.string().optional() });
+export const Actor = z.strictObject({ client: z.string().min(1), person: z.string().optional() });
 export type Actor = z.infer<typeof Actor>;
 
 /** The first message when two parts meet. */
-export const Hello = z.object({
+export const Hello = z.strictObject({
   service: z.string().min(1),
   contract: ContractVersion,
   client: z.string().min(1),
@@ -41,20 +52,56 @@ export type HelloAnswer =
   | { ok: true; contract: string; capabilities: string[] }
   | { ok: false; error: ServiceError & { code: 'incompatible' }; supported: string[] };
 
+/** How each FlowBench part is named to a person, by the name it gives in a hello or a client header. */
+const PART_NAMES: Readonly<Record<string, string>> = {
+  web: 'the web app',
+  gateway: 'the Gateway',
+  engine: 'the engine',
+  'engine-api': 'the engine',
+  assistant: 'the Assistant',
+  'assistant-api': 'the Assistant',
+  registry: 'the Registry',
+  library: 'the Library',
+  compiler: 'the Compiler',
+  cli: 'the command line',
+  mcp: 'the MCP server',
+  worker: 'the engine\'s worker',
+  api: 'the client',
+};
+/** A part's plain name ("the engine"); a name FlowBench does not know is quoted as given. */
+export const partName = (id: string): string => PART_NAMES[id] ?? `"${id}"`;
+const upper = (s: string): string => `${s.charAt(0).toUpperCase()}${s.slice(1)}`;
+/** A part's plain name to start a sentence with ("The engine"). */
+export const partTitle = (id: string): string => upper(partName(id));
+
 /**
- * The answer to a hello: the same service and major, at a minor at least the client's, is
- * accepted (a newer minor only adds, so it has all the client needs; an older one lacks what the
- * client may use: finding F18). Anything else is refused, naming what the service speaks.
+ * Whether `client`, which speaks `wants`, can use `service`, which speaks `speaks` (ADR-0055): the
+ * same contract and major, at a minor at least the client's (a newer minor only adds, so it has
+ * all the client needs; an older one lacks what the client may use: finding F18). A mismatch is
+ * said in plain words, naming both sides and the fix: restart the older one, so both run the same
+ * FlowBench version. Used by every hello, every contract header and every readiness check.
  */
+export function compatibility(client: string, wants: string, service: string, speaks: readonly string[]): Result<string> {
+  const want = parseVersion(wants);
+  const who = upper(partName(client));
+  const them = partName(service);
+  if (want === undefined) return fail('incompatible', `${who} names its contract "${wants}", which is not <service>/<major>.<minor>; ${them} speaks ${speaks.join(', ')}. Restart ${partName(client)} so both run the same FlowBench version.`);
+  const same = speaks.map(parseVersion).filter((v): v is Version => v !== undefined && v.service === want.service);
+  const at = same.find((v) => v.major === want.major);
+  if (at !== undefined && at.minor >= want.minor) return ok(`${at.service}/${String(at.major)}.${String(at.minor)}`);
+  const have = at ?? same[0];
+  if (have === undefined) return fail('incompatible', `${who} speaks ${wants}, and ${them} does not speak ${want.service} at all (it speaks ${speaks.join(', ') || 'nothing'}). Check that ${partName(client)} is pointed at ${partName(want.service)}.`);
+  const older = have.major !== want.major ? (have.major < want.major ? service : client) : service;
+  const says = have.major !== want.major ? `${who} speaks ${want.service} ${String(want.major)}, ${them} speaks ${String(have.major)}` : `${who} needs ${want.service} ${String(want.major)}.${String(want.minor)}, ${them} speaks ${String(have.major)}.${String(have.minor)}`;
+  return fail('incompatible', `${says}: restart ${partName(older)} so both run the same FlowBench version.`, { wants, speaks: [...speaks] });
+}
+
+/** The answer to a hello: welcome when `compatibility` holds, else refused with its words, naming what the service speaks. */
 export function welcome(hello: Hello, speaks: string, capabilities: string[] = []): HelloAnswer {
-  const want = parseVersion(hello.contract);
-  const have = parseVersion(speaks);
-  if (want && have && want.service === have.service && want.major === have.major && want.minor <= have.minor && hello.service === have.service) return { ok: true, contract: speaks, capabilities };
-  return {
-    ok: false,
-    error: { code: 'incompatible', message: `${hello.client} speaks ${hello.contract}; ${have?.service ?? hello.service} speaks ${speaks}. Update the older one.`, retryable: false },
-    supported: [speaks],
-  };
+  const here = parseVersion(speaks)?.service ?? hello.service;
+  const c = hello.service === here ? compatibility(hello.client, hello.contract, here, [speaks]) : fail('incompatible', `${upper(partName(hello.client))} asked for ${partName(hello.service)}, and this is ${partName(here)}. Check where ${partName(hello.client)} is pointed.`);
+  if (c.ok) return { ok: true, contract: speaks, capabilities };
+  return { ok: false, error: { code: 'incompatible', message: c.error.message, retryable: false }, supported: [speaks] };
 }
 
 /** A command (changes state, idempotent by its key) or a query (changes nothing). */
@@ -151,7 +198,7 @@ export function check<S extends z.ZodType>(schema: S, body: unknown): Result<z.i
 }
 
 /** What is wrong, field by field: the first three issues, each as `<where>: <what>` (a schema failure has at least one). */
-export function issuesText(issues: ReadonlyArray<{ path: ReadonlyArray<PropertyKey>; message: string }>): string {
-  const shown = issues.slice(0, 3).map((x) => `${x.path.length ? x.path.map(String).join('.') : 'the request'}: ${x.message}`);
+export function issuesText(issues: ReadonlyArray<{ path: ReadonlyArray<PropertyKey>; message: string }>, whole = 'the request'): string {
+  const shown = issues.slice(0, 3).map((x) => `${x.path.length ? x.path.map(String).join('.') : whole}: ${x.message}`);
   return `${shown.join('; ')}${issues.length > 3 ? `; and ${String(issues.length - 3)} more` : ''}`;
 }

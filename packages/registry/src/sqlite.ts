@@ -18,7 +18,7 @@ import { dirname } from 'node:path';
 import Database from 'better-sqlite3';
 import { Problem, RegistryEvent, RunPlanSchema, WorkflowDocument, type Probe } from '@flowbench/contracts';
 import { z } from 'zod';
-import type { CatalogRow, Compiled, ProjectRow, Recalled, RegistryStore, VersionHead, VersionRow, Write, WriteOutcome } from './store.js';
+import { nameKey, type CatalogRow, type Compiled, type ProjectRow, type Recalled, type RegistryStore, type VersionHead, type VersionRow, type Write, type WriteOutcome } from './store.js';
 
 /** The schema this code writes; a database of another version is refused, never guessed at (G9). */
 export const SCHEMA_VERSION = '2';
@@ -108,6 +108,7 @@ const headOf = (r: z.infer<typeof HeadSql>): VersionHead => ({
   runnable: r.runnable === 1,
 });
 
+const NameSql = z.strictObject({ name: z.string() });
 const PROJECT_COLUMNS = 'project, name, revision, latest, latest_hash, based_on, draft_hash, saved_at, created_at, updated_at, deleted_at';
 const HEAD_COLUMNS = 'project, version, hash, note, published_at, by_whom, compiler, runnable';
 
@@ -188,6 +189,8 @@ export class SqliteRegistryStore implements RegistryStore {
     const forget = this.db.prepare('DELETE FROM requests WHERE at < ?');
     const revision = this.db.prepare('SELECT revision FROM projects WHERE project = ?');
     const lastSeq = this.db.prepare('SELECT COALESCE(MAX(seq), 0) AS seq FROM events');
+    const anyLive = this.db.prepare('SELECT 1 AS one FROM projects WHERE deleted_at IS NULL LIMIT 1');
+    const otherNames = this.db.prepare('SELECT name FROM projects WHERE deleted_at IS NULL AND project != ?');
     const insertProject = this.db.prepare(
       `INSERT INTO projects (${PROJECT_COLUMNS}, draft_doc) VALUES (@project, @name, @revision, @latest, @latestHash, @basedOn, @draftHash, @savedAt, @createdAt, @updatedAt, @deletedAt, @draftDoc)`,
     );
@@ -208,9 +211,15 @@ export class SqliteRegistryStore implements RegistryStore {
         const r = proven(RecallSql, kept, `the answer kept for a request key`);
         return { kind: 'replay', recalled: { requestHash: r.request_hash, answer: json(z.unknown(), r.answer, 'a kept answer') } };
       }
+      if (change.expected === 'first' && anyLive.get() !== undefined) return { kind: 'notFirst' };
       const now = revision.get(change.project.project);
       const p = change.project;
-      if (change.expected === 'new') {
+      if (change.uniqueName) {
+        const names = otherNames.all(p.project).map((r) => proven(NameSql, r, 'a project name').name);
+        const want = nameKey(p.name);
+        if (names.some((n) => nameKey(n) === want)) return { kind: 'nameTaken', names };
+      }
+      if (change.expected === 'new' || change.expected === 'first') {
         if (now !== undefined) return { kind: 'taken' };
         if (change.draft === undefined) throw new RegistryStoreError(`A new project (${p.project}) must come with its draft.`);
         insertProject.run({ ...p, draftDoc: change.draft.text });

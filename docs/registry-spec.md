@@ -1,10 +1,10 @@
 # The Registry (`registry/1`)
 
-The Registry keeps what people design: projects, the one shared draft of each, and the versions they publish. It keeps them in its own database, and nothing else reads that database (ADR-0008). Every client reaches it only through the `registry/1.1` contract (ADR-0003). This file is the contract the code and its tests hold to (rule D1).
+The Registry keeps what people design: projects, the one shared draft of each, and the versions they publish. It keeps them in its own database, and nothing else reads that database (ADR-0008). Every client reaches it only through the `registry/1.2` contract (ADR-0003). This file is the contract the code and its tests hold to (rule D1).
 
 - **Contract:** `packages/contracts/src/registry.ts`.
 - **Service:** `packages/registry` (`Registry.handle`, `SqliteRegistryStore`, `openRegistry`).
-- **Decision:** ADR-0013. **Failure modes:** `docs/failure-modes/registry.md`. **Assumptions:** G1–G16 in `docs/assumptions.md`.
+- **Decision:** ADR-0013. **Failure modes:** `docs/failure-modes/registry.md`. **Assumptions:** G1–G18 in `docs/assumptions.md`.
 
 ## 1. What it keeps, and what it does not
 
@@ -30,6 +30,7 @@ Every request is an envelope (`RequestEnvelope`), proven first. Its `type` names
 | `project.rename` | Renames the project. | `ProjectSummary` |
 | `project.delete` | Retires the project (G8). | `{project, revision}` |
 | `project.import` | Brings a project with its history, once, from the old app's browser storage. | `ProjectSummary` |
+| `project.starter` | The first project, made once by the Registry when it has none; every caller gets the same one (G18). | `{made, project: ProjectSummary}` |
 
 | Query | Answers |
 |---|---|
@@ -163,4 +164,6 @@ Each browser's storage is imported once with `project.import`, keyed by a hash o
 | REG58 | A key is kept 7 days, then forgotten: the same request replays until then, and afterwards the key names a new request (G7, P11). | `packages/registry/test/refusals.test.ts` › a key is kept 7 days, then forgotten, as the engine keeps its own (REG58, G7, P11) | — |
 | REG59 | The age is worked out from the clock the Registry is given; a clock that is not ISO 8601 is a fault (G7). | `packages/registry/test/refusals.test.ts` › the age is worked out from the clock it is given, and a clock that is not ISO 8601 is a fault (REG59, G7) | — |
 | REG60 | A schema 1 file is upgraded in place when the Registry is opened with its clock: a copy is kept as `<file>.schema-1.bak`, the data is unchanged, and a key kept from schema 1 replays for 7 more days; a schema it does not know is still refused (G9). | `packages/registry/test/store.test.ts` › upgrades a schema 1 file in place when it is given the clock, keeping a copy (REG60, G9); `packages/registry/test/store.test.ts` › still refuses a schema it does not know, even with the clock (REG60, G9) | — |
+| REG61 | A project's name is unique among live projects, compared without case or extra spaces; create, rename and import with a name in use are refused with a free one to use; `project.create` may leave the id to the Registry (G17, ADR-0052). | `packages/registry/test/refusals.test.ts` › a name a live project uses is refused on create, whatever its case and spacing, with a free one to use (REG61) | — |
+| REG62 | The starter project is made by the Registry, once, inside the write: `project.starter` makes it (as `p1`, or a new id if `p1` was used) only when no live project exists, and otherwise answers with the first live project and `made: false`, so every tab that asks gets the same project and none is refused (G18, ADR-0052). | `packages/registry/test/refusals.test.ts` › is made once, as p1, and every later ask gets that same project (REG62); `packages/registry/test/refusals.test.ts` › asked by many tabs at once, makes one project and gives each the same answer; `packages/registry/test/refusals.test.ts` › a starter that read no project but lost the write to another gets the other one | — |
 | REG57 | A request envelope is strict; its body is left for its type. | `packages/contracts/test/registry.test.ts` › a request envelope is strict, and its body is left for its type (REG57) | — |

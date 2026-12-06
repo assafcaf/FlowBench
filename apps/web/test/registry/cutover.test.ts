@@ -176,7 +176,9 @@ describe('projects', () => {
   let made = '';
   it('creates a blank project and opens it; switching back keeps both', async () => {
     made = (await P.createProject('Data pipeline'))!;
-    expect(made).toBe('data-pipeline');
+    // the id is the Registry's; the name stays as typed (ADR-0052)
+    expect(made).toMatch(/^[a-z0-9][a-z0-9-]*$/);
+    expect(P.projects.getState().items.find((p) => p.id === made)?.name).toBe('Data pipeline');
     expect(P.projects.getState().current).toBe(made);
     expect(editor().getState().doc.workflows.map((w) => w.id)).toEqual(['main']);
     expect(versions.getState().list.map((v) => v.n)).toEqual([1]);
@@ -184,6 +186,39 @@ describe('projects', () => {
     expect(describe_(editor().getState().doc)).toBe('v2');
     expect(versions.getState().list.map((v) => v.n)).toEqual([3, 2, 1]);
     expect(P.projectDoc(made)?.harness.name).toBe('data-pipeline');
+  });
+
+  it('a name in use is refused, offering the free one the Registry suggests', async () => {
+    expect(await P.createProject('data PIPELINE')).toBeUndefined();
+    const t = editor().getState().ui.toast!;
+    expect(t.text).toMatch(/"data PIPELINE" already exists/);
+    expect(t.action?.label).toBe('Use "data PIPELINE 2"');
+    expect(P.projects.getState().current).toBe('q1');
+  });
+
+  it('a free-name create that keeps losing the name to another tab stops after a fixed number of tries', async () => {
+    const fresh = inProcess();
+    const rival = fresh.other();
+    let creates = 0;
+    // Another tab always takes the name this one is about to use, just before it does.
+    const racing: typeof fresh.transport = async (req, key) => {
+      if (req.type === 'project.create') {
+        creates++;
+        const b: unknown = req.body;
+        if (typeof b !== 'object' || b === null || !('name' in b) || typeof b.name !== 'string') throw new Error('project.create sent no name.');
+        await rival.createProject(undefined, b.name, exampleDoc(), 'theirs');
+      }
+      return fresh.transport(req, key);
+    };
+    P.setRegistryClient(registryClient(racing));
+    try {
+      expect(await P.createProject('Race', exampleDoc(), { freeName: true })).toBeUndefined();
+      expect(creates).toBe(P.FREE_NAME_TRIES);
+      expect(toast()).toMatch(/10 free names in a row were taken/);
+    } finally {
+      P.setRegistryClient(registryClient(r.transport));
+      await P.refreshProjects();
+    }
   });
 
   it('refuses to switch while a draft is open, but opens another project\'s run', async () => {

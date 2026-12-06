@@ -57,6 +57,22 @@ describe('RR1 the review takes the same log as the view, with the same refusals'
     expect(() => g.review()).toThrow(/broke this review/);
   });
 
+  it('RR1, ADR-0055: a line of a type a newer engine added keeps its place in the review and changes nothing; an imported log is refused', async () => {
+    const d = await drive(reviewPlan());
+    const whole = new ReviewFold();
+    for (const e of d.log) whole.apply(e);
+    const f = new ReviewFold();
+    const [first, ...rest] = d.log;
+    f.apply(present(first, 'the first event'));
+    f.apply({ type: 'SomethingNewer', seq: 2, at: present(first, 'the first event').at });
+    for (const e of rest) f.apply({ ...e, seq: e.seq + 1 });
+    expect(f.seq).toBe(d.log.length + 1);
+    expect(f.review().checks).toEqual(whole.review().checks);
+    expect(() => {
+      new ReviewFold().apply({ type: 'RunImported', seq: 1, at: '2026-01-01T09:00:00.000Z' });
+    }).toThrow(/imported run/);
+  });
+
   it('RR1: a review before RunStarted is refused by name', () => {
     expect(() => new ReviewFold().review()).toThrow(/has not started/);
   });

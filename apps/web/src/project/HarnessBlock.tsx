@@ -6,9 +6,11 @@
  * it is never a control. Hints only while editing, where a user can't see the fact.
  */
 import type { WorkflowFile } from '@flowbench/schema';
+import { useEffect, useState } from 'react';
 import { editor, useEditor } from '../store/editor';
+import { renameProject, useProjectName } from '../store/projects';
 import { slugify } from '../store/ops';
-import { Segmented, TextInput } from '../ui/controls';
+import { Button, Segmented, TextInput } from '../ui/controls';
 import { Icon } from '../ui/Icon';
 import { TARGET_NAME, aliasesInUse, setTargetModel, targetsOf } from '../targets/targets';
 import { TargetToggles } from '../targets/TargetToggles';
@@ -18,7 +20,39 @@ const SCOPE = { compile: 'Baked in', target: 'Per repo' } as const;
 
 export function HarnessIdentityBlock({ doc }: { doc: WorkflowFile }) {
   const open = useEditor((st) => !!st.draft);
-  return open ? <SettingsForm doc={doc} /> : <SettingsView doc={doc} />;
+  return (
+    <>
+      <ProjectName />
+      {open ? <SettingsForm doc={doc} /> : <SettingsView doc={doc} />}
+    </>
+  );
+}
+
+/** The project's name, as people see it in lists (ADR-0052): free text, its own change (not part
+ *  of the draft). A name another project uses is refused with a free one to use instead. */
+function ProjectName() {
+  const name = useProjectName();
+  const [v, setV] = useState(name);
+  useEffect(() => setV(name), [name]);
+  const changed = v.trim() !== '' && v.trim() !== name;
+  return (
+    <form
+      className="x-sec x-projname"
+      aria-label="Project name"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (changed) void renameProject(v.trim());
+      }}
+    >
+      <label>
+        <span className="x-l">Project name</span>
+        <input className="fb-input" value={v} aria-label="Project name" onChange={(e) => setV(e.target.value)} />
+      </label>
+      <Button small type="submit" disabled={!changed}>
+        Rename
+      </Button>
+    </form>
+  );
 }
 
 /** Locked: the same rows as plain text; empty values are left out. */
@@ -30,7 +64,7 @@ function SettingsView({ doc }: { doc: WorkflowFile }) {
   return (
     <section className="x-sec x-harness is-locked" aria-label="Settings">
       <dl className="x-grid">
-        <dt>Name</dt>
+        <dt>Harness name</dt>
         <dd>
           <code>{doc.harness.name}</code>
         </dd>
@@ -116,7 +150,7 @@ function SettingsForm({ doc }: { doc: WorkflowFile }) {
   return (
     <section className="x-sec x-harness" aria-label="Settings">
       <dl className="x-grid">
-        <dt>Name</dt>
+        <dt>Harness name</dt>
         <dd>
           <TextInput mono ariaLabel="Harness name" value={doc.harness.name} onChange={(v) => edit((d) => (d.harness.name = slugify(v, 'harness')), 'h/name')} />
         </dd>

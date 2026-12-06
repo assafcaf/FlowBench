@@ -11,7 +11,7 @@
  * What each answers is outside input (R4): its shape is proven here. A port that breaks its contract
  * is a fault (`PortFault`), said plainly; nothing is kept and nothing is passed on.
  */
-import { CatalogEntry, DefinitionProblem, FindReason, LIBRARY_LIMITS, ProjectId, issuesText, type Definition, type EntityKind, type WorkflowDocument } from '@flowbench/contracts';
+import { CatalogEntry, DefinitionProblem, FindReason, LIBRARY_LIMITS, ProjectId, check, readAnswer, type Definition, type EntityKind, type WorkflowDocument } from '@flowbench/contracts';
 import { z } from 'zod';
 
 export interface Judge {
@@ -58,9 +58,10 @@ export type Verdict = { ok: true } | { ok: false; problems: [z.infer<typeof Defi
 
 /** Ask the Judge and prove its answer. More problems than a refusal names (L6) end with one that says how many were left out. */
 export async function judged(judge: Judge, kind: EntityKind, definition: Definition): Promise<Verdict> {
-  const answer = Verdict.safeParse(await judge.check(kind, definition));
-  if (!answer.success) throw new PortFault(`The judge ${judge.judge} answered in a shape the Library does not read: ${issuesText(answer.error.issues)}.`);
-  const a = answer.data;
+  // the judge runs in this process, on the same code: its answer is held to the contract exactly
+  const answer = check(Verdict, await judge.check(kind, definition));
+  if (!answer.ok) throw new PortFault(`The judge ${judge.judge} answered in a shape the Library does not read: ${answer.error.message}`);
+  const a = answer.value;
   if (a.ok) return a;
   const max = LIBRARY_LIMITS.problems;
   if (a.problems.length <= max) return a;
@@ -83,9 +84,10 @@ export async function readCatalog(catalog: Catalog, project: string | undefined)
   // Bounded (R5): every page moves past at least one project, and the loop stops at CATALOG_PAGES pages.
   for (let pages = 0; pages < CATALOG_PAGES; pages++) {
     const raw = await catalog.page(after, LIBRARY_LIMITS.page);
-    const page = CatalogPage.safeParse(raw);
-    if (!page.success) throw new PortFault(`The Registry's catalog answered in a shape the Library does not read: ${issuesText(page.error.issues)}.`);
-    for (const e of page.data.items) {
+    // ADR-0055: a field a newer Registry added is dropped, never a reason to refuse its answer
+    const page = readAnswer(CatalogPage, raw);
+    if (!page.ok) throw new PortFault(`The Registry's catalog answered in a shape the Library does not read: ${page.error.message}`);
+    for (const e of page.value.items) {
       if (after !== undefined && e.project <= after) throw new PortFault(`The Registry's catalog gave ${e.project} after ${after}; its pages must rise in id order.`);
       after = e.project;
       const c = { project: e.project, projectName: e.name, version: e.version, doc: e.doc };
@@ -98,8 +100,8 @@ export async function readCatalog(catalog: Catalog, project: string | undefined)
       if (candidates.length === LIBRARY_LIMITS.catalogProjects) return { candidates, complete: false };
       candidates.push(c);
     }
-    if (page.data.next === undefined) return { candidates, complete: true };
-    if (page.data.items.length === 0) throw new PortFault(`The Registry's catalog gave an empty page with a next page after it.`);
+    if (page.value.next === undefined) return { candidates, complete: true };
+    if (page.value.items.length === 0) throw new PortFault(`The Registry's catalog gave an empty page with a next page after it.`);
   }
   throw new PortFault(`The Registry's catalog gave more than ${String(CATALOG_PAGES)} pages without ending.`);
 }
@@ -118,12 +120,13 @@ export type RankedHit = z.infer<typeof Ranked>[number];
 
 /** Ask the Ranker and prove its answer: at most `limit` hits, each naming a candidate's project and one of its workflows, never one twice. */
 export async function ranked(ranker: Ranker, query: string, candidates: readonly Candidate[], limit: number): Promise<RankedHit[]> {
-  const answer = Ranked.safeParse(await ranker.rank(query, candidates, limit));
-  if (!answer.success) throw new PortFault(`The ranker ${ranker.ranker} answered in a shape the Library does not read: ${issuesText(answer.error.issues)}.`);
-  if (answer.data.length > limit) throw new PortFault(`The ranker ${ranker.ranker} gave ${String(answer.data.length)} hits where at most ${String(limit)} were asked for.`);
+  // the ranker runs in this process, on the same code: its answer is held to the contract exactly
+  const answer = check(Ranked, await ranker.rank(query, candidates, limit));
+  if (!answer.ok) throw new PortFault(`The ranker ${ranker.ranker} answered in a shape the Library does not read: ${answer.error.message}`);
+  if (answer.value.length > limit) throw new PortFault(`The ranker ${ranker.ranker} gave ${String(answer.value.length)} hits where at most ${String(limit)} were asked for.`);
   const byProject = new Map(candidates.map((c) => [c.project, c]));
   const seen = new Set<string>();
-  for (const h of answer.data) {
+  for (const h of answer.value) {
     const c = byProject.get(h.project);
     // A ranker can never invent a workflow: every hit names one that was handed to it.
     if (c === undefined) throw new PortFault(`The ranker ${ranker.ranker} named project ${h.project}, which was not searched.`);
@@ -132,5 +135,5 @@ export async function ranked(ranker: Ranker, query: string, candidates: readonly
     if (seen.has(key)) throw new PortFault(`The ranker ${ranker.ranker} named ${key} twice.`);
     seen.add(key);
   }
-  return answer.data;
+  return answer.value;
 }

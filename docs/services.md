@@ -73,7 +73,7 @@ Cylinders keep data. The Gateway calls the Registry, the Library and the Compile
 
 ## How the services talk
 
-- **Contracts.** Each service's requests, answers and events are typed and versioned in `packages/contracts`. Both sides prove every message.
+- **Contracts.** Each service's requests, answers and events are typed and versioned in `packages/contracts`. Both sides prove every message: a service reads a command strictly (an unknown field is refused), and a client reads an answer, an event or a stream tolerantly (a field or an event type a newer minor added is dropped or skipped). One schema gives both readers (`readCommand`, `readAnswer`, `readEvent`). A minor version only adds; anything else is a new major, and `check:standard contracts` holds every change to that against main. Each service names its contracts on `/readyz`; a client that finds another major says so in plain words, naming what to restart ([ADR-0055](decisions/0055-readers-accept-newer-minor-versions-and-name-a-major-mismatch.md)).
 - **One door.** Only the Gateway talks to the engine and the Assistant, using a service token. Everything else goes through the Gateway as a signed-in person.
 - **Commands and queries.** A command changes state and needs an idempotency key, which is kept 7 days. A query changes nothing.
 - **Events.** The engine, the Registry, the Library and the Assistant each write an ordered stream with no gaps. A client reads it from a sequence number, or follows it live.

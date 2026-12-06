@@ -21,11 +21,28 @@ describe('RV1 every line is proven by the event contract before it is folded', (
     const f = new RunFold();
     const [first, second] = logOf([started(plan), { type: 'InstanceReady', inst: 'main:design', attempt: 1 }]);
     f.apply(first);
-    expect(refused(() => { f.apply({ ...second, type: 'Nonsense' }); }).code).toBe('invalid');
+    const at = second?.at;
+    expect(refused(() => { f.apply({ ...second, inst: 7 }); }).code).toBe('invalid');
+    expect(refused(() => { f.apply({ seq: 2, at }); }).code).toBe('invalid');
     expect(refused(() => { f.apply(null); }).code).toBe('invalid');
     expect(refused(() => { f.apply({ ...second, at: 'yesterday' }); }).code).toBe('invalid');
     f.apply(second);
     expect(f.seq).toBe(2);
+  });
+
+  it('RV1, ADR-0055: a line of a type a newer engine added keeps its place and changes nothing; a field it added is dropped', () => {
+    const f = new RunFold();
+    const [first, second, third] = logOf([started(plan), { type: 'InstanceReady', inst: 'main:design', attempt: 1 }, { type: 'InstanceReady', inst: 'main:design', attempt: 1 }]);
+    f.apply(first);
+    const at = second?.at;
+    const before = f.view();
+    f.apply({ seq: 2, at, type: 'SomethingNewer', anything: { x: 1 } });
+    expect(f.seq).toBe(2);
+    // only when the run last heard from the engine moves
+    expect(f.view()).toEqual({ ...before, run: { ...before.run, lastEventAt: at } });
+    f.apply({ ...third, seq: 3, fromTheFuture: true });
+    expect(f.seq).toBe(3);
+    expect(refused(() => { f.apply({ seq: 5, at, type: 'SomethingNewer' }); }).code).toBe('gap');
   });
 
   it('RV1: a RunStarted whose plan breaks the plan contract is refused as invalid', () => {

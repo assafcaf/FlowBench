@@ -433,7 +433,8 @@ type Proven =
   | { type: 'resume' };
 
 /** A start body: the run is the command's own (`CommandRequest.runId`). */
-const StartBody = StartRun.omit({ runId: true });
+/** A start's body: the run it names is the command's (checked before), so it may name it or leave it out. */
+const StartBody = StartRun.extend({ runId: StartRun.shape.runId.optional() });
 
 function prove(type: EngineCommandType, req: CommandRequest): Result<Proven> {
   const body: unknown = req.body;

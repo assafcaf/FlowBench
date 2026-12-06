@@ -21,15 +21,15 @@ import { randomBytes } from 'node:crypto';
 import type { ServerResponse } from 'node:http';
 import {
   AssistantDelta,
-  AssistantEvent,
   LIVE_EVENTS,
   LIVE_LIMITS,
   SseParser,
-  check,
-  checkEvent,
   fail,
   ok,
   parseTopic,
+  readAnswer,
+  readAssistantEvent,
+  readEngineEvent,
   type LiveChange,
   type LiveFrame,
   type LiveTopics,
@@ -323,23 +323,25 @@ export function mapEvent(topic: string, of: TopicOf, ev: SseEvent, last: number)
       if (ev.type !== 'engine') return { skip: true };
       const bad = parse();
       if (bad !== undefined) return { broken: bad };
-      const e = checkEvent(json);
+      // ADR-0055: proven as far as this Gateway knows the contract, and passed on as the engine sent
+      // it, so a newer client still gets the fields and event types this Gateway does not know
+      const e = readEngineEvent(json);
       if (!e.ok) return { broken: e.error.message };
       if (e.value.seq !== last + 1) return { broken: `event ${String(e.value.seq)} came after ${String(last)}` };
-      return { frame: { kind: 'event', topic, seq: e.value.seq, event: e.value }, seq: e.value.seq };
+      return { frame: { kind: 'event', topic, seq: e.value.seq, event: json }, seq: e.value.seq };
     }
     case 'assistant': {
       if (ev.type !== 'assistant' && ev.type !== 'delta') return { skip: true };
       const bad = parse();
       if (bad !== undefined) return { broken: bad };
       if (ev.type === 'delta') {
-        const d = check(AssistantDelta, json);
-        return d.ok ? { frame: { kind: 'live', topic, event: d.value } } : { broken: d.error.message };
+        const d = readAnswer(AssistantDelta, json);
+        return d.ok ? { frame: { kind: 'live', topic, event: json } } : { broken: d.error.message };
       }
-      const e = check(AssistantEvent, json);
+      const e = readAssistantEvent(json);
       if (!e.ok) return { broken: e.error.message };
       if (e.value.seq !== last + 1) return { broken: `event ${String(e.value.seq)} came after ${String(last)}` };
-      return { frame: { kind: 'event', topic, seq: e.value.seq, event: e.value }, seq: e.value.seq };
+      return { frame: { kind: 'event', topic, seq: e.value.seq, event: json }, seq: e.value.seq };
     }
     case 'launch': {
       if (ev.type !== 'message') return { skip: true };

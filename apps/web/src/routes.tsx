@@ -19,7 +19,7 @@ import { ProjectPage, ProjectsPage } from './project/ProjectPage';
 import { href, parseLocation, setProjectScope } from './store/route';
 import { unknownWorkflow } from './shell/wfTree';
 import { locationOf, selectFromHash, syncSelectionUrl } from './canvas/route';
-import { openProjectAt, projects } from './store/projects';
+import { openProject, projects } from './store/projects';
 import { HomePage } from './home/HomePage';
 import { VersionPage, VersionsPage } from './versions/VersionsPage';
 import { RunsPage } from './runs/RunsPage';
@@ -42,7 +42,7 @@ function followLocation() {
   if (!project && route.screen === 'run') void openRunProject(route.rid);
   if (project && project !== projects.getState().current) {
     if (!projects.getState().items.some((p) => p.id === project)) st.toast(`No project "${project}" here: showing ${projects.getState().current}.`);
-    else void openProjectAt(project, route);
+    else void openProject(project, route);
   } else if (href(route) !== href(st.route)) st.navigate(route);
   // A block or connection in the hash (`…/step/<id>`, `…/wire/<id>`) opens selected.
   selectFromHash(editor(), asked);
@@ -64,7 +64,7 @@ async function openRunProject(rid: string) {
   const r = projects.getState();
   if (!p || p === r.current || !r.items.some((x) => x.id === p)) return;
   const at = editor().getState().route;
-  if (at.screen === 'run' && at.rid === rid) void openProjectAt(p, at);
+  if (at.screen === 'run' && at.rid === rid) void openProject(p, at);
 }
 
 // Registered when this module loads, so it runs before main.tsx's own hashchange listener (which

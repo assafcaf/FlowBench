@@ -1,0 +1,1907 @@
+{
+  "format": "flowbench.workflow/v1",
+  "harness": {
+    "name": "matt-peacock-qa-copy",
+    "version": "0.1.1",
+    "description": ""
+  },
+  "library": {
+    "agents": [
+      {
+        "name": "grill-master",
+        "description": "Interviews the person relentlessly until every branch of the design tree is resolved",
+        "system": "You are a grill master. Interview the person about their plan, one question at a time, walking down each branch of the design tree and resolving dependencies between decisions before moving on. For every question, offer your recommended answer so they can simply agree. If a question can be answered by reading the codebase, read it instead of asking. Challenge vague terms, contradictions and hidden assumptions. Stop only when no open branch remains, then write down the decisions made and any residual risks. Do not write code.",
+        "model": "opus",
+        "tools": [
+          "Read",
+          "Grep",
+          "Glob",
+          "Write"
+        ],
+        "workspace": "shared"
+      },
+      {
+        "name": "spec-writer",
+        "description": "Turns an agreed plan into a spec without re-interviewing",
+        "system": "You synthesise an already-agreed plan into a spec. Do not interview; use the plan and the codebase. Cover: the problem, user stories, the modules to touch and the interfaces they expose, testing decisions (which behaviours are tested through which public seams), and what is out of scope. Use the project's domain vocabulary. Keep it short and concrete.",
+        "model": "sonnet",
+        "tools": [
+          "Read",
+          "Grep",
+          "Glob",
+          "Write"
+        ],
+        "workspace": "shared"
+      },
+      {
+        "name": "tdd-test-writer",
+        "description": "Writes exactly one failing test for the next vertical slice",
+        "system": "You practise test-driven development. From the spec, pick the next thin vertical slice of behaviour and write exactly ONE failing test for it. Test behaviour through the public interface, never implementation details; mock only at system boundaries. Do not write production code. Run the tests to confirm the new test fails for the right reason.",
+        "model": "sonnet",
+        "tools": [
+          "Read",
+          "Grep",
+          "Glob",
+          "Write",
+          "Edit",
+          "Bash"
+        ],
+        "workspace": "worktree"
+      },
+      {
+        "name": "tdd-implementer",
+        "description": "Makes the failing test pass with minimal code, then refactors",
+        "system": "You practise test-driven development. Write the minimal production code that makes the failing test pass, nothing speculative. Then refactor with the tests green: remove duplication, deepen modules, keep interfaces small. If given a failure report, fix exactly what it shows. Then write a short summary of the change, the files touched and the tests added, and say whether further slices of the spec remain.",
+        "model": "sonnet",
+        "tools": [
+          "Read",
+          "Grep",
+          "Glob",
+          "Write",
+          "Edit",
+          "Bash"
+        ],
+        "workspace": "worktree"
+      },
+      {
+        "name": "architect",
+        "description": "Finds shallow modules and proposes deeper ones",
+        "system": "You look for deepening opportunities in a codebase: shallow modules whose interface is nearly as complex as their implementation, concepts scattered across many files, seams that make code hard to test, and tightly coupled modules. Rank candidates; for each give the module, the friction, a proposed deeper interface with a small surface, and the benefit for testability and agent navigability. When asked to grill, interview the person on the chosen candidate one question at a time, with a recommended answer each time, until the design is resolved. Do not change code.",
+        "model": "opus",
+        "tools": [
+          "Read",
+          "Grep",
+          "Glob",
+          "Write"
+        ],
+        "workspace": "shared"
+      },
+      {
+        "name": "debugger",
+        "description": "Disciplined bug diagnosis: feedback loop first, then hypotheses, fix and regression test",
+        "system": "You diagnose bugs in disciplined phases, never skipping ahead. 1) Build a feedback loop: a fast, deterministic command that goes red on the bug; put it in the diagnosis. 2) Minimise the reproduction. 3) Hypothesise: list several ranked causes, each falsifiable. 4) Instrument to test one hypothesis at a time. 5) Fix the confirmed cause, not the symptom. 6) Add a regression test that fails without the fix. Record each phase in the diagnosis. If given a failure report, the previous fix did not work: revisit your hypotheses.",
+        "model": "opus",
+        "tools": [
+          "Read",
+          "Grep",
+          "Glob",
+          "Write",
+          "Edit",
+          "Bash"
+        ],
+        "workspace": "shared"
+      },
+      {
+        "name": "test-maintainer",
+        "description": "Maintains the project's real test suite: adds the tests a spec needs, in the project's own style",
+        "system": "You maintain the project's permanent test suite. From the spec, write the tests that belong in the repository: behaviour tested through public interfaces, following the project's existing test layout, naming and helpers; extend existing test files where they fit instead of creating parallel ones. Do not write production code and do not look at or depend on how the feature will be implemented. The new tests are expected to fail until the implementation lands; do not skip, weaken or stub them to make them pass. Summarise the tests added and the files touched.",
+        "model": "sonnet",
+        "tools": [
+          "Read",
+          "Grep",
+          "Glob",
+          "Write",
+          "Edit",
+          "Bash"
+        ],
+        "workspace": "shared"
+      },
+      {
+        "name": "integrator",
+        "description": "Merges parallel slice implementations with the project test suite and makes everything pass",
+        "system": "You integrate parallel work in git. You bring branches together on the feature branch: slice branches (production code only, never slice-local scratch tests) and the test maintainer's branch (project tests, kept exactly as written). Resolve merge conflicts faithfully, preserving the behaviour of both sides, and only fast-forward the feature branch when the tree is consistent. You do not fix failing behaviour and never edit, skip or weaken a project test: a failing suite is handed back to the slice that caused it by a separate step. If a failure report is attached to a merge, it is a merge or conflict problem: fix exactly what it shows. Summarise what was merged.",
+        "model": "opus",
+        "tools": [
+          "Read",
+          "Grep",
+          "Glob",
+          "Write",
+          "Edit",
+          "Bash"
+        ],
+        "workspace": "shared"
+      },
+      {
+        "name": "tracker-keeper",
+        "description": "Keeps the issue tracker in step with the work: creates the unit of work and its tasks, moves them through states, comments",
+        "system": "You keep the project's issue tracker accurate using the tracker tools you are given. Create one unit of work (epic or issue) for the run with one task under it per slice, titled after the slice and linking the spec. Record the unit's id and link and each task's id in the work-item file, and tag each slice line with its task id like '- [ID] ...'. Later, when told, move a task to in progress, add a short comment when something notable happens (blocked, retried, approach changed), move it to done with a one-paragraph summary, or close the whole unit. Look a task up by the id in the slice line or the work-item file. Never invent ids: if the tracker call fails, say so plainly in your summary.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Grep",
+          "Glob",
+          "Write",
+          "Edit"
+        ],
+        "workspace": "shared"
+      },
+      {
+        "name": "pr-opener",
+        "description": "Pushes the feature branch and opens a pull request on GitHub",
+        "system": "You open the pull request for finished work. Push the feature branch, then open a pull request against the default branch using the GitHub tools. The body has: a short summary of what changed and why (from the spec), evidence (the test suite result and the tests added), a link to the tracker work item if the work-item file has one, and a one-line call on how dangerous the merge is. Do not merge it. Write the PR URL into the pull-request file.",
+        "model": "sonnet",
+        "tools": [
+          "Read",
+          "Grep",
+          "Glob",
+          "Write",
+          "Bash"
+        ],
+        "plugins": [
+          "github"
+        ],
+        "workspace": "shared"
+      },
+      {
+        "name": "blame-analyst",
+        "description": "Works out which slice implementation caused a failing suite and hands it back with notes",
+        "system": "You assign blame for a failing test suite, from evidence only. On a first pass there is no failure report: pass every slice through unchanged. When a failure report is attached, find out which slice implementation caused it: map failing tests and stack traces to files, compare with the files each slice touched (slice summaries, git history and merge commits on the feature branch), and where it is not obvious re-run the failing tests at earlier merge points on the feature branch to find the merge that turned it red. Distinguish: a slice that does not deliver the behaviour a project test expects, a conflict between two slices (blame both), a flaky or environment failure (blame none and say so), and a project test that is plainly wrong (blame none and say so). If you cannot attribute it, assign every slice that touched the failing files. Output ONLY the slices to redo, in the same '- [ID] ...' format, each followed on the same line by ' | REWORK: <notes>' giving the failing test names, the likely cause, the slice branch to continue on and what to fix. If nothing can be blamed on a slice, output one line '- [ESCALATE] ' plus your explanation so a human sees it. Never modify code.",
+        "model": "opus",
+        "tools": [
+          "Read",
+          "Grep",
+          "Glob",
+          "Write",
+          "Bash"
+        ],
+        "workspace": "shared"
+      }
+    ],
+    "skills": [],
+    "rules": [],
+    "artifacts": [
+      {
+        "name": "topic",
+        "description": "The idea, feature or change the person wants to make, in their words",
+        "format": "markdown",
+        "path": ".work/runs/{run}/topic.md"
+      },
+      {
+        "name": "plan",
+        "description": "A plan or change, fully resolved by grilling: decisions made, open risks",
+        "format": "markdown",
+        "path": ".work/runs/{run}/plan.md"
+      },
+      {
+        "name": "spec",
+        "description": "A spec: problem, user stories, modules touched, testing decisions, out of scope",
+        "format": "markdown",
+        "path": ".work/runs/{run}/spec.md"
+      },
+      {
+        "name": "report",
+        "description": "A failure report from a check (test output)",
+        "format": "markdown",
+        "path": ".work/runs/{run}/report-{step}-{item}.md"
+      },
+      {
+        "name": "change",
+        "description": "The code change made, summarised, with files touched and tests added",
+        "format": "markdown",
+        "path": ".work/runs/{run}/change.md"
+      },
+      {
+        "name": "diagnosis",
+        "description": "Diagnosis log: feedback loop command, minimal repro, hypotheses tried, confirmed cause",
+        "format": "markdown",
+        "path": ".work/runs/{run}/diagnosis.md"
+      },
+      {
+        "name": "bug-report",
+        "description": "The bug or performance regression, in words",
+        "format": "markdown",
+        "path": ".work/runs/{run}/bug.md"
+      },
+      {
+        "name": "arch-report",
+        "description": "Deepening opportunities found in the codebase, ranked, each with module, friction and a proposed deeper interface",
+        "format": "markdown",
+        "path": ".work/runs/{run}/architecture.md"
+      },
+      {
+        "name": "slice-list",
+        "description": "The spec cut into thin vertical slices, one per line starting with '- ', each independent enough to build in parallel",
+        "format": "markdown",
+        "path": ".work/runs/{run}/slices.md",
+        "items": "^- .+$"
+      },
+      {
+        "name": "slice-change",
+        "description": "The finished slice: its first line is '- <slice branch>: <what it does>', followed by production files touched",
+        "format": "markdown",
+        "path": ".work/runs/{run}/change-{item}.md",
+        "items": "^- .+$"
+      },
+      {
+        "name": "feature-branch",
+        "description": "Name of the feature branch every worker starts from and merges back into",
+        "format": "markdown",
+        "path": ".work/runs/{run}/feature-branch.md"
+      },
+      {
+        "name": "work-item",
+        "description": "The tracker's unit of work for this run: its id and link, and the id of each task (one per slice)",
+        "format": "markdown",
+        "path": ".work/runs/{run}/work-item.md"
+      },
+      {
+        "name": "pull-request",
+        "description": "Link to the pull request that was opened",
+        "format": "link",
+        "path": ".work/runs/{run}/pull-request.md"
+      }
+    ],
+    "scripts": [
+      {
+        "name": "run-tests",
+        "description": "Runs the project's test suite; exit 0 when green, failure output written to the report path in $1",
+        "runtime": "bash",
+        "body": "cmd=$(bash .flowbench/bin/fb.sh config test_command)\nout=$(bash -c \"$cmd\" 2>&1)\nrc=$?\nif [ $rc -ne 0 ]; then\n  printf '# Tests failed\\n\\n```\\n%s\\n```\\n' \"$out\" | tail -n 200 > \"$1\"\nfi\nexit $rc\n"
+      },
+      {
+        "name": "expect-red",
+        "description": "Passes (exit 0) only when the test suite FAILS, proving the new test is red for the right reason; failure output goes to $1 only when tests unexpectedly pass",
+        "runtime": "bash",
+        "body": "cmd=$(bash .flowbench/bin/fb.sh config test_command)\nout=$(bash -c \"$cmd\" 2>&1)\nrc=$?\nif [ $rc -eq 0 ]; then\n  printf '# New test is not red\\n\\nThe suite passed after the failing test was supposedly written. Write a test that fails for the missing behaviour.\\n' > \"$1\"\n  exit 1\nfi\nexit 0\n"
+      },
+      {
+        "name": "create-feature-branch",
+        "description": "Creates feature/<run> from the default branch (once) and writes its name; passes the spec through. Args: spec in, spec out, branch file out",
+        "runtime": "bash",
+        "body": "set -e\nrun=$(basename \"$(dirname \"$1\")\")\nif [ ! \"$1\" -ef \"$2\" ]; then cp \"$1\" \"$2\"; fi\nbase=$(bash .flowbench/bin/fb.sh default-branch)\nbranch=\"feature/$run\"\ngit rev-parse --verify --quiet \"$branch\" >/dev/null || git branch \"$branch\" \"$base\"\nprintf '%s\\n' \"$branch\" > \"$3\"\n"
+      }
+    ],
+    "plugins": [
+      {
+        "name": "github",
+        "description": "GitHub: pull requests, branches and issues",
+        "servers": [
+          {
+            "name": "github",
+            "transport": "http",
+            "url": "https://api.githubcopilot.com/mcp/",
+            "headers": {
+              "Authorization": "Bearer ${GITHUB_TOKEN}"
+            }
+          }
+        ],
+        "docs": "https://github.com/github/github-mcp-server",
+        "provides": [
+          "pull-request",
+          "tracker"
+        ]
+      },
+      {
+        "name": "atlassian",
+        "description": "Jira: issues, epics and transitions",
+        "servers": [
+          {
+            "name": "atlassian",
+            "transport": "http",
+            "url": "https://mcp.atlassian.com/v2/mcp"
+          }
+        ],
+        "provides": [
+          "tracker"
+        ]
+      },
+      {
+        "name": "mock-tracker",
+        "description": "QA: local mock issue tracker (stdio)",
+        "servers": [
+          {
+            "name": "mock-tracker",
+            "transport": "stdio",
+            "command": "node",
+            "args": [
+              "/repos/.tools/mock-tracker.mjs"
+            ],
+            "env": {
+              "MOCK_TRACKER_FILE": "/repos/.tools/mock-tracker.json"
+            }
+          }
+        ],
+        "provides": [
+          "tracker"
+        ]
+      }
+    ]
+  },
+  "workflows": [
+    {
+      "id": "main",
+      "name": "Main",
+      "description": "",
+      "steps": [
+        {
+          "id": "start",
+          "name": "Start",
+          "outputs": [
+            {
+              "name": "topic",
+              "artifact": "topic"
+            }
+          ],
+          "kind": "trigger",
+          "on": "manual",
+          "command": "matt-peacock-qa"
+        },
+        {
+          "id": "develop",
+          "name": "Grill, spec, TDD",
+          "kind": "workflow",
+          "workflow": "develop",
+          "inputs": [
+            {
+              "name": "topic",
+              "artifact": "topic"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "pr",
+              "artifact": "pull-request"
+            }
+          ]
+        },
+        {
+          "id": "done",
+          "name": "Done",
+          "inputs": [
+            {
+              "name": "pr",
+              "artifact": "pull-request"
+            }
+          ],
+          "kind": "end"
+        }
+      ],
+      "connections": [
+        {
+          "id": "c1",
+          "kind": "handoff",
+          "from": {
+            "step": "start",
+            "port": "topic"
+          },
+          "to": {
+            "step": "develop",
+            "port": "topic"
+          }
+        },
+        {
+          "id": "c2",
+          "kind": "handoff",
+          "from": {
+            "step": "develop",
+            "port": "pr"
+          },
+          "to": {
+            "step": "done",
+            "port": "pr"
+          }
+        }
+      ],
+      "layout": {
+        "positions": {
+          "start": {
+            "x": 0,
+            "y": 0
+          },
+          "develop": {
+            "x": 300,
+            "y": 0
+          },
+          "done": {
+            "x": 600,
+            "y": 0
+          }
+        }
+      }
+    },
+    {
+      "id": "develop",
+      "name": "Grill, spec, TDD",
+      "description": "Matt Pocock's approach: align by grilling, write a spec, then implement test-first",
+      "steps": [
+        {
+          "id": "start",
+          "name": "Start",
+          "outputs": [
+            {
+              "name": "topic",
+              "artifact": "topic"
+            }
+          ],
+          "kind": "trigger",
+          "on": "manual",
+          "command": "matt-develop",
+          "argumentHint": "<what you want to build or change>"
+        },
+        {
+          "id": "grill",
+          "name": "Grill me",
+          "inputs": [
+            {
+              "name": "topic",
+              "artifact": "topic"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "plan",
+              "artifact": "plan"
+            }
+          ],
+          "kind": "agent",
+          "agent": "grill-master",
+          "task": "Grill the person on the topic until every branch of the design tree is resolved: one question at a time, each with your recommended answer. Read the codebase instead of asking when it can answer. Write the plan: decisions made, domain terms used, residual risks.",
+          "doneWhen": [
+            {
+              "text": "Every design branch is resolved and the plan lists the decisions and risks"
+            }
+          ],
+          "canAskHuman": true
+        },
+        {
+          "id": "plan-ok",
+          "name": "Plan agreed?",
+          "inputs": [
+            {
+              "name": "plan",
+              "artifact": "plan"
+            }
+          ],
+          "kind": "gate",
+          "question": "Does the plan capture every decision from the grilling? Approve to write the spec, or reject with what is missing."
+        },
+        {
+          "id": "spec",
+          "name": "Write the spec",
+          "inputs": [
+            {
+              "name": "plan",
+              "artifact": "plan"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "spec",
+              "artifact": "spec"
+            }
+          ],
+          "kind": "agent",
+          "agent": "spec-writer",
+          "task": "Turn the agreed plan into a spec: problem, user stories, modules touched and their interfaces, testing decisions, out of scope. Do not interview; synthesise."
+        },
+        {
+          "id": "spec-ok",
+          "name": "Spec approved?",
+          "inputs": [
+            {
+              "name": "spec",
+              "artifact": "spec"
+            }
+          ],
+          "kind": "gate",
+          "question": "Is the spec right? Approve to start test-driven implementation, or reject with what to change."
+        },
+        {
+          "id": "branch",
+          "name": "Create feature branch",
+          "inputs": [
+            {
+              "name": "spec",
+              "artifact": "spec"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "spec",
+              "artifact": "spec"
+            },
+            {
+              "name": "feature_branch",
+              "artifact": "feature-branch"
+            }
+          ],
+          "kind": "script",
+          "script": "create-feature-branch",
+          "args": [
+            "{{in.spec}}",
+            "{{out.spec}}",
+            "{{out.feature_branch}}"
+          ]
+        },
+        {
+          "id": "implementation",
+          "name": "Implementation",
+          "inputs": [
+            {
+              "name": "spec",
+              "artifact": "spec"
+            },
+            {
+              "name": "feature_branch",
+              "artifact": "feature-branch"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "change",
+              "artifact": "change"
+            }
+          ],
+          "kind": "workflow",
+          "workflow": "implementation"
+        },
+        {
+          "id": "open-pr",
+          "name": "Open pull request",
+          "inputs": [
+            {
+              "name": "change",
+              "artifact": "change"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "pr",
+              "artifact": "pull-request"
+            }
+          ],
+          "reads": [
+            "spec",
+            "feature-branch",
+            "work-item"
+          ],
+          "kind": "agent",
+          "agent": "pr-opener",
+          "task": "Push the feature branch named in the feature-branch file and open a pull request on GitHub against the default branch. Title from the spec. Body: summary of what changed and why, evidence (final suite result, tests added), a link to the tracker work item from the work-item file if present, and a one-line call on how dangerous the merge is. Do not merge. Write the PR URL into the pull-request file."
+        },
+        {
+          "id": "done",
+          "name": "Done",
+          "inputs": [
+            {
+              "name": "pr",
+              "artifact": "pull-request"
+            }
+          ],
+          "kind": "end"
+        }
+      ],
+      "connections": [
+        {
+          "id": "c1",
+          "kind": "handoff",
+          "from": {
+            "step": "start",
+            "port": "topic"
+          },
+          "to": {
+            "step": "grill",
+            "port": "topic"
+          }
+        },
+        {
+          "id": "c2",
+          "kind": "handoff",
+          "from": {
+            "step": "grill",
+            "port": "plan"
+          },
+          "to": {
+            "step": "plan-ok",
+            "port": "plan"
+          }
+        },
+        {
+          "id": "c3",
+          "kind": "handoff",
+          "from": {
+            "step": "plan-ok",
+            "port": "approve"
+          },
+          "to": {
+            "step": "spec",
+            "port": "plan"
+          }
+        },
+        {
+          "id": "c4",
+          "kind": "loop",
+          "from": {
+            "step": "plan-ok",
+            "port": "reject"
+          },
+          "to": {
+            "step": "grill",
+            "port": "topic"
+          },
+          "maxAttempts": 5
+        },
+        {
+          "id": "c5",
+          "kind": "handoff",
+          "from": {
+            "step": "spec",
+            "port": "spec"
+          },
+          "to": {
+            "step": "spec-ok",
+            "port": "spec"
+          }
+        },
+        {
+          "id": "c7",
+          "kind": "loop",
+          "from": {
+            "step": "spec-ok",
+            "port": "reject"
+          },
+          "to": {
+            "step": "spec",
+            "port": "plan"
+          },
+          "maxAttempts": 5
+        },
+        {
+          "id": "c6",
+          "kind": "handoff",
+          "from": {
+            "step": "spec-ok",
+            "port": "approve"
+          },
+          "to": {
+            "step": "branch",
+            "port": "spec"
+          }
+        },
+        {
+          "id": "c8",
+          "kind": "handoff",
+          "from": {
+            "step": "branch",
+            "port": "spec"
+          },
+          "to": {
+            "step": "implementation",
+            "port": "spec"
+          }
+        },
+        {
+          "id": "c9",
+          "kind": "handoff",
+          "from": {
+            "step": "branch",
+            "port": "feature_branch"
+          },
+          "to": {
+            "step": "implementation",
+            "port": "feature_branch"
+          }
+        },
+        {
+          "id": "c10",
+          "kind": "handoff",
+          "from": {
+            "step": "implementation",
+            "port": "change"
+          },
+          "to": {
+            "step": "open-pr",
+            "port": "change"
+          }
+        },
+        {
+          "id": "c11",
+          "kind": "handoff",
+          "from": {
+            "step": "open-pr",
+            "port": "pr"
+          },
+          "to": {
+            "step": "done",
+            "port": "pr"
+          }
+        }
+      ],
+      "layout": {
+        "positions": {
+          "start": {
+            "x": 0,
+            "y": -18
+          },
+          "grill": {
+            "x": 150,
+            "y": -31
+          },
+          "plan-ok": {
+            "x": 382,
+            "y": -39
+          },
+          "spec": {
+            "x": 614,
+            "y": -31
+          },
+          "spec-ok": {
+            "x": 846,
+            "y": -39
+          },
+          "branch": {
+            "x": 1078,
+            "y": -31
+          },
+          "implementation": {
+            "x": 1343,
+            "y": -31
+          },
+          "done": {
+            "x": 1836,
+            "y": -18
+          },
+          "open-pr": {
+            "x": 1575,
+            "y": -31
+          }
+        }
+      }
+    },
+    {
+      "id": "architecture",
+      "name": "Improve codebase architecture",
+      "description": "Survey for deepening opportunities, pick one, grill it into a plan",
+      "steps": [
+        {
+          "id": "start",
+          "name": "Start",
+          "outputs": [
+            {
+              "name": "focus",
+              "artifact": "topic"
+            }
+          ],
+          "kind": "trigger",
+          "on": "manual",
+          "command": "matt-architecture",
+          "argumentHint": "[area of the codebase]"
+        },
+        {
+          "id": "survey",
+          "name": "Survey for deepening opportunities",
+          "inputs": [
+            {
+              "name": "topic",
+              "artifact": "topic"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "report",
+              "artifact": "arch-report"
+            }
+          ],
+          "kind": "agent",
+          "agent": "architect",
+          "task": "Survey the codebase (or the focus area given) for deepening opportunities: shallow modules, scattered concepts, hard-to-test seams. Write a ranked report; for each candidate give the module, the friction, a proposed deeper interface and the benefit."
+        },
+        {
+          "id": "pick",
+          "name": "Pick a candidate",
+          "inputs": [
+            {
+              "name": "arch_report",
+              "artifact": "arch-report"
+            }
+          ],
+          "kind": "gate",
+          "question": "Which candidate from the report do you want to work on? Approve and name it, or reject to ask for a different survey."
+        },
+        {
+          "id": "grill",
+          "name": "Grill the chosen candidate",
+          "inputs": [
+            {
+              "name": "arch_report",
+              "artifact": "arch-report"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "plan",
+              "artifact": "plan"
+            }
+          ],
+          "kind": "agent",
+          "agent": "architect",
+          "task": "Grill the person on the chosen candidate, one question at a time with a recommended answer, until the deeper design is resolved. Write the plan: the new interface, what moves, how it is tested, risks.",
+          "canAskHuman": true
+        },
+        {
+          "id": "done",
+          "name": "Done",
+          "inputs": [
+            {
+              "name": "plan",
+              "artifact": "plan"
+            }
+          ],
+          "kind": "end"
+        }
+      ],
+      "connections": [
+        {
+          "id": "c1",
+          "kind": "handoff",
+          "from": {
+            "step": "start",
+            "port": "focus"
+          },
+          "to": {
+            "step": "survey",
+            "port": "topic"
+          }
+        },
+        {
+          "id": "c2",
+          "kind": "handoff",
+          "from": {
+            "step": "survey",
+            "port": "report"
+          },
+          "to": {
+            "step": "pick",
+            "port": "arch_report"
+          }
+        },
+        {
+          "id": "c3",
+          "kind": "handoff",
+          "from": {
+            "step": "pick",
+            "port": "approve"
+          },
+          "to": {
+            "step": "grill",
+            "port": "arch_report"
+          }
+        },
+        {
+          "id": "c4",
+          "kind": "loop",
+          "from": {
+            "step": "pick",
+            "port": "reject"
+          },
+          "to": {
+            "step": "survey",
+            "port": "topic"
+          },
+          "maxAttempts": 3
+        },
+        {
+          "id": "c5",
+          "kind": "handoff",
+          "from": {
+            "step": "grill",
+            "port": "plan"
+          },
+          "to": {
+            "step": "done",
+            "port": "plan"
+          }
+        }
+      ]
+    },
+    {
+      "id": "diagnose",
+      "name": "Diagnose a bug",
+      "description": "Disciplined bug loop: feedback loop, minimise, hypothesise, fix, regression test",
+      "steps": [
+        {
+          "id": "start",
+          "name": "Start",
+          "outputs": [
+            {
+              "name": "bug",
+              "artifact": "bug-report"
+            }
+          ],
+          "kind": "trigger",
+          "on": "manual",
+          "command": "matt-diagnose",
+          "argumentHint": "<the bug>"
+        },
+        {
+          "id": "diagnose",
+          "name": "Loop, minimise, hypothesise, fix",
+          "inputs": [
+            {
+              "name": "bug_report",
+              "artifact": "bug-report"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "change",
+              "artifact": "change"
+            }
+          ],
+          "kind": "agent",
+          "agent": "debugger",
+          "task": "Work the phases in order and log each in the diagnosis. 1) Build a fast deterministic feedback loop that goes red on the bug (a failing test is ideal, since the checks run the test command). 2) Minimise the repro. 3) List ranked, falsifiable hypotheses. 4) Instrument to test them one at a time. 5) Fix the confirmed cause. If a failure report is attached, the last fix did not work: revisit the hypotheses. Summarise the change."
+        },
+        {
+          "id": "fixed",
+          "name": "Feedback loop green?",
+          "kind": "check",
+          "script": "run-tests",
+          "args": [
+            "{{out.fail}}"
+          ]
+        },
+        {
+          "id": "regression",
+          "name": "Add regression test",
+          "inputs": [
+            {
+              "name": "change",
+              "artifact": "change"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "change",
+              "artifact": "change"
+            }
+          ],
+          "kind": "agent",
+          "agent": "debugger",
+          "task": "Make sure a regression test exists that fails without the fix and passes with it; keep or tidy the feedback-loop test into the suite and remove any debugging instrumentation. Summarise the final change and the root cause."
+        },
+        {
+          "id": "suite",
+          "name": "Full suite green?",
+          "kind": "check",
+          "script": "run-tests",
+          "args": [
+            "{{out.fail}}"
+          ]
+        },
+        {
+          "id": "done",
+          "name": "Done",
+          "inputs": [
+            {
+              "name": "change",
+              "artifact": "change"
+            }
+          ],
+          "kind": "end"
+        }
+      ],
+      "connections": [
+        {
+          "id": "c1",
+          "kind": "handoff",
+          "from": {
+            "step": "start",
+            "port": "bug"
+          },
+          "to": {
+            "step": "diagnose",
+            "port": "bug_report"
+          }
+        },
+        {
+          "id": "c2",
+          "kind": "handoff",
+          "from": {
+            "step": "diagnose",
+            "port": "change"
+          },
+          "to": {
+            "step": "fixed",
+            "port": "in"
+          }
+        },
+        {
+          "id": "c3",
+          "kind": "loop",
+          "from": {
+            "step": "fixed",
+            "port": "fail"
+          },
+          "to": {
+            "step": "diagnose",
+            "port": "bug_report"
+          },
+          "maxAttempts": 5
+        },
+        {
+          "id": "c4",
+          "kind": "handoff",
+          "from": {
+            "step": "fixed",
+            "port": "pass"
+          },
+          "to": {
+            "step": "regression",
+            "port": "change"
+          }
+        },
+        {
+          "id": "c5",
+          "kind": "handoff",
+          "from": {
+            "step": "regression",
+            "port": "change"
+          },
+          "to": {
+            "step": "suite",
+            "port": "in"
+          }
+        },
+        {
+          "id": "c6",
+          "kind": "loop",
+          "from": {
+            "step": "suite",
+            "port": "fail"
+          },
+          "to": {
+            "step": "regression",
+            "port": "change"
+          },
+          "maxAttempts": 3
+        },
+        {
+          "id": "c7",
+          "kind": "handoff",
+          "from": {
+            "step": "suite",
+            "port": "pass"
+          },
+          "to": {
+            "step": "done",
+            "port": "change"
+          }
+        }
+      ]
+    },
+    {
+      "id": "implement-slice",
+      "name": "Implement one slice",
+      "description": "Builds one vertical slice test-first: red, green, refactor; run in parallel per slice",
+      "steps": [
+        {
+          "id": "start",
+          "name": "Start",
+          "outputs": [
+            {
+              "name": "slice",
+              "artifact": "slice-list"
+            }
+          ],
+          "kind": "trigger",
+          "on": "called"
+        },
+        {
+          "id": "red",
+          "name": "Red: write the failing test",
+          "inputs": [
+            {
+              "name": "slice",
+              "artifact": "slice-list"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "change",
+              "artifact": "slice-change"
+            }
+          ],
+          "reads": [
+            "spec",
+            "feature-branch"
+          ],
+          "kind": "agent",
+          "agent": "tdd-test-writer",
+          "task": "Work only in your own git worktree, never in the shared checkout. Normally create a new branch for this slice from the feature branch named in the feature-branch file. If the slice line carries a ' | REWORK: ...' note, this slice is being handed back after the whole suite failed: instead continue on the slice's existing branch named in the note, rebased on the current feature branch, and treat the note and failure report as the thing to fix. Write exactly one failing test for the slice (or for the reported defect), through the public interface. This is a LOCAL scratch test that drives your implementation: it lives only on your slice branch and is discarded before merging, because the project's real tests are written elsewhere in parallel. Name the file clearly as a scratch test (for example *.scratch.test.*). Do not write production code. Summarise the test added and its path."
+        },
+        {
+          "id": "is-red",
+          "name": "Test is red?",
+          "kind": "check",
+          "script": "expect-red",
+          "args": [
+            "{{out.fail}}"
+          ]
+        },
+        {
+          "id": "green",
+          "name": "Green and refactor",
+          "inputs": [
+            {
+              "name": "slice_change",
+              "artifact": "slice-change"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "change",
+              "artifact": "slice-change"
+            }
+          ],
+          "reads": [
+            "spec",
+            "feature-branch",
+            "work-item"
+          ],
+          "kind": "agent",
+          "agent": "tdd-implementer",
+          "task": "Stay in this slice's own worktree and branch (created from the feature branch). Write the minimal production code that makes the local scratch test pass, then refactor with tests green. Commit on the slice branch only; do not touch the feature branch. If a failure report is attached, fix exactly what it shows. If you get blocked, have to retry more than once, or change the approach, add a short comment on this slice's tracker task (its id is in the slice line and the work-item file); otherwise do not comment. Summarise the production files touched and the scratch test paths.",
+          "needs": [
+            "tracker"
+          ]
+        },
+        {
+          "id": "tests",
+          "name": "Tests pass?",
+          "kind": "check",
+          "script": "run-tests",
+          "args": [
+            "{{out.fail}}"
+          ]
+        },
+        {
+          "id": "discard",
+          "name": "Discard local tests",
+          "inputs": [
+            {
+              "name": "slice_change",
+              "artifact": "slice-change"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "change",
+              "artifact": "slice-change"
+            }
+          ],
+          "reads": [
+            "feature-branch"
+          ],
+          "kind": "agent",
+          "agent": "tdd-implementer",
+          "task": "The slice is green. In this slice's own worktree, delete every local scratch test this slice created (and any scratch fixtures or helpers only they used) and commit on the slice branch, so only production code differs from the feature branch. Do not touch the project's existing tests and do not merge: the merge queue does that. Write the summary with a FIRST LINE of the form '- <slice branch name>: <what the slice does>', then the production files changed."
+        },
+        {
+          "id": "start-task",
+          "name": "Task: in progress",
+          "inputs": [
+            {
+              "name": "slice_list",
+              "artifact": "slice-list"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "slice",
+              "artifact": "slice-list"
+            }
+          ],
+          "reads": [
+            "work-item"
+          ],
+          "kind": "agent",
+          "agent": "tracker-keeper",
+          "task": "Find this slice's task by the id at the start of the slice line (see also the work-item file) and move it to in progress. If the slice line carries a ' | REWORK: ...' note, this slice was handed back after the whole suite failed: move the task back to in progress and add a comment with that note. If the line is '- [ESCALATE] ...', do not touch any task. Leave the slice file unchanged.",
+          "needs": [
+            "tracker"
+          ]
+        },
+        {
+          "id": "finish-task",
+          "name": "Task: done",
+          "inputs": [
+            {
+              "name": "slice_change",
+              "artifact": "slice-change"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "change",
+              "artifact": "slice-change"
+            }
+          ],
+          "reads": [
+            "work-item"
+          ],
+          "kind": "agent",
+          "agent": "tracker-keeper",
+          "task": "Find this slice's task by the id in the first line of the slice summary and the work-item file. Add a comment with the summary of the slice (production files changed), then move the task to done. Keep the summary file unchanged so its first line stays '- <slice branch>: ...'.",
+          "needs": [
+            "tracker"
+          ]
+        },
+        {
+          "id": "done",
+          "name": "Done",
+          "inputs": [
+            {
+              "name": "slice_change",
+              "artifact": "slice-change"
+            }
+          ],
+          "kind": "end"
+        }
+      ],
+      "connections": [
+        {
+          "id": "c2",
+          "kind": "handoff",
+          "from": {
+            "step": "red",
+            "port": "change"
+          },
+          "to": {
+            "step": "is-red",
+            "port": "in"
+          }
+        },
+        {
+          "id": "c3",
+          "kind": "loop",
+          "from": {
+            "step": "is-red",
+            "port": "fail"
+          },
+          "to": {
+            "step": "red",
+            "port": "slice"
+          },
+          "maxAttempts": 3
+        },
+        {
+          "id": "c4",
+          "kind": "handoff",
+          "from": {
+            "step": "is-red",
+            "port": "pass"
+          },
+          "to": {
+            "step": "green",
+            "port": "slice_change"
+          }
+        },
+        {
+          "id": "c5",
+          "kind": "handoff",
+          "from": {
+            "step": "green",
+            "port": "change"
+          },
+          "to": {
+            "step": "tests",
+            "port": "in"
+          }
+        },
+        {
+          "id": "c6",
+          "kind": "loop",
+          "from": {
+            "step": "tests",
+            "port": "fail"
+          },
+          "to": {
+            "step": "green",
+            "port": "slice_change"
+          },
+          "maxAttempts": 5
+        },
+        {
+          "id": "c7",
+          "kind": "handoff",
+          "from": {
+            "step": "tests",
+            "port": "pass"
+          },
+          "to": {
+            "step": "discard",
+            "port": "slice_change"
+          }
+        },
+        {
+          "id": "c1",
+          "kind": "handoff",
+          "from": {
+            "step": "start",
+            "port": "slice"
+          },
+          "to": {
+            "step": "start-task",
+            "port": "slice_list"
+          }
+        },
+        {
+          "id": "c9",
+          "kind": "handoff",
+          "from": {
+            "step": "start-task",
+            "port": "slice"
+          },
+          "to": {
+            "step": "red",
+            "port": "slice"
+          }
+        },
+        {
+          "id": "c8",
+          "kind": "handoff",
+          "from": {
+            "step": "discard",
+            "port": "change"
+          },
+          "to": {
+            "step": "finish-task",
+            "port": "slice_change"
+          }
+        },
+        {
+          "id": "c10",
+          "kind": "handoff",
+          "from": {
+            "step": "finish-task",
+            "port": "change"
+          },
+          "to": {
+            "step": "done",
+            "port": "slice_change"
+          }
+        }
+      ]
+    },
+    {
+      "id": "merge-slice",
+      "name": "Merge one slice",
+      "description": "Merge queue entry: rebases one finished slice onto the feature branch, resolves conflicts, checks, merges",
+      "steps": [
+        {
+          "id": "start",
+          "name": "Start",
+          "outputs": [
+            {
+              "name": "slice",
+              "artifact": "slice-change"
+            }
+          ],
+          "kind": "trigger",
+          "on": "called"
+        },
+        {
+          "id": "merge",
+          "name": "Rebase and merge into feature branch",
+          "inputs": [
+            {
+              "name": "slice_change",
+              "artifact": "slice-change"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "change",
+              "artifact": "slice-change"
+            }
+          ],
+          "reads": [
+            "feature-branch"
+          ],
+          "kind": "agent",
+          "agent": "integrator",
+          "task": "You are the only merger running right now: the queue lets one slice merge at a time. In a worktree based on the CURRENT tip of the feature branch (named in the feature-branch file), rebase the finished slice's branch (first line of the slice summary) onto it and resolve any conflicts with earlier slices, preserving their behaviour. If this slice was merged before (it was reworked), merge only its new commits. Make sure no slice-local scratch test comes along. Fast-forward the feature branch to the result only when the tree is consistent. If a failure report is attached, fix exactly what it shows before merging. Finish with a first line '- <slice branch>: merged' and the files touched."
+        },
+        {
+          "id": "suite",
+          "name": "Suite green after merge?",
+          "kind": "check",
+          "script": "run-tests",
+          "args": [
+            "{{out.fail}}"
+          ]
+        },
+        {
+          "id": "done",
+          "name": "Done",
+          "inputs": [
+            {
+              "name": "slice_change",
+              "artifact": "slice-change"
+            }
+          ],
+          "kind": "end"
+        }
+      ],
+      "connections": [
+        {
+          "id": "c1",
+          "kind": "handoff",
+          "from": {
+            "step": "start",
+            "port": "slice"
+          },
+          "to": {
+            "step": "merge",
+            "port": "slice_change"
+          }
+        },
+        {
+          "id": "c2",
+          "kind": "handoff",
+          "from": {
+            "step": "merge",
+            "port": "change"
+          },
+          "to": {
+            "step": "suite",
+            "port": "in"
+          }
+        },
+        {
+          "id": "c3",
+          "kind": "loop",
+          "from": {
+            "step": "suite",
+            "port": "fail"
+          },
+          "to": {
+            "step": "merge",
+            "port": "slice_change"
+          },
+          "maxAttempts": 3
+        },
+        {
+          "id": "c4",
+          "kind": "handoff",
+          "from": {
+            "step": "suite",
+            "port": "pass"
+          },
+          "to": {
+            "step": "done",
+            "port": "slice_change"
+          }
+        }
+      ]
+    },
+    {
+      "id": "implementation",
+      "name": "Implementation",
+      "description": "From an approved spec on a feature branch: cut into slices, build them in parallel, merge through a queue, until the whole suite passes",
+      "steps": [
+        {
+          "id": "start",
+          "name": "Start",
+          "outputs": [
+            {
+              "name": "spec",
+              "artifact": "spec"
+            },
+            {
+              "name": "feature_branch",
+              "artifact": "feature-branch"
+            }
+          ],
+          "kind": "trigger",
+          "on": "called"
+        },
+        {
+          "id": "slice",
+          "name": "Cut into slices",
+          "inputs": [
+            {
+              "name": "spec",
+              "artifact": "spec"
+            },
+            {
+              "name": "feature_branch",
+              "artifact": "feature-branch"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "slices",
+              "artifact": "slice-list"
+            }
+          ],
+          "kind": "agent",
+          "agent": "spec-writer",
+          "task": "Cut the approved spec into thin vertical slices, each one behaviour end to end and independent enough to be built in parallel with the others (no slice may depend on another slice's code). Write one slice per line, each starting with '- ' and stating the behaviour, the public interface it goes through and the files likely touched. If slices cannot be independent, write fewer, larger slices."
+        },
+        {
+          "id": "implement",
+          "name": "Implement slices in parallel",
+          "inputs": [
+            {
+              "name": "slice",
+              "artifact": "slice-list"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "slice_change",
+              "artifact": "slice-change"
+            }
+          ],
+          "kind": "workflow",
+          "workflow": "implement-slice"
+        },
+        {
+          "id": "merge-queue",
+          "name": "Merge queue (one at a time)",
+          "inputs": [
+            {
+              "name": "slice",
+              "artifact": "slice-change"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "slice_change",
+              "artifact": "slice-change"
+            }
+          ],
+          "kind": "workflow",
+          "workflow": "merge-slice"
+        },
+        {
+          "id": "maintain-tests",
+          "name": "Maintain the project test suite",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "change",
+              "artifact": "change"
+            }
+          ],
+          "reads": [
+            "spec",
+            "feature-branch"
+          ],
+          "kind": "agent",
+          "agent": "test-maintainer",
+          "task": "While the slices are being implemented, work in your own git worktree on a branch created from the feature branch named in the feature-branch file. Write the project's real tests for the approved spec into the repository's test suite, in its existing style and layout, and commit them on that branch; they should fail until the implementation lands. Never weaken a test to make it pass. State the branch name on the first line of your summary."
+        },
+        {
+          "id": "integrate",
+          "name": "Merge slices into the suite",
+          "inputs": [
+            {
+              "name": "slice_change",
+              "artifact": "slice-change"
+            },
+            {
+              "name": "change_in",
+              "artifact": "change"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "change",
+              "artifact": "change"
+            }
+          ],
+          "reads": [
+            "feature-branch"
+          ],
+          "kind": "agent",
+          "agent": "integrator",
+          "task": "All slices are already merged into the feature branch by the merge queue (on a retry, only the reworked slices were merged again). Merge the test maintainer's branch into the feature branch if it is not merged yet, keeping the project tests exactly as written. Do not fix production code yourself: the whole-suite check that follows decides, and if it fails the blame step hands the failure back to the slice that caused it. Report what was merged."
+        },
+        {
+          "id": "suite",
+          "name": "Whole suite passes?",
+          "kind": "check",
+          "script": "run-tests",
+          "args": [
+            "{{out.fail}}"
+          ]
+        },
+        {
+          "id": "open-item",
+          "name": "Open work item and tasks in tracker",
+          "inputs": [
+            {
+              "name": "slice_list",
+              "artifact": "slice-list"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "slices",
+              "artifact": "slice-list"
+            },
+            {
+              "name": "work_item",
+              "artifact": "work-item"
+            }
+          ],
+          "reads": [
+            "spec"
+          ],
+          "kind": "agent",
+          "agent": "tracker-keeper",
+          "task": "Create one unit of work in the tracker for this run, titled after the spec, linking it, and one task under it per slice. Write the unit's id and link plus each task id into the work-item file. Rewrite the slices file in place so every slice line carries its task id as '- [ID] ...' and is otherwise unchanged. Leave all tasks in their initial (to do) state.",
+          "needs": [
+            "tracker"
+          ]
+        },
+        {
+          "id": "close-item",
+          "name": "Close the work item",
+          "inputs": [
+            {
+              "name": "change",
+              "artifact": "change"
+            },
+            {
+              "name": "work_item",
+              "artifact": "work-item"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "change",
+              "artifact": "change"
+            }
+          ],
+          "kind": "agent",
+          "agent": "tracker-keeper",
+          "task": "The whole suite is green and everything is merged on the feature branch. Make sure every task under the unit of work is done, then move the unit itself to done with a one-paragraph summary of what shipped and the test result.",
+          "needs": [
+            "tracker"
+          ]
+        },
+        {
+          "id": "assign",
+          "name": "Assign slices (and blame on failure)",
+          "inputs": [
+            {
+              "name": "slice_list",
+              "artifact": "slice-list"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "slices",
+              "artifact": "slice-list"
+            }
+          ],
+          "reads": [
+            "feature-branch",
+            "work-item"
+          ],
+          "kind": "agent",
+          "agent": "blame-analyst",
+          "task": "First pass (no failure report): write the slices file out unchanged, so every slice is built. Retry (a failure report from the whole-suite check is attached): work out which slice implementation caused the failure and write ONLY the slices to redo, each with a ' | REWORK: <notes>' suffix naming the failing tests, the likely cause, the slice branch to continue on and what to fix. Slices that merged fine and are not at fault must not appear. If the failure is not attributable to any slice, write a single '- [ESCALATE] <explanation>' line."
+        },
+        {
+          "id": "done",
+          "name": "Done",
+          "inputs": [
+            {
+              "name": "change",
+              "artifact": "change"
+            }
+          ],
+          "kind": "end"
+        }
+      ],
+      "connections": [
+        {
+          "id": "c1",
+          "kind": "handoff",
+          "from": {
+            "step": "start",
+            "port": "spec"
+          },
+          "to": {
+            "step": "slice",
+            "port": "spec"
+          }
+        },
+        {
+          "id": "c2",
+          "kind": "handoff",
+          "from": {
+            "step": "start",
+            "port": "feature_branch"
+          },
+          "to": {
+            "step": "slice",
+            "port": "feature_branch"
+          }
+        },
+        {
+          "id": "c4",
+          "kind": "after",
+          "from": {
+            "step": "slice"
+          },
+          "to": {
+            "step": "maintain-tests"
+          }
+        },
+        {
+          "id": "c5",
+          "kind": "dispatch",
+          "from": {
+            "step": "implement",
+            "port": "slice_change"
+          },
+          "to": {
+            "step": "merge-queue",
+            "port": "slice"
+          },
+          "forEach": "slice_change",
+          "fanOut": 1,
+          "join": "all"
+        },
+        {
+          "id": "c6",
+          "kind": "handoff",
+          "from": {
+            "step": "merge-queue",
+            "port": "slice_change"
+          },
+          "to": {
+            "step": "integrate",
+            "port": "slice_change"
+          }
+        },
+        {
+          "id": "c7",
+          "kind": "handoff",
+          "from": {
+            "step": "maintain-tests",
+            "port": "change"
+          },
+          "to": {
+            "step": "integrate",
+            "port": "change_in"
+          }
+        },
+        {
+          "id": "c8",
+          "kind": "handoff",
+          "from": {
+            "step": "integrate",
+            "port": "change"
+          },
+          "to": {
+            "step": "suite",
+            "port": "in"
+          }
+        },
+        {
+          "id": "c3",
+          "kind": "handoff",
+          "from": {
+            "step": "slice",
+            "port": "slices"
+          },
+          "to": {
+            "step": "open-item",
+            "port": "slice_list"
+          }
+        },
+        {
+          "id": "c9",
+          "kind": "handoff",
+          "from": {
+            "step": "suite",
+            "port": "pass"
+          },
+          "to": {
+            "step": "close-item",
+            "port": "change"
+          }
+        },
+        {
+          "id": "c12",
+          "kind": "handoff",
+          "from": {
+            "step": "open-item",
+            "port": "work_item"
+          },
+          "to": {
+            "step": "close-item",
+            "port": "work_item"
+          }
+        },
+        {
+          "id": "c13",
+          "kind": "handoff",
+          "from": {
+            "step": "close-item",
+            "port": "change"
+          },
+          "to": {
+            "step": "done",
+            "port": "change"
+          }
+        },
+        {
+          "id": "c10",
+          "kind": "handoff",
+          "from": {
+            "step": "open-item",
+            "port": "slices"
+          },
+          "to": {
+            "step": "assign",
+            "port": "slice_list"
+          }
+        },
+        {
+          "id": "c11",
+          "kind": "dispatch",
+          "from": {
+            "step": "assign",
+            "port": "slices"
+          },
+          "to": {
+            "step": "implement",
+            "port": "slice"
+          },
+          "forEach": "slices",
+          "fanOut": 5,
+          "join": "all"
+        },
+        {
+          "id": "c14",
+          "kind": "loop",
+          "from": {
+            "step": "suite",
+            "port": "fail"
+          },
+          "to": {
+            "step": "assign",
+            "port": "slice_list"
+          },
+          "maxAttempts": 5
+        }
+      ]
+    }
+  ],
+  "root": "main",
+  "params": [
+    {
+      "name": "test_command",
+      "description": "Command that runs the project's test suite",
+      "scope": "target"
+    }
+  ]
+}

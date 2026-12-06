@@ -1,0 +1,6 @@
+Run dialog, matt-peacock-qa-copy v2, repo flowbench-dogfood, 2026-12-06 ~21:55 UTC
+Header: Run Main  v2 · matt-peacock-qa-copy 0.1.2 · #0e4573a4
+Compile: v2 compiles (#7df44588)
+Check (Failed): The harness this compiler makes for the document (sha256:0e4573a4718f739ddb9c832a753557e73f8106ebcc03a9ba0e7141dc3fd62431) is not the one pinned (sha256:7df445883d1338db39dfab8c8ca09b9a8797a8cc0bbd491cb61df8a661f8f246): the compiler or its kit changed since that version was published. Publish the version again, or dress with the compiler it was published with.
+  Under it: "Set it up in Settings › Runs."  [Open Settings › Runs]
+Registry version.get v2: hash sha256:df550c50056b178c9021b883ebb8d03432d26d6c623d3452a23a5d79f50db265, compiler "@flowbench/core 0.1.0 · kit 0.7.0"

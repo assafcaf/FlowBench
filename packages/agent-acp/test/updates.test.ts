@@ -60,6 +60,9 @@ describe('the story of a turn', () => {
     expect(s.take({ sessionUpdate: 'plan' })).toEqual([{ kind: 'plan', entries: [] }]);
     expect(s.take({ sessionUpdate: 'usage_update', used: 5 })).toEqual([{ kind: 'usage', used: 5 }]);
     expect(s.take({ sessionUpdate: 'usage_update', size: 9, used: -1 })).toEqual([{ kind: 'usage', size: 9 }]);
+    // a repeat of the last usage is no news (a real agent sends one per message)
+    expect(s.take({ sessionUpdate: 'usage_update', size: 9 })).toEqual([]);
+    expect(s.take({ sessionUpdate: 'usage_update', size: 9, used: 6 })).toEqual([{ kind: 'usage', used: 6, size: 9 }]);
   });
 
   it('keeps a piece of text within its bound, its end kept', () => {

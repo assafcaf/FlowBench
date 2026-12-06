@@ -221,7 +221,6 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
                   className="fb-input"
                   autoFocus
                   value={creating.name}
-                  placeholder="Name"
                   spellCheck={false}
                   aria-invalid={!!creating.error}
                   disabled={adding === 'new'}

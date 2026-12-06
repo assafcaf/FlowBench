@@ -26,6 +26,8 @@ export const DATABASE_FILE = 'gateway.db';
 export const SWEEP_MS = 60 * 60 * 1000;
 
 export interface GatewayDeps {
+  /** The commit this process's image was built from (`FLOWBENCH_COMMIT`), named in `/readyz`. */
+  build?: string;
   /** The engine's service token (read from its file by the composition root). */
   engineToken: string;
   /** The Assistant's service token, when the configuration names an Assistant. */
@@ -94,7 +96,8 @@ export async function startGateway(cfg: GatewayConfig, d: GatewayDeps): Promise<
         report: d.report,
         ...(assistant !== undefined ? { assistant } : {}),
         ...(launcher !== undefined ? { launcher } : {}),
-        probes: async () => [storeProbe(), await engine.ready(), await plans.ready(), ...(d.library ? [await libraryProbe(d.library)] : []), ...(assistant !== undefined ? [await assistant.ready()] : [])],
+        ...(d.build !== undefined ? { build: d.build } : {}),
+        probes: async () => [storeProbe(), await engine.ready(d.build), await plans.ready(), ...(d.library ? [await libraryProbe(d.library)] : []), ...(assistant !== undefined ? [await assistant.ready(d.build)] : [])],
       }),
     );
     const stopSweep = d.every(SWEEP_MS, () => {

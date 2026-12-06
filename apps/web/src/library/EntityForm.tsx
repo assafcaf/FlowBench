@@ -209,7 +209,7 @@ function AgentDefs({ a, edit, more, showMore }: { a: AgentDef; edit: boolean; mo
           ? targets.map((t) => {
               const r = modelOn(a, t);
               return edit ? (
-                <TextInput key={t.id} mono value={a.models?.[t.id] ?? ''} ariaLabel={`Model on ${TARGET_NAME[t.id]}`} placeholder={`On ${TARGET_NAME[t.id]}: ${t.id === 'claude' ? 'same' : 'model map'}`} onChange={(v) => ed((e) => setAgentModel(e, t.id, v), `models/${t.id}`)} />
+                <TextInput key={t.id} mono value={a.models?.[t.id] ?? ''} ariaLabel={`Model on ${TARGET_NAME[t.id]}`} hint={`On ${TARGET_NAME[t.id]}. Empty: ${t.id === 'claude' ? 'the model above' : 'the model above, through its model map'}.`} onChange={(v) => ed((e) => setAgentModel(e, t.id, v), `models/${t.id}`)} />
               ) : (
                 <span key={t.id} className="x-sub" title={`From ${FROM_WORDS[r.from]}`}>
                   {TARGET_NAME[t.id]}: {r.model ?? (r.from === 'session' ? 'inherit' : 'default')}
@@ -236,7 +236,7 @@ function AgentDefs({ a, edit, more, showMore }: { a: AgentDef; edit: boolean; mo
         ) : null}
       </Def>
       <Def label="Tools" show={edit || !!a.tools}>
-        {edit ? <TagInput mono values={a.tools ?? []} suggestions={TOOLS} placeholder="every tool" onChange={(v) => ed((e) => setOpt(e, 'tools', v))} /> : tokens(a.tools)}
+        {edit ? <TagInput mono values={a.tools ?? []} suggestions={TOOLS} hint="Empty: every tool." onChange={(v) => ed((e) => setOpt(e, 'tools', v))} /> : tokens(a.tools)}
       </Def>
       <Def label="Never use" show={opt(!!a.disallowedTools?.length)}>
         {edit ? <TagInput mono values={a.disallowedTools ?? []} suggestions={TOOLS} onChange={(v) => ed((e) => setOpt(e, 'disallowedTools', v))} /> : tokens(a.disallowedTools, 'deny')}
@@ -270,7 +270,7 @@ function AgentDefs({ a, edit, more, showMore }: { a: AgentDef; edit: boolean; mo
                 ))}
               </select>
               <RemovableChip kind="script" name={h.script} onRemove={() => ed((x) => setOpt(x, 'hooks', x.hooks!.filter((_, j) => j !== i)))} />
-              <TextInput mono value={h.matcher ?? ''} placeholder="any tool" ariaLabel="Tool matcher" onChange={(v) => ed((x) => setOpt(x.hooks![i]!, 'matcher', v || undefined), `hook${i}`)} />
+              <TextInput mono value={h.matcher ?? ''} hint="Empty: any tool." ariaLabel="Tool matcher" onChange={(v) => ed((x) => setOpt(x.hooks![i]!, 'matcher', v || undefined), `hook${i}`)} />
             </span>
           ) : (
             <span key={i} className="x-line">
@@ -301,7 +301,7 @@ function AgentDefs({ a, edit, more, showMore }: { a: AgentDef; edit: boolean; mo
         {edit ? <Pick<Effort | ''> label="Effort" value={a.effort ?? ''} onChange={(v) => ed((e) => setOpt(e, 'effort', v || undefined))} options={[{ value: '', label: 'Default' }, ...(['low', 'medium', 'high', 'xhigh', 'max'] as const).map((x) => ({ value: x, label: x }))]} /> : a.effort}
       </Def>
       <Def label="Max turns" show={opt(!!a.limits?.maxTurns)}>
-        {edit ? <Stepper ariaLabel="Max turns" min={1} max={500} value={a.limits?.maxTurns} placeholder="none" onChange={(v) => ed((e) => (v ? (e.limits = { maxTurns: v }) : delete e.limits))} /> : a.limits?.maxTurns}
+        {edit ? <Stepper ariaLabel="Max turns" min={1} max={500} value={a.limits?.maxTurns} hint="Empty: no limit." onChange={(v) => ed((e) => (v ? (e.limits = { maxTurns: v }) : delete e.limits))} /> : a.limits?.maxTurns}
       </Def>
       {folded ? (
         <Def label="">
@@ -520,9 +520,9 @@ function ArtifactBody({ a, edit }: { a: ArtifactType; edit: boolean }) {
     <>
       <Defs label="What it is">
         <Def label="Format">{edit ? <Pick label="Format" value={a.format} onChange={(v) => ed((e) => (e.format = v))} options={FORMATS.map((x) => ({ value: x, label: x }))} /> : a.format}</Def>
-        <Def label="Lives at">{edit ? <TextInput mono value={a.path ?? ''} ariaLabel="Lives at" placeholder={defPath} onChange={(v) => ed((e) => setOpt(e, 'path', v || undefined), 'path')} /> : <code>{a.path ?? defPath}</code>}</Def>
+        <Def label="Lives at">{edit ? <TextInput mono value={a.path ?? ''} ariaLabel="Lives at" hint={`Empty: ${defPath}.`} onChange={(v) => ed((e) => setOpt(e, 'path', v || undefined), 'path')} /> : <code>{a.path ?? defPath}</code>}</Def>
         <Def label="Items" show={edit || !!a.items}>
-          {edit ? <TextInput mono value={a.items ?? ''} ariaLabel="Items" placeholder="every list line" onChange={(v) => ed((e) => setOpt(e, 'items', v || undefined), 'items')} /> : <code>{a.items}</code>}
+          {edit ? <TextInput mono value={a.items ?? ''} ariaLabel="Items" hint="Empty: every list line is an item." onChange={(v) => ed((e) => setOpt(e, 'items', v || undefined), 'items')} /> : <code>{a.items}</code>}
         </Def>
         <Def label="Validated by" show={edit || !!a.validator}>
           {edit ? <ScriptPick value={a.validator} title="Which script validates it?" onPick={(n) => ed((e) => (e.validator = n))} onClear={() => ed((e) => delete e.validator)} /> : a.validator ? <Chip kind="script" name={a.validator} /> : null}

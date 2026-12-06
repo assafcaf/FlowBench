@@ -183,10 +183,11 @@ export class EngineClient {
   /**
    * The engine's readiness as one of the Gateway's checks. It also compares the contracts the engine
    * names on /readyz with the ones the Gateway speaks (ADR-0055), on every check, so an engine
-   * updated to another major is named in plain words, with what to restart.
+   * updated to another major is named in plain words, with what to restart. `build`: the Gateway's
+   * own image commit, which the engine's must equal.
    */
-  async ready(): Promise<Probe> {
-    return probeService('engine', this.url, [ENGINE_API_CONTRACT, ENGINE_CONTRACT]);
+  async ready(build?: string): Promise<Probe> {
+    return probeService('engine', this.url, [ENGINE_API_CONTRACT, ENGINE_CONTRACT], build);
   }
 
   private async call(path: string, init: Req): Promise<Result<unknown>> {

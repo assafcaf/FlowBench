@@ -59,6 +59,8 @@ export interface ApiOptions {
   hub: StreamHub;
   token: string;
   probes: () => Promise<Probe[]>;
+  /** The commit this service's image was built from, named in `/readyz` (ADR-0055). */
+  build?: string;
   report: (what: string, error: unknown) => void;
 }
 
@@ -83,7 +85,7 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
   // the probes need no token and no contract
   if (path === HEALTH_PATHS.live && method === 'GET') return send(res, 200, { live: true });
   if (path === HEALTH_PATHS.ready && method === 'GET') {
-    const r = readiness('assistant', ASSISTANT_VERSION, await o.probes(), [ASSISTANT_CONTRACT]);
+    const r = readiness('assistant', ASSISTANT_VERSION, await o.probes(), [ASSISTANT_CONTRACT], o.build);
     if (!r.ok) throw new Error(r.error.message);
     return send(res, r.value.ready ? 200 : 503, r.value);
   }

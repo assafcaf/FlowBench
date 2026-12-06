@@ -19,6 +19,28 @@ describe('the engine at its edges', () => {
     }
   });
 
+  it('names the commit its image was built from on /readyz, and leaves it out when nobody said (ADR-0055)', async () => {
+    const built = await engine({ build: 'abc1234' });
+    const plain = await engine();
+    try {
+      expect(await (await fetch(`${built.url}/readyz`)).json()).toMatchObject({ service: 'engine', build: 'abc1234' });
+      expect(await (await fetch(`${plain.url}/readyz`)).json()).not.toHaveProperty('build');
+    } finally {
+      await built.close();
+      await plain.close();
+    }
+  });
+
+  it('reports a first machine check that fails, and serves on', async () => {
+    const e = await engine({ probe: () => Promise.reject(new Error('the agent would not start')) });
+    try {
+      expect((await e.get('/v1/runs')).status).toBe(200);
+      expect(reported.splice(0)).toEqual([{ what: 'the first readiness check', error: new Error('the agent would not start') }]);
+    } finally {
+      await e.close();
+    }
+  });
+
   it('refuses a stored line that is not an event, and every wrong method, run id and body', async () => {
     const e = await engine();
     try {

@@ -2,21 +2,22 @@
  * The checks of the engineering standard that read the whole tree: architecture (A1–A3), stack
  * (TS1–TS3), joining (R1, R2, R9) and the UI's overlays (D7). Each returns findings; the command line prints them.
  */
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { CONTRACT_FILES, NODE_MINIMUM, NOT_CONTRACT_FILES, contractShapes } from '@flowbench/contracts';
 import { checkCycles, checkPackage, workspaceGraph } from './architecture.js';
 import { checkDecisions, waitingFor, type Waiting } from './decisions.js';
 import type { Finding } from './findings.js';
 import { checkJoined } from './joined.js';
-import { checkContracts, SHAPES_FILE, writeShapes } from './contracts.js';
+import { checkContracts, REQUEST_DOORS, SHAPES_FILE, writeShapes } from './contracts.js';
+import { checkDeployment, DEPLOYMENT_FILE, DEPLOYMENT_SHAPE } from './deployment.js';
 import { checkOverlays } from './overlays.js';
 import type { StandardPackage } from './policy.js';
 import { checkNpmrc, checkPins, checkRegister, checkRuntimeFacts, ciNodeMatrix, parseRegister } from './stack.js';
 import { checkTrace } from './trace.js';
 import { asManifest, decisionFiles, fileOnMain, readManifest, readPolicy, readText, sourceFiles, tsFiles, uiFiles, workspaceDirs } from './tree.js';
 
-export const CHECKS = ['architecture', 'contracts', 'decisions', 'stack', 'overlays'] as const;
+export const CHECKS = ['architecture', 'contracts', 'decisions', 'deployment', 'stack', 'overlays'] as const;
 
 /** Where main is, for the contracts check (ADR-0055): `origin/main` unless FLOWBENCH_CONTRACTS_BASE names another. */
 export const DEFAULT_BASE = 'origin/main';
@@ -121,7 +122,30 @@ export function contracts(root: string, base: string = DEFAULT_BASE): Finding[] 
     notContracts: NOT_CONTRACT_FILES,
     kept: readText(root, SHAPES_FILE),
     base: fileOnMain(root, SHAPES_FILE, base),
+    doors: requestDoors(root),
   });
+}
+
+/** A9 (ADR-0055 item 5): a change to the compose files or the env examples bumps the deployment version. */
+export function deployment(root: string, base: string = DEFAULT_BASE): Finding[] {
+  const source = readText(root, DEPLOYMENT_FILE);
+  if (source === undefined) return [];
+  const files = readdirSync(root).filter(DEPLOYMENT_SHAPE).sort().map((path) => ({ path, now: readText(root, path) ?? '', base: fileOnMain(root, path, base) }));
+  return checkDeployment({ source, baseSource: fileOnMain(root, DEPLOYMENT_FILE, base), compose: readText(root, 'compose.yaml'), files });
+}
+
+/** The files where services read what they are asked (`REQUEST_DOORS`), with their text. */
+function requestDoors(root: string): { path: string; text: string }[] {
+  const out: { path: string; text: string }[] = [];
+  for (const dir of readdirSync(join(root, 'packages'))) {
+    for (const file of ['http.ts', 'live.ts', 'channel.ts']) {
+      const path = `packages/${dir}/src/${file}`;
+      if (!REQUEST_DOORS(path)) continue;
+      const text = readText(root, path);
+      if (text !== undefined) out.push({ path, text });
+    }
+  }
+  return out;
 }
 
 /** The text `contracts --write` keeps in packages/contracts/shapes.json. */
@@ -137,6 +161,8 @@ export function runCheck(name: CheckName, root: string, base: string = DEFAULT_B
       return contracts(root, base);
     case 'decisions':
       return decisions(root);
+    case 'deployment':
+      return deployment(root, base);
     case 'stack':
       return stack(root);
     case 'overlays':

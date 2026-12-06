@@ -66,6 +66,8 @@ export interface ApiOptions {
   machine: Machine;
   /** Readiness checks besides the host's own (the agent runner). */
   probes: () => Promise<Probe[]>;
+  /** The commit this service's image was built from, named in `/readyz` (ADR-0055). */
+  build?: string;
   report: (what: string, error: unknown) => void;
 }
 
@@ -91,7 +93,7 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
   // ES4: the probes need no token and no contract
   if (path === HEALTH_PATHS.live && method === 'GET') return send(res, 200, { live: true });
   if (path === HEALTH_PATHS.ready && method === 'GET') {
-    const r = readiness('engine', ENGINE_VERSION, [...o.host.probes(), ...(await o.probes())], ENGINE_SPEAKS);
+    const r = readiness('engine', ENGINE_VERSION, [...o.host.probes(), ...(await o.probes())], ENGINE_SPEAKS, o.build);
     // two checks with one name is this process's own bug: a 500, reported, never an answer about the caller
     if (!r.ok) throw new Error(r.error.message);
     return send(res, r.value.ready ? 200 : 503, r.value);

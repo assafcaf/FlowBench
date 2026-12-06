@@ -6,6 +6,7 @@
  * How a turn is run is the runner's: the app's ACP client, or a fake in tests. The worker keeps no
  * state between turns: the session to continue comes in the effect, from the run's log.
  */
+import { isAbsolute, relative, resolve } from 'node:path';
 import type { Binding, EffectInput, EffectResult, Need } from '@flowbench/contracts';
 import type { WorkerCtx } from '@flowbench/engine';
 import { filesInCheckout, type RunPlace, type Workspace } from './workspace.js';
@@ -59,6 +60,21 @@ export type TurnRunner = (c: TurnCall) => Promise<TurnEnd>;
  * to, never the whole checkout (whose sources it must not edit by mistake). A run started on the
  * old layout keeps what it had: its own folder, the checkout and the files folder beside it.
  */
+/**
+ * ADR-0049, checked before every turn: an agent works in the run's checkout or one of its
+ * worktrees, and every folder it is given lies there too. Anything else is the platform's own
+ * fault (an agent shown the engine's data folder joins plan paths onto it), never run.
+ */
+export function proveAgentFolders(place: RunPlace, cwd: string, dirs: readonly string[]): void {
+  // a run started before layout 2 keeps its files/ folder beside the checkout, as it had
+  const roots = filesInCheckout(place) ? [place.checkout, place.worktrees] : [place.checkout, place.worktrees, place.files];
+  const inside = (p: string) => roots.some((root) => {
+    const rel = relative(resolve(root), resolve(p));
+    return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+  });
+  for (const d of [cwd, ...dirs]) if (!inside(d)) throw new Error(`Platform fault: an agent of run ${place.runId} would be given ${d}, which is outside the run's checkout and worktrees (ADR-0049). Nothing was run.`);
+}
+
 export function readDirsOf(place: RunPlace, cwd: string): string[] {
   if (!filesInCheckout(place)) return [...new Set([cwd, place.checkout, place.files])];
   return cwd === place.checkout ? [cwd] : [cwd, place.files];
@@ -76,6 +92,8 @@ export async function runTurn(ws: Workspace, runner: TurnRunner, e: Extract<Effe
   await ws.linkWorktrees(ctx.signal);
   // the harness files the agent reads get the run's settings where the workflow named them (ADR-0041)
   if (e.fill !== undefined && e.fill.files.length > 0) await ws.fill(cwd, e.fill.files, e.fill.params, ctx.signal);
+  const readDirs = readDirsOf(ws.place, cwd);
+  proveAgentFolders(ws.place, cwd, readDirs);
   const end = await runner({
     runId: ws.place.runId,
     inst: e.inst,
@@ -92,7 +110,7 @@ export async function runTurn(ws: Workspace, runner: TurnRunner, e: Extract<Effe
     ...(e.needs !== undefined && e.needs.length > 0 ? { needs: e.needs } : {}),
     ...(e.bindings !== undefined && e.bindings.length > 0 ? { bindings: e.bindings } : {}),
     ...(e.secrets !== undefined && e.secrets.length > 0 ? { secrets: e.secrets } : {}),
-    readDirs: readDirsOf(ws.place, cwd),
+    readDirs,
     env: ws.kitEnv,
     ctx,
   });

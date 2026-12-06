@@ -15,7 +15,8 @@ import { z } from 'zod';
 import { Binding, EngineCommands, RunPlace, StartRun } from './engine.js';
 import { RunId, RunSummary, type EngineCommandType } from './engine-api.js';
 
-export const GATEWAY_CONTRACT = 'gateway/1.6';
+// 1.7: a run's engine summary names its folder on the engine's disk (ADR-0049)
+export const GATEWAY_CONTRACT = 'gateway/1.7';
 export const GATEWAY_SERVICE = 'gateway';
 
 /** The header a request names its idempotency key in (every POST but sign-in, GW6). */

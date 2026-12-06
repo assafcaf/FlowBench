@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { contractShapes, type ContractShape, type Json } from '@flowbench/contracts';
+import { contractShapes, mustUnderstand, type ContractShape, type Json } from '@flowbench/contracts';
 import { z } from 'zod';
 import { checkContracts, checkVersionRule, compareContract, readShapes, versionOf, writeShapes, type ContractsInput } from '../src/contracts.js';
 
@@ -90,6 +90,21 @@ describe('compareContract (ADR-0055): what an older reader accepts', () => {
     const f = checkVersionRule('registry.ts', contract('registry/1.1', { C: z.strictObject({ p: z.string() }) }), contract('registry/1.2', { C: z.strictObject({ p: z.string().optional() }) }));
     expect(f).toHaveLength(1);
     expect(f[0]?.message).toContain(".meta({ direction: 'command' })");
+  });
+
+  it('a new optional constant on an option is a new optional field of that option, not a new option (engine/1.2 folderName)', () => {
+    const started = (more: boolean) => contract('x/1.0', { E: z.discriminatedUnion('type', [z.strictObject({ type: z.literal('A'), layout: z.literal(2).optional(), ...(more ? { folderName: z.literal('hashed').optional() } : {}) })]).meta({ open: true }) });
+    expect(kinds(started(false), started(true))).toEqual(['additive: E(type="A").folderName is a new optional field']);
+  });
+
+  it('a new value of a must-understand field is additive; a lost value or another type is not (ADR-0055 item 1)', () => {
+    const refuse = (v: string) => `newer (${v})`;
+    const before = contract('x/1.0', { R: z.strictObject({ layout: z.literal(2).optional() }) });
+    expect(kinds(before, contract('x/1.0', { R: z.strictObject({ layout: mustUnderstand([2, 3], refuse).optional() }) }))).toEqual(['additive: R.layout has a new value 3, which older readers refuse by name (must-understand)']);
+    expect(kinds(before, contract('x/1.0', { R: z.strictObject({ layout: mustUnderstand([3], refuse).optional() }) })).every((k) => k.startsWith('breaking'))).toBe(true);
+    expect(kinds(before, contract('x/1.0', { R: z.strictObject({ layout: mustUnderstand(['2', '3'], refuse).optional() }) })).every((k) => k.startsWith('breaking'))).toBe(true);
+    // without the marker, a new value is breaking as before
+    expect(kinds(before, contract('x/1.0', { R: z.strictObject({ layout: z.literal([2, 3]).optional() }) })).every((k) => k.startsWith('breaking'))).toBe(true);
   });
 
   it('a description is not a change; the same shapes are no change', () => {

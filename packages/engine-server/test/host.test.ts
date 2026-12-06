@@ -4,7 +4,7 @@ import type { TurnCall, TurnEnd } from '@flowbench/engine-node';
 import { SqliteLogStore } from '@flowbench/engine-node';
 import { describe, expect, it } from 'vitest';
 import { REOPEN_LIMIT } from '../src/index.js';
-import { TestClock, type TestEngine, agent, clone, command, engine, reported, settled, sh, startBody, tmp, writingRunner } from './support.js';
+import { TestClock, type TestEngine, agent, clone, command, engine, placeOf, reported, settled, sh, startBody, tmp, writingRunner } from './support.js';
 
 /** A runner whose turns wait until the test lets them go. */
 function heldRunner(): { runner: (c: TurnCall) => Promise<TurnEnd>; started: Promise<void>; go: () => void } {
@@ -31,7 +31,7 @@ describe('the runs an engine holds (ES2, ES8, ES11–ES16)', () => {
     try {
       await e.send(command('start', 'run1', startBody(e.clone.base, [agent('write', { brief: { text: 'Read .work/runs/run1/plan.md.', outputs: ['write.md'], checks: [], params: [] } })])));
       await settled(e, 'run1');
-      const dir = join(e.cfg.dataDir, 'runs', 'run1');
+      const dir = placeOf(e.cfg.dataDir, 'run1');
       expect(readdirSync(dir).sort()).toEqual(['checkout']);
       expect(calls[0]?.cwd).toBe(join(dir, 'checkout'));
       // the brief as the workflow wrote it: no path of this machine, and the run path names the run's files from the checkout (ADR-0038)

@@ -712,6 +712,11 @@ function TriggerView({ run, now }: { run: RunView; now: number }) {
         Started {clock(run.startedAt, now)} · {run.command}
         {run.branch ? ` · on ${run.branch}` : ''}
       </p>
+      {run.engineFolder ? (
+        <p className="x-quiet" data-run-folder>
+          On the engine's disk: <code>{run.engineFolder}</code>
+        </p>
+      ) : null}
     </div>
   );
 }

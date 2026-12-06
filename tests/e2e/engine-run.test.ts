@@ -160,7 +160,12 @@ describe('a dressed harness runs end to end on the engine', { timeout: 180_000 }
     expect((prepare?.['input'] as { args: string[] }).args).toEqual([`.work/runs/${runId}/spec.md`, `.work/runs/${runId}/build.md`]);
 
     // what the run wrote is in its own files: the start input, the script's report, what fb.sh put
-    const files = join(data, 'engine', 'runs', runId, 'checkout', '.work', 'runs', runId);
+    // an operator finds the run's folder in what the engine says of the run (ADR-0049): an opaque name, no run id in it
+    const summary = (await (await fetch(`${web}/__flowbench/gateway/v1/runs/${runId}`, { headers })).json()) as { engine: { folder?: string } | null };
+    const folder = summary.engine?.folder ?? '';
+    expect(folder.startsWith(join(data, 'engine', 'places'))).toBe(true);
+    expect(folder.split('/')).not.toContain(runId);
+    const files = join(folder, 'checkout', '.work', 'runs', runId);
     expect(readFileSync(join(files, 'request.md'), 'utf8')).toBe(REQUEST);
     expect(readFileSync(join(files, 'build.md'), 'utf8')).toBe(`# Build\ntest_command: ${TEST_COMMAND}\nbranch: flowbench/run-e2e\nspec: # Spec: a feature flag\n`);
     expect(readFileSync(join(files, 'rounds', '1.md'), 'utf8')).toBe('round 1\n');

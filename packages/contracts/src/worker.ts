@@ -12,8 +12,8 @@
 import { z } from 'zod';
 import { EffectInput, EffectResult, Progress, RunLayout, RunPlace } from './engine.js';
 
-// 1.1: `perform.pinned` carries the run folder's layout (ADR-0049)
-export const WORKER_CONTRACT = 'worker/1.1';
+// 1.1: `perform.pinned` carries the run folder's layout (ADR-0049); 1.2: layout 3
+export const WORKER_CONTRACT = 'worker/1.2';
 export const WORKER_SERVICE = 'worker';
 
 /** A call's id: the engine's effect id. */

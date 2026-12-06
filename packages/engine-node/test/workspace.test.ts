@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { Workspace, commitAll, git, hashOf, itemsIn, filesInCheckout, makeRunPlace, removeRunPlace, runPlaceIn, type Git } from '../src/index.js';
+import { Workspace, commitAll, git, hashOf, itemsIn, filesInCheckout, makeRunPlace, removeRunPlace, runFolder, runPlaceIn, type Git } from '../src/index.js';
 import { repo, sh, tmp } from './support.js';
 
 describe('items of a list (W6)', () => {
@@ -86,6 +86,13 @@ describe('the workspace', () => {
     const own = runPlaceIn(join(p.dir, 'data', 'r1'), 'r1', p.base, RUN_LAYOUT);
     expect(own).toEqual({ runId: 'r1', files: join(p.dir, 'data', 'r1', 'checkout', '.work', 'runs', 'r1'), checkout: join(p.dir, 'data', 'r1', 'checkout'), worktrees: join(p.dir, 'data', 'r1', 'wt'), base: p.base });
     expect(filesInCheckout(own)).toBe(true);
+    // layout 3: the run's folder names neither runs/ nor the run, so no path an agent sees shares a segment with a plan path
+    const opaque = runFolder(join(p.dir, 'data'), 'r1', RUN_LAYOUT);
+    expect(opaque).toMatch(/[/\\]places[/\\][0-9a-f]{12}$/);
+    expect(opaque).not.toMatch(/r1|[/\\]runs[/\\]/);
+    expect(runFolder(join(p.dir, 'data'), 'r1', RUN_LAYOUT)).toBe(opaque);
+    expect(runFolder(join(p.dir, 'data'), 'r1', 2)).toBe(join(p.dir, 'data', 'runs', 'r1'));
+    expect(runFolder(join(p.dir, 'data'), 'r1', undefined)).toBe(join(p.dir, 'data', 'runs', 'r1'));
     // a run whose RunStarted names no layout started before: its files/ folder beside the checkout
     const before = runPlaceIn(join(p.dir, 'data', 'r0'), 'r0', p.base, undefined);
     expect(before.files).toBe(join(p.dir, 'data', 'r0', 'files'));

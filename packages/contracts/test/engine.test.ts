@@ -1,6 +1,6 @@
 /** The engine contract's checks: worker results against their effect, and log lines read back. */
 import { describe, expect, it } from 'vitest';
-import { EMPTY_PLAN, checkEvent, checkResult, fail, issuesText, welcome, type EffectInput } from '../src/index.js';
+import { EMPTY_PLAN, checkEvent, checkResult, fail, issuesText, readEngineEvent, welcome, type EffectInput } from '../src/index.js';
 
 const snapshot: EffectInput = { kind: 'snapshot', inst: 'main:a', paths: ['out.md'] };
 
@@ -47,6 +47,12 @@ describe('checkEvent', () => {
   it('refuses a line without a place in the log', () => {
     expect(checkEvent({ ...started, seq: 0 })).toMatchObject({ ok: false, error: { code: 'invalid' } });
     expect(checkEvent({ ...started, at: 'yesterday' })).toMatchObject({ ok: false });
+  });
+  it('refuses, in plain words, a run folder layout it does not know: must-understand, never read as an older layout (ADR-0055 item 1)', () => {
+    expect(checkEvent({ ...started, layout: 3 }).ok).toBe(true);
+    for (const r of [checkEvent({ ...started, layout: 4 }), readEngineEvent({ ...started, layout: 4 })]) {
+      expect(r.ok ? '' : r.error.message).toContain('This run was started by a newer engine (layout 4): update FlowBench.');
+    }
   });
   it('refuses a body that is no event', () => {
     const r = checkEvent({ ...started, type: 'Nonsense' });

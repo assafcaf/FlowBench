@@ -13,7 +13,7 @@ import { checkEvent, fail, machineGaps, ok, type MachineDemand, type Probe, type
 import { bindingDemand, harnessOf, type ServerDefs } from '@flowbench/agent-acp';
 import { repoFolder, urlOf } from '@flowbench/service-node';
 import type { Workers } from '@flowbench/engine';
-import { SqliteLogStore, makeRunPlace, nodeWorkers, removeRunPlace, runPlaceIn, type MachineTools, type TurnRunner } from '@flowbench/engine-node';
+import { SqliteLogStore, makeRunPlace, nodeWorkers, removeRunPlace, runFolder, runPlaceIn, type MachineTools, type TurnRunner } from '@flowbench/engine-node';
 import { CommandStore, Idempotent, KEY_DAYS } from './commands.js';
 import type { EngineConfig } from './config.js';
 import { CallSecrets, guarded } from './guard.js';
@@ -42,6 +42,8 @@ export interface EngineDeps {
   /** Whether file permission bits protect secrets here (not on Windows). */
   posix: boolean;
   report: (what: string, error: unknown) => void;
+  /** What an operator should know that is not an error: the process log. */
+  info?: (what: string) => void;
 }
 
 /** A repeating timer: runs `f` every `ms`; the answer stops it. */
@@ -59,7 +61,7 @@ const HOUR = 60 * 60 * 1000;
 
 export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<RunningEngine> {
   // a run's own folder (ADR-0022): its files, its checkout and its worktrees
-  const runDir = (runId: string): string => join(cfg.dataDir, 'runs', runId);
+  const runDir = (runId: string, layout: RunLayout | undefined): string => runFolder(cfg.dataDir, runId, layout);
   // ADR-0044: a repository by name, from FLOWBENCH_ENGINE_REPOS or the repositories folder, read when asked (one added since this engine started is found)
   const repoOf = (name: string): string | undefined => repoFolder(cfg.repos, cfg.reposRoot, name);
   const machine = d.machine;
@@ -76,7 +78,7 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
       (ready ??= (async () => {
         const clone = repoOf(pin.repo);
         if (clone === undefined) throw new Error(`This engine has no clone of the repository "${pin.repo}". ${ADD_IT}`);
-        const place = await makeRunPlace(clone, runDir(runId), runId, { base: pin.base, branch: pin.branch, layout });
+        const place = await makeRunPlace(clone, runDir(runId, layout), runId, { base: pin.base, branch: pin.branch, layout });
         return guarded(nodeWorkers({ place, runner, tools: d.tools }), { turnDeadlineMs: cfg.turnDeadlineMs, effectDeadlineMs: cfg.effectDeadlineMs, secrets, calls });
       })());
     return {
@@ -110,7 +112,9 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
     onEvents: (id, evs) => {
       hub.publish(id, evs);
     },
-    clear: (runId, repo, branches) => removeRunPlace(repo === undefined ? undefined : repoOf(repo), runDir(runId), branches),
+    clear: async (runId, repo, branches) => removeRunPlace(repo === undefined ? undefined : repoOf(repo), runDir(runId, await layoutOf(runId)), branches),
+    folderOf: runDir,
+    ...(d.info !== undefined ? { info: d.info } : {}),
     onDeleted: (runId) => {
       hub.end(runId);
     },
@@ -132,7 +136,10 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
     d.report('the first readiness check', e);
   });
   const agent = () => Promise.resolve({ target: harnessOf(cfg.agent), harnesses: [...machine.agents().keys()] });
-  const server: Server = createServer(engineApi({ host, hub, idempotent, filesOf: async (runId) => runPlaceIn(runDir(runId), runId, '', await layoutOf(runId)).files, agent, machine, token: d.token, probes: async () => [await d.runnerReady()], report: d.report }));
+  const server: Server = createServer(engineApi({ host, hub, idempotent, filesOf: async (runId) => {
+      const layout = await layoutOf(runId);
+      return runPlaceIn(runDir(runId, layout), runId, '', layout).files;
+    }, agent, machine, token: d.token, probes: async () => [await d.runnerReady()], report: d.report }));
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(cfg.port, cfg.host, () => {

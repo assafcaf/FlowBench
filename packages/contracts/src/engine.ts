@@ -10,13 +10,13 @@
  */
 import { z } from 'zod';
 import { check, fail, ok, sameMajor, type Result } from './envelope.js';
-import { readAnswer, readEvent, type SkippedEvent } from './readers.js';
+import { mustUnderstand, readAnswer, readEvent, type SkippedEvent } from './readers.js';
 import { PLAN_LIMITS, RunPlanSchema } from './runplan.js';
 
-// 1.1: RunStarted carries the run folder's layout (ADR-0049). A log started at 1.0 stays readable.
-export const ENGINE_CONTRACT = 'engine/1.1';
+// 1.1: RunStarted carries the run folder's layout (ADR-0049); 1.2: layout 3. A log started at 1.0 or 1.1 stays readable.
+export const ENGINE_CONTRACT = 'engine/1.2';
 /** Every event contract a run's log may name in its RunStarted: a minor only adds. */
-export const ENGINE_CONTRACTS = ['engine/1.0', ENGINE_CONTRACT] as const;
+export const ENGINE_CONTRACTS = ['engine/1.0', 'engine/1.1', ENGINE_CONTRACT] as const;
 
 export type ScopeId = string;
 export type InstanceId = string;
@@ -43,12 +43,17 @@ export const RunPlace = z.strictObject({
 export type RunPlace = z.infer<typeof RunPlace>;
 
 /**
- * The layout of a run's own folder (ADR-0049): 2 = the run's files are a real folder at
- * `<checkout>/.work/runs/<run>/`. A run whose RunStarted names none started before it and keeps its
- * files in `<run folder>/files/`. A new run always records the current one.
+ * The layout of a run's own folder (ADR-0049): 2 = `<data>/runs/<run>/`, its files a real folder at
+ * `<checkout>/.work/runs/<run>/`; 3 = the same inside an opaque folder `<data>/places/<id>/` that
+ * names neither `runs/` nor the run, so no absolute path an agent sees shares a segment with a plan
+ * path. A run whose RunStarted names none started before both and keeps its files in
+ * `<data>/runs/<run>/files/`. A new run always records the current one.
+ *
+ * Must-understand (ADR-0055 item 1): a reader that meets a layout it does not know refuses the
+ * record and says to update, never looks for the run in a folder of a layout it does know.
  */
-export const RUN_LAYOUT = 2;
-export const RunLayout = z.literal(RUN_LAYOUT);
+export const RUN_LAYOUT = 3;
+export const RunLayout = mustUnderstand([2, RUN_LAYOUT], (v) => `This run was started by a newer engine (layout ${v}): update FlowBench.`);
 export type RunLayout = z.infer<typeof RunLayout>;
 
 /** A capability the plan's steps need, bound to the servers that provide it for this run (resolved before the start, frozen). */

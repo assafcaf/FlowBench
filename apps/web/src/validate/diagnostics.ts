@@ -202,3 +202,12 @@ export function todosOf(doc: WorkflowFile): Todo[] {
   for (const a of doc.library.agents) if (!a.system?.trim() && !used.has(a.name)) out.push({ text: `Agent "${a.name}" has no role prompt yet: say what it does.`, agent: a.name });
   return out;
 }
+
+/**
+ * Why a version of this file would not run, said as what to do: the first to-do the compiler
+ * refuses (F31, F32), else the first error. Undefined when nothing keeps it from compiling.
+ */
+export function notRunnableReason(doc: WorkflowFile): string | undefined {
+  const todo = todosOf(doc).find((t) => t.workflow !== undefined);
+  return todo ? todo.text : blockersOf(diagnose(doc))[0]?.message;
+}

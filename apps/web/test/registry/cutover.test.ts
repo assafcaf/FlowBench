@@ -239,6 +239,22 @@ describe('projects', () => {
     expect(P.projectDoc(made)).toBeUndefined();
     await expect(other.getProject(made)).rejects.toThrow(/deleted/);
   });
+
+  it('Save version of a workflow with no step saves it and says plainly that it will not run (F31)', async () => {
+    const st = editor().getState();
+    st.startDraft();
+    st.edit((d) => {
+      for (const w of d.workflows) {
+        w.steps = w.steps.filter((x) => x.kind === 'trigger' || x.kind === 'end');
+        w.connections = [];
+      }
+    });
+    update();
+    await P.flushRegistry();
+    const v = versions.getState().list[0];
+    expect(v?.n).toBe(4);
+    expect(toast()).toMatch(/^Saved v4\. It won't run yet: Add a first step to ".+"\.$/);
+  });
 });
 
 describe('when the Registry can\'t be reached', () => {

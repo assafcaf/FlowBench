@@ -18,6 +18,7 @@ import { entityHref, href, isEditable, stepHref, wireHref, workflowHref } from '
 import type { EntityKind } from '../ui/types';
 import { COLLECTION } from '../ui/types';
 import { openAsDraft, useVersions, versions } from '../store/versions';
+import { republishVersion } from '../store/projects';
 import { Icon } from '../ui/Icon';
 import { Popover } from '../ui/layer';
 import { Button } from '../ui/controls';
@@ -49,7 +50,14 @@ export function update(): void {
   if (!st.draft) return;
   const saves = st.saves;
   st.commitDraft();
-  if (editor().getState().saves === saves) st.toast(`No changes: still ${versionWord(latest())}.`);
+  if (editor().getState().saves !== saves) return;
+  // P7-2: no change, but the newest version's kept plan is one this FlowBench cannot read: it is published again, unchanged
+  const v = versions.getState().list[0];
+  if (v?.republish !== 'plan-unreadable') return st.toast(`No changes: still ${versionWord(latest())}.`);
+  republishVersion(v.n).then(
+    (n) => st.toast(`Saved ${versionWord(n.n)}: ${versionWord(v.n)} published again, unchanged, with today's build.`),
+    (e: unknown) => st.toast(`${versionWord(v.n)} was not published again. ${e instanceof Error ? e.message : String(e)}`),
+  );
 }
 
 export function discard(): void {
@@ -246,9 +254,12 @@ export function VersionControls() {
 /** The primary while a draft is open: save it as the next version. */
 export function SaveVersion() {
   const running = useChat((s) => s.running);
-  const next = (useVersions()[0]?.n ?? 1) + 1;
+  const newest = useVersions()[0];
+  const next = (newest?.n ?? 1) + 1;
   const why = notRunnableReason(useEditor((s) => s.doc));
-  const saves = why ? `Saves as ${versionWord(next)}. It won't run yet: ${why}` : `Saves as ${versionWord(next)}`;
+  const changes = useDraftChanges();
+  const again = newest?.republish === 'plan-unreadable' && changes === 0;
+  const saves = again ? `No changes: publishes ${versionWord(next - 1)} again as ${versionWord(next)}, built by today's compiler (its kept plan is in a format this FlowBench cannot read)` : why ? `Saves as ${versionWord(next)}. It won't run yet: ${why}` : `Saves as ${versionWord(next)}`;
   return (
     <button type="button" className="fb-btn is-primary" disabled={running} title={running ? 'Wait for the assistant to finish, or Stop it' : saves} onClick={update}>
       {SAVE_VERSION}

@@ -19,7 +19,7 @@ import { editor, type Draft, type EditorState } from './editor';
 import { changeSummary, exampleDoc, layoutOnly, type SavedVersion, type Verdict } from './persist';
 import { adoptDerived, newWorkflow } from '@flowbench/core';
 import { newLayout, slugify } from './ops';
-import { projectNameKey } from '@flowbench/contracts';
+import { projectNameKey, republishReason } from '@flowbench/contracts';
 import { versions } from './versions';
 import type { Route } from './route';
 import { fromDoc, registryClient, RegistryError, type RegistryClient } from '../registry/client';
@@ -118,7 +118,7 @@ async function readVersions(id: string): Promise<SavedVersion[]> {
         doc: fromDoc(v.doc),
         verdict,
         ...(h.rebuilt !== undefined ? { rebuilt: { compiler: h.rebuilt.compiler, at: Date.parse(h.rebuilt.at) } } : {}),
-        ...(h.republish !== undefined ? { republish: h.republish } : {}),
+        ...(h.republish !== undefined ? { republish: republishReason(h.republish) } : {}),
       };
     }),
   );
@@ -275,6 +275,33 @@ async function reopen(): Promise<void> {
 }
 
 const newest = (): SavedVersion | undefined => versions.getState().list[0];
+
+/**
+ * P7-2 (ADR-0058): version `n`, whose kept plan is in a format this FlowBench cannot read, published
+ * again as the next version, its workflow unchanged, with today's build. Waits for the writes
+ * already sent; the draft is not touched. Rejects with the Registry's reason (it does not compile,
+ * it runs as it is, a conflict, …): the caller says it where the person asked.
+ */
+export function republishVersion(n: number): Promise<SavedVersion> {
+  const job = chain.then(async () => {
+    const p = open;
+    if (!p) throw new Error('No project is open, so there is no version to publish again.');
+    const v = await client.republish(p.id, p.revision, n);
+    p.revision += 1;
+    const doc = versions.getState().list.find((x) => x.n === n)?.doc ?? (await readVersionDoc(p.id, v.version));
+    const verdict = await verdictOf(p.id, v.version, v.runnable, v.runnable ? [] : (await client.getVersion(p.id, v.version)).problems);
+    const saved: SavedVersion = { id: `${p.id}@v${v.version}`, n: v.version, at: Date.parse(v.publishedAt), note: v.note, hash: v.hash, doc, verdict };
+    versions.getState().set([saved, ...versions.getState().list]);
+    void refreshProjects().catch(() => {});
+    return saved;
+  });
+  // the next write waits for this one, whatever its answer
+  chain = job.then(
+    () => undefined,
+    () => undefined,
+  );
+  return job;
+}
 
 /** Autosave: the Registry's draft becomes what the editor shows. */
 async function save(): Promise<void> {

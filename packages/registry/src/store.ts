@@ -8,7 +8,10 @@
  * The contract is asynchronous so that a server store (Postgres) fits behind it unchanged; the
  * local store (SQLite through better-sqlite3, ADR-0010) answers at once.
  */
-import type { KeptBuild, Probe, Problem, Rebuilt, RegistryEvent, Republish, RunPlanContract, WorkflowDocument } from '@flowbench/contracts';
+import { RUN_PLAN_FORMAT, type KeptBuild, type Probe, type Problem, type Rebuilt, type RegistryEvent, type RunPlanContract, type WorkflowDocument } from '@flowbench/contracts';
+
+/** Why a version cannot run as it is kept (contracts `Republish`, as this Registry writes it: never the older `build-missing`). */
+export type Reason = 'does-not-compile' | 'plan-unreadable';
 
 /** A project as the store keeps it: its summary and where its draft stands. The draft's document is read on its own. */
 export interface ProjectRow {
@@ -28,10 +31,14 @@ export interface ProjectRow {
 
 /** What a version compiled to: a run plan, or the problems that stop it. */
 /** `harness` is the compiled harness's content hash, `sha256:<hex>`, as the compiler gives it. */
-/** `rebuilt`: the build was recorded by the one-time upgrade (ADR-0058); `republish`: it cannot run until published again. */
+/**
+ * `rebuilt`: the build was recorded by the one-time upgrade (ADR-0058); `republish`: it cannot run
+ * as it is kept, and why (P7-2). A version whose kept plan is in a format this FlowBench cannot read
+ * is read as not runnable, with that as its problem until `markRepublish` judges it.
+ */
 export type Compiled =
   | { runnable: true; plan: RunPlanContract; harness: string; rebuilt?: Rebuilt }
-  | { runnable: false; problems: [Problem, ...Problem[]]; republish?: Republish; rebuilt?: Rebuilt };
+  | { runnable: false; problems: [Problem, ...Problem[]]; republish?: Reason; rebuilt?: Rebuilt };
 
 /** A version without its document: what a list shows. */
 export interface VersionHead {
@@ -45,7 +52,7 @@ export interface VersionHead {
   runnable: boolean;
   /** From what it compiled to (ADR-0058): its build was recorded by the upgrade, or it must be published again. */
   rebuilt?: Rebuilt;
-  republish?: Republish;
+  republish?: Reason;
 }
 
 export interface VersionRow extends VersionHead {
@@ -62,6 +69,19 @@ export interface Rebuild {
   compiler: string;
   compiled: Compiled;
   build?: KeptBuild;
+}
+
+/** Why a plan in `format` cannot run here (P7-2), as a problem a person reads. */
+export function unreadablePlan(format: string): Problem {
+  return { message: `Its run plan is in the format ${format}, which this FlowBench cannot read (it reads ${RUN_PLAN_FORMAT}).` };
+}
+
+/** A version judged once its kept plan is in a format this FlowBench cannot read (P7-2): why it cannot run, and the problems that say so. */
+export interface Judged {
+  project: string;
+  version: number;
+  republish: Reason;
+  problems: [Problem, ...Problem[]];
 }
 
 /** A live project at its newest version, for the catalog. */
@@ -138,6 +158,10 @@ export interface RegistryStore {
   build(harness: string): Promise<KeptBuild | undefined>;
   /** Records a version's build and what it compiled to now (the one-time upgrade, ADR-0058); the version's document is never touched. */
   rebuild(r: Rebuild): Promise<void>;
+  /** Versions kept as runnable whose plan is in a format this FlowBench cannot read and that are not judged yet (P7-2), in project and version order. */
+  unreadablePlans(): Promise<Array<{ project: string; version: number; format: string }>>;
+  /** Marks such a version as not runnable, and why; what it compiled to is kept as it was (P7-2). */
+  markRepublish(j: Judged): Promise<void>;
   /** What a one-time data fix named `fix` recorded when it was done on this store, or undefined when it was not done yet. */
   fixDone(fix: string): Promise<string | undefined>;
   /** Records that the one-time data fix `fix` is done, with what it did, so it never runs again on this store. */

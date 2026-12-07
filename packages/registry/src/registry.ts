@@ -12,6 +12,7 @@ import {
   DeleteProject,
   ImportProject,
   PublishVersion,
+  RepublishVersion,
   REGISTRY_CONTRACT,
   REGISTRY_LIMITS,
   REGISTRY_SERVICE,
@@ -35,6 +36,7 @@ import {
   type Hello,
   type HelloAnswer,
   type Probe,
+  type Problem,
   type ProjectSummary,
   type Readiness,
   type RegistryAnswer,
@@ -49,7 +51,7 @@ import type { z } from 'zod';
 import { REQUEST_BOUNDS, canonicalOf, hashText, type Canonical } from './canonical.js';
 import { compileProven, DefinitionsFault, type Definitions } from './definitions.js';
 import { publishesFollowedByRename, publishRenames } from './names.js';
-import { nameKey, type ProjectRow, type RegistryStore, type VersionHead, type VersionRow, type Write } from './store.js';
+import { nameKey, unreadablePlan, type ProjectRow, type Reason, type RegistryStore, type VersionHead, type VersionRow, type Write } from './store.js';
 
 export interface RegistryOptions {
   store: RegistryStore;
@@ -181,6 +183,8 @@ export class Registry {
         return this.command(r, r.type, SaveDraft, (act, b) => this.saveDraft(act, b));
       case 'version.publish':
         return this.command(r, r.type, PublishVersion, (act, b) => this.publish(act, b));
+      case 'version.republish':
+        return this.command(r, r.type, RepublishVersion, (act, b) => this.republish(act, b));
       case 'draft.reset':
         return this.command(r, r.type, ResetDraft, (act, b) => this.reset(act, b));
       case 'project.rename':
@@ -337,6 +341,38 @@ export class Registry {
     });
   }
 
+  /**
+   * P7-2 (ADR-0058): version `b.version` again as the next version, its document as it is, built by
+   * the compiler the Registry has now. Only for a version marked `plan-unreadable` (its kept plan is
+   * in a format this FlowBench cannot read, and its document compiled when it was judged); any other
+   * version is refused, naming why. The draft is not touched; the old version stays as it is kept.
+   */
+  private async republish(act: Act, b: Body<typeof RepublishVersion>): Promise<Result<unknown>> {
+    const p = await this.live(b.project, b.expectedRevision);
+    if (!p.ok) return p;
+    const was = p.value;
+    const v = await this.o.store.version(b.project, b.version);
+    if (v === undefined) return noVersion(b.project, b.version, was.latest);
+    const name = `v${String(v.version)} of ${was.project}`;
+    if (v.compiled.runnable) return fail('refused', `${name} runs as it is kept, so there is nothing to publish again.`);
+    const first = problemText(v.compiled.problems[0]);
+    if (v.compiled.republish !== 'plan-unreadable') return fail('refused', `${name} does not compile, so publishing it again would not make it run. The first problem: ${first} Open it as a draft, fix it and publish.`, { ...(v.compiled.republish === undefined ? {} : { republish: v.compiled.republish }), problems: v.compiled.problems });
+    const n = was.latest + 1;
+    if (n > REGISTRY_LIMITS.versions) return fail('refused', `${was.project} holds ${String(REGISTRY_LIMITS.versions)} versions, the most a project may hold. Make a new project from this draft.`);
+    const doc = proven(v.doc);
+    const note = `v${String(v.version)} published again, unchanged: its run plan was in a format this FlowBench cannot read, so ${this.o.definitions.compiler} built it again.`;
+    const version = await this.versionRow(was.project, n, v.doc, doc, note.slice(0, REGISTRY_LIMITS.noteChars), act.by, act.at);
+    if (!version.compiled.runnable) return fail('refused', `${name} does not compile with the compiler FlowBench has now. The first problem: ${problemText(version.compiled.problems[0])} Open it as a draft, fix it and publish.`, { republish: 'does-not-compile', problems: version.compiled.problems });
+    // a draft that holds this very document now holds the new version
+    const project: ProjectRow = { ...was, revision: was.revision + 1, latest: n, latestHash: doc.hash, ...(was.draftHash === doc.hash ? { basedOn: n } : {}), updatedAt: act.at };
+    return this.write(act, headOf(version), {
+      expected: was.revision,
+      project,
+      versions: [{ row: version, text: doc.text }],
+      event: { ...this.eventBase(act), type: 'VersionPublished', body: { project: was.project, revision: project.revision, version: n, hash: doc.hash, runnable: true, republishOf: v.version } },
+    });
+  }
+
   private async reset(act: Act, b: Body<typeof ResetDraft>): Promise<Result<unknown>> {
     const p = await this.live(b.project, b.expectedRevision);
     if (!p.ok) return p;
@@ -468,7 +504,7 @@ export class Registry {
    * ADR-0058's one-time upgrade, once per store (`RECORD_BUILDS`): every version published before
    * builds were kept is compiled once by today's compiler. One that compiles gets its build kept
    * under its new pin and a `rebuilt` record (which compiler, when, the pin it had); from then on it
-   * is never compiled again. One that no longer compiles is marked `republish: 'build-missing'`.
+   * is never compiled again. One that no longer compiles is marked `republish: 'does-not-compile'`.
    * Versions that never compiled are left as they are. A failure (the compiler not answering) stops
    * it unrecorded, so the next start goes on from the versions not done yet.
    */
@@ -489,13 +525,39 @@ export class Registry {
           await s.rebuild({ project: v.project, version: v.version, compiler: this.o.definitions.compiler, compiled: { ...now.compiled, rebuilt }, build: now.build });
           out.push({ project: v.project, version: v.version, outcome: 'recorded', previous, harness: now.compiled.harness });
         } else {
-          await s.rebuild({ project: v.project, version: v.version, compiler: this.o.definitions.compiler, compiled: { ...now.compiled, republish: 'build-missing', rebuilt } });
+          await s.rebuild({ project: v.project, version: v.version, compiler: this.o.definitions.compiler, compiled: { ...now.compiled, republish: 'does-not-compile', rebuilt } });
           const [first] = now.compiled.problems;
-          out.push({ project: v.project, version: v.version, outcome: 'republish', previous, problem: `${first.where === undefined ? '' : `${first.where}: `}${first.message}`, ...(first.rule === undefined ? {} : { rule: first.rule }) });
+          out.push({ project: v.project, version: v.version, outcome: 'republish', previous, problem: problemText(first), ...(first.rule === undefined ? {} : { rule: first.rule }) });
         }
       }
     }
     await s.markFixDone(RECORD_BUILDS, JSON.stringify({ at: this.o.now(), versions: out }));
+    return out;
+  }
+
+  /**
+   * P7-2, at every start: each version kept as runnable whose plan is in a format this FlowBench
+   * cannot read is judged once, by compiling its document with today's compiler. One that compiles
+   * is marked `plan-unreadable` (the way on is `version.republish`, keeping today's build); one that
+   * does not is marked `does-not-compile`, with today's problems. What it compiled to is kept as it
+   * was. A failure (the compiler not answering) stops it; the next start goes on from there.
+   */
+  async judgePlans(): Promise<PlanJudgement[]> {
+    const s = this.o.store;
+    const out: PlanJudgement[] = [];
+    for (const u of await s.unreadablePlans()) {
+      const v = await s.version(u.project, u.version);
+      if (v === undefined) throw new RegistryFault(`v${String(u.version)} of ${u.project} has an unreadable plan but is not in the Registry.`);
+      const now = await compileProven(this.o.definitions, v.doc);
+      if (now.compiled.runnable) {
+        await s.markRepublish({ project: u.project, version: u.version, republish: 'plan-unreadable', problems: [unreadablePlan(u.format)] });
+        out.push({ project: u.project, version: u.version, format: u.format, republish: 'plan-unreadable' });
+      } else {
+        await s.markRepublish({ project: u.project, version: u.version, republish: 'does-not-compile', problems: now.compiled.problems });
+        const [first] = now.compiled.problems;
+        out.push({ project: u.project, version: u.version, format: u.format, republish: 'does-not-compile', problem: problemText(first), ...(first.rule === undefined ? {} : { rule: first.rule }) });
+      }
+    }
     return out;
   }
 
@@ -552,8 +614,11 @@ export class Registry {
         const v = await s.version(b.data.project, b.data.version);
         if (v === undefined) return noVersion(b.data.project, b.data.version, p.value.latest);
         if (!v.compiled.runnable) {
-          if (v.compiled.republish === 'build-missing')
-            return fail('refused', `v${String(v.version)} of ${v.project} was published before builds were kept, and today's compiler cannot build it: ${v.compiled.problems[0].message} Publish it again to run it.`, { republish: 'build-missing', problems: v.compiled.problems });
+          const why = v.compiled.republish;
+          if (why === 'plan-unreadable')
+            return fail('refused', `v${String(v.version)} of ${v.project} keeps a run plan in a format this FlowBench cannot read. Publish it again as v${String(p.value.latest + 1)}: the same workflow, built by today's compiler.`, { republish: why, problems: v.compiled.problems });
+          if (why === 'does-not-compile')
+            return fail('refused', `v${String(v.version)} of ${v.project} cannot run as it is kept, and today's compiler cannot build it: ${problemText(v.compiled.problems[0])} Open it as a draft, fix it and publish.`, { republish: why, problems: v.compiled.problems });
           return fail('refused', `v${String(v.version)} of ${v.project} does not compile, so it cannot run. The first problem: ${v.compiled.problems[0].message} Fix the draft and publish a new version.`, { problems: v.compiled.problems });
         }
         // What the store gives back is proven again (R4): a run starts only from a plan that holds.
@@ -669,6 +734,31 @@ export interface BuildRecord {
 export function buildRecordLine(r: BuildRecord): string {
   if (r.outcome === 'recorded') return `Registry: v${String(r.version)} of ${r.project}: build recorded with today's compiler (pin ${r.harness ?? ''}, was ${r.previous}).`;
   return `Registry: v${String(r.version)} of ${r.project}: today's compiler cannot build it (${r.problem ?? 'no problem named'}); it must be published again to run.`;
+}
+
+/** What `judgePlans` did for one version whose kept plan is in a format this FlowBench cannot read. */
+export interface PlanJudgement {
+  project: string;
+  version: number;
+  /** The format its kept plan is in ('none' when it names none). */
+  format: string;
+  republish: Reason;
+  /** For `does-not-compile`: today's compiler's first problem with it. */
+  problem?: string;
+  /** The compile rule behind `problem`, for grouping (never in the line). */
+  rule?: string;
+}
+
+/** One line for the service log. */
+export function planJudgementLine(j: PlanJudgement): string {
+  const what = `Registry: v${String(j.version)} of ${j.project}: its run plan is in the format ${j.format}, which this FlowBench cannot read`;
+  if (j.republish === 'plan-unreadable') return `${what}; it compiles today, so publishing it again as a new version makes it run.`;
+  return `${what}, and today's compiler cannot build it (${j.problem ?? 'no problem named'}); open it as a draft, fix it and publish.`;
+}
+
+/** A problem in one line: where it is first, then what. */
+function problemText(p: Problem): string {
+  return `${p.where === undefined ? '' : `${p.where}: `}${p.message}`;
 }
 
 /** One line for the service log. */

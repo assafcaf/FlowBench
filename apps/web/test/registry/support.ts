@@ -5,7 +5,7 @@
  * runnable (its errors are the problems). The harness hash is a placeholder (no kit is built here).
  */
 import { randomUUID } from 'node:crypto';
-import { Registry, SqliteRegistryStore } from '@flowbench/registry';
+import { Registry, SqliteRegistryStore, unreadablePlan, type RegistryStore } from '@flowbench/registry';
 import { runPlan } from '@flowbench/core';
 import { RegistryError, registryClient, type DoorRequest, type Transport } from '../../src/registry/client';
 
@@ -18,11 +18,36 @@ export interface InProcess {
   down: (off: boolean) => void;
   /** A client of the same Registry, as another tab or person would use. */
   other: () => ReturnType<typeof registryClient>;
+  /**
+   * From here on the Registry reads version `n` of `project` as one whose kept plan this FlowBench
+   * cannot read and that compiles today (`plan-unreadable`, P7-2), as its start-up judgement marks
+   * it; that judgement itself is tested with the Registry (packages/registry/test/republish.test.ts).
+   */
+  planUnreadable: (project: string, n: number) => void;
+}
+
+/** The store, with the versions named in `marked` read as `plan-unreadable`. */
+function judged(store: RegistryStore, marked: Set<string>): RegistryStore {
+  const problems: [{ message: string }] = [unreadablePlan('flowbench.runplan/v2')];
+  return new Proxy(store, {
+    get(target, prop, receiver) {
+      if (prop === 'version')
+        return async (project: string, n: number) => {
+          const v = await target.version(project, n);
+          return v && marked.has(`${project}@${String(n)}`) ? { ...v, runnable: false, republish: 'plan-unreadable', compiled: { runnable: false, problems, republish: 'plan-unreadable' } } : v;
+        };
+      if (prop === 'versions')
+        return async (project: string, before: number | undefined, limit: number) => (await target.versions(project, before, limit)).map((h) => (marked.has(`${project}@${String(h.version)}`) ? { ...h, runnable: false, republish: 'plan-unreadable' } : h));
+      const value: unknown = Reflect.get(target, prop, receiver);
+      return typeof value === 'function' ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+    },
+  });
 }
 
 export function inProcess(): InProcess {
+  const marked = new Set<string>();
   const registry = new Registry({
-    store: new SqliteRegistryStore(':memory:'),
+    store: judged(new SqliteRegistryStore(':memory:'), marked),
     definitions: { compiler: 'web tests (core run plan, no kit)', compile: (doc) => Promise.resolve(judge(doc)) },
     now: () => new Date().toISOString(),
     newId: () => randomUUID(),
@@ -41,7 +66,7 @@ export function inProcess(): InProcess {
       if (!r.ok) throw new RegistryError(r.error);
       return r.value;
     };
-  return { registry, transport: handle('test'), sent, down: (x) => (off = x), other: () => registryClient(handle('someone-else')) };
+  return { registry, transport: handle('test'), sent, down: (x) => (off = x), other: () => registryClient(handle('someone-else')), planUnreadable: (project, n) => marked.add(`${project}@${String(n)}`) };
 }
 
 /** A Map-backed stand-in for localStorage. */

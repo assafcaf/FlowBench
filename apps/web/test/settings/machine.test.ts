@@ -1,7 +1,7 @@
 /** Settings › Runs (ADR-0046): each harness in words, never "works" when FlowBench cannot tell; the calls through the Gateway. */
 import type { HarnessReadiness, MachineReadiness, Result, SetupView } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
-import { harnessRow, serverRow, readReadiness, removeSecret, resetHarness, saveHarness, saveSecret, type MachinePort } from '../../src/settings/machine';
+import { NO_SIGN_IN, harnessRow, serverRow, readReadiness, removeSecret, resetHarness, saveHarness, saveSecret, type MachinePort } from '../../src/settings/machine';
 
 const at = '2026-12-06T10:00:00.000Z';
 const h = (o: Partial<HarnessReadiness> = {}): HarnessReadiness => ({ harness: 'codex', command: 'codex-acp', found: true, started: true, version: '0.16.0', transports: { http: true, sse: false }, authMethods: [], signIn: 'signed-in', signInBy: 'command', from: 'environment', checkedAt: at, ...o });
@@ -46,6 +46,16 @@ describe('the Runs calls', () => {
       removeSecret: (name) => okView('unset', name),
     };
     await readReadiness(true, [], port);
+    // a server with its definition: a page load reads its kept check, Check checks it now (P7-3)
+    const gh = { name: 'gh', transport: 'stdio' as const, secrets: ['GH_TOKEN'], program: 'gh-mcp', def: { transport: 'stdio' as const, command: 'gh-mcp', args: [], env: { T: '${GH_TOKEN}' } } };
+    await readReadiness(false, [gh, { name: 'facts-only', transport: 'http', secrets: [] }], port);
+    await readReadiness(true, [gh], port);
+    const tools = { servers: [{ server: 'gh', def: gh.def }] };
+    expect(calls.slice(1, 3)).toEqual([
+      ['readiness', { fresh: false, secrets: ['GH_TOKEN'], programs: ['gh-mcp'], tools: { ...tools, check: 'kept' } }],
+      ['readiness', { fresh: true, secrets: ['GH_TOKEN'], programs: ['gh-mcp'], tools: { ...tools, check: 'now' } }],
+    ]);
+    calls.splice(1, 2);
     await saveHarness('codex', { command: 'codex-acp', args: [], env: {}, readiness: { command: 'codex', args: ['login', 'status'] } }, port);
     await resetHarness('codex', port);
     expect(await saveSecret('JIRA_TOKEN', 's3cret', port)).toEqual(view);
@@ -61,11 +71,33 @@ describe('serverRow (ADR-0047)', () => {
   const r = (o: Partial<MachineReadiness> = {}): MachineReadiness => ({ harnesses: [], secrets: [{ name: 'JIRA_TOKEN', present: false }], programs: [{ command: 'gh-mcp', found: true }], servers: [], checkedAt: at, ...o });
   it('says what a Library server needs of this machine: each secret set or not, its program found or not', () => {
     expect(serverRow({ name: 'atlassian', plugin: 'jira', transport: 'http', secrets: ['JIRA_TOKEN'] }, r())).toEqual({ server: 'atlassian', plugin: 'jira', transport: 'Remote (HTTP)', secrets: [{ name: 'JIRA_TOKEN', set: false }], overridden: false, state: 'Missing something', tone: 'failed' });
-    expect(serverRow({ name: 'gh', plugin: 'github', transport: 'stdio', secrets: [], program: 'gh-mcp' }, r())).toMatchObject({ transport: 'Local program', program: { command: 'gh-mcp', found: true }, state: 'Ready', tone: 'done' });
+    expect(serverRow({ name: 'gh', plugin: 'github', transport: 'stdio', secrets: [], program: 'gh-mcp' }, r({ toolChecks: [{ server: 'gh', state: 'reachable', tools: 2 }] }))).toMatchObject({ transport: 'Local program', program: { command: 'gh-mcp', found: true }, state: 'Ready', tone: 'done' });
+  });
+
+  it('says Ready only once a client listed its tools; a refusal or no answer says what to do (P7-3)', () => {
+    const gh = { name: 'gh', plugin: 'github', transport: 'stdio' as const, secrets: [], program: 'gh-mcp' };
+    const checked = (c: NonNullable<MachineReadiness['toolChecks']>[number]) => serverRow(gh, r({ toolChecks: [c] }));
+    expect(checked({ server: 'gh', state: 'reachable', tools: 3 })).toMatchObject({ state: 'Ready', tone: 'done', note: 'Lists 3 tools.' });
+    expect(checked({ server: 'gh', state: 'reachable', tools: 1 }).note).toBe('Lists 1 tool.');
+    expect(checked({ server: 'gh', state: 'reachable' }).note).toBe('Lists 0 tools.');
+    const withToken = (c: NonNullable<MachineReadiness['toolChecks']>[number]) => serverRow({ ...gh, secrets: ['GH_TOKEN'] }, r({ secrets: [{ name: 'GH_TOKEN', present: true }], toolChecks: [c] }));
+    // P15-2: one with a token of its own lists its tools with any token: never plain Ready
+    expect(withToken({ server: 'gh', state: 'reachable', tools: 2 })).toMatchObject({ state: 'Answers', tone: 'done', note: 'Lists 2 tools. Its sign-in (GH_TOKEN) is checked by the service on first use.' });
+    expect(withToken({ server: 'gh', state: 'needs-sign-in', reason: 'it answers HTTP 401' })).toMatchObject({ state: 'Needs sign-in', tone: 'failed', note: 'It answers HTTP 401. Set its token, then check again.' });
+    expect(withToken({ server: 'gh', state: 'needs-sign-in' }).note).toBe('It refused FlowBench. Set its token, then check again.');
+    // P14-2: a server that reads no token (OAuth, like Atlassian's own) is never "Ready", and says what to use instead
+    expect(checked({ server: 'gh', state: 'needs-sign-in', reason: 'it answers HTTP 401' })).toMatchObject({ state: 'Needs sign-in', tone: 'failed', note: `It answers HTTP 401. ${NO_SIGN_IN}` });
+    expect(checked({ server: 'gh', state: 'unreachable', reason: 'connect ECONNREFUSED' })).toMatchObject({ state: "Can't reach", tone: 'failed', note: 'Connect ECONNREFUSED. Check that it runs and its address, then check again.' });
+    expect(checked({ server: 'gh', state: 'unreachable' }).note).toBe('It did not answer. Check that it runs and its address, then check again.');
+    expect(checked({ server: 'gh', state: 'unchecked', reason: 'not checked yet: press Check' })).toMatchObject({ state: 'Not checked', tone: 'neutral', note: 'Press Check again to connect to it and list its tools.' });
+    expect(checked({ server: 'gh', state: 'unchecked', reason: 'it is checked before the step that needs it' }).note).toBe('It is checked before the step that needs it');
+    expect(serverRow(gh, r())).toMatchObject({ state: 'Not checked' });
+    // an SSE server: never Ready, never a failure
+    expect(checked({ server: 'gh', state: 'unchecked', reason: "this server's transport can't be checked (SSE, which MCP replaced with Streamable HTTP); it is given to the step as it is" })).toMatchObject({ state: 'Not checked', tone: 'neutral', note: expect.stringMatching(/^This server's transport can't be checked/u) as string });
   });
 
   it('reads a server this machine defines itself as its own definition', () => {
     const row = serverRow({ name: 'atlassian', plugin: 'jira', transport: 'http', secrets: ['JIRA_TOKEN'] }, r({ servers: [{ name: 'atlassian', transport: 'stdio', secrets: [], program: 'gh-mcp' }] }));
-    expect(row).toMatchObject({ overridden: true, transport: 'Local program', secrets: [], state: 'Ready' });
+    expect(row).toMatchObject({ overridden: true, transport: 'Local program', secrets: [], state: 'Not checked' });
   });
 });

@@ -184,6 +184,7 @@ export function RunsSettings() {
                     <code>{row.program.command}</code> {row.program.found ? 'found' : 'not on this machine'}
                   </span>
                 ) : null}
+                {row.note ? <span className="x-h">{row.note}</span> : null}
               </li>
             );
           })}

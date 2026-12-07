@@ -451,12 +451,9 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
   // asked, so a file left as it was after an answer, or after a Retry, is not asked again.
   const qhash = qfile !== undefined ? (t.hashes[qfile] ?? null) : null;
   const asks = qfile !== undefined && qhash !== null && qhash !== (baseline[qfile] ?? null) && `question:${qhash}` !== st.lastQuestion;
-  // a try a loop sent back keeps what it wrote before when it finds nothing to change
-  const keep = (s.rerun.has(st.id) || s.rerun.has(instId(sc.id, p.id))) && !asks;
-  const missing = outputs.filter((o) => {
-    const now = t.hashes[o] ?? null;
-    return now === null || (!keep && now === (baseline[o] ?? null));
-  });
+  // an output is delivered when its file exists at the end of the turn (ADR-0051 amendment 1): whether
+  // its content changed is a fact the run page shows, never the engine's reason to halt
+  const missing = outputs.filter((o) => (t.hashes[o] ?? null) === null);
   if (asks) {
     // the question is the file it wrote, shown to the person as written (a question asked once is never asked again, so it cannot go round in circles)
     const cause = `question:${qhash}`;

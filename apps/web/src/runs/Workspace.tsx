@@ -23,7 +23,7 @@ import { laneSays, laneTime, proofName, tallyWords, voiceName } from './activity
 import { blockWord, progressWord, type BlockRun, type BlockState } from './graph';
 import { judgedBy } from './progress';
 import { NeedsCard } from './NeedsCard';
-import { outputsOf, OUT_WORD } from './outputs';
+import { outputsOf, OUT_WORD, unchangedWord } from './outputs';
 import { RunBand } from './RunBand';
 import './workspace.css';
 import { Frame, Lines, Story, TaskHead } from './Transcript';
@@ -1060,6 +1060,7 @@ function Status({ scope, step, now, onFile, onPick }: { scope: Scope; step: Step
                 {f.state === 'made' ? (
                   <button type="button" className="fb-link x-file" onClick={() => onFile(f.path)} title={f.path}>
                     <Icon name="file" size={14} /> {f.path.split('/').pop()}
+                    {f.unchanged ? <span className="x-w">{unchangedWord(f.unchanged)}</span> : null}
                   </button>
                 ) : (
                   <span className="x-file" title={f.path}>

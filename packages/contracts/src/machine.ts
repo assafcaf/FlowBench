@@ -9,7 +9,7 @@
  */
 import { z } from 'zod';
 import { SignInState } from './engine-api.js';
-import type { PlanServer } from './runplan.js';
+import { PlanServer } from './runplan.js';
 
 const name = z.string().min(1).max(200);
 /** A harness id (a compile target such as "claude", "codex", "pi"); also a path segment of the setup API. */
@@ -100,6 +100,22 @@ export function factsOfServer(name: string, def: PlanServer): ServerFacts {
   return { name, transport: def.transport, secrets, ...(def.transport === 'stdio' ? { program: def.command } : {}) };
 }
 
+/** Whether a tool server can serve, as an MCP client found it (P7-3, AC23): it lists its tools, it needs a sign-in (HTTP 401/403), it cannot be reached, or nobody checked it yet. */
+export const ToolServerState = z.enum(['reachable', 'needs-sign-in', 'unreachable', 'unchecked']);
+export type ToolServerState = z.infer<typeof ToolServerState>;
+
+/** One tool server's last check (`initialize` and `tools/list`, no tool called). */
+export const ToolServerCheck = z.strictObject({
+  server: name,
+  state: ToolServerState,
+  /** How many tools it lists, when it answered. */
+  tools: z.number().int().min(0).optional(),
+  /** Why it cannot serve, or why it was not checked, in people's words. */
+  reason: z.string().max(2000).optional(),
+  checkedAt: z.iso.datetime({ offset: true }).optional(),
+});
+export type ToolServerCheck = z.infer<typeof ToolServerCheck>;
+
 /** The machine's readiness: every harness it runs, the secrets and programs asked about (and the ones it holds). */
 export const MachineReadiness = z.strictObject({
   harnesses: z.array(HarnessReadiness).max(20),
@@ -107,6 +123,8 @@ export const MachineReadiness = z.strictObject({
   programs: z.array(ProgramReadiness).max(500),
   /** The tool servers this machine defines itself (FLOWBENCH_ENGINE_SERVERS), by name: how each is reached and the `${NAME}`s it reads, never a value. */
   servers: z.array(ServerFacts).max(500),
+  /** The tool servers asked about (`ReadinessAsk.tools`), each as last checked (P7-3). */
+  toolChecks: z.array(ToolServerCheck).max(500).optional(),
   checkedAt: z.iso.datetime({ offset: true }),
 });
 export type MachineReadiness = z.infer<typeof MachineReadiness>;
@@ -117,6 +135,12 @@ export const ReadinessAsk = z.strictObject({
   programs: z.array(name).max(500).default([]),
   harnesses: z.array(HarnessId).max(20).optional(),
   fresh: z.boolean().default(false),
+  /**
+   * Tool servers to answer for (P7-3), by name with the definition the run pins (the machine's own,
+   * by name, replaces it). `kept`: the last check, if young enough, else unchecked (a page load);
+   * `due`: checked now unless young enough (a run's start); `now`: checked now (Check).
+   */
+  tools: z.strictObject({ servers: z.array(z.strictObject({ server: name, def: PlanServer })).max(100), check: z.enum(['kept', 'due', 'now']) }).optional(),
 }).meta({ direction: 'command' });
 export type ReadinessAsk = z.infer<typeof ReadinessAsk>;
 
@@ -165,7 +189,7 @@ export interface MachineDemand {
   }>;
 }
 
-export type GapKind = 'harness' | 'program' | 'sign-in' | 'transport' | 'secret' | 'server-program';
+export type GapKind = 'harness' | 'program' | 'sign-in' | 'transport' | 'secret' | 'server-program' | 'server-check';
 
 /** One reason a version cannot run on this machine as it stands, with its fix. */
 export interface MachineGap {
@@ -184,7 +208,8 @@ export const harnessName = (h: string): string => HARNESS_NAME[h] ?? h;
 /**
  * What stops `d` on the machine `r` describes: a harness it does not run, an agent program it
  * lacks, an agent that says it is signed out (error) or cannot say (warning), a server whose
- * transport a harness does not take, a secret the machine does not hold, a stdio program it lacks.
+ * transport a harness does not take, a secret the machine does not hold, a stdio program it lacks,
+ * a server that was checked and needs a sign-in or cannot be reached (an unchecked one is no gap).
  * A harness that never answered `initialize` is not judged on transports (its own gap says why).
  */
 export function machineGaps(d: MachineDemand, r: MachineReadiness): MachineGap[] {
@@ -206,6 +231,7 @@ export function machineGaps(d: MachineDemand, r: MachineReadiness): MachineGap[]
   }
   const secrets = new Map(r.secrets.map((s) => [s.name, s.present]));
   const programs = new Map(r.programs.map((p) => [p.command, p.found]));
+  const checks = new Map((r.toolChecks ?? []).map((c) => [c.server, c]));
   const said = new Set<string>();
   const once = (key: string, g: MachineGap): void => {
     if (said.has(key)) return;
@@ -227,6 +253,9 @@ export function machineGaps(d: MachineDemand, r: MachineReadiness): MachineGap[]
       if (!folder(n) && secrets.get(n) !== true) once(`s:${n}`, { level: 'error', kind: 'secret', server: s.server, secret: n, message: `The tool server "${s.server}" (${s.usedBy}) needs ${n}, and this machine has no value for it. Set ${n} in Settings › Runs.` });
     if (s.program !== undefined && programs.get(s.program) === false)
       once(`p:${s.server}`, { level: 'error', kind: 'server-program', server: s.server, message: `The tool server "${s.server}" (${s.usedBy}) runs "${s.program}", which is not on this machine. Install it, or set a local path for "${s.server}" in FLOWBENCH_ENGINE_SERVERS.` });
+    const c = checks.get(s.server);
+    if (c?.state === 'needs-sign-in') once(`c:${s.server}`, { level: 'error', kind: 'server-check', server: s.server, message: `The tool server "${s.server}" (${s.usedBy}) needs a sign-in${c.reason ? `: ${c.reason}` : ''}. ${s.secrets.length > 0 ? 'Set its token in Settings › Runs, then check again.' : "It reads no token, so it signs in some other way (such as OAuth in a browser), which this machine can't do yet. Use a token-based server for it."}` });
+    else if (c?.state === 'unreachable') once(`c:${s.server}`, { level: 'error', kind: 'server-check', server: s.server, message: `The tool server "${s.server}" (${s.usedBy}) cannot be reached${c.reason ? `: ${c.reason}` : ''}. Check that it runs and its address, then check again.` });
   }
   return out;
 }

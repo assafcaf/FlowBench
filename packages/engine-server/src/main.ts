@@ -64,7 +64,7 @@ async function main(): Promise<void> {
   // ADR-0046: what this machine runs, seeded from the environment; the runner reads it every turn
   const machine = machineOf(cfg, process.env, process.platform);
   const make = (secretsOf: (call: string) => ReadonlyMap<string, string>) =>
-    acpRunner({ setup: machine, servers: cfg.servers, secretsOf, env: process.env, installed: async (a) => (await findProgram(a.command, process.env, process.platform)) !== undefined });
+    acpRunner({ setup: machine, servers: cfg.servers, secretsOf, env: process.env, toolCheck: (spec) => machine.checkTool(spec), installed: async (a) => (await findProgram(a.command, process.env, process.platform)) !== undefined });
   const engine = await startEngine(cfg, {
     build: () => buildOf(process.env),
     runner: (calls) => make((id) => calls.of(id)).run,

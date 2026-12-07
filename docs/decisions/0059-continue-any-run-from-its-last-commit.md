@@ -112,7 +112,7 @@ Two smaller gaps came with it. A run could only start from the folder's checked-
    - `from: {run}` (Run dialog) uses the recorded head the same way. A run without one is refused with "Start from its branch instead".
    - Every plan carries `startsFrom {commit, branch?}`. The Run and Continue dialogs show "Starts from <branch> @ <short sha>".
 3. **Carry per step at every depth, compiled now.**
-   - Both versions are compiled by the studio's own compiler before they are compared. A change of the compiler alone is no change of a step.
+   - Carry compares the two versions' step intent, compiled by one compiler; a compiler change alone never forces a rerun (the intent is the pin, ADR-0058). Both versions are compiled by the studio's own compiler before they are compared.
    - A nested workflow is not one unit. Each step inside carries by its own compiled identity and inputs.
    - A block that runs copies carries per copy only when its copy count (`copies`) and each copy's brief (its list producer) are unchanged. Otherwise every copy runs again, and the row says why ("how it runs its copies", or "<producer> changed").
 

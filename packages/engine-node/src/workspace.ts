@@ -15,7 +15,7 @@
 import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, lstatSync, mkdirSync, promises as fsp, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { Author, DRESS_LIMITS, RUN_LAYOUT, type EffectInput, type EffectResult, type RunFilesTracked, type RunLayout } from '@flowbench/contracts';
+import { Author, DRESS_LIMITS, RUN_LAYOUT, type EffectInput, type EffectResult, type Head, type RunFilesTracked, type RunLayout } from '@flowbench/contracts';
 import { asError, settle, unlessAbsent } from './fail.js';
 import { git as machineGit, gitOk, gitSaid, type Git } from './git.js';
 import { holdRunFiles, named, runFilesOn } from './runfiles.js';
@@ -627,7 +627,19 @@ export class Workspace {
       this.write(c.to, text);
     }
     for (const w of write) this.write(w.to, w.text);
-    return { kind: 'files' };
+    // ADR-0059 amendment 1: what it wrote, as a turn's result says it, so a run that carries this step can prove it
+    return { kind: 'files', hashes: this.hashes([...copy.map((c) => c.to), ...write.map((w) => w.to)]) };
+  }
+
+  /** ADR-0059 amendment 1: where the run checkout stands: the commit HEAD names, and its branch (absent: detached). */
+  head(): Promise<Head> {
+    const co = this.place.checkout;
+    // in the queue of git moves, so it never reads a checkout half way through one
+    return this.one(async () => {
+      const commit = (await gitOk(this.git, co, ['rev-parse', '--verify', 'HEAD^{commit}'], `Could not read the commit ${co} is at`)).trim();
+      const b = (await gitOk(this.git, co, ['rev-parse', '--abbrev-ref', 'HEAD'], `Could not read the branch of ${co}`)).trim();
+      return { commit, ...(b && b !== 'HEAD' ? { branch: b } : {}) };
+    });
   }
 
   /** Merge each branch into the run branch; a conflict is aborted and named, never resolved for anyone (W4, E10). */
@@ -682,7 +694,7 @@ export class Workspace {
     }
     if (missing.length) return { kind: 'gather', ok: false, error: `Nothing to merge from ${missing.slice(0, 3).join(', ')}${missing.length > 3 ? ` and ${String(missing.length - 3)} more` : ''}: the copy did not write it.` };
     this.write(rel(out), json ? `[\n${parts.join(',\n')}\n]\n` : parts.join('\n'));
-    return { kind: 'gather', ok: true };
+    return { kind: 'gather', ok: true, hashes: this.hashes([rel(out)]) };
   }
 
   /**

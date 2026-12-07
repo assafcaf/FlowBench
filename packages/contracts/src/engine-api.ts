@@ -265,7 +265,14 @@ export type RepoInstallAnswer = z.infer<typeof RepoInstallAnswer>;
  * with `bindings` now: the same function a start's admission runs, so the Run dialog and the start
  * refuse for the same reasons. Each problem says what is wrong and how to fix it.
  */
-export const StartCheck = z.strictObject({ repo: z.string().min(1).max(200), plan: RunPlanSchema, bindings: z.array(Binding).default([]), hooked: z.array(z.string().min(1).max(100)).max(500).exactOptional() }).meta({ direction: 'command' });
+/**
+ * `continues` (ADR-0059 amendment 1): the run a continued start carries from, and what it carries.
+ * The engine checks that every run file those steps wrote is still in that run's folder as the run
+ * recorded it, and names each one that is not: a start that would carry it is refused here.
+ */
+export const CheckContinues = z.strictObject({ run: z.string().min(1).max(200), carry: z.array(z.string().min(1).max(500)).min(1).max(5000) });
+export type CheckContinues = z.infer<typeof CheckContinues>;
+export const StartCheck = z.strictObject({ repo: z.string().min(1).max(200), plan: RunPlanSchema, bindings: z.array(Binding).default([]), hooked: z.array(z.string().min(1).max(100)).max(500).exactOptional(), continues: CheckContinues.exactOptional() }).meta({ direction: 'command' });
 export type StartCheck = z.infer<typeof StartCheck>;
 export type StartCheckInput = z.input<typeof StartCheck>;
 /**

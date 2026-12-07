@@ -20,6 +20,8 @@ interface S {
   inputs?: string[];
   outputs?: string[];
   report?: string;
+  /** A workflow block's copies, as the run plan holds them. */
+  copies?: Record<string, unknown>;
 }
 interface W {
   steps: S[];
@@ -94,7 +96,7 @@ function side(v: V): CarrySide {
           steps: Object.fromEntries(
             w.steps
               .filter((s) => !(v.planLacks ?? []).includes(`${id}.${s.id}`))
-              .map((s) => [s.id, s.kind === 'agent' ? { id: s.id, kind: 'agent', brief: { text: s.brief ?? 'Do it.' } } : s.kind === 'workflow' ? { id: s.id, kind: 'workflow', workflow: s.workflow } : { id: s.id, kind: s.kind }]),
+              .map((s) => [s.id, s.kind === 'agent' ? { id: s.id, kind: 'agent', brief: { text: s.brief ?? 'Do it.' } } : s.kind === 'workflow' ? { id: s.id, kind: 'workflow', workflow: s.workflow, ...(s.copies !== undefined ? { copies: s.copies } : {}) } : { id: s.id, kind: s.kind }]),
           ),
         },
       ]),
@@ -385,6 +387,23 @@ describe('nested workflows', () => {
   it('copies carry each finished step of each copy', () => {
     const p = go(NESTED, [...IN.slice(0, 3), inst('main:b#1', 'working'), inst('main/b#1:code', 'done'), inst('main/b#2:code', 'working')], undefined, NESTED);
     expect(p.carry).toEqual(['main/b#1:code', 'main:spec', 'main:start']);
+  });
+
+  it('ADR-0059 amendment 1: copies carry per copy only while the copies are unchanged; a changed count reruns every copy, saying why', () => {
+    const copies = (max: number): V => edit(NESTED, (v) => (stepOf(v, 'main', 'b').copies = { runner: 'r', me: 'r', skill: 's', items: { from: 'spec' }, max, first: false, gather: [] }));
+    const ran = [...IN.slice(0, 3), inst('main:b#1', 'done'), inst('main/b#1:go', 'done'), inst('main/b#1:code', 'done'), inst('main:b#2', 'working'), inst('main/b#2:go', 'done'), inst('main/b#2:code', 'done')];
+    // the same copies: each copy's finished steps carry, a finished copy as a whole
+    const same = go(copies(2), ran, undefined, copies(2));
+    expect(same.carry).toEqual(['main/b#2:code', 'main/b#2:go', 'main:b#1', 'main:spec', 'main:start']);
+    // how many copies run at once changed: every copy runs again, and the block says why
+    const more = go(copies(3), ran, undefined, copies(2));
+    expect(more.rows.find((r) => r.key === 'main.b')).toMatchObject({ why: 'how it runs its copies', own: true });
+    expect(more.rows.find((r) => r.key === 'inner.code')).toMatchObject({ fate: 'again', why: 'Build changed' });
+    expect(more.carry).toEqual(['main:spec', 'main:start']);
+    // the list the copies are made from is written again: so is every copy
+    const list = go(edit(copies(2), (v) => (stepOf(v, 'main', 'spec').brief = 'New.')), ran, undefined, copies(2));
+    expect(list.rows.find((r) => r.key === 'inner.code')).toMatchObject({ fate: 'again', why: 'Spec changed' });
+    expect(list.carry).toEqual(['main:start']);
   });
 
   it('a nested workflow the new version adds is new inside', () => {

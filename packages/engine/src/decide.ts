@@ -49,12 +49,25 @@ export function decide(s: RunState): Ev[] {
   return name(s, scope(s, root) ?? []);
 }
 
-/** Give new effects and questions their ids: `fx<seq>`, `ask<seq>`, by where they land in the log. */
+/**
+ * Give new effects and questions their ids: `fx<seq>`, `ask<seq>`, by where they land in the log.
+ * ADR-0059 amendment 1: a step's end and the run's end record where the run's checkout stood, as the
+ * step's own last effect read it and as the end's reading found it (a step no effect of which read
+ * the checkout, a gate, records nothing: the checkout did not move under it).
+ */
 function name(s: RunState, evs: Ev[]): Ev[] {
   return evs.map((e, i) => {
     const seq = s.seq + i + 1;
     if (e.type === 'EffectRequested' && e.id === NEW) return { ...e, id: `fx${seq}` };
     if (e.type === 'AskedPerson' && e.item === NEW) return { ...e, item: `ask${seq}` };
+    if (e.type === 'InstanceDone' && e.head === undefined) {
+      const head = s.insts.get(e.inst)?.head;
+      if (head !== undefined) return { ...e, head };
+    }
+    if (e.type === 'RunEnded' && e.head === undefined) {
+      const head = s.work?.head;
+      if (head !== undefined) return { ...e, head };
+    }
     return e;
   });
 }

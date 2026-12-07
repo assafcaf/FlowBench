@@ -854,4 +854,26 @@ describe('every halt goes on through one command (ADR-0051)', () => {
     expect(turns(d).at(-1)?.prompt).toBe('Do a.\n\nRebase on main first.');
     expect(d.run.state.ended?.result).toBe('success');
   });
+
+  it('records where the checkout stood as each step ended and as the run ended (ADR-0059 amendment 1)', async () => {
+    let n = 0;
+    const at = () => ({ commit: (++n).toString(16).padStart(40, '0'), branch: 'feature/x' });
+    let last: { commit: string; branch?: string } | undefined;
+    const d = await drive(planOf([agent('a'), agent('b')], [['a'], ['b']]), (i) => {
+      if (i.kind === 'turn') return { kind: 'turn', stopReason: 'end_turn', last: 'Done.', session: `s-${i.inst}`, hashes: Object.fromEntries(i.outputs.map((p) => [p, 'h'])), head: (last = at()) };
+      if (i.kind === 'work') return { kind: 'work', dirty: 0, head: (last = at()) };
+      return undefined;
+    });
+    const done = d.run.events.filter((e) => e.type === 'InstanceDone');
+    expect(done.find((e) => e.inst === 'main:a')?.head).toEqual({ commit: '1'.padStart(40, '0'), branch: 'feature/x' });
+    expect(done.find((e) => e.inst === 'main:b')?.head).toEqual({ commit: '2'.padStart(40, '0'), branch: 'feature/x' });
+    const ended = d.run.events.find((e) => e.type === 'RunEnded');
+    expect(ended?.type === 'RunEnded' ? ended.head : undefined).toEqual(last);
+    // the fold keeps the last one, which Continue starts from
+    expect(fold(d.run.events).head).toEqual(last);
+    // a step whose worker recorded nothing records nothing: never a guess
+    const bare = await drive(planOf([agent('a')], [['a']]));
+    expect(bare.run.events.some((e) => (e.type === 'InstanceDone' || e.type === 'RunEnded') && e.head !== undefined)).toBe(false);
+    expect(bare.run.state.head).toBeUndefined();
+  });
 });

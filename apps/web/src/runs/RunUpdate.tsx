@@ -21,7 +21,7 @@ import { errorText } from '../server/http';
 import { launch, planLaunch, stopRun, type CarryRow, type LaunchAct, type LaunchPlan, type LaunchStep, type RunSummary, type UpdatePlan } from './api';
 import { RestartDialog } from './RunActions';
 import { StageRow } from './LaunchRows';
-import { liveSteps, settingsMissing } from './dialogModel';
+import { liveSteps, settingsMissing, startsFromText } from './dialogModel';
 import { carryLines } from './updateModel';
 import { runName } from './history';
 import { loadRuns, useRuns } from './store';
@@ -49,6 +49,8 @@ export function UpdateDialog({ run, to, onClose }: { run: RunSummary; to: { n: n
   const waiting = usePending();
   const [plan, setPlan] = useState<LaunchPlan | undefined>();
   const [rerun, setRerun] = useState<string[]>([]);
+  // ADR-0059 amendment 1: where a run from before the engine recorded its place starts; no default
+  const [from, setFrom] = useState('');
   const [phase, setPhase] = useState<'plan' | 'launching' | 'failed'>('plan');
   const [failed, setFailed] = useState<LaunchStep[] | undefined>();
   const [note, setNote] = useState<string | undefined>();
@@ -58,11 +60,11 @@ export function UpdateDialog({ run, to, onClose }: { run: RunSummary; to: { n: n
 
   /** The person chose to run on the workflow's version of the files that conflict with it. */
   const swap = useRef(false);
-  const look = async (again: string[]) => {
+  const look = async (again: string[], at = from) => {
     const n = ++asked.current;
     setNote(undefined);
     try {
-      const p = await planLaunch({ project: run.project!, workflow: run.workflowId, version: to.n, doc: to.doc, folder: run.folder, continues: run.rid, ...(again.length ? { rerun: again } : {}), ...(swap.current ? { replace: true } : {}) });
+      const p = await planLaunch({ project: run.project!, workflow: run.workflowId, version: to.n, doc: to.doc, folder: run.folder, continues: run.rid, ...(again.length ? { rerun: again } : {}), ...(at ? { from: { branch: at } } : {}), ...(swap.current ? { replace: true } : {}) });
       if (n === asked.current) {
         setPlan(p);
         setPhase('plan');
@@ -73,8 +75,8 @@ export function UpdateDialog({ run, to, onClose }: { run: RunSummary; to: { n: n
   };
   useEffect(() => {
     void look(rerun);
-    // a new choice of carries to run again: a new plan
-  }, [rerun.join(' ')]);
+    // a new choice of carries to run again, or of where it starts: a new plan
+  }, [rerun.join(' '), from]);
 
   const u = plan?.update;
   const unset = settingsMissing(plan, settings);
@@ -161,6 +163,26 @@ export function UpdateDialog({ run, to, onClose }: { run: RunSummary; to: { n: n
         A new run starts from this run's last commit, with v{to.n}'s steps. Finished steps whose compiled step and inputs are unchanged carry over; the rest run again. This run stays as it is.
       </p>
       {!plan && !note ? <p className="x-quiet">Comparing v{run.version} with v{to.n}…</p> : null}
+      {u?.pick?.length ? (
+        <label className="x-row">
+          <span className="x-l">Start from</span>
+          <select className="fb-input" aria-label="Start from" value={from} disabled={phase === 'launching'} onChange={(e) => setFrom(e.target.value)}>
+            <option value="" disabled>
+              Pick a branch
+            </option>
+            {u.pick.map((b) => (
+              <option key={b} value={b}>
+                {b}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+      {plan?.startsFrom ? (
+        <p className="x-quiet x-starts" data-starts>
+          {startsFromText(plan.startsFrom)}
+        </p>
+      ) : null}
       {u?.blocked ? (
         <p className="x-err" role="alert">
           <Icon name="warn" size={14} /> {u.blocked}

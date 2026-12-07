@@ -357,6 +357,15 @@ const ELLIPSIS_LINE = '…\n';
  * person's commit made; `author`, the author the repository's own git settings give (a name and an
  * address both set), which a person's commit takes unless they give their own.
  */
+/**
+ * ADR-0059 amendment 1: where the run's checkout stood after an effect that runs the
+ * workflow's code or moves its git (a turn, a script, a check, a commit, an integration, the end's
+ * reading): the commit HEAD names and the branch it is on (absent: detached). A fact read from the
+ * checkout, never a reading of what the workflow meant by its branches.
+ */
+export const Head = z.strictObject({ commit: z.string().regex(/^([0-9a-f]{40}|[0-9a-f]{64})$/), branch: z.string().min(1).optional() });
+export type Head = z.infer<typeof Head>;
+
 export const WorkReading = z.strictObject({
   kind: z.literal('work'),
   branch: z.string().min(1).optional(),
@@ -365,11 +374,17 @@ export const WorkReading = z.strictObject({
   files: z.array(z.string().min(1)).max(DRESS_LIMITS.workFiles).optional(),
   commit: z.string().regex(/^([0-9a-f]{40}|[0-9a-f]{64})$/).optional(),
   author: Author.optional(),
+  head: Head.optional(),
 });
 export type WorkReading = z.infer<typeof WorkReading>;
 
+/**
+ * ADR-0059 amendment 1: `hashes` on a script's, a run-files copy's and a gather's result: the content hash of
+ * each run file it wrote (null: not there), as a turn's result has them, so a run that continues it
+ * can lay that work down and prove it is the same (ADR-0059 amendment 1).
+ */
 export const EffectResult = z.union([
-  z.strictObject({ kind: z.literal('commit') }),
+  z.strictObject({ kind: z.literal('commit'), head: Head.optional() }),
   z.strictObject({ kind: z.literal('worktree'), dir: nonEmpty, branch: nonEmpty }),
   z.strictObject({ kind: z.literal('snapshot'), hashes }),
   /**
@@ -377,15 +392,15 @@ export const EffectResult = z.union([
    * (absent when it says none: the run page then shows the model the step asked for, marked so).
    * `stderr` (1.5): the last of what the agent process wrote to stderr during the turn, as it wrote it.
    */
-  z.strictObject({ kind: z.literal('turn'), stopReason: nonEmpty, last: str, session: nonEmpty.optional(), error: nonEmpty.optional(), hashes, tokens: tokens.optional(), model: nonEmpty.optional(), stderr: z.string().min(1).max(STDERR_MAX).optional(), tracked: RunFilesTracked.optional() }),
-  z.strictObject({ kind: z.literal('check'), passed: z.boolean(), output: str }),
-  z.strictObject({ kind: z.literal('script'), passed: z.boolean(), output: str, report: str.optional() }),
+  z.strictObject({ kind: z.literal('turn'), stopReason: nonEmpty, last: str, session: nonEmpty.optional(), error: nonEmpty.optional(), hashes, tokens: tokens.optional(), model: nonEmpty.optional(), stderr: z.string().min(1).max(STDERR_MAX).optional(), tracked: RunFilesTracked.optional(), head: Head.optional() }),
+  z.strictObject({ kind: z.literal('check'), passed: z.boolean(), output: str, head: Head.optional() }),
+  z.strictObject({ kind: z.literal('script'), passed: z.boolean(), output: str, report: str.optional(), hashes: hashes.optional(), head: Head.optional() }),
   z.strictObject({ kind: z.literal('list'), lines: z.array(str).max(PLAN_LIMITS.items + 1).nullable() }),
-  z.strictObject({ kind: z.literal('files') }),
+  z.strictObject({ kind: z.literal('files'), hashes: hashes.optional() }),
   z.strictObject({ kind: z.literal('save'), branch: nonEmpty.nullable() }),
-  z.strictObject({ kind: z.literal('integrate'), ok: z.literal(true) }),
-  z.strictObject({ kind: z.literal('integrate'), ok: z.literal(false), branch: nonEmpty, files: z.array(nonEmpty) }),
-  z.strictObject({ kind: z.literal('gather'), ok: z.boolean(), error: nonEmpty.optional() }),
+  z.strictObject({ kind: z.literal('integrate'), ok: z.literal(true), head: Head.optional() }),
+  z.strictObject({ kind: z.literal('integrate'), ok: z.literal(false), branch: nonEmpty, files: z.array(nonEmpty), head: Head.optional() }),
+  z.strictObject({ kind: z.literal('gather'), ok: z.boolean(), error: nonEmpty.optional(), hashes: hashes.optional() }),
   WorkReading,
   z.strictObject({ kind: z.literal('deliver'), delivered: z.literal(true) }),
   z.strictObject({ kind: z.literal('deliver'), delivered: z.literal(false), why: nonEmpty }),
@@ -517,7 +532,8 @@ export const EngineEventBody = z.discriminatedUnion('type', [
     cause: str.optional(),
   }),
   z.strictObject({ type: z.literal('Answered'), item: nonEmpty, answer: nonEmpty, comment: str.optional(), by: nonEmpty.optional(), key: nonEmpty.optional() }),
-  z.strictObject({ type: z.literal('InstanceDone'), inst, branch: nonEmpty.optional() }),
+  /** `head` (ADR-0059 amendment 1): where the run's checkout stood when the step ended, as its own last effect read it. */
+  z.strictObject({ type: z.literal('InstanceDone'), inst, branch: nonEmpty.optional(), head: Head.optional() }),
   /** `from`: the step that sent it back. Every loop sent from a step it resets starts its count again. */
   z.strictObject({
     type: z.literal('LoopWentBack'),
@@ -541,7 +557,8 @@ export const EngineEventBody = z.discriminatedUnion('type', [
   /** `crash`: the engine opened a run that was working when it went down (not a person's Resume after Stop). */
   z.strictObject({ type: z.literal('Resumed'), crash: z.literal(true).optional(), key: nonEmpty.optional() }),
   /** `abandoned`: the person gave the run up (`by`, `why`, F6); any other result is the workflow's end. */
-  z.strictObject({ type: z.literal('RunEnded'), result: nonEmpty, notice: nonEmpty, by: nonEmpty.optional(), why: nonEmpty.optional(), key: nonEmpty.optional() }),
+  /** `head` (ADR-0059 amendment 1): where the run's checkout stood when it ended, as the end's reading found it. */
+  z.strictObject({ type: z.literal('RunEnded'), result: nonEmpty, notice: nonEmpty, by: nonEmpty.optional(), why: nonEmpty.optional(), key: nonEmpty.optional(), head: Head.optional() }),
   /** The engine broke one of its own rules (a bug): the run stops here and says what was found. Nothing moves it on. */
   z.strictObject({ type: z.literal('RunFaulted'), why: nonEmpty }),
   /**

@@ -3,7 +3,7 @@
  * it is pure: the same events always give the same state. Every reader (the scheduler, the run
  * page, the terminal, MCP) reads this, so none can disagree (docs/engine-spec.md §State).
  */
-import { EMPTY_PLAN, type Binding, type RunLayout, type RunPlace, type EffectInput, type EffectResult, type EngineEvent, type EngineEventBody, type HaltAction, type HaltKind, type InstanceId, type PlanLoop, type PlanRoute, type PlanStep, type RunPlanContract, type RunFilesTracked, type RunStatus, type ScopeId, type WorkReading } from '@flowbench/contracts';
+import { EMPTY_PLAN, type Binding, type RunLayout, type RunPlace, type EffectInput, type EffectResult, type EngineEvent, type EngineEventBody, type HaltAction, type HaltKind, type InstanceId, type PlanLoop, type PlanRoute, type PlanStep, type RunPlanContract, type RunFilesTracked, type RunStatus, type ScopeId, type WorkReading, type Head } from '@flowbench/contracts';
 import { EngineFault, must } from './fault.js';
 import { childScope, instId, opened, openerOf, parseInst, scopeChain, within } from './ids.js';
 
@@ -51,6 +51,8 @@ export interface InstState {
   /** The effect in flight, if any. */
   effect?: string;
   last?: EffectResult;
+  /** ADR-0059 amendment 1: where the run's checkout stood after its last effect that read it; its `InstanceDone` records it. */
+  head?: Head;
   error?: string;
   // agent steps
   /** The agent session it works in (from its last turn); absent: the next turn starts a new one. */
@@ -210,6 +212,12 @@ export interface RunState {
   ended?: { result: string; notice: string; by?: string; why?: string };
   /** The engine's last reading of the run's checkout: a `work` effect's result, or the one a person's commit made (`WorkCommitted`). */
   work?: WorkReading;
+  /**
+   * ADR-0059 amendment 1: the last recorded place of the run's checkout: a step's end, the run's end,
+   * or a person's commit after it (`InstanceDone`, `RunEnded`, `WorkCommitted`), in log order. Absent
+   * in a log written before the engine recorded it: a run that continues it starts where the person picks.
+   */
+  head?: Head;
   /** The run this one restarts, if any (F6). */
   restartOf?: string;
   /** The run's repository as its host names it (RunStarted, ADR-0047 amendment 1). */
@@ -549,6 +557,7 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       st.last = b.result;
       st.phase = `${b.result.kind}:done`;
       const r = b.result;
+      if ('head' in r && r.head !== undefined) st.head = r.head;
       if (r.kind === 'commit') st.committed = true;
       if (r.kind === 'worktree') {
         st.cwd = r.dir;
@@ -671,6 +680,7 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       release(s, st);
       st.status = 'done';
       if (b.branch) st.branch = b.branch;
+      if (b.head !== undefined) s.head = b.head;
       putInst(s, st);
       s.forced.delete(b.inst);
       break;
@@ -772,6 +782,7 @@ export function apply(s: RunState, e: EngineEvent): RunState {
     case 'RunEnded':
       if (s.ended) broken(s, e, 'ends a run that has ended');
       s.ended = { result: b.result, notice: b.notice, ...(b.by !== undefined ? { by: b.by } : {}), ...(b.why !== undefined ? { why: b.why } : {}) };
+      if (b.head !== undefined) s.head = b.head;
       // a run given up gives up what is in flight: the runtime tells each worker to stop (F6)
       for (const ef of s.effects.values()) {
         if (ef.result || ef.error || ef.abandoned) continue;
@@ -788,6 +799,7 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       // a fact about the run's branch, never a move of the run: it stays as it ended (QA P11-1)
       if (!s.ended) broken(s, e, 'commits the work of a run that has not ended');
       s.work = b.work;
+      if (b.work.head !== undefined) s.head = b.work.head;
       break;
   }
   return s;

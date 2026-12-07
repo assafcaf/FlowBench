@@ -25,7 +25,7 @@ It says where the new run picks up ("Picks up at Build · 4 finished steps carri
 
 The old run is not touched: it stays as it is (stopped, or ended). The two link both ways ("Continues #3" / "Continued as #4"). Uncommitted changes in the old run's worktree stay there; the dialog says how many.
 
-**Any run that is not running continues (ADR-0059):** stopped, waiting on a person, done, failed, cancelled or abandoned. It is refused while the run is working (stop it first), when it is already continued, has no branch, when its last commit is gone from the repository (never another commit in its place: nothing falls back to the base branch), or when it already works with this version.
+**Any run that is not running continues (ADR-0059):** stopped, waiting on a person, done, failed, cancelled or abandoned. It is refused while the run is working (stop it first), when it is already continued, has no branch, or when it already works with this version. **ADR-0059 amendment 1:** it starts from where the old run's checkout last stood, as the engine recorded it at a step's end or the run's end (`head`), which may be a branch the workflow moved to. A run from before that record offers no default: the dialog asks under **Start from**, listing the run's branch and the branches holding its commits. The dialog names the start in every case: "Starts from <branch> @ <short sha>". The carried steps' run files are copied into the new run's folder before it starts, each checked against what the old log recorded; one that is gone or changed is named at Check.
 
 MCP: `continue_run` (dry run first; `rerun` takes the step keys of kept steps to run again). See docs/runs-mcp.md.
 
@@ -37,9 +37,9 @@ The Run dialog's **Start from** picks the commit a new run starts from:
 |---|---|---|
 | The checked-out branch (default) | its head | that commit / the branch |
 | Another of the folder's branches (not `flowbench/…`) | that branch's head | that commit / that branch |
-| A past run of the same repository | its run branch's head, as the mirror holds it | that commit / empty |
+| A past run of the same repository | where its checkout last stood, as the engine recorded it (ADR-0059 amendment 1); a run without that record is refused: pick its branch | that commit / empty |
 
-A branch that is not there, a run of another repository, a run that cannot be read, or a run whose branch is gone is refused at Check with the reason ("Pick another place to start from."); nothing falls back to another commit. A start point together with a run to continue is a 400: a continued run starts from the old run's last commit. `fb.sh default-branch` keeps its meaning (where the work will land); `fb.sh base` says where this run's work starts.
+A branch that is not there, a run of another repository, a run that cannot be read, or a run whose branch is gone is refused at Check with the reason ("Pick another place to start from."); nothing falls back to another commit. A past run as the start point together with a run to continue is a 400; a branch is sent only for a run from before the recorded head, from the branches Continue offers. `fb.sh default-branch` keeps its meaning (where the work will land); `fb.sh base` says where this run's work starts.
 
 ## On the engine service (2026-12-03)
 

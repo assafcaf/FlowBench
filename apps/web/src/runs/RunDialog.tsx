@@ -22,7 +22,7 @@ import { useDraftChanges } from '../claude/draft';
 import { compileDoc, KIT, shortHash } from '../preview/compile';
 import { wfOf } from '../store/ops';
 import { Dialog } from './FileViewer';
-import { ACT_LABEL, commandsOf, pendingSteps, primaryLabel, repoNameProblem, runBlocker, runTitle, settingsMissing, startFromOf, startRunsOf } from './dialogModel';
+import { ACT_LABEL, commandsOf, pendingSteps, primaryLabel, repoNameProblem, runBlocker, runTitle, settingsMissing, startFromOf, startRunsOf, startsFromText } from './dialogModel';
 import { rowTitle } from './history';
 import { usePending } from '../shell/pending';
 import { CredentialList, DialogNote, Said, StageRow } from './LaunchRows';
@@ -311,6 +311,11 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
             ))}
           </select>
         </label>
+      ) : null}
+      {path && plan?.startsFrom ? (
+        <p className="x-quiet x-starts" data-starts>
+          {startsFromText(plan.startsFrom)}
+        </p>
       ) : null}
       {commands.length > 1 ? (
         <div className="x-row">

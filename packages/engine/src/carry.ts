@@ -54,7 +54,9 @@ export function carriedFiles(events: readonly EngineEvent[], carry: readonly Ins
     if (e.type !== 'EffectDone') continue;
     const a = asked.get(e.id);
     if (a === undefined) continue;
-    wrote(a.input, e.result, own, (path, fact) => put(path, a.inst, fact));
+    wrote(a.input, e.result, own, (path, fact) => {
+      put(path, a.inst, fact);
+    });
   }
   return [...files.values()];
 }
@@ -64,20 +66,32 @@ function wrote(input: EffectInput, r: EffectResult, own: string, put: (path: str
   const recorded = (hashes: Record<string, string | null>): void => {
     for (const [path, hash] of Object.entries(hashes)) if (hash !== null) put(path, { hash });
   };
-  if (input.kind === 'turn' && r.kind === 'turn') return recorded(r.hashes);
+  if (input.kind === 'turn' && r.kind === 'turn') {
+    recorded(r.hashes);
+    return;
+  }
   if (input.kind === 'script' && r.kind === 'script') {
-    if (r.hashes !== undefined) return recorded(r.hashes);
+    if (r.hashes !== undefined) {
+      recorded(r.hashes);
+      return;
+    }
     for (const p of [input.stdout, input.report]) if (p !== undefined) put(p, {});
     return;
   }
   if (input.kind === 'files' && r.kind === 'files') {
-    if (r.hashes !== undefined) return recorded(r.hashes);
+    if (r.hashes !== undefined) {
+      recorded(r.hashes);
+      return;
+    }
     for (const c of input.copy) put(c.to, {});
     for (const w of input.write) put(w.to, { text: w.text });
     return;
   }
   if (input.kind === 'gather' && r.kind === 'gather' && r.ok) {
-    if (r.hashes !== undefined) return recorded(r.hashes);
+    if (r.hashes !== undefined) {
+      recorded(r.hashes);
+      return;
+    }
     // a gather's output named relative to the run's folder is in it, as the worker reads it
     put(input.out.startsWith('.work/') ? input.out : `${own}${input.out.replace(/^\.\//, '')}`, {});
   }

@@ -427,7 +427,12 @@ describe('CARRY at every depth (ADR-0059 amendment 1, QA P17-5)', () => {
     if (!old.ok) throw new Error('DEVELOP has no plan');
     const older = structuredClone(old.plan) as unknown as { workflows: Record<string, { steps: Record<string, { kind: string; brief?: { again?: unknown } }> }> };
     let stripped = 0;
-    for (const w of Object.values(older.workflows)) for (const st of Object.values(w.steps)) if (st.kind === 'agent' && st.brief?.again !== undefined) (delete st.brief.again, stripped++);
+    for (const w of Object.values(older.workflows))
+      for (const st of Object.values(w.steps))
+        if (st.kind === 'agent' && st.brief?.again !== undefined) {
+          delete st.brief.again;
+          stripped++;
+        }
     expect(stripped).toBe(1);
     const events = log({ branch: 'flowbench/run-q', head: headOf(d, 'flowbench/run-q'), done: ['start'], more: [
       { type: 'InstanceReady', inst: 'main:develop', attempt: 1 },

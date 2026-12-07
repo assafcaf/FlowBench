@@ -46,7 +46,9 @@ describe('carried run files', () => {
       "gone.md, which Grill wrote in run old, is not in that run's folder any more, so Grill cannot carry over. Untick its carry to run it again, or restart the run from scratch.",
       'sub/plan.md, which Plan agreed? wrote in run old, has changed since it wrote it, so Plan agreed? cannot carry over. Untick its carry to run it again, or restart the run from scratch.',
     ]);
-    expect(() => layCarried(from, to, 'old', files)).toThrow(problems.join(' '));
+    expect(() => {
+      layCarried(from, to, 'old', files);
+    }).toThrow(problems.join(' '));
     expect(existsSync(join(to, 'start-out.md'))).toBe(false);
   });
 
@@ -54,7 +56,9 @@ describe('carried run files', () => {
     const { from, to } = folders();
     for (const rel of ['../x.md', '', '/etc/passwd']) {
       expect(() => carriedProblems(from, 'old', [{ rel, by: 'Start' }])).toThrow(/is not a path inside the run's folder/);
-      expect(() => layCarried(from, to, 'old', [{ rel, by: 'Start' }])).toThrow(/is not a path inside the run's folder/);
+      expect(() => {
+        layCarried(from, to, 'old', [{ rel, by: 'Start' }]);
+      }).toThrow(/is not a path inside the run's folder/);
     }
   });
 });

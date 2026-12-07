@@ -47,11 +47,14 @@ export interface Run {
 export function run(cmd: string, args: string[], cwd: string, env: Record<string, string> = {}, input?: string): Run {
   const isBash = cmd === 'bash';
   const b = isBash ? bashSpawn(bashArgs(args)) : { args, opts: {} };
+  // These tests run under the gate, which may itself be a step of an engine run; a run's own
+  // variables must not leak into the throwaway repos they build.
+  const { FLOWBENCH_RUN: _run, FLOWBENCH_ROOT: _root, ...inherited } = process.env;
   const r = spawnSync(isBash ? BASH : cmd, b.args, {
     ...b.opts,
     cwd,
     encoding: 'utf8',
-    env: { ...process.env, ...GIT_ENV, ...env },
+    env: { ...inherited, ...GIT_ENV, ...env },
     timeout: 60_000,
     ...(input !== undefined ? { input } : {}),
   });

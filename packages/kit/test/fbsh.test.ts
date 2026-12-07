@@ -99,6 +99,12 @@ function commitFile(d: string, rel: string, content: string): void {
   git(d, 'commit', '-q', '-m', `edit ${rel}`);
 }
 
+/** The environment without an enclosing engine run's variables (the gate may itself be a run's step). */
+function noRunEnv(): NodeJS.ProcessEnv {
+  const { FLOWBENCH_RUN: _run, FLOWBENCH_ROOT: _root, ...rest } = process.env;
+  return rest;
+}
+
 function start(d: string, ...extra: string[]): string {
   const r = fb(d, 'run-start', 'ship', ...extra);
   expect(r.code, r.err).toBe(0);
@@ -416,7 +422,7 @@ describe('check and script run only manifest scripts', () => {
     const id = start(d);
     const pidfile = join(d, '.work/grandchild.pid');
     const t0 = Date.now();
-    const p = spawn(BASH, [FB, 'check', id, 'c', 'spawner', pidfile], { cwd: d, stdio: 'ignore' });
+    const p = spawn(BASH, [FB, 'check', id, 'c', 'spawner', pidfile], { cwd: d, stdio: 'ignore', env: noRunEnv() });
     const closed = new Promise<number | null>((r) => p.on('close', (code) => r(code)));
     while (!existsSync(pidfile) || !readFileSync(pidfile, 'utf8').trim()) {
       if (Date.now() - t0 > 10_000) throw new Error('the script did not start');
@@ -433,6 +439,8 @@ describe('check and script run only manifest scripts', () => {
     const id = start(d);
     const env = { ...process.env } as Record<string, string>;
     delete env.LC_ALL;
+    delete env.FLOWBENCH_RUN;
+    delete env.FLOWBENCH_ROOT;
     const unset = spawnSync(BASH, [FB, 'script', id, 's', 'locale'], { cwd: d, encoding: 'utf8', env: { ...env, LANG: 'C.UTF-8' } });
     expect(unset.stdout.split('\n')[0]).toBe('LC_ALL=unset LANG=C.UTF-8');
     const set = run('bash', [FB, 'script', id, 's', 'locale'], d, { LC_ALL: 'C.UTF-8' });

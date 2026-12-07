@@ -10,7 +10,7 @@ import { WorkflowDocument, type RequestEnvelope } from '@flowbench/contracts';
 import { adoptDerivedDocument, judgeEntity, rankCatalog } from '@flowbench/core';
 import { KIT } from '@flowbench/kit';
 import { openLibrary, type Catalog, type OpenedLibrary } from '@flowbench/library';
-import { draftUpgradeLine, buildRecordLine, nameRestoreLine, openRegistry, type Definitions, type OpenedRegistry } from '@flowbench/registry';
+import { draftUpgradeLine, buildRecordLine, nameRestoreLine, planJudgementLine, openRegistry, type Definitions, type OpenedRegistry } from '@flowbench/registry';
 
 export type Env = Readonly<Record<string, string | undefined>>;
 
@@ -91,14 +91,21 @@ export async function restoreNames(front: Front, note: (line: string) => void, r
 
 /**
  * ADR-0058's one-time upgrade at start: every version published before builds were kept gets its
- * build recorded with today's compiler, or is marked to publish again. A failure is reported and
- * the service still starts (the upgrade is not recorded as done, so the next start goes on).
+ * build recorded with today's compiler, or is marked to publish again. Then, at every start (P7-2),
+ * each version whose kept plan is in a format this FlowBench cannot read is judged: it compiles
+ * today (publish it again) or it does not (fix it in a draft). A failure is reported and the service
+ * still starts (what was not done is done at the next start).
  */
 export async function recordBuilds(front: Front, note: (line: string) => void, report: (what: string, error?: unknown) => void): Promise<void> {
   try {
     for (const r of await front.registry.registry.recordBuilds()) note(buildRecordLine(r));
   } catch (e) {
     report('registry: recording the builds of versions published before builds were kept', e);
+  }
+  try {
+    for (const j of await front.registry.registry.judgePlans()) note(planJudgementLine(j));
+  } catch (e) {
+    report('registry: judging versions whose run plan is in a format this FlowBench cannot read', e);
   }
 }
 

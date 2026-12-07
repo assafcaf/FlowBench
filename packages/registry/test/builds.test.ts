@@ -125,7 +125,7 @@ describe('builds (ADR-0058)', () => {
     expect(records[0]?.problem).toBe('Block Plan uses a field this compiler no longer reads.');
     if (records[0]) expect(buildRecordLine(records[0])).toContain('(Block Plan uses a field this compiler no longer reads.)');
     const v = await r.must('version.get', { project: 'm', version: 1 });
-    expect(v).toMatchObject({ runnable: false, republish: 'build-missing' });
+    expect(v).toMatchObject({ runnable: false, republish: 'does-not-compile' });
     // the reason is kept with its rule, so it can be grouped and looked up
     expect((await r.must('version.get', { project: 'm', version: 1 })).problems).toEqual([{ rule: 'F31', message: 'Block Plan uses a field this compiler no longer reads.' }]);
     expect(records[0]?.rule).toBe('F31');
@@ -133,8 +133,8 @@ describe('builds (ADR-0058)', () => {
     expect(plan.ok).toBe(false);
     if (!plan.ok) {
       expect(plan.error.code).toBe('refused');
-      expect(plan.error.details).toMatchObject({ republish: 'build-missing' });
-      expect(plan.error.message).toMatch(/Publish it again/);
+      expect(plan.error.details).toMatchObject({ republish: 'does-not-compile' });
+      expect(plan.error.message).toMatch(/Open it as a draft, fix it and publish\.$/);
     }
     r.store.close();
   });

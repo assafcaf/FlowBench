@@ -12,11 +12,11 @@ import { createServer, type Server } from 'node:http';
 import { dirname, join } from 'node:path';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { DRESS_BASE_DIRS, DRESS_STATE_PATHS, RUN_LAYOUT, checkEvent, factsOfServer, fail, machineGaps, ok, type Binding, type EngineEventBody, type MachineDemand, type PlanServer, type Probe, type RepoRead, type RepoReadAnswer, type Result, type RunLayout, type RunPlace as RunPin, type RunPlanContract, type StartDress, type StartRun, type Build } from '@flowbench/contracts';
+import { DRESS_BASE_DIRS, DRESS_STATE_PATHS, RUN_LAYOUT, checkEvent, factsOfServer, fail, machineGaps, ok, type Binding, type EngineEventBody, type MachineDemand, type PlanServer, type Probe, type RepoInstall, type RepoInstallAnswer, type RepoRead, type RepoReadAnswer, type Result, type RunLayout, type RunPlace as RunPin, type RunPlanContract, type StartDress, type StartRun, type Build } from '@flowbench/contracts';
 import { asPlanServer, harnessOf, type ServerDefs } from '@flowbench/agent-acp';
 import { fingerprint, repoFolder, urlOf } from '@flowbench/service-node';
 import type { Workers } from '@flowbench/engine';
-import { SqliteLogStore, cloneIn, commitIn, readAt, dropMirror, makeRunPlace, mirrorBranch, nodeWorkers, removeRunPlace, runFolder, runPlaceIn, syncClone, type DressEffect, type MachineTools, type TurnRunner } from '@flowbench/engine-node';
+import { InstallMoved, NoAuthor, SqliteLogStore, cloneIn, commitIn, installHarness, readAt, dropMirror, makeRunPlace, mirrorBranch, nodeWorkers, removeRunPlace, runFolder, runPlaceIn, syncClone, type DressEffect, type MachineTools, type TurnRunner } from '@flowbench/engine-node';
 import { CommandStore, Idempotent, KEY_DAYS } from './commands.js';
 import type { EngineConfig } from './config.js';
 import { CallSecrets, guarded } from './guard.js';
@@ -143,6 +143,26 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
       return ok({ repo: q.repo, commit, snapshot: { locks, files, base, git: { isRepo: true, dirtyPaths: [] } } });
     } catch (e) {
       return fail('unavailable', `Could not read ${q.repo} at ${q.at}: ${said(e)}`);
+    }
+  };
+
+  /**
+   * Part 2b, Install harness: the installable harness as one commit of the
+   * person's on its flowbench/install- branch of the engine's clone, mirrored into their repository.
+   */
+  const installRepo = async (q: RepoInstall): Promise<Result<RepoInstallAnswer>> => {
+    if (fingerprint(q.dress.effects) !== q.dress.hash) return fail('invalid', `The harness sent is not the one its hash names (${q.dress.hash}). Plan the install again.`);
+    const at = await fetched(q.repo);
+    if (!at.ok) return at;
+    const { source, clone } = at.value;
+    try {
+      if ((await commitIn(clone, q.at)) === undefined) return fail('not_found', `${q.repo} has no commit ${q.at}.`);
+      const r = await installHarness(clone, source, { branch: q.branch, at: q.at, effects: q.dress.effects, message: q.message, author: q.author });
+      return ok({ repo: q.repo, branch: q.branch, ...r });
+    } catch (e) {
+      if (e instanceof InstallMoved) return fail('conflict', e.message);
+      if (e instanceof NoAuthor) return fail('refused', e.message);
+      return fail('unavailable', `Could not install on ${q.repo}: ${said(e)}`);
     }
   };
 
@@ -285,7 +305,7 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
     if (!machine.closed()) d.report('the first readiness check', e);
   });
   const agent = () => Promise.resolve({ target: harnessOf(cfg.agent), harnesses: [...machine.agents().keys()] });
-  const server: Server = createServer(engineApi({ host, hub, idempotent, read: readRepo, check: (c) => startProblems(c.repo, c.plan, c.bindings), filesOf: async (runId) => {
+  const server: Server = createServer(engineApi({ host, hub, idempotent, read: readRepo, install: installRepo, check: (c) => startProblems(c.repo, c.plan, c.bindings), filesOf: async (runId) => {
       const layout = await layoutOf(runId);
       return runPlaceIn(runDir(runId, layout), runId, '', layout).files;
     }, agent, machine, token: d.token, probes: async () => [await d.runnerReady()], report: d.report, ...(d.build !== undefined ? { build: d.build } : {}), ...(d.pending !== undefined ? { pending: d.pending } : {}) }));

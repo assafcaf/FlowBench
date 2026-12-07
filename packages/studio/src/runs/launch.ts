@@ -12,7 +12,7 @@
  */
 import { createHash } from 'node:crypto';
 import { basename } from 'node:path';
-import { harnessName, type EngineEvent, type MachineReadiness, type PreflightAnswer, type ReadinessAsk } from '@flowbench/contracts';
+import { Author, harnessName, type EngineEvent, type InstallAnswer, type MachineReadiness, type PreflightAnswer, type ReadinessAsk } from '@flowbench/contracts';
 import { fold, inFlight } from '@flowbench/engine';
 import { planContinue, whyNotContinue } from '@flowbench/run-view';
 import { COMPILER_VERSION, CONFIG_PATH, addMissingKeys, applySet, needHint, providersOf, runBindings, envValue, compile, runPlan, resolveTargets, runHarnesses, validate, pluginEnv } from '@flowbench/core';
@@ -141,6 +141,13 @@ export type EnginePreflight = (o: {
 }) => Promise<PreflightAnswer>;
 
 /**
+ * Part 2b, Install harness (`POST /v1/installs`): a published version's installable
+ * harness as one commit of the person's on its own branch, from `at` of the folder's repository,
+ * made in the engine's clone and mirrored. Their working tree and other branches stay as they are.
+ */
+export type EngineInstall = (o: { dir: string; project: string; version: number; at: string; author?: { name: string; email: string } }) => Promise<InstallAnswer>;
+
+/**
  * What continuing a run reads through the Gateway (@flowbench/stack `engineRuns`): the run's whole
  * log and the folder of its repository here, a newer run that continues it already, and a
  * published version's document.
@@ -186,7 +193,7 @@ function configAt(dir: string, commit: string): string | undefined {
   return r.code === 0 ? r.stdout : undefined;
 }
 
-export function createLauncher(runs: RunManager, o: { now?: () => number; start?: EngineStart; preflight?: EnginePreflight; engine?: EngineReader } = {}) {
+export function createLauncher(runs: RunManager, o: { now?: () => number; start?: EngineStart; preflight?: EnginePreflight; engine?: EngineReader; install?: EngineInstall } = {}) {
   const now = o.now ?? Date.now;
   const plans = new Map<string, { body: LaunchBody; at: number }>();
   const prune = () => {
@@ -589,7 +596,27 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
     return { ok: true, rid };
   }
 
-  return { plan, launch };
+  /**
+   * Part 2b: install a published version's harness on its own branch of a folder's repository,
+   * starting from the commit the folder is on. Nothing in the folder changes.
+   */
+  async function install(b: Record<string, unknown>): Promise<InstallAnswer> {
+    const { project, version, folder, author } = b;
+    if (typeof project !== 'string' || !PROJECT.test(project)) throw new RunError(400, 'Send the project id.');
+    if (typeof version !== 'number' || !Number.isInteger(version) || version < 1) throw new RunError(400, 'Send the saved version number.');
+    if (typeof folder !== 'string') throw new RunError(400, 'Send the folder.');
+    const who = author === undefined ? undefined : Author.safeParse(author);
+    if (who !== undefined && !who.success) throw new RunError(400, 'Give a name and an email address for the commit.');
+    if (!o.install) throw new RunError(503, NO_ENGINE);
+    const dir = runs.known(folder);
+    if (!dir) throw new RunError(404, 'That folder is not open to FlowBench. Pick a repository from the list.');
+    const g = gitInfo(dir);
+    if (!g.repo) throw new RunError(409, `${basename(dir)} is not a git repository. Make it one yourself (git init there), then install again.`);
+    if (g.head === undefined) throw new RunError(409, `${basename(dir)} has no commit yet, and the harness is installed on top of one. Commit something there.`);
+    return o.install({ dir, project, version, at: g.head, ...(who?.success === true ? { author: who.data } : {}) });
+  }
+
+  return { plan, launch, install };
 }
 
 /** The action a refusal to continue asks for, as its words say it (QA P5-4: the dialog draws it as a button). */

@@ -580,9 +580,10 @@ describe('one harness\'s agent checked now (ADR-0046)', () => {
   });
 
   it('names a machine\'s own servers as facts, without a value, and reads an environment as a setup', () => {
-    expect(serverFacts({ jira: { type: 'http', url: 'https://j/mcp', headers: { Authorization: 'Bearer ${JIRA_TOKEN}' } }, gh: { type: 'stdio', command: 'gh-mcp', args: [], env: { GH_TOKEN: '${GH_TOKEN}', GH_HOST: 'github.com' } } })).toEqual([
-      { name: 'jira', transport: 'http', secrets: ['JIRA_TOKEN'] },
-      { name: 'gh', transport: 'stdio', secrets: ['GH_TOKEN'], program: 'gh-mcp' },
+    // the address with no sign-in or query, and the names of variables and headers (P13-2)
+    expect(serverFacts({ jira: { type: 'http', url: 'https://me:pw@j/mcp?key=v#x', headers: { Authorization: 'Bearer ${JIRA_TOKEN}' } }, gh: { type: 'stdio', command: 'gh-mcp', args: ['--token', 'v'], env: { GH_TOKEN: '${GH_TOKEN}', GH_HOST: 'github.com' } } })).toEqual([
+      { name: 'jira', transport: 'http', secrets: ['JIRA_TOKEN'], url: 'https://j/mcp', keys: ['Authorization'] },
+      { name: 'gh', transport: 'stdio', secrets: ['GH_TOKEN'], program: 'gh-mcp', keys: ['GH_TOKEN', 'GH_HOST'] },
     ]);
     const s = envSetup({ command: 'a', args: [], env: {} }, {}, { SET: 'x', EMPTY: '' });
     expect([...s.agents().keys()]).toEqual(['claude']);

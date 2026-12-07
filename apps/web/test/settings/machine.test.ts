@@ -1,7 +1,13 @@
 /** Settings › Runs (ADR-0046): each harness in words, never "works" when FlowBench cannot tell; the calls through the Gateway. */
 import type { HarnessReadiness, MachineReadiness, Result, SetupView } from '@flowbench/contracts';
-import { describe, expect, it } from 'vitest';
-import { NO_SIGN_IN, capacityLines, elsewhereLine, harnessRow, serverRow, readElsewhere, readReadiness, removeSecret, resetHarness, saveCapacity, saveHarness, saveSecret, type MachinePort } from '../../src/settings/machine';
+import { describe, expect, it, vi } from 'vitest';
+import { createEditor, editor, installEditor } from '../../src/store/editor';
+import { exampleDoc } from '../../src/store/persist';
+import { entityHref } from '../../src/store/route';
+import { defineInLibrary } from '../../src/library/Shared';
+import { RegistryError } from '../../src/registry/client';
+import type { LibraryClient } from '../../src/library/service';
+import { NO_SIGN_IN, capacityLines, elsewhereLine, harnessRow, libraryDefOf, serverRow, unlistedRows, readElsewhere, readReadiness, removeSecret, resetHarness, saveCapacity, saveHarness, saveSecret, type MachinePort } from '../../src/settings/machine';
 
 const at = '2026-12-06T10:00:00.000Z';
 const h = (o: Partial<HarnessReadiness> = {}): HarnessReadiness => ({ harness: 'codex', command: 'codex-acp', found: true, started: true, version: '0.16.0', transports: { http: true, sse: false }, authMethods: [], signIn: 'signed-in', signInBy: 'command', from: 'environment', checkedAt: at, ...o });
@@ -140,6 +146,71 @@ describe('serverRow (ADR-0047)', () => {
   it('reads a server this machine defines itself as its own definition', () => {
     const row = serverRow({ name: 'atlassian', plugin: 'jira', transport: 'http', secrets: ['JIRA_TOKEN'] }, r({ servers: [{ name: 'atlassian', transport: 'stdio', secrets: [], program: 'gh-mcp' }] }));
     expect(row).toMatchObject({ overridden: true, transport: 'Local program', secrets: [], state: 'Not checked' });
+  });
+});
+
+describe('a server only the engine defines (P13-2, ADR-0047)', () => {
+  const r = (servers: MachineReadiness['servers']): MachineReadiness => ({ harnesses: [], secrets: [], programs: [], servers, checkedAt: at });
+  it('is listed with what is wrong, and the Library definition it offers: program or bare address, each name read as a slot, no value', () => {
+    const rows = unlistedRows(r([
+      { name: 'mock-tracker', transport: 'stdio', secrets: [], program: 'node', keys: ['TRACKER_TOKEN'] },
+      { name: 'remote', transport: 'http', secrets: [], url: 'https://h/mcp', keys: ['X-Api-Key'] },
+      { name: 'jira', transport: 'http', secrets: [] },
+    ]), ['jira']);
+    expect(rows.map((x) => [x.server, x.transport, x.def])).toEqual([
+      ['mock-tracker', 'Local program', { name: 'mock-tracker', transport: 'stdio', command: 'node', env: { TRACKER_TOKEN: '${TRACKER_TOKEN}' } }],
+      ['remote', 'Remote (HTTP)', { name: 'remote', transport: 'http', url: 'https://h/mcp', headers: { 'X-Api-Key': '${X_API_KEY}' } }],
+    ]);
+    expect(rows[0]?.message).toMatch(/^"mock-tracker" is set on the engine but no Library plugin defines it, so no step can use it\./u);
+  });
+
+  it('offers no definition for a name the Library cannot take, and says to rename it on the engine', () => {
+    expect(unlistedRows(r([{ name: 'My_Server', transport: 'stdio', secrets: [] }]), [])).toEqual([
+      expect.objectContaining({ server: 'My_Server', todo: expect.stringContaining('Rename "My_Server" on the engine first') }),
+    ]);
+  });
+
+  it('fills what the engine did not say so the Library names the gap: a program by its name, an address left empty, a slot not starting with a digit', () => {
+    expect(libraryDefOf({ name: 's', transport: 'stdio', secrets: [] })).toEqual({ name: 's', transport: 'stdio', command: 's' });
+    expect(libraryDefOf({ name: 'h', transport: 'sse', secrets: [], keys: ['1st'] })).toEqual({ name: 'h', transport: 'sse', url: '', headers: { '1st': '${_1ST}' } });
+  });
+});
+
+describe('Define it in the Library (P13-2)', () => {
+  const server = { name: 'mock-tracker', transport: 'stdio' as const, command: 'node', env: { T: '${T}' } };
+  it('creates the plugin in the Library as the person, takes a copy into the draft and opens it', async () => {
+    vi.stubGlobal('location', { hash: '' });
+    try {
+      const doc = exampleDoc();
+      doc.library.plugins = [{ name: 'mock-tracker', description: '', servers: [] }];
+      installEditor(createEditor(doc, { requireDraft: true }));
+      const made: unknown[] = [];
+      const c: Pick<LibraryClient, 'create'> = {
+        create: (kind, definition, note) => {
+          made.push({ kind, definition, note });
+          return Promise.resolve({ kind: 'plugin', name: 'mock-tracker-2', description: '', revision: 1, latest: 1, hash: `sha256:${'a'.repeat(64)}`, createdAt: at, updatedAt: at });
+        },
+      };
+      await defineInLibrary(server, c);
+      // the plugin name is free; the server keeps the engine's, so the engine's entry replaces it by name
+      expect(made).toEqual([{ kind: 'plugin', definition: expect.objectContaining({ name: 'mock-tracker-2', servers: [server] }), note: 'Defined from the engine\'s own tool server "mock-tracker" in Settings › Runs.' }]);
+      const st = editor().getState();
+      expect(st.draft).not.toBeNull();
+      expect(st.doc.library.plugins?.at(-1)).toMatchObject({ name: 'mock-tracker-2', servers: [server] });
+      expect(st.doc.library.from?.plugins?.['mock-tracker-2']).toEqual({ version: 1, hash: `sha256:${'a'.repeat(64)}` });
+      expect(location.hash).toBe(entityHref('plugin', 'mock-tracker-2'));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('says a refusal and adds nothing', async () => {
+    installEditor(createEditor(exampleDoc(), { requireDraft: true }));
+    const before = editor().getState().doc;
+    const c: Pick<LibraryClient, 'create'> = { create: () => Promise.reject(new RegistryError({ code: 'refused', message: 'A plugin called mock-tracker is in the Library.', retryable: false })) };
+    await defineInLibrary(server, c);
+    expect(editor().getState().doc).toBe(before);
+    expect(editor().getState().ui.toast?.text).toBe('Not defined in the Library. A plugin called mock-tracker is in the Library.');
   });
 });
 

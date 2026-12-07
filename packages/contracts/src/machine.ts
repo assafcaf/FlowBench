@@ -386,7 +386,12 @@ export function credentialWords(c: RunCredential): string {
  */
 export function pushWords(p: RunPush | undefined, secret?: string): string {
   if (p === undefined) return "Can't push: the repository has no origin, so a push has nowhere to go";
-  if (p.host === undefined) return `Can push to ${p.origin} with whatever access this machine's git has there; FlowBench grants no credential for it`;
+  if (p.host === undefined) {
+    // a folder on this machine (a path or file://) takes no credential; anything else reached without one is SSH or git://
+    const local = /^file:\/\//i.test(p.origin) || !/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(p.origin) && !/^[^/\\]+:/.test(p.origin.replace(/^[A-Za-z]:[\\/]/, '/'));
+    if (local) return `Can push to ${p.origin}, a folder on this machine: git asks no credential for it`;
+    return `This origin uses SSH; FlowBench pushes only over https with a granted token. Change the origin to https to grant one`;
+  }
   if (secret === undefined) return `Can't push to ${p.origin}: no credential is granted, so a push there fails in git's own words`;
   const reach = p.secrets.find((s) => s.name === secret)?.reach;
   return `Can push to ${p.origin} as the token in ${secret}${reach !== undefined ? `, a token that reaches ${reach}` : ''}`;

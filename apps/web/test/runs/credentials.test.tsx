@@ -61,7 +61,8 @@ describe('where the run can push (ADR-0048 amendment 5)', () => {
     expect(none).toContain("Can't push: the repository has no origin, so a push has nowhere to go");
     expect(none).not.toContain('<select');
     const ssh = draw({ origin: 'git@github.com:acme/shop.git', secrets: [] });
-    expect(ssh).toContain('Can push to git@github.com:acme/shop.git with whatever access this machine');
+    expect(ssh).toContain('This origin uses SSH; FlowBench pushes only over https with a granted token. Change the origin to https to grant one');
+    expect(draw({ origin: '/srv/git/shop.git', secrets: [] })).toContain('Can push to /srv/git/shop.git, a folder on this machine: git asks no credential for it');
     expect(ssh).not.toContain('<select');
   });
 

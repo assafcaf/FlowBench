@@ -73,7 +73,9 @@ Pushing, the branch name and the pull request are the workflow's; the engine doe
   https://github.com/acme/shop.git as the token in GH_PUSH". **Push as** lists the secrets the
   machine holds (Settings › Runs); none is picked until you pick one. With none, a push that needs
   a credential fails in git's own words. With no origin, there is nowhere to push. An SSH origin
-  takes no token from FlowBench (git uses the machine's own SSH setup, if any).
+  takes no token from FlowBench: the dialog says "This origin uses SSH; FlowBench pushes only over
+  https with a granted token. Change the origin to https to grant one." FlowBench never converts the
+  URL; git uses the machine's own SSH setup, if any.
 - **Only git is given the token**, through the engine's own credential helper, for that origin's
   host and for that run only. It is never written to a file, a prompt or the repository, the run's
   agents never inherit it, and it is redacted from the run's log. A wide token is marked as above:

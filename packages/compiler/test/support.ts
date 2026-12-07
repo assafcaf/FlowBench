@@ -4,11 +4,13 @@
  * envelopes, and a reference applier of the contract's effects on a folder.
  */
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, rmdirSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CompilerAnswers, NODE_MINIMUM, DRESS_BASE_DIRS, DRESS_STATE_PATHS, WorkflowDocument, type CompilerAnswer, type CompilerQueryType, type Effect, type RepoSnapshot, type Result } from '@flowbench/contracts';
 import { expect } from 'vitest';
+import { splitBuild } from '@flowbench/core';
 import { openCompiler, type Compiler } from '../src/index.js';
 
 export const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
@@ -183,4 +185,19 @@ export function apply(dir: string, effects: readonly Effect[]): void {
         break;
     }
   }
+}
+
+/** A harness's files as `harness.compile` answers them. */
+type Files = Extract<CompilerAnswer<'harness.compile'>, { runnable: true }>['files'];
+
+/** The hash of the whole tree (what a dress lock records), `sha256:<hex>`. */
+export function treeHashOf(files: Files): string {
+  const over = files.map((f) => `${f.path}\0${f.executable ? '755' : '644'}\0${f.sha256}\n`).join('');
+  return `sha256:${createHash('sha256').update(over, 'utf8').digest('hex')}`;
+}
+
+/** A version's pin (ADR-0058): the hash of the intent tree, the kit's files left out. */
+export async function pinOf(files: Files): Promise<string> {
+  const k = (await kit()) as { files: Record<string, unknown> };
+  return `sha256:${splitBuild({ files: files.map((f) => ({ ...f, policy: f.policy })) } as never, new Set(Object.keys(k.files))).intent.hash}`;
 }

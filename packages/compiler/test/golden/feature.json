@@ -1,6 +1,6 @@
 {
   "compiler": "@flowbench/core 0.1.0 · kit 0.7.0",
-  "harness": "sha256:b4b9a1d2b01145742449aed827edc8046e19d0d6d1b10df5b88feb362bbcca1d",
+  "harness": "sha256:c1686e409866c43c6f68a109dd5f854989e7b6a9e742e252abaacfd0d00f8d69",
   "source": "sha256:f02ff89010e7cd2d8531c3c9786aac879ce3d48bbde72eabcc2d4250702db25c",
   "targets": [
     "claude"

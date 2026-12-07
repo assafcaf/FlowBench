@@ -15,8 +15,10 @@ import { z } from 'zod';
 import { ok, type Result } from './envelope.js';
 import { Person } from './gateway-api.js';
 import { isSkipped, readAnswer, readEvent } from './readers.js';
+import { VERSIONS } from './versions.gen.js';
 
-export const ASSISTANT_CONTRACT = 'assistant-api/1.3';
+// The version is worked out from changes/assistant-api/ (one file per change, ADR-0055 item 7); that folder is its history.
+export const ASSISTANT_CONTRACT = VERSIONS['assistant-api'];
 export const ASSISTANT_SERVICE = 'assistant-api';
 
 /** The header the Gateway names the acting person in. The Assistant trusts it only with the service token. */

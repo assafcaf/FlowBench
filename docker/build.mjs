@@ -23,6 +23,11 @@ const ASSETS = ['packages/engine-node/src/run-kit.sh', 'packages/engine-node/src
 
 rmSync(OUT, { recursive: true, force: true });
 mkdirSync(OUT, { recursive: true });
+// the contracts' versions, worked out from their change files and baked into the bundles here: a
+// running service never works out its version from the tree it finds (ADR-0055 item 7)
+const versions = spawnSync(process.execPath, [join(ROOT, 'packages', 'contracts', 'versions.mjs')], { stdio: 'inherit' });
+if (versions.status !== 0) process.exit(versions.status ?? 1);
+
 await build({
   entryPoints: Object.fromEntries(Object.entries(ENTRIES).map(([k, v]) => [k, join(ROOT, v)])),
   outdir: OUT,

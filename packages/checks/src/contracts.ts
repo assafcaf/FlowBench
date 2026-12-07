@@ -285,10 +285,10 @@ export function checkVersionRule(where: string, base: ContractShape | undefined,
     if (is.major > was.major) return [];
     const loosened = breaking.some((c) => c.what.endsWith('is no longer required'));
     const hint = loosened ? ' A shape a service accepts is a command: mark it .meta({ direction: \'command\' }), and it may loosen.' : '';
-    return [{ rule: 'A8', where, message: `changes ${now.version} in a way older readers refuse (${listed(breaking)}). Keep the old shape and add beside it, or bump the major to ${is.service}/${String(was.major + 1)}.0.${hint}` }];
+    return [{ rule: 'A8', where, message: `changes ${now.version} in a way older readers refuse (${listed(breaking)}). Keep the old shape and add beside it, or open the major ${is.service}/${String(was.major + 1)}.0: add ${CHANGES_DIR}/${is.service}/${String(was.major + 1)}/major.md saying what breaks.${hint}` }];
   }
   if (is.major > was.major || (is.major === was.major && is.minor > was.minor)) return [];
-  return [{ rule: 'A8', where, message: `adds to ${now.version} (${listed(changes)}) but keeps its version. Bump the minor to ${is.service}/${String(was.major)}.${String(was.minor + 1)}.` }];
+  return [{ rule: 'A8', where, message: `adds to ${now.version} (${listed(changes)}) but keeps its version. Add a change file, ${CHANGES_DIR}/${is.service}/${String(was.major)}/<what-changed>.md, with one line on what it adds: the version is worked out from those files.` }];
 }
 
 /** Where the shapes of every contract are kept, as main had them when this tree was branched. */
@@ -298,7 +298,7 @@ export const SHAPES_FILE = 'packages/contracts/shapes.json';
 export function writeShapes(shapes: Readonly<Record<string, ContractShape>>): string {
   const files = Object.entries(shapes).map(([file, c]) => {
     const schemas = Object.entries(c.schemas).map(([name, s]) => `      ${JSON.stringify(name)}: ${JSON.stringify(s)}`);
-    return `  ${JSON.stringify(file)}: {\n    "version": ${JSON.stringify(c.version)},\n    "schemas": {${schemas.length > 0 ? `\n${schemas.join(',\n')}\n    ` : ''}}\n  }`;
+    return `  ${JSON.stringify(file)}: {\n    "version": ${JSON.stringify(majorOnly(c.version))},\n    "schemas": {${schemas.length > 0 ? `\n${schemas.join(',\n')}\n    ` : ''}}\n  }`;
   });
   return `{\n${files.join(',\n')}\n}\n`;
 }
@@ -346,7 +346,38 @@ export interface ContractsInput {
   base: { text: string } | { absent: true } | { unreadable: string };
   /** The services' request doors (`REQUEST_DOORS`), read. */
   doors?: readonly { path: string; text: string }[];
+  /**
+   * The change files (`changes/<contract>/<major>/<slug>.md`, relative to CHANGES_DIR) in this tree
+   * and where it branched from main (undefined: git could not say). ADR-0055 item 7.
+   */
+  changes?: { now: readonly string[]; base: readonly string[] | undefined };
 }
+
+/** Where the change files are: a contract's version is worked out from them (packages/contracts/versions.mjs). */
+export const CHANGES_DIR = 'packages/contracts/changes';
+
+/** A contract's version as its change files give it: its highest major, and that major's files but `major.md`. */
+export function versionFromChanges(name: string, files: readonly string[]): string | undefined {
+  const byMajor = new Map<number, number>();
+  for (const f of files) {
+    const g = /^(?<n>[a-z][a-z0-9-]*)\/(?<m>\d+)\/(?<file>[^/]+\.md)$/u.exec(f)?.groups;
+    if (g?.['n'] !== name) continue;
+    const m = Number(g['m']);
+    byMajor.set(m, (byMajor.get(m) ?? 0) + (g['file'] === 'major.md' ? 0 : 1));
+  }
+  if (byMajor.size === 0) return undefined;
+  const major = Math.max(...byMajor.keys());
+  return `${name}/${String(major)}.${String(byMajor.get(major) ?? 0)}`;
+}
+
+/** A change file on main that this tree no longer has: a version could go down (tech-lead condition (a)). */
+export function checkChangesKept(now: readonly string[], base: readonly string[]): Finding[] {
+  const kept = new Set(now);
+  return base.filter((f) => !kept.has(f)).map((f) => ({ rule: 'A8', where: `${CHANGES_DIR}/${f}`, message: 'is on main but not in this tree. A change file is never removed or renamed, so a version never goes down: put it back as it was.' }));
+}
+
+/** The major alone (`gateway/1`): what shapes.json keeps, so two PRs that each add a change never touch the same line. */
+export const majorOnly = (v: string | null): string | null => (v === null ? null : (/^([a-z][a-z0-9-]*\/\d+)/u.exec(v)?.[1] ?? v));
 
 export function checkContracts(i: ContractsInput): Finding[] {
   const out: Finding[] = [...checkRequestDirections(i.doors ?? [], i.now)];
@@ -359,7 +390,14 @@ export function checkContracts(i: ContractsInput): Finding[] {
   if ('unreadable' in i.base) return [...out, { rule: 'A8', where: SHAPES_FILE, message: `could not be compared with main's: ${i.base.unreadable}` }];
   const base = readShapes(i.base.text);
   if (base === undefined) return [...out, { rule: 'A8', where: SHAPES_FILE, message: 'on main is not a shapes file, so this tree cannot be compared with it.' }];
-  for (const [file, c] of Object.entries(i.now)) out.push(...checkVersionRule(`packages/contracts/src/${file}`, base[file], c));
+  if (i.changes?.base !== undefined) out.push(...checkChangesKept(i.changes.now, i.changes.base));
+  for (const [file, c] of Object.entries(i.now)) {
+    const was = base[file];
+    // main's version from its change files; before change files began, from its shapes.json
+    const name = c.version === null ? undefined : versionOf(c.version)?.service;
+    const onMain = name === undefined || i.changes?.base === undefined ? undefined : versionFromChanges(name, i.changes.base);
+    out.push(...checkVersionRule(`packages/contracts/src/${file}`, was === undefined || onMain === undefined ? was : { ...was, version: onMain }, c));
+  }
   return out;
 }
 

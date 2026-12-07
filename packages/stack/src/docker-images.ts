@@ -316,6 +316,10 @@ export function waitNote(n: number): string {
   return `waiting for ${String(n)} running ${n === 1 ? 'step' : 'steps'} to finish before starting again (an update never interrupts a working run)`;
 }
 
+/** The contracts' change files, and the script that works their versions out from them (ADR-0055 item 7). */
+export const CHANGES_DIR = 'packages/contracts/changes';
+export const VERSIONS_SCRIPT = 'packages/contracts/versions.mjs';
+
 /** Dev mode: the synced file where docker:dev writes the commit of the checkout (FLOWBENCH_CODE_FILE in compose.dev.yaml). */
 export const CODE_FILE = 'packages/.flowbench-code';
 

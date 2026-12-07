@@ -1,7 +1,7 @@
 /** Expected files against what the run wrote. */
 import { describe, expect, it } from 'vitest';
 import type { StepRow } from '../../src/runs/api';
-import { missingWord, outputsOf, pendingOf } from '../../src/runs/outputs';
+import { missingWord, outputsOf, pendingOf, unchangedWord } from '../../src/runs/outputs';
 
 const row = (o: Partial<StepRow>): StepRow => ({ key: 'm.s', name: 'Write spec', kind: 'agent', depth: 0, ...o });
 
@@ -33,5 +33,17 @@ describe('expected files of a nested workflow and a stopped step', () => {
   });
   it('a step the run stopped in writes nothing', () => {
     expect(outputsOf([row({ status: 'start', stopped: true, outputs: ['a.md'], made: [] })])[0]!.state).toBe('to-come');
+  });
+});
+
+describe('an output its step left as it was (ADR-0051 amendment 1)', () => {
+  it('is made, and says since when its content is unchanged', () => {
+    const rows = [row({ status: 'done', outputs: ['a.md', 'b.md', 'c.md'], made: ['a.md', 'b.md', 'c.md'], unchanged: [{ path: 'a.md' }, { path: 'b.md', since: 2 }] })];
+    expect(outputsOf(rows).map((o) => [o.path, o.state, o.unchanged ? unchangedWord(o.unchanged) : ''])).toEqual([
+      ['a.md', 'made', 'unchanged since before this step'],
+      ['b.md', 'made', 'unchanged since try 2'],
+      ['c.md', 'made', ''],
+    ]);
+    expect(missingWord(rows)).toBeUndefined();
   });
 });

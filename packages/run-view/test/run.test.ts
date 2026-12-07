@@ -262,6 +262,43 @@ describe('the files a step wrote, and a script\'s log', () => {
     expect(v.lanes.find((l) => l.key === 'main.tests')?.log).toBe(`.work/runs/${id}/out/tests.log`);
     expect(v.lanes.find((l) => l.key === 'main.lint')?.log).toBe(`.work/runs/${id}/reports/lint.md`);
   });
+
+  it('an output a pass-through step left as it was is made and shown unchanged since before the step; one it changed is not (ADR-0051 amendment 1)', async () => {
+    const p = planOf([agent('design'), agent('build')], [['design'], ['build']]);
+    const d = await drive(p, {
+      answer: (i) =>
+        i.kind === 'snapshot'
+          ? { kind: 'snapshot', hashes: Object.fromEntries(i.paths.map((x) => [x, 'h1'])) }
+          : i.kind === 'turn'
+            ? { kind: 'turn', stopReason: 'end_turn', last: '', session: 's', hashes: Object.fromEntries(i.outputs.map((x) => [x, i.inst === 'main:design' ? 'h1' : 'h2'])) }
+            : undefined,
+    });
+    await d.settle();
+    const v = viewOf(d).run;
+    expect(v.state).toBe('done');
+    const out = `.work/runs/${v.runId}/design.md`;
+    expect(row(v, 'main.design')).toMatchObject({ made: [out], unchanged: [{ path: out }] });
+    expect(row(v, 'main.build').made).toHaveLength(1);
+    expect(row(v, 'main.build')).not.toHaveProperty('unchanged');
+  });
+
+  it('an output a loop try left as the try before wrote it is shown unchanged since that try', async () => {
+    let n = 0;
+    const d = await drive(reviewPlan(), {
+      answer: (i) =>
+        i.kind === 'snapshot'
+          ? { kind: 'snapshot', hashes: Object.fromEntries(i.paths.map((x) => [x, n ? 'h2' : null])) }
+          : i.kind === 'turn' && i.inst === 'main:design'
+            ? (n++, { kind: 'turn', stopReason: 'end_turn', last: '', session: 's', hashes: Object.fromEntries(i.outputs.map((x) => [x, 'h2'])) })
+            : undefined,
+    });
+    const out = `.work/runs/${viewOf(d).run.runId}/design.md`;
+    // its first try wrote the file: nothing unchanged
+    expect(row(viewOf(d).run, 'main.design')).not.toHaveProperty('unchanged');
+    await d.run.answer({ item: openItem(viewOf(d).run, 'gate').id, answer: 'needs-work', comment: 'More' });
+    await d.settle();
+    expect(row(viewOf(d).run, 'main.design').unchanged).toEqual([{ path: out, since: 1 }]);
+  });
 });
 
 describe('RV8 tokens are summed from every turn', () => {

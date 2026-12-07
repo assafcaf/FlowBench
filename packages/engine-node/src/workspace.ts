@@ -301,7 +301,7 @@ export async function commitAll(dir: string, message: string, git: Git = machine
 
 /** The run kit (ADR-0035): what a harness's `.flowbench/bin/fb.sh` hands its calls to in an engine run. */
 export const RUN_KIT_SH = join(import.meta.dirname, 'run-kit.sh');
-/** Where the run kit sits in the run checkout: where the harness's entry point looks with FLOWBENCH_ROOT set. */
+/** Where the run kit sits in the run checkout and in each worktree of the run: where the harness's entry point looks first. */
 export const RUN_KIT_PATH = '.work/engine/fb.sh';
 
 /**
@@ -327,9 +327,6 @@ function sameFolder(a: string, b: string): boolean {
   return x !== undefined && y !== undefined && x.dev === y.dev && x.ino === y.ino;
 }
 
-/** A path as bash on this machine reads it: Git Bash takes `D:/x`, and a backslash is no separator to bash. */
-const forBash = (p: string): string => (sep === '\\' ? p.split(sep).join('/') : p);
-
 /** Write `text` to `file` unless it holds it already (a side file, then a rename: a reader never sees half); `always` sets `mode` on a file that holds it too. */
 function writeIfChanged(file: string, text: string, mode?: number, always = false): void {
   const had = unlessAbsent(() => readFileSync(file, 'utf8'));
@@ -350,6 +347,8 @@ export class Workspace {
   private current: AbortSignal | undefined;
   /** Git as the moves run it: ended when the move's effect is given up. */
   private readonly git: Git;
+  /** The run kit's text, once `prepareKit` gave it: put in every folder of the run (`putKit`). */
+  private kit: string | undefined;
 
   /** `git`: what runs git (this machine's, bounded by GIT_TIMEOUT_MS, unless a test stands in for it). */
   constructor(
@@ -374,6 +373,7 @@ export class Workspace {
    * link elsewhere.
    */
   linkRunFiles(dir: string, o: { adopt?: boolean } = {}): void {
+    this.putKit(dir);
     // ADR-0049: `.work/` is the platform's own folder: ignored in the folder itself, so no commit
     // takes it (git reads no exclude file of a linked worktree's own); a repository's own file stays
     const ignore = join(dir, '.work', '.gitignore');
@@ -391,6 +391,19 @@ export class Workspace {
     }
     mkdirSync(dirname(at), { recursive: true });
     symlinkSync(resolve(this.place.files), at, 'junction');
+  }
+
+  /**
+   * The run kit in a folder of the run (QA P15-5): `.work/engine/fb.sh` and `run.env` beside it
+   * (`run=<id>`, `root=<run checkout>`), so the kit finds its run by where it sits. No engine
+   * variable reaches a process the workflow defines; this is how the platform's own helper knows
+   * its run instead.
+   */
+  private putKit(dir: string): void {
+    if (this.kit === undefined) return;
+    const at = join(dir, ...RUN_KIT_PATH.split('/'));
+    writeIfChanged(at, this.kit, 0o755);
+    writeIfChanged(join(dirname(at), 'run.env'), `run=${this.place.runId}\nroot=${resolve(this.place.checkout)}\n`);
   }
 
   /**
@@ -450,7 +463,7 @@ export class Workspace {
    * run's first effect and again after a restart; each part is written only when it changed.
    */
   prepareKit(kit: string, facts: RunFacts): void {
-    writeIfChanged(join(this.place.checkout, ...RUN_KIT_PATH.split('/')), kit, 0o755);
+    this.kit = kit;
     for (const [k, v] of [['repo', facts.repo], ['branch', facts.branch], ['base', facts.base], ['base ref', facts.baseRef ?? '']] as const) if (/[\r\n]/.test(v)) throw new Error(`The run's ${k} holds a line break: ${JSON.stringify(v)}.`);
     // the harness contract (docs/fb-sh-contract.md): base= is the branch the run started from (the
     // commit itself when it started on none), and base_commit= the commit id the run is pinned to
@@ -479,11 +492,6 @@ export class Workspace {
         if (tracked) await gitOk(this.git, cwd, ['update-index', '--skip-worktree', '--', rel], `Could not keep ${rel} out of the run's commits in ${cwd}`);
       }
     }, signal);
-  }
-
-  /** The variables every script and agent of the run gets (ADR-0035): where its run checkout is, and which run it is. */
-  get kitEnv(): Record<string, string> {
-    return { FLOWBENCH_ROOT: forBash(this.place.checkout), FLOWBENCH_RUN: this.place.runId };
   }
 
   /**

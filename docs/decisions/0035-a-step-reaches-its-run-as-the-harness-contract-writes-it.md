@@ -38,3 +38,8 @@ Both are contract mismatches between what the compiler emits and what the engine
 - **Keep rewriting and ask authors to accept `../files/x`**: it breaks every harness written to the documented contract, and it is the platform changing what the workflow passes.
 - **Run files back inside the checkout (`<checkout>/.work/runs/<run>/`)**: works from the checkout, not from a worktree, and moves files of runs already on disk.
 - **Install the old bash engine as the kit**: it would answer `step`, `gate` and the rest by writing state no one reads, so a script calling them would seem to work and do nothing.
+
+## Amendment 1 (2026-12-07): the kit finds its run by where it sits (QA P15-5)
+
+Decision 3 gave every script and agent process `FLOWBENCH_ROOT` and `FLOWBENCH_RUN`. Those are platform plumbing, and they leaked into the workflow's processes: a repository whose own tests read those names (FlowBench itself) behaved as if inside a run, and lost tries to it. No engine variable reaches a process the workflow defines (agents, scripts, checks, test commands). One function, `workflowEnv`, makes each such environment and drops every `FLOWBENCH_*` name. Instead, the engine puts the kit at `.work/engine/fb.sh` of the run checkout and of every worktree of the run, with `run.env` (`run=<id>`, `root=<run checkout>`) beside it. The dressed entry point uses the kit of the folder it sits in, and the kit reads its run and run checkout from that file beside itself, so `path` answers the run checkout's path from every folder.
+

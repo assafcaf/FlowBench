@@ -17,7 +17,7 @@ function options(f: ReturnType<typeof fake>, extra: Partial<AcpRunnerOptions> & 
 }
 
 function call(c: ReturnType<typeof ctx>, extra: Partial<TurnCall> = {}): TurnCall {
-  return { runId: 'r1', inst: 'main:write', agent: 'writer', step: 'write', cwd: '/runs/r1/checkout', text: 'Write {param:token} into the notes.', brief: 'You write notes.', readDirs: ['/runs/r1/checkout', '/runs/r1/files'], env: {}, ctx: c, ...extra };
+  return { runId: 'r1', inst: 'main:write', agent: 'writer', step: 'write', cwd: '/runs/r1/checkout', text: 'Write {param:token} into the notes.', brief: 'You write notes.', readDirs: ['/runs/r1/checkout', '/runs/r1/files'], ctx: c, ...extra };
 }
 
 describe('the harness an agent reads', () => {
@@ -237,7 +237,7 @@ describe('an engine with an agent per harness (ADR-0043)', () => {
   const codex = AgentCommand.parse({
     command: 'codex-acp',
     args: ['-c', 'developer_instructions={role|json}', '-c', 'projects.{cwd|json}.trust_level="trusted"'],
-    env: { FLOWBENCH_AGENT: '{agent}' },
+    env: { AGENT_NAME: '{agent}', FLOWBENCH_AGENT: '{agent}' },
     options: { mode: 'auto' },
   });
   const modes = { id: 'mode', name: 'Approval Preset', category: 'mode', type: 'select' as const, currentValue: 'read-only', options: [{ value: 'read-only', name: 'Read Only' }, { value: 'auto', name: 'Default' }] };
@@ -250,7 +250,9 @@ describe('an engine with an agent per harness (ADR-0043)', () => {
   it('starts the agent of the step\'s harness, its role file\'s text filled in, and sets the session as configured and as the step asks', async () => {
     const f = fake({ options: [modes, models, effort] });
     const end = await acpRunner(options(f, { agents: { codex } })).run(call(ctx(), { cwd: role, harness: 'codex', model: 'gpt-5.5', effort: 'high' }));
-    expect(f.log.launches[0]).toMatchObject({ command: 'codex-acp', args: ['-c', `developer_instructions=${JSON.stringify('You write "notes".\nShort ones.\n')}`, '-c', `projects.${JSON.stringify(role)}.trust_level="trusted"`], env: { HOME: '/home/x', FLOWBENCH_AGENT: 'writer' } });
+    expect(f.log.launches[0]).toMatchObject({ command: 'codex-acp', args: ['-c', `developer_instructions=${JSON.stringify('You write "notes".\nShort ones.\n')}`, '-c', `projects.${JSON.stringify(role)}.trust_level="trusted"`], env: { HOME: '/home/x', AGENT_NAME: 'writer' } });
+    // no engine variable reaches the agent's process, whatever its command names (QA P15-5)
+    expect(Object.keys(f.log.launches[0]?.env ?? {}).filter((k) => k.startsWith('FLOWBENCH_'))).toEqual([]);
     expect(f.log.sets).toEqual([{ configId: 'mode', value: 'auto' }, { configId: 'model', value: 'gpt-5.5' }, { configId: 'reasoning', value: 'high' }]);
     expect(end.model).toBe('gpt-5.5');
   });

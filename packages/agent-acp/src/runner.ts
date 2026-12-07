@@ -15,7 +15,7 @@ import { join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { client, methods, ndJsonStream, PROTOCOL_VERSION, type ClientApp, type ClientContext, type InitializeResponse, type McpServer, type NewSessionRequest, type Stream } from '@agentclientprotocol/sdk';
 import { STDERR_MAX, stderrEnd, type HarnessReadiness, type Probe, type SignInState, type ToolServers } from '@flowbench/contracts';
-import type { TurnCall, TurnEnd, TurnRunner } from '@flowbench/engine-node';
+import { workflowEnv, type TurnCall, type TurnEnd, type TurnRunner } from '@flowbench/engine-node';
 import { agentEnv, envRefsOf, fillEnv, fillJson, fillParams, fillVars, harnessOf, usesRole, type AgentCommand, type MachineSetup, type ServerDefs, type TurnVars } from './config.js';
 import { isAuthRequired, openSignedIn, signInHelp, signInMethods, type SignInMethods } from './signin.js';
 import { Story, detailOf, ranOn, selectChoices, tokensOf } from './updates.js';
@@ -170,7 +170,7 @@ export async function probeHarness(o: Pick<AcpRunnerOptions, 'env' | 'servers' |
   if (!(await o.installed(cmd))) return { ...base, found: false, started: false, signIn: 'unknown', signInBy: 'none', reason: `"${cmd.command}" is not on this machine.` };
   let conn: Connection | undefined;
   let timer: NodeJS.Timeout | undefined;
-  const env = (): Record<string, string> => ({ ...agentEnv(o.env, envRefsOf(o.servers)), ...Object.fromEntries(Object.entries(cmd.env).map(([k, v]) => [k, fillVars(v, vars)])) });
+  const env = (): Record<string, string> => workflowEnv(agentEnv(o.env, envRefsOf(o.servers)), Object.fromEntries(Object.entries(cmd.env).map(([k, v]) => [k, fillVars(v, vars)])));
   // no agent, role or run yet: the turn variables are empty, so a command that names them still starts
   const vars: TurnVars = { agent: '', cwd, roleFile: '', role: '' };
   let init: InitializeResponse;
@@ -333,7 +333,8 @@ async function turn(o: AcpRunnerOptions, cmd: AgentCommand, connect: Connect, c:
     args: cmd.args.map((a) => fillVars(a, vars)),
     cwd: c.cwd,
     // the machine's, then the configured agent's, then the run's own (its kit, ADR-0035): the run names its own checkout
-    env: { ...agentEnv(o.env, envRefsOf(o.servers, (c.servers ?? []).map((x) => x.def))), ...Object.fromEntries(Object.entries(cmd.env).map(([k, v]) => [k, fillVars(v, vars)])), ...c.env },
+    // one way to make a workflow process's environment (QA P15-5): no engine variable survives
+    env: workflowEnv(agentEnv(o.env, envRefsOf(o.servers, (c.servers ?? []).map((x) => x.def))), Object.fromEntries(Object.entries(cmd.env).map(([k, v]) => [k, fillVars(v, vars)]))),
   };
   const conn = connect(app, launch);
   const race = <T>(p: Promise<T>): Promise<T> => Promise.race([p, conn.exited]);

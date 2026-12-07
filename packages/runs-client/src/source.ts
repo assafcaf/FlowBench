@@ -76,6 +76,8 @@ const behind = (m: MyRun, seq: number): boolean => m.engine === null || m.engine
 
 export class RunsSource {
   private readonly held = new Map<string, Held>();
+  /** Commands sent whose answer never came, by what they ask: their key, sent again with them. */
+  private readonly unsettled = new Map<string, string>();
   private viewer: Promise<string | undefined> | undefined;
 
   /**
@@ -285,7 +287,14 @@ export class RunsSource {
 
   /** One command to a run; answers the seq the run's log reached with it. */
   async commandAt(runId: string, type: RunCommandType, body: Record<string, unknown>): Promise<number> {
-    return unwrap(await this.gw.command(runId, crypto.randomUUID(), type, body)).seq;
+    // a command whose answer never came (a deadline, a server that went away) may have landed: the
+    // same command sent again carries the same key, so the engine answers it once (QA P15-3)
+    const same = JSON.stringify([runId, type, body]);
+    const key = this.unsettled.get(same) ?? crypto.randomUUID();
+    this.unsettled.set(same, key);
+    const r = await this.gw.command(runId, key, type, body);
+    if (r.ok || r.error.code !== 'unavailable') this.unsettled.delete(same);
+    return unwrap(r).seq;
   }
 
   /**

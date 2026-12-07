@@ -11,6 +11,7 @@
  * asks the person to do something names the one action that does it (`fix.act`, QA P5-4).
  */
 import { createHash } from 'node:crypto';
+import { realpathSync } from 'node:fs';
 import { basename } from 'node:path';
 import { Author, harnessName, type EngineEvent, type InstallAnswer, type MachineReadiness, type PreflightAnswer, type ReadinessAsk } from '@flowbench/contracts';
 import { fold, inFlight } from '@flowbench/engine';
@@ -43,14 +44,41 @@ export interface LaunchBody {
   folder: string;
   /** Continue this run (its id) on the version sent (docs/runs-update.md); folder and workflow are the run's. */
   continues?: string;
-  /** Step keys kept although they changed (the person's choice on the plan). */
-  force?: string[];
+  /** Step keys the person chose to run again although they would carry (ADR-0059, CARRY3). */
+  rerun?: string[];
+  /**
+   * Where a new run starts (ADR-0059 item 6): another local branch's head, or a past run's last
+   * commit (its run branch's head as the repository's mirror holds it). The folder's checked-out
+   * branch when absent. Not with `continues`, which always starts from the continued run's work.
+   */
+  from?: StartFrom;
   /** Run on the harness's version of the person's files that conflict with it; theirs stay as they are on their branch. */
   replace?: boolean;
 }
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const listed = (ps: string[]) => ps.slice(0, SHOWN).join(', ') + (ps.length > SHOWN ? `, and ${ps.length - SHOWN} more` : '');
+
+/** Where a new run starts, when not the folder's checked-out branch (ADR-0059 item 6). */
+export type StartFrom = { branch: string } | { run: string };
+
+/** A branch name git takes, with no way out of refs/heads (`..`, a leading `-`, a space or control character). */
+const BRANCH = /^(?!-)(?!.*\.\.)(?!.*\/\/)(?!\/)(?!.*\/$)(?!.*\.lock$)[^~^:?*[\\]{1,250}$/;
+const isBranch = (v: string): boolean => BRANCH.test(v) && [...v].every((ch) => ch.charCodeAt(0) > 0x20 && ch.charCodeAt(0) !== 0x7f);
+
+/** Throws 400 unless `v` is nothing or one start point. */
+function startFrom(v: unknown): StartFrom | undefined {
+  if (v === undefined) return undefined;
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) throw new RunError(400, 'Send where the run starts as {branch} or {run}.');
+  const { branch, run, ...rest } = v as Record<string, unknown>;
+  if (Object.keys(rest).length > 0 || (branch === undefined) === (run === undefined)) throw new RunError(400, 'Send where the run starts as {branch} or {run}, one of them.');
+  if (branch !== undefined) {
+    if (typeof branch !== 'string' || !isBranch(branch)) throw new RunError(400, 'Send the branch the run starts from by its name.');
+    return { branch };
+  }
+  if (typeof run !== 'string' || !/^[A-Za-z0-9_-]{1,200}$/.test(run)) throw new RunError(400, 'Send the run whose work the new run starts from by its id.');
+  return { run };
+}
 
 /** Throws 400 unless `b` is a plan body. */
 export function launchBody(b: Record<string, unknown>): LaunchBody {
@@ -60,9 +88,11 @@ export function launchBody(b: Record<string, unknown>): LaunchBody {
   if (version !== undefined && (typeof version !== 'number' || !Number.isInteger(version) || version < 1)) throw new RunError(400, 'Send the saved version number.');
   if (!doc || typeof doc !== 'object' || Array.isArray(doc)) throw new RunError(400, 'Send the saved version (doc).');
   if (typeof folder !== 'string' || !folder) throw new RunError(400, 'Pick a repository.');
-  const { continues, force, replace } = b;
+  const { continues, rerun, replace, from } = b;
   if (continues !== undefined && (typeof continues !== 'string' || !continues)) throw new RunError(400, 'Send the run to continue.');
-  if (force !== undefined && (!Array.isArray(force) || force.some((k) => typeof k !== 'string' || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(k)))) throw new RunError(400, 'Send the steps to keep as step keys.');
+  if (rerun !== undefined && (!Array.isArray(rerun) || rerun.some((k) => typeof k !== 'string' || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(k)))) throw new RunError(400, 'Send the steps to run again as step keys.');
+  const start = startFrom(from);
+  if (start !== undefined && continues) throw new RunError(400, 'A run that continues another starts from its work: send no start point.');
   if (replace !== undefined && typeof replace !== 'boolean') throw new RunError(400, 'Send replace as true or false.');
   return {
     ...(project !== undefined ? { project } : {}),
@@ -71,7 +101,8 @@ export function launchBody(b: Record<string, unknown>): LaunchBody {
     doc: doc as WorkflowFile,
     folder,
     ...(continues ? { continues } : {}),
-    ...(force?.length ? { force: [...new Set(force as string[])].sort() } : {}),
+    ...(rerun?.length ? { rerun: [...new Set(rerun as string[])].sort() } : {}),
+    ...(start !== undefined ? { from: start } : {}),
     ...(replace === true ? { replace: true } : {}),
   };
 }
@@ -84,6 +115,8 @@ interface Analysis {
   manifest?: Manifest;
   /** The commit the run starts from: the branch's head, or the continued run's work. */
   base?: string;
+  /** The branch `base` is the head of (run.env `base_branch`, fb.sh `base --branch`); none when the run starts from a commit. */
+  baseRef?: string;
   /** config.env as the run's branch will hold it (the base's, or the one the dress makes). */
   cfg: string;
   /** Repo settings the person must give (config.env leaves them empty). */
@@ -120,6 +153,8 @@ export type EngineStart = (o: {
   workflow?: string;
   /** The commit the run starts from (the plan's); the folder's HEAD when absent. */
   base?: string;
+  /** The branch `base` is the head of (run.env `base_branch`); none when the run starts from a commit (ADR-0059). */
+  baseRef?: string;
   /** How the harness is laid on the run's branch (gateway/1.8 `StartRequest.dress`). */
   dress?: { set?: Record<string, string>; replace?: boolean };
   /** A run that continues another, carrying `carry` (done in `run`, its work at `commit`, merged by the engine). */
@@ -193,12 +228,53 @@ function configAt(dir: string, commit: string): string | undefined {
   return r.code === 0 ? r.stdout : undefined;
 }
 
+/** Whether two paths name one folder (a link or another spelling of it too). */
+function samePath(a: string, b: string): boolean {
+  try {
+    return realpathSync(a) === realpathSync(b);
+  } catch {
+    return false;
+  }
+}
+
+/** A local branch's head; a branch that is not there is a refusal that says so. */
+function branchHead(dir: string, branch: string): { commit: string } | { why: string } {
+  const r = git(dir, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}^{commit}`]);
+  return r.code === 0 ? { commit: r.stdout.trim() } : { why: `${basename(dir)} has no branch ${branch}.` };
+}
+
+/** The folder's own local branches a run may start from: every one but the platform's (flowbench/), which past runs stand for. */
+function localBranches(dir: string): string[] {
+  const r = git(dir, ['for-each-ref', '--format=%(refname:short)', 'refs/heads']);
+  return r.code === 0 ? r.stdout.split('\n').map((b) => b.trim()).filter((b) => b !== '' && !b.startsWith('flowbench/')).sort() : [];
+}
+
 export function createLauncher(runs: RunManager, o: { now?: () => number; start?: EngineStart; preflight?: EnginePreflight; engine?: EngineReader; install?: EngineInstall } = {}) {
   const now = o.now ?? Date.now;
   const plans = new Map<string, { body: LaunchBody; at: number }>();
   const prune = () => {
     for (const [k, v] of plans) if (now() - v.at > PLAN_TTL_MS) plans.delete(k);
   };
+
+  /**
+   * A past run's last commit (ADR-0059): its run branch's head as the repository's mirror holds it.
+   * The run must be of this repository; a branch that is gone is a refusal, never another commit.
+   */
+  async function runHead(runId: string, dir: string): Promise<{ commit: string } | { why: string }> {
+    if (!o.engine) return { why: NO_ENGINE };
+    let facts: Awaited<ReturnType<EngineReader['run']>>;
+    try {
+      facts = await o.engine.run(runId);
+    } catch (e) {
+      return { why: `Run ${runId} could not be read: ${(e as Error).message}` };
+    }
+    const state = fold(facts.events);
+    if (facts.dir === undefined || !samePath(facts.dir, dir)) return { why: `Run ${runId} is of another repository, so ${basename(dir)} cannot start from its work.` };
+    const branch = state.place?.branch;
+    if (branch === undefined) return { why: `Run ${runId} has no branch, so there is no work of it to start from.` };
+    const at = branchHead(dir, branch);
+    return 'why' in at ? { why: `Run ${runId}'s branch ${branch} is not in ${basename(dir)} any more, so its work cannot be started from.` } : at;
+  }
 
   /** The plan of `body`, the run starting from `base` (a continued run's work) or the branch's head. */
   async function analyse(body: LaunchBody, machine: Machine, base?: string): Promise<Analysis> {
@@ -225,7 +301,7 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
     const finish = (): Analysis => {
       plan.ok = !steps.some((s) => s.state === 'failed');
       plan.token = createHash('sha256')
-        .update(JSON.stringify([plan.harness.hash, out.dir ?? body.folder, out.base ?? '', body.replace ?? false, out.settings, pre ?? null, plan.ok]))
+        .update(JSON.stringify([plan.harness.hash, out.dir ?? body.folder, out.base ?? '', out.baseRef ?? '', body.from ?? null, body.replace ?? false, out.settings, pre ?? null, plan.ok]))
         .digest('hex');
       return out;
     };
@@ -300,11 +376,29 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
     plan.folderName = basename(dir);
     const g = gitInfo(dir);
     if (g.branch) plan.branch = g.branch;
-    const commit = base ?? g.head;
     if (!g.repo) {
       // ADR-0048 item 4: the app does not make it one; the run needs a repository with a commit
       fail('check', `${plan.folderName} is not a git repository`, fixOf('Make it a git repository yourself (git init in that folder), or add it from Repositories, then look again.', 'look'));
       return finish();
+    }
+    // ADR-0059 item 6: where the run starts, as the person picked it; the checked-out branch when they did not
+    if (base === undefined) plan.branches = localBranches(dir);
+    let commit = base;
+    let from = base === undefined ? (body.from === undefined ? 'here' : 'branch' in body.from ? `${body.from.branch} at ` : '') : '';
+    if (base === undefined && body.from !== undefined) {
+      const at = 'branch' in body.from ? branchHead(dir, body.from.branch) : await runHead(body.from.run, dir);
+      if ('why' in at) {
+        // never another start point in its place: the person picked this one
+        fail('check', at.why, fixOf('Pick another place to start from.', 'look'));
+        return finish();
+      }
+      commit = at.commit;
+      if ('branch' in body.from) out.baseRef = body.from.branch;
+      else from = `run ${body.from.run}'s work at `;
+      plan.from = body.from;
+    } else if (base === undefined) {
+      commit = g.head;
+      if (g.branch !== undefined) out.baseRef = g.branch;
     }
     if (commit === undefined) {
       fail('check', `${plan.folderName} has no commit yet, and a run starts from one`, fixOf('Commit something there.', 'look'));
@@ -335,7 +429,7 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
       });
     }
     const notes: string[] = [];
-    if (g.dirty.length && base === undefined) notes.push(`${listed(g.dirty)} ${g.dirty.length === 1 ? "isn't" : "aren't"} committed, so this run won't see ${g.dirty.length === 1 ? 'it' : 'them'}.`);
+    if (g.dirty.length && from === 'here') notes.push(`${listed(g.dirty)} ${g.dirty.length === 1 ? "isn't" : "aren't"} committed, so this run won't see ${g.dirty.length === 1 ? 'it' : 'them'}.`);
 
     // the Gateway's preflight: the version, the engine's admission on this repository with the
     // repository's picks, and the harness planned on the run's branch (ADR-0048)
@@ -402,7 +496,7 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
       if (body.replace && d !== undefined) notes.push("The run uses the workflow's version of the files that conflicted; yours stay on your branch.");
       Object.assign(at('check'), {
         state: 'done',
-        text: base === undefined ? `${plan.folderName} · ${g.branch ? `${g.branch} at ` : ''}${commit.slice(0, 8)}` : `${plan.folderName} · the run's work at ${commit.slice(0, 8)}`,
+        text: base !== undefined ? `${plan.folderName} · the run's work at ${commit.slice(0, 8)}` : `${plan.folderName} · ${from === 'here' ? (g.branch ? `${g.branch} at ` : '') : from}${commit.slice(0, 8)}`,
       });
     }
     if (notes.length) at('check').note = notes.join(' ');
@@ -454,7 +548,7 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
       a.plan.ok = false;
       const start = a.plan.steps[STAGES.indexOf('start')]!;
       if (start.state !== 'failed') Object.assign(start, { state: 'failed', text: u.blocked });
-      a.plan.token = createHash('sha256').update(JSON.stringify([a.plan.token, u, body.force ?? []])).digest('hex');
+      a.plan.token = createHash('sha256').update(JSON.stringify([a.plan.token, u, body.rerun ?? []])).digest('hex');
       return a;
     };
     if (!o.engine) return refuse(await analyse(body, machine), NO_ENGINE);
@@ -474,8 +568,8 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
     const commit = head?.code === 0 ? head.stdout.trim() : undefined;
     const a = await analyse(b, machine, commit);
     a.body = b;
-    const finished = state.faulted !== undefined || state.ended !== undefined;
-    const why = whyNotContinue({ state: finished ? 'done' : 'stopped', working: !state.stopped && inFlight(state).length > 0, continuedAs: facts.continuedAs, version: state.version, branch: state.place?.branch }, body.version ?? 0);
+    // ADR-0059: any run that is not running continues, whether it stopped or ended
+    const why = whyNotContinue({ working: !state.stopped && inFlight(state).length > 0, continuedAs: facts.continuedAs, version: state.version, branch: state.place?.branch }, body.version ?? 0);
     if (why) return refuse(a, why);
     if (!a.tree || !a.dir) return refuse(a, a.plan.steps.find((s) => s.state === 'failed')?.text ?? 'The new version cannot be compared.');
     // the old version's harness, compiled here as the Run dialog compiles the new one
@@ -490,19 +584,20 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
     if (!oldTree) return refuse(a, `v${String(state.version ?? '?')} of the run cannot be compiled here, so the versions cannot be compared. Restart it from scratch instead.`);
     const next = runPlan(b.doc, { targets: resolveTargets(b.doc).map((t) => t.id) });
     if (!next.ok) return refuse(a, 'The new version has no run plan.');
-    const carry = planContinue({ old: { plan: state.plan, harness: oldTree.files }, next: { plan: next.plan as unknown as typeof state.plan, harness: a.tree.files }, root: state.workflow, insts: state.insts.values(), ...(body.force ? { force: body.force } : {}) });
+    const carry = planContinue({ old: { plan: state.plan, harness: oldTree.files }, next: { plan: next.plan as unknown as typeof state.plan, harness: a.tree.files }, root: state.workflow, insts: state.insts.values(), ...(body.rerun ? { rerun: body.rerun } : {}) });
     u.rows = carry.rows;
     u.carried = carry.carried;
     if (carry.startsAt !== undefined) u.startsAt = carry.startsAt;
     if (carry.blocked !== undefined) return refuse(a, carry.blocked);
     u.branch = branch;
-    if (commit === undefined) return refuse(a, `The run's branch ${branch} is not in ${a.plan.folderName}, so its work cannot come along. Restart it from scratch instead.`);
+    // ADR-0059 item 2: the new run starts from that commit or not at all, never from the base instead
+    if (commit === undefined) return refuse(a, `The run's branch ${branch} is not in ${a.plan.folderName} any more, so its last commit is gone and its work cannot come along. Restart it from scratch instead.`);
     if (!carry.carry.length) return refuse(a, 'Nothing of the run has finished, so nothing carries over. Restart it from scratch instead.');
     a.cont = { run: runId, commit, carry: carry.carry, inputs: { ...state.inputs }, params: { ...state.params } };
     a.plan.update = u;
     const start = a.plan.steps[STAGES.indexOf('start')]!;
     if (start.state !== 'failed') start.text = `Continues ${runId} on a new branch, with its work`;
-    a.plan.token = createHash('sha256').update(JSON.stringify([a.plan.token, u, body.force ?? [], commit, carry.carry])).digest('hex');
+    a.plan.token = createHash('sha256').update(JSON.stringify([a.plan.token, u, body.rerun ?? [], commit, carry.carry])).digest('hex');
     return a;
   }
 
@@ -595,6 +690,7 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
         bindings: picks.bindings,
         workflow: kept.body.workflow,
         base: a.base!,
+        ...(a.baseRef !== undefined ? { baseRef: a.baseRef } : {}),
         ...dressOf({ ...versionSet, ...settings }, kept.body.replace),
         ...(continues ? { continues } : {}),
       });

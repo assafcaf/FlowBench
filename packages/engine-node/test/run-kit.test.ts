@@ -2,7 +2,7 @@
  * ADR-0035: a step reaches its run as the harness contract writes it. In a run folder the engine
  * owns (ADR-0022), a script gets its arguments exactly as the plan gives them, `.work/runs/<run>/…`
  * names the run's own files from the run checkout and every worktree, and the harness's
- * `.flowbench/bin/fb.sh` reaches the run kit (config, default-branch, path, put).
+ * `.flowbench/bin/fb.sh` reaches the run kit (config, default-branch, base, path, put).
  */
 import { RUN_LAYOUT } from '@flowbench/contracts';
 import { execFileSync } from 'node:child_process';
@@ -123,7 +123,7 @@ describe('the run kit (ADR-0035)', () => {
   it('is in the run checkout, with the run facts in run.env and the link to the run files', async () => {
     const { c, place } = await run();
     expect(readFileSync(join(place.checkout, ...RUN_KIT_PATH.split('/')), 'utf8')).toBe(KIT);
-    expect(readFileSync(join(place.files, 'run.env'), 'utf8')).toBe(`run=run-1\nrepo=shop\nbranch=flowbench/run-1\nbase=${c.base}\nbase_commit=${c.base}\n`);
+    expect(readFileSync(join(place.files, 'run.env'), 'utf8')).toBe(`run=run-1\nrepo=shop\nbranch=flowbench/run-1\nbase=${c.base}\nbase_commit=${c.base}\nbase_branch=\n`);
     // the run's files are that folder of the checkout itself (W1); worktrees link to it
     expect(lstatSync(join(place.checkout, '.work', 'runs', 'run-1')).isDirectory()).toBe(true);
     expect(place.files).toBe(join(place.checkout, '.work', 'runs', 'run-1'));
@@ -136,7 +136,52 @@ describe('the run kit (ADR-0035)', () => {
 
   it('names the branch the run started from as base (fb-sh contract), and the commit it is pinned to as base_commit', async () => {
     const { c, place } = await run((x) => ({ base: x.base, baseRef: 'main' }));
-    expect(readFileSync(join(place.files, 'run.env'), 'utf8')).toBe(`run=run-1\nrepo=shop\nbranch=flowbench/run-1\nbase=main\nbase_commit=${c.base}\n`);
+    expect(readFileSync(join(place.files, 'run.env'), 'utf8')).toBe(`run=run-1\nrepo=shop\nbranch=flowbench/run-1\nbase=main\nbase_commit=${c.base}\nbase_branch=main\n`);
+  });
+
+  it('fb.sh base prints the commit each run started from, and base --branch its branch or nothing (ADR-0059, P17-4)', async () => {
+    // a fresh run, from main's head
+    const fresh = await run((x) => ({ base: x.base, baseRef: 'main' }));
+    expect(fb(fresh.ws, fresh.place.checkout, ['base'])).toEqual({ code: 0, out: `${fresh.c.base}\n`, err: '' });
+    expect(fb(fresh.ws, fresh.place.checkout, ['base', '--branch'])).toEqual({ code: 0, out: 'main\n', err: '' });
+    // a run started from a commit (Start from a past run's work): the commit, and no branch
+    const atCommit = await run((x) => {
+      writeFileSync(join(x.dir, 'later.md'), 'later\n');
+      sh(x.dir, 'add', 'later.md');
+      sh(x.dir, 'commit', '-qm', 'later');
+      return { base: sh(x.dir, 'rev-parse', 'HEAD').trim() };
+    });
+    const later = sh(atCommit.c.dir, 'rev-parse', 'HEAD').trim();
+    expect(later).not.toBe(atCommit.c.base);
+    expect(fb(atCommit.ws, atCommit.place.checkout, ['base'])).toEqual({ code: 0, out: `${later}\n`, err: '' });
+    expect(fb(atCommit.ws, atCommit.place.checkout, ['base', '--branch'])).toEqual({ code: 0, out: '\n', err: '' });
+    // a continued run starts from the old run's last commit, never its base: that commit, no branch
+    const cont = await run((x) => {
+      sh(x.dir, 'checkout', '-qb', 'flowbench/run-0');
+      writeFileSync(join(x.dir, 'work.md'), 'old run\n');
+      sh(x.dir, 'add', 'work.md');
+      sh(x.dir, 'commit', '-qm', 'old run');
+      const head = sh(x.dir, 'rev-parse', 'HEAD').trim();
+      sh(x.dir, 'checkout', '-q', 'main');
+      return { base: head };
+    });
+    const oldHead = sh(cont.c.dir, 'rev-parse', 'flowbench/run-0').trim();
+    expect(fb(cont.ws, cont.place.checkout, ['base'])).toEqual({ code: 0, out: `${oldHead}\n`, err: '' });
+    expect(fb(cont.ws, cont.place.checkout, ['base', '--branch'])).toEqual({ code: 0, out: '\n', err: '' });
+    // from a worktree of the run too
+    const wt = await fresh.ws.perform({ kind: 'worktree', inst: 'main:w', attempt: 1 });
+    expect(fb(fresh.ws, wt.kind === 'worktree' ? wt.dir : '', ['base']).out).toBe(`${fresh.c.base}\n`);
+  });
+
+  it('fb.sh base fails loudly when the run names no start, and takes no other argument', async () => {
+    const { ws, place } = await run();
+    expect(fb(ws, place.checkout, ['base', '--commit'])).toMatchObject({ code: 2, err: expect.stringContaining('usage: fb.sh base [--branch]') as string });
+    // a run.env from before base_branch, or with no base_commit: an error that says so, never a guess
+    writeFileSync(join(place.files, 'run.env'), 'run=run-1\nrepo=shop\nbranch=flowbench/run-1\nbase=main\n');
+    expect(fb(ws, place.checkout, ['base'])).toMatchObject({ code: 2, err: expect.stringContaining('names no base_commit') as string });
+    expect(fb(ws, place.checkout, ['base', '--branch'])).toMatchObject({ code: 2, err: expect.stringContaining('names no base_branch') as string });
+    writeFileSync(join(place.files, 'run.env'), 'run=run-1\nbase_commit=\nbase_branch=\n');
+    expect(fb(ws, place.checkout, ['base'])).toMatchObject({ code: 2, err: expect.stringContaining('names no base_commit') as string });
   });
 
   it("the reference merge script, as written to the contract, merges a run started from main and refuses one started from another branch", async () => {

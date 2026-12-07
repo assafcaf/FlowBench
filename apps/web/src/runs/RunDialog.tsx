@@ -5,7 +5,9 @@
  * written to the repository: the run starts from its branch's commit on a branch of its own, with
  * the harness laid there. Pressing Run is the confirm; the same rows then move live from the stream.
  * A failure stops at its stage with its fix and the button that does it (QA P5-4), and the primary
- * becomes Look again. The pure parts (labels, row states) are in dialogModel.ts.
+ * becomes Look again. The pure parts (labels, row states) are in dialogModel.ts. "Start from"
+ * (ADR-0059 item 6) picks the commit the run starts from: the folder's checked-out branch (the
+ * default), another of its branches, or a past run's last commit.
  */
 import { useEffect, useMemo, useState } from 'react';
 import { resolveTargets } from '@flowbench/core';
@@ -20,7 +22,8 @@ import { useDraftChanges } from '../claude/draft';
 import { compileDoc, KIT, shortHash } from '../preview/compile';
 import { wfOf } from '../store/ops';
 import { Dialog } from './FileViewer';
-import { ACT_LABEL, commandsOf, pendingSteps, primaryLabel, repoNameProblem, runBlocker, runTitle, settingsMissing } from './dialogModel';
+import { ACT_LABEL, commandsOf, pendingSteps, primaryLabel, repoNameProblem, runBlocker, runTitle, settingsMissing, startFromOf, startRunsOf } from './dialogModel';
+import { rowTitle } from './history';
 import { usePending } from '../shell/pending';
 import { CredentialList, DialogNote, Said, StageRow } from './LaunchRows';
 import type { LaunchAct } from './api';
@@ -78,11 +81,18 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
   const creatingMsg = creating?.error ?? creatingTyped;
   // QA P16-3: while an update waits, Check stops with its line and Start stays off
   const waiting = usePending();
+  // ADR-0059 item 6: '' = the checked-out branch, 'b:<branch>', 'r:<run>'; a new repo pick starts over
+  const [fromKey, setFromKey] = useState('');
+  useEffect(() => setFromKey(''), [path]);
+  const pastRuns = useRuns((s) => s.runs);
+  const startRuns = useMemo(() => startRunsOf(pastRuns, path), [pastRuns, path]);
+  const from = startFromOf(fromKey);
   const { plan, planning, phase, note, setNote, look, start, steps: planned, replaceFiles } = useLaunchPlan({
     project,
     workflow,
     version,
     path,
+    from,
     picks,
     onStarted: (rid) => {
       void loadRuns();
@@ -282,6 +292,26 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
           )}
         </>
       )}
+      {path && plan && ((plan.branches?.length ?? 0) > 1 || startRuns.length > 0 || fromKey !== '') ? (
+        <label className="x-row">
+          <span className="x-l">Start from</span>
+          <select className="fb-input" aria-label="Start from" value={fromKey} disabled={phase === 'launching'} onChange={(e) => setFromKey(e.target.value)}>
+            <option value="">{plan.branch ? `${plan.branch} (checked out)` : 'What is checked out'}</option>
+            {(plan.branches ?? [])
+              .filter((b) => b !== plan.branch)
+              .map((b) => (
+                <option key={b} value={`b:${b}`}>
+                  {b}
+                </option>
+              ))}
+            {startRuns.map((r) => (
+              <option key={r.rid} value={`r:${r.rid}`}>
+                {rowTitle(r)}'s last commit
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
       {commands.length > 1 ? (
         <div className="x-row">
           <span className="x-l">Command</span>

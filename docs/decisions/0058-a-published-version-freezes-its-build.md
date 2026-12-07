@@ -33,10 +33,15 @@ It does not keep the harness itself. So every Check, start and install recompile
 | `payload/flowbench/VERSION` → `.flowbench/VERSION` | managed | the kit version | plumbing |
 | `payload/flowbench/bin/fb.sh` → `.flowbench/bin/fb.sh` | managed | the kit | plumbing |
 | `payload/gitignore.lines`, `payload/gitattributes.lines` | lines | the kit's line rules | plumbing |
-| `harness.json`, `harness.lock.json`, `origins.json`, `manifest.json`, `VERSION`, `README.md` | harness-only | metadata; the lock carries `compilerVersion` and `kitVersion` | plumbing (provenance) |
+| `harness.json`, `manifest.json` | harness-only | the harness's definition and steps, **plus** (manifest) `compilerVersion`, `kitVersion` | **intent** (manifest: **intent + plumbing**) |
+| `harness.lock.json`, `origins.json`, `VERSION`, `README.md` | harness-only | metadata; the lock carries `compilerVersion` and `kitVersion` | plumbing (provenance) |
+| `payload/codex-hooks.json` → `.codex/hooks.json` (Codex) | json-merge | the agents' hooks, **inside** the platform's launch wrapper | **intent + plumbing** |
+| `payload/pi/extensions/flowbench-guard.ts` (Pi) | managed | the workflow's rules, hooks and tools, **inside** the platform's guard code | **intent + plumbing** |
 | `install.sh`, `uninstall.sh`, `bin/dress.mjs`, `.gitattributes` | harness-only | the kit | plumbing |
 
 Most of the tree, and so most of the hash, is plumbing. Plumbing is exactly what a platform release changes.
+
+**The rule for classing a file: by author, not by file.** What the workflow declares (its agents, hooks, permission rules, tools) is intent. The mechanism that enforces it (guard code, launch wrappers, any rule or hook the platform adds for itself) is plumbing. A file that holds both is hashed through an *intent view* that keeps only the workflow's part: the manifest without `compilerVersion` and `kitVersion`, Claude's settings without the platform's own rules, Codex's hooks as agent + runtime + script without the wrapper, and the Pi guard's rules, hooks and tools without its code.
 
 ## Decision
 

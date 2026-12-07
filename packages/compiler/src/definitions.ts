@@ -18,10 +18,13 @@ export function within(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
 }
 
-/** A compiler finding as the Registry keeps it: the rule, then the message; where it points. */
+/**
+ * A compiler finding as the Registry keeps it: the sentence for a person, its rule as a field
+ * (never in the text: whoever shows the message shows no code), and where it points.
+ */
 export function registryProblem(p: CompilerProblem): Problem {
   const max = REGISTRY_LIMITS.problemChars;
-  return { message: within(`${p.rule}: ${p.message}`, max), ...(p.where === undefined ? {} : { where: within(p.where, max) }) };
+  return { message: within(p.message, max), rule: p.rule, ...(p.where === undefined ? {} : { where: within(p.where, max) }) };
 }
 
 export function definitionsOf(compiler: Compiler): RegistryDefinitions {

@@ -110,7 +110,7 @@ The planner is the core's `planDress` and `planUndress`, unchanged: the effects 
 | CMP33 | A kit that is not a kit is refused at startup. | `packages/compiler/test/start.test.ts` › refuses a kit that is not a kit, naming what is wrong (CMP33) | — |
 | DEF1 | The port names itself as the Compiler does. | `packages/compiler/test/definitions.test.ts` › names itself as the Compiler does (DEF1) | — |
 | DEF2 | The port gives a version its golden run plan and its harness hash. | `packages/compiler/test/definitions.test.ts` › its golden run plan and the hash of the harness it runs with (DEF2) | — |
-| DEF3 | The port gives a version that does not compile its errors, rule first. | `packages/compiler/test/definitions.test.ts` › (DEF3) | — |
+| DEF3 | The port gives a version that does not compile its errors, each a sentence for a person with its compile rule as a field, never in the text. | `packages/compiler/test/definitions.test.ts` › (DEF3) | — |
 | DEF4 | Each finding is held to the Registry's bounds (K6). | `packages/compiler/test/definitions.test.ts` › (DEF4, K6) | — |
 | DRS1 | A dress leaves the same files and modes as the kit; the lock is written last; dressing again changes nothing. | `packages/compiler/test/dress.test.ts` › (DRS1) | — |
 | DRS2 | An upgrade merges a file the person edited, like the kit. | `packages/compiler/test/dress.test.ts` › (DRS2) | — |

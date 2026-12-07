@@ -76,6 +76,7 @@ export const RULES: Readonly<Record<RuleId, RuleInfo>> = Object.fromEntries(
     r('M4', 'Every agent given a remote tool server runs on a harness that takes remote servers'),
     r('M5', 'Every secret a bound tool server reads (${NAME}) has a value on the machine'),
     r('M6', 'Every tool server a run binds is defined, and a local one\'s program is on the machine'),
+    r('M7', 'Every tool server a run binds, where it was checked, can serve: it lists its tools, needs no sign-in, and can be reached'),
   ].map((x) => [x.id, x]),
 );
 

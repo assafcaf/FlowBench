@@ -12,3 +12,4 @@ export * from './fakes/world.js';
 export * from './fakes/drive.js';
 export * from './fakes/pin.js';
 export * from './acp/client.js';
+export * from './mcp/server.js';

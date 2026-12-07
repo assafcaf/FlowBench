@@ -74,6 +74,7 @@ export const RULE_HELP: Record<string, RuleHelp> = {
   M4: { why: 'A tool server the run gives an agent is remote (HTTP or SSE), and that harness\'s agent said in ACP initialize that it takes only local (stdio) servers.', fix: 'Run that agent on a harness that takes remote servers, or use a plugin with a local server.' },
   M5: { why: 'A tool server the run binds reads a secret as ${NAME}, and the machine has no value for it, so the server would start without its credential.', fix: 'Set the secret in Settings › Runs (or in the engine\'s environment).' },
   M6: { why: 'A tool server the run binds is defined neither by the machine nor by the Library, or it is a local server whose program is not installed on the machine.', fix: 'Pick a plugin that provides the need for this repository, or install the program (or set a local path for it in FLOWBENCH_ENGINE_SERVERS).' },
+  M7: { why: 'FlowBench connected to the tool server as an MCP client (initialize and tools/list, no tool called, no model) and it did not serve: it answered HTTP 401/403, or could not be reached. A step that needs it would run without its tools.', fix: 'Set or renew the token it reads in Settings › Runs, or start the server, then press Check in Settings › Runs.' },
   F17: { why: 'A message to a step that may already have finished only waits in the channel.', fix: 'Send it to a step that runs at the same time or later, or make them peers. Warning only.' },
 };
 

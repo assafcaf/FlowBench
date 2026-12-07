@@ -20,7 +20,8 @@ import { RunPlanSchema } from './runplan.js';
 // 1.11: /v1/repos/read, /v1/check and a start's dress (ADR-0048, ADR-0056)
 // 1.12: a run's folder on the engine's disk (`RunSummary.folder`, ADR-0049 amendment 1).
 // 1.13: a harness's readiness names the variables the engine signed it in with to check it (`signedInWith`, AC21)
-export const ENGINE_API_CONTRACT = 'engine-api/1.13';
+// 1.14: readiness answers the tool servers asked about, each as an MCP client last found it (`tools`, `toolChecks`; P7-3, AC23)
+export const ENGINE_API_CONTRACT = 'engine-api/1.14';
 export const ENGINE_API_SERVICE = 'engine-api';
 
 /** The header every request names its contract in, and the one that carries the service token. */

@@ -249,7 +249,7 @@ async function turn(o: AcpTurnOptions, connect: Connect, c: TurnCall): Promise<T
     stopped = true;
     if (sessionId !== undefined) conn.agent.notify(methods.agent.session.cancel, { sessionId }).catch(() => undefined);
     setTimeout(() => {
-      conn.close().catch(() => undefined);
+      void conn.close(); // never rejects: it waits for the exit, bounded
     }, STOP_GRACE_MS).unref();
   };
   c.signal.addEventListener('abort', onStop, { once: true });

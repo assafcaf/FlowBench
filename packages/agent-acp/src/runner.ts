@@ -365,7 +365,7 @@ async function turn(o: AcpRunnerOptions, cmd: AgentCommand, connect: Connect, c:
       conn.agent.notify(methods.agent.session.cancel, { sessionId }).catch(() => undefined);
     }
     setTimeout(() => {
-      conn.close().catch(() => undefined);
+      void conn.close(); // never rejects: it waits for the exit, bounded
     }, STOP_GRACE_MS).unref();
   };
   c.ctx.signal.addEventListener('abort', onStop, { once: true });

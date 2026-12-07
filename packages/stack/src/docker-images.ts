@@ -331,6 +331,25 @@ export const DEV_PID_FILE = '.work/docker-dev.pid';
  * `docker:dev` that runs (it syncs the code and starts again when the setup changed), or become that
  * `docker:dev` when one started before it could restart itself runs (its containers are dev ones).
  */
+/** The deployment version a checkout's code expects, from the text of `DEPLOYMENT_SOURCE`; undefined when it names none. */
+export function deploymentIn(text: string | undefined): number | undefined {
+  const v = text === undefined ? undefined : /export const DEPLOYMENT_VERSION = (\d+);/u.exec(text)?.[1];
+  return v === undefined ? undefined : Number(v);
+}
+
+/**
+ * What `npm run update` does with what it fetched, before it applies it (QA P16-1). A change of
+ * deployment is applied only once running steps have finished, and FlowBench starts again with it:
+ * applied earlier, the services would run the new code under the old setup (read-only until then).
+ * Starting the stack (`up`, or dev mode taking over) also waits, since it recreates the engine.
+ * A code-only update to a running docker:dev is synced as it is.
+ */
+export function updateGate(now: number | undefined, next: number | undefined, plan: 'up' | 'dev-runs' | 'dev'): { readonly wait: boolean; readonly note?: string } {
+  if (now !== next)
+    return { wait: true, note: `this update changes FlowBench's setup (deployment ${now === undefined ? '?' : String(now)} → ${next === undefined ? '?' : String(next)}): it is applied once running steps finish, and FlowBench starts again with it` };
+  return { wait: plan !== 'dev-runs' };
+}
+
 export function updatePlan(running: readonly Running[], devAlive: boolean): 'up' | 'dev-runs' | 'dev' {
   const dev = running.some((r) => r.dev);
   if (dev && devAlive) return 'dev-runs';

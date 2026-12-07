@@ -64,7 +64,7 @@ export interface ApiOptions {
   agent: () => Promise<EngineAgent>;
   /** 1.11 (ADR-0056): fetch a repository into the engine's clone and read what a dress plan reads at a commit or branch. */
   read: (r: RepoRead) => Promise<Result<RepoReadAnswer>>;
-  /** 1.15 (part 2b): the installable harness as one commit on a flowbench/install- branch of the engine's clone, mirrored. */
+  /** Part 2b: the installable harness as one commit on a flowbench/install- branch of the engine's clone, mirrored. */
   install: (r: RepoInstall) => Promise<Result<RepoInstallAnswer>>;
   /** 1.11 (ADR-0048 item 3): why this engine could not start a run of a plan on a repository with its bindings now; admission runs the same. */
   check: (c: StartCheck) => Promise<string[]>;

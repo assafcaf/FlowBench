@@ -280,7 +280,7 @@ async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse):
   }
 
   if (path === '/v1/installs') {
-    // gateway/1.12 (part 2b): a version's installable harness, one commit on its own branch, through the engine's clone and mirror
+    // part 2b: a version's installable harness, one commit on its own branch, through the engine's clone and mirror
     if (method !== 'POST') return wrongMethod(res, 'POST');
     const body = await readBody(req, res, GATEWAY_LIMITS.bodyBytes);
     if (body === ANSWERED) return body;

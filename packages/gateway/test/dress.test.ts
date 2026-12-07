@@ -272,7 +272,7 @@ describe('the dress of a run (ADR-0056, GW19)', () => {
   });
 });
 
-describe('Install harness (gateway/1.12, GW20)', () => {
+describe('Install harness (GW20)', () => {
   const ME = { name: 'Dana', email: 'dana@example.invalid' };
 
   it('installs the installable harness as one commit on its own branch; again is nothing; the person’s repository moves no other ref', async () => {

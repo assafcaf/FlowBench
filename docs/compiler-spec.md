@@ -28,8 +28,8 @@ Every request is a `RequestEnvelope`, proven first. Its `type` names a query, an
 | `harness.compile` | `doc`, `targets?` | `{runnable: true, compiler, source, harness, targets, files, warnings}`, or not runnable |
 | `dress.reads` | `doc`, `targets?`, `harness` (the pin), `locks` (the state files found) | The paths an applier reads, the state files and base folders it always reads |
 | `dress.plan` | `doc`, `targets?`, `harness` (the pin), `repo` (a `RepoSnapshot`), `options` | The steps, the blockers, the lock, the `effects` in order, `noop` |
-| `install.reads` | `doc`, `targets?`, `harness` (the pin), `locks` | `dress.reads` for the installable harness (1.2) |
-| `install.plan` | `doc`, `targets?`, `harness` (the pin), `installed` (`{project, workflow, version}`), `repo`, `options` | `dress.plan` for the installable harness, `installed` written into the lock; a lock naming another project's or workflow's installed harness is a blocker (1.2) |
+| `install.reads` | `doc`, `targets?`, `harness` (the pin), `locks` | `dress.reads` for the installable harness (part 2b) |
+| `install.plan` | `doc`, `targets?`, `harness` (the pin), `installed` (`{project, workflow, version}`), `repo`, `options` | `dress.plan` for the installable harness, `installed` written into the lock; a lock naming another project's or workflow's installed harness is a blocker (part 2b) |
 | `undress.plan` | `repo`, `options` | The same, for taking the harness off |
 
 - `harness` in an answer is `sha256:` over `path\0mode\0sha256\n` of every file in path order; `source` is `sha256:` over the document's canonical form without layout.

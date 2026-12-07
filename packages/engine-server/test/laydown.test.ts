@@ -168,7 +168,7 @@ describe('what the Run dialog asks the engine (engine-api/1.11)', () => {
     }
   });
 
-  it('installs a harness as one commit on its flowbench/install- branch, from the clone, mirrored; the person\'s repository is as it was but for that branch (engine-api 1.15)', async () => {
+  it('installs a harness as one commit on its flowbench/install- branch, from the clone, mirrored; the person\'s repository is as it was but for that branch (part 2b)', async () => {
     const c = clone();
     writeFileSync(join(c.dir, 'README.md'), 'being edited\n');
     const before = stateOf(c.dir);

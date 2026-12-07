@@ -165,7 +165,7 @@ export class GatewayClient {
     return this.call('POST', '/v1/runs/preflight', PreflightAnswer, request);
   }
 
-  /** gateway/1.12 (part 2b): install a published version's installable harness on its own branch. */
+  /** part 2b: install a published version's installable harness on its own branch. */
   install(request: InstallRequestInput): Promise<Result<InstallAnswer>> {
     return this.call('POST', '/v1/installs', InstallAnswer, request);
   }

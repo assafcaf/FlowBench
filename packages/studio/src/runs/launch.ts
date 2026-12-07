@@ -141,7 +141,7 @@ export type EnginePreflight = (o: {
 }) => Promise<PreflightAnswer>;
 
 /**
- * Part 2b, Install harness (gateway/1.12 `POST /v1/installs`): a published version's installable
+ * Part 2b, Install harness (`POST /v1/installs`): a published version's installable
  * harness as one commit of the person's on its own branch, from `at` of the folder's repository,
  * made in the engine's clone and mirrored. Their working tree and other branches stay as they are.
  */

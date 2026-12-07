@@ -147,7 +147,7 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
   };
 
   /**
-   * engine-api 1.15 (part 2b, Install harness): the installable harness as one commit of the
+   * Part 2b, Install harness: the installable harness as one commit of the
    * person's on its flowbench/install- branch of the engine's clone, mirrored into their repository.
    */
   const installRepo = async (q: RepoInstall): Promise<Result<RepoInstallAnswer>> => {

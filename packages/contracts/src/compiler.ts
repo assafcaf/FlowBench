@@ -160,7 +160,7 @@ export const DressLock = z.looseObject({
   claudeMd: z.looseObject({ path: RepoPath, block: z.string(), sha256: z.string(), created: z.boolean() }).exactOptional(),
   gitignore: z.looseObject({ added: z.array(z.string()), created: z.boolean() }),
   gitattributes: z.looseObject({ added: z.array(z.string()), created: z.boolean() }).exactOptional(),
-  /** An installed harness only (compiler 1.2): whose it is. A run's dress never writes it. */
+  /** An installed harness only (part 2b): whose it is. A run's dress never writes it. */
   installed: Installed.exactOptional(),
 });
 export type DressLock = z.infer<typeof DressLock>;

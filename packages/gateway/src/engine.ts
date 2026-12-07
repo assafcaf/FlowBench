@@ -94,7 +94,7 @@ export class EngineClient {
     return a.ok ? a : this.broken('a repository read', a.error.message);
   }
 
-  /** 1.15 (part 2b): the installable harness as one commit on its flowbench/install- branch of the engine's clone, mirrored. */
+  /** Part 2b: the installable harness as one commit on its flowbench/install- branch of the engine's clone, mirrored. */
   async install(q: RepoInstallInput): Promise<Result<RepoInstallAnswer>> {
     const r = await this.call('/v1/repos/install', { method: 'POST', body: JSON.stringify(q) });
     if (!r.ok) return r;

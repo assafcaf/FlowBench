@@ -138,7 +138,7 @@ export const PreflightAnswer = z.strictObject({
 export type PreflightAnswer = z.infer<typeof PreflightAnswer>;
 
 /**
- * `POST /v1/installs` (gateway/1.12, part 2b, Install harness): the installable harness of a
+ * `POST /v1/installs` (part 2b, Install harness): the installable harness of a
  * published version (compiler-spec §2: its tool servers in `.mcp.json`, its own hash), as one commit
  * of the person's on `flowbench/install-<project>-<workflow>-v<n>`, keyed by ids. The commit is made
  * in the engine's clone, from `at` the first time and from the branch's head after that, and reaches

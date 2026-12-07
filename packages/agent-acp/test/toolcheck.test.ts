@@ -71,7 +71,7 @@ describe('a tool server checked as an MCP client (P7-3)', () => {
   });
 
   it('names the server and what to do when it cannot serve', () => {
-    expect(unusable('tracker', { state: 'needs-sign-in', reason: 'it answers HTTP 401', at: 0 }).message).toBe('The tool server "tracker" isn\'t usable: it needs a sign-in (it answers HTTP 401). Set its token in Settings › Runs (a server that signs in another way, such as OAuth, can\'t be used by runs yet), then Retry.');
+    expect(unusable('tracker', { state: 'needs-sign-in', reason: 'it answers HTTP 401', at: 0 }).message).toBe('The tool server "tracker" isn\'t usable: it needs a sign-in (it answers HTTP 401). Sign in to it, or set its token, in Settings › Runs, then Retry.');
     expect(unusable('tracker', { state: 'unreachable', at: 0 }).message).toBe('The tool server "tracker" isn\'t usable: it cannot be reached (no reason given). Check that it runs and its address, then Retry.');
   });
 });

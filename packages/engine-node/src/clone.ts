@@ -11,34 +11,32 @@
  *   (mirrors, and branches of runs made before ADR-0048) are fetched into `refs/source/flowbench/*`,
  *   so a run that continues an old one has its commits.
  * - The clone carries their repository's own identity, so a commit in a run is by whom it would be.
- * - **It cannot push anywhere (ADR-0048 amendment 3, QA P15-6).** It has no remotes (the source is
- *   fetched by its path), `push.default=nothing`, no credential helper, and every push URL is
- *   rewritten to a scheme git has no helper for (`pushInsteadOf` with an empty prefix matches every
- *   URL: https, ssh, scp-style `host:path`, a local path). So an agent's or a script's
- *   `git push <anything>` from the run's checkout or worktrees fails with git's own words. The only
- *   way a run's commits leave is the engine's own mirror, a fetch run in the person's repository
- *   (`mirrorBranch`), which reads the clone and never pushes from it.
+ * - **Its one remote is the person's origin (ADR-0048 amendment 5, replacing amendment 3's no-push).**
+ *   The clone's `origin` is the URL of the person's repository's own `origin` (without any sign-in
+ *   the URL carries), for fetch and push; with no origin there, the clone has no remote, and a
+ *   push fails in git's own words. The engine never invents a remote. The source itself is fetched
+ *   by its path, never through a remote.
+ * - **The only credential is one the person granted.** Every wider scope's credential helpers are
+ *   cleared (an empty `credential.helper`), and the engine's own helper (`helper`, push.ts) is the
+ *   one left: it answers a run's worktree with the secret the person granted for that run's origin
+ *   in the Run dialog, and nothing else. With no grant, git's own error applies.
+ * - The run's commits reach the person's repository only by the engine's mirror, a fetch run in the
+ *   person's repository (`mirrorBranch`), which reads the clone and never pushes from it.
  *
  * Every git move is one command with an argument list (SE3), bounded (W9), and a failure names
  * what failed (R6).
  */
 import { existsSync, mkdirSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { gitOk, gitSaid, git as machineGit, type Git } from './git.js';
 import { holdRunFiles } from './runfiles.js';
 
-/** ADR-0048 amendment 3: the scheme every push from the clone is rewritten to; git has no helper for it, so the push fails. */
+/** ADR-0048 amendment 3's scheme every push was rewritten to: a clone made then loses it on its next sync (amendment 5). */
 export const NO_PUSH = 'flowbench-no-push://';
-/**
- * The git settings that make the clone unable to push (ADR-0048 amendment 3): set on every sync, so
- * a clone made before them gets them too. Its worktrees (the run's checkout and attempts) share them.
- */
-export const NO_PUSH_CONFIG: ReadonlyArray<readonly [string, string]> = [
-  [`url.${NO_PUSH}.pushInsteadOf`, ''],
-  ['push.default', 'nothing'],
-  // an empty helper clears the helpers of every wider scope: no credential is ever offered
-  ['credential.helper', ''],
-];
+/** Amendment 3's settings that refused every push, taken off on every sync (amendment 5). */
+const RETIRED = [`url.${NO_PUSH}.pushinsteadof`, 'push.default'] as const;
+/** What the clone's origin fetches into: the host's branches as `origin/*`, apart from the person's, which are the clone's own. */
+export const ORIGIN_FETCH = '+refs/heads/*:refs/remotes/origin/*';
 /** Where the person's copies of run branches are, in the clone. */
 export const SOURCE_RUNS = 'refs/source/flowbench/';
 /** Settings of the person's repository the clone copies, so commits and pushes in a run do what they do there. */
@@ -84,12 +82,19 @@ async function localConfig(run: Git, repo: string, pattern: string): Promise<Arr
     });
 }
 
+/** Every value of `key` taken off the repository's own settings; a key that was not set is what was wanted. */
+async function unset(run: Git, repo: string, key: string): Promise<void> {
+  const r = await run(repo, ['config', '--local', '--unset-all', key]);
+  // 5: the key was not set
+  if (r.code !== 0 && r.code !== 5) throw new Error(`Could not clear ${key} in ${repo}: ${gitSaid(r)}`);
+}
+
 /**
  * Make the clone of `source` at `clone` when it is not there, bring its remotes and identity in
  * line with the source's, and fetch the source's branches and tags. Answers the clone's folder.
  * A source that is not a git repository with a commit is an error naming it.
  */
-export function syncClone(source: string, clone: string, run: Git = machineGit): Promise<string> {
+export function syncClone(source: string, clone: string, run: Git = machineGit, o: { helper?: string } = {}): Promise<string> {
   return serial(clone, async () => {
     if (!existsSync(source)) throw new Error(`The repository folder ${source} is not there.`);
     const top = await run(source, ['rev-parse', '--git-dir']);
@@ -98,18 +103,24 @@ export function syncClone(source: string, clone: string, run: Git = machineGit):
       mkdirSync(dirname(clone), { recursive: true });
       await gitOk(run, dirname(clone), ['init', '--bare', '-q', clone], `Could not make the engine's clone ${clone}`);
     }
-    // ADR-0048 amendment 3: no remotes (a clone made before kept the person's, and the source's), and no push can leave
+    // ADR-0048 amendment 5: origin, the person's own, is the one remote; any other (a clone made before kept the person's, and the source) goes
+    const origin = await originUrl(source, run);
     const remotes = new Set((await localConfig(run, clone, '^remote\\.')).map(([k]) => /^remote\.(.+)\.[^.]+$/.exec(k)?.[1] ?? ''));
-    for (const name of remotes) if (name !== '') await gitOk(run, clone, ['remote', 'remove', name], `Could not drop the remote ${name} from ${clone}`);
-    for (const [k, v] of NO_PUSH_CONFIG) await gitOk(run, clone, ['config', '--replace-all', k, v], `Could not set ${k} in ${clone}`);
+    for (const name of remotes) if (name !== '' && (name !== 'origin' || origin === undefined)) await gitOk(run, clone, ['remote', 'remove', name], `Could not drop the remote ${name} from ${clone}`);
+    if (origin !== undefined) {
+      await gitOk(run, clone, ['config', '--replace-all', 'remote.origin.url', origin], `Could not set the origin of ${clone}`);
+      await gitOk(run, clone, ['config', '--replace-all', 'remote.origin.fetch', ORIGIN_FETCH], `Could not set what the origin of ${clone} fetches`);
+      // a push goes where a fetch comes from: the origin's URL, never another of the clone's own
+      await unset(run, clone, 'remote.origin.pushurl');
+    }
+    for (const key of RETIRED) await unset(run, clone, key);
+    // no helper of a wider scope (the machine's, the user's) is ever asked; the engine's own is the one left
+    await gitOk(run, clone, ['config', '--replace-all', 'credential.helper', ''], `Could not clear the credential helpers of ${clone}`);
+    if (o.helper !== undefined) await gitOk(run, clone, ['config', '--add', 'credential.helper', o.helper], `Could not set the engine's credential helper in ${clone}`);
     for (const key of COPIED) {
       const [found] = (await localConfig(run, source, `^${key.replace('.', '\\.')}$`)).map(([, v]) => v);
       if (found !== undefined) await gitOk(run, clone, ['config', key, found], `Could not set ${key} in ${clone}`);
-      else {
-        const r = await run(clone, ['config', '--unset-all', key]);
-        // 5: the key was not set, which is what was wanted
-        if (r.code !== 0 && r.code !== 5) throw new Error(`Could not clear ${key} in ${clone}: ${gitSaid(r)}`);
-      }
+      else await unset(run, clone, key);
     }
     // the source by its path, never a remote; no --prune: it would take the runs' own branches, which the source does not have, for stale ones
     await gitOk(run, clone, ['fetch', '-q', '--no-prune', '--update-head-ok', '--no-write-fetch-head', '--', source, '+refs/heads/*:refs/heads/*', '^refs/heads/flowbench/*', '+refs/tags/*:refs/tags/*'], `Could not fetch ${source} into the engine's clone`);
@@ -175,7 +186,7 @@ export async function readAt(clone: string, commit: string, paths: readonly stri
  * Show the run branch `branch` in the person's repository, under the same name
  * (`refs/heads/flowbench/…`, ADR-0048 item 6). It is the platform's ref there: it is moved to the
  * run branch's head whatever it held. It is a fetch run in the person's repository from the
- * clone's path (ADR-0048 amendment 3): the clone itself never pushes, and nothing else of the
+ * clone's path (ADR-0048 amendment 3): the clone itself never pushes to the person's repository, and nothing else of the
  * person's repository moves (no tags, no pruning, no FETCH_HEAD, no garbage collection).
  * Given the run's `base`, a branch that tracks FlowBench's run files is never mirrored: the
  * effect that moved it stops naming them (ADR-0049 amendment 2).
@@ -235,4 +246,38 @@ export async function originRepository(repo: string, run: Git = machineGit): Pro
   if (r.code === 1) return undefined;
   if (r.code !== 0) throw new Error(`Could not read the origin of ${repo}: ${gitSaid(r)}`);
   return repositoryOfUrl(r.stdout);
+}
+
+/**
+ * A remote URL without the password or token it may carry (`https://me:tok@host/…` →
+ * `https://me@host/…`): what the engine's clone is given, so no credential reaches it but one the
+ * person granted (ADR-0048 amendment 5).
+ */
+export function withoutSignIn(url: string): string {
+  return url.trim().replace(/^([A-Za-z][A-Za-z0-9+.-]*:\/\/)([^@/?#]*)@/, (_, scheme: string, info: string) => {
+    const user = info.split(':')[0] ?? '';
+    return user === '' ? scheme : `${scheme}${user}@`;
+  });
+}
+
+/** The URL of `repo`'s `origin`, without any sign-in it carries; undefined when it has none. */
+export async function originUrl(repo: string, run: Git = machineGit): Promise<string | undefined> {
+  const r = await run(repo, ['config', '--get', 'remote.origin.url']);
+  // 1: the key is not set
+  if (r.code === 1) return undefined;
+  if (r.code !== 0) throw new Error(`Could not read the origin of ${repo}: ${gitSaid(r)}`);
+  const url = withoutSignIn(r.stdout);
+  if (url === '') return undefined;
+  // a relative path names a folder from the person's repository; the clone is elsewhere, so it gets the whole path
+  const local = !/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(url) && !/^[^/\\]+:/.test(url.replace(/^[A-Za-z]:[\\/]/, '/'));
+  return local && !isAbsolute(url) ? resolve(repo, url) : url;
+}
+
+/**
+ * The `protocol://host[:port]` git asks a credential helper about for a push to `url` (ADR-0048
+ * amendment 5); undefined where git asks none: SSH, scp-style `host:path`, `git://`, a local path.
+ */
+export function credentialHost(url: string): string | undefined {
+  const m = /^(https?):\/\/(?:[^@/?#]*@)?([^/?#]+)/i.exec(url.trim());
+  return m === null ? undefined : `${(m[1] ?? '').toLowerCase()}://${(m[2] ?? '').toLowerCase()}`;
 }

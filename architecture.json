@@ -55,6 +55,7 @@
           "node:child_process",
           "node:crypto",
           "node:fs",
+          "node:net",
           "node:os",
           "node:path"
         ]

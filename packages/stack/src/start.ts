@@ -21,7 +21,7 @@
  */
 import { execFile } from 'node:child_process';
 import { realpath } from 'node:fs/promises';
-import { isSkipped, type EngineEvent, type MachineReadiness, type InstallAnswer, type MyRun, type PreflightAnswer, type ReadinessAsk, type Result } from '@flowbench/contracts';
+import { isSkipped, type EngineEvent, type MachineReadiness, type InstallAnswer, type MyRun, type PreflightAnswer, type ReadinessAsk, type Result, type ServiceError } from '@flowbench/contracts';
 import { GatewayClient, type Fetch } from '@flowbench/gateway-client';
 import { repoFolder, reposWith } from '@flowbench/service-node';
 import type { SessionKeeper } from './door.js';
@@ -58,6 +58,8 @@ export interface StartSpec {
   dress?: { set?: Record<string, string>; replace?: boolean };
   /** START4: continue `run`, carrying `carry` (instances done there, their work at `commit`, which the engine merges onto the run's branch). */
   continues?: { run: string; commit: string; carry: string[] };
+  /** ADR-0048 amendment 5: the machine secret the person granted for pushes to the run's origin, by name. */
+  push?: { secret: string };
 }
 
 /** `FLOWBENCH_ENGINE_REPOS`, proven: a JSON object of names to absolute paths. */
@@ -114,9 +116,17 @@ function sessioned(o: Pick<StartOptions, 'gateway' | 'keeper' | 'fetch'>): <T>(c
       current = await o.keeper.session(true);
       r = await call(client);
     }
-    if (!r.ok) throw new Error(r.error.message);
+    if (!r.ok) throw new GatewayRefusal(r.error);
     return r.value;
   };
+}
+
+/** A Gateway answer that refused, thrown with the whole refusal: its words, and the reason and details a caller acts on (ADR-0055). */
+export class GatewayRefusal extends Error {
+  constructor(readonly service: ServiceError) {
+    super(service.message);
+    this.name = 'GatewayRefusal';
+  }
 }
 
 /** The studio's `start`: answers the new run's id, or throws why it could not start. */
@@ -143,6 +153,7 @@ export function engineStart(o: StartOptions): (s: StartSpec) => Promise<string> 
       ...(s.workflow !== undefined ? { workflow: s.workflow } : {}),
       ...(c ? { continues: { run: c.run, commit: c.commit, carry: c.carry } } : {}),
       ...(s.dress !== undefined ? { dress: s.dress } : {}),
+      ...(s.push !== undefined ? { push: s.push } : {}),
     };
     return (await ask((client) => client.start(key, body))).runId;
   };

@@ -15,7 +15,7 @@ import { errorText } from '../server/http';
 import { when } from '../home/bits';
 import { runHref } from '../store/route';
 import { defineInLibrary } from '../library/Shared';
-import { elsewhereLine, harnessRow, serverRow, unlistedRows, readElsewhere, readReadiness, readSetup, removeSecret, resetHarness, saveHarness, saveSecret, type ElsewhereRun } from './machine';
+import { elsewhereLine, forgetSignIn, harnessRow, serverRow, startSignIn, unlistedRows, readElsewhere, readReadiness, readServices, readSetup, removeSecret, resetHarness, saveHarness, saveSecret, type ElsewhereRun, type ServiceRow } from './machine';
 
 const UNREACHABLE = 'The engine does not answer. Check that FlowBench is running, then reload this page.';
 const KNOWN = ['claude', 'codex', 'pi'] as const;
@@ -124,6 +124,7 @@ export function RunsSettings() {
   const [editing, setEditing] = useState<string | null>(null);
   const [secret, setSecret] = useState({ name: '', value: '' });
   const [note, setNote] = useState<string | null>(null);
+  const [services, setServices] = useState<ServiceRow[] | null>(null);
   // the open project's Library plugins: each of their servers, and what it needs of this machine (ADR-0047)
   const doc = useEditor((s) => s.doc);
   const servers = libraryServers(doc);
@@ -131,6 +132,9 @@ export function RunsSettings() {
 
   const load = (fresh: boolean) => {
     setChecking(true);
+    void readServices()
+      .then(setServices)
+      .catch((e: unknown) => setServices([{ name: 'The Gateway', ok: false, reason: errorText(e, UNREACHABLE) }]));
     Promise.all([readReadiness(fresh, servers), readSetup()])
       .then(([ready, setup]) => setLoaded({ state: 'ready', ready, setup }))
       .catch((e: unknown) => setLoaded({ state: 'unreachable', error: errorText(e, UNREACHABLE) }))
@@ -141,6 +145,27 @@ export function RunsSettings() {
   const changed = () => {
     setEditing(null);
     load(true);
+  };
+  /**
+   * ADR-0057: the person consents in a tab of their own; the engine keeps the sign-in. The tab is
+   * opened on the click (a later open is blocked as a pop-up) and sent to the provider once the
+   * engine answers where.
+   */
+  const signIn = (server: string, def: (typeof servers)[number]['def']) => {
+    const tab = window.open('about:blank', '_blank');
+    if (tab !== null) tab.opener = null;
+    startSignIn(server, def, window.location.origin)
+      .then((to) => {
+        if (tab === null) setNote(`Your browser blocked the sign-in tab. Open it yourself: ${to}`);
+        else {
+          tab.location.href = to;
+          setNote('Approve FlowBench in the new tab, then press Check again here.');
+        }
+      })
+      .catch((e: unknown) => {
+        tab?.close();
+        setNote(`Not signed in: ${errorText(e, UNREACHABLE)}`);
+      });
   };
 
   if (loaded.state !== 'ready')
@@ -219,6 +244,21 @@ export function RunsSettings() {
           </select>
         ) : null}
       </div>
+      <h4>Services</h4>
+      <p className="x-h">The parts of FlowBench a run goes through, and whether each speaks the version the others need. After an update, restart the one named.</p>
+      {services === null ? (
+        <p className="x-h">Asking the Gateway…</p>
+      ) : (
+        <ul className="x-dirs" aria-label="Services">
+          {services.map((s) => (
+            <li key={s.name}>
+              <span>{s.name}</span>
+              <Badge tone={s.ok ? 'done' : 'failed'}>{s.ok ? 'Ready' : 'Not ready'}</Badge>
+              {s.reason !== undefined ? <span className="x-vendor">{s.reason}</span> : null}
+            </li>
+          ))}
+        </ul>
+      )}
       <h4>Tool servers</h4>
       <p className="x-h">The servers this project's plugins define. Every run gets them as the published version pins them; this machine supplies only the secrets and programs they need.</p>
       {servers.length === 0 ? (
@@ -227,6 +267,7 @@ export function RunsSettings() {
         <ul className="x-dirs" aria-label="Tool servers">
           {servers.map((x) => {
             const row = serverRow(x, ready);
+            const signedInAt = row.signIn?.act === 'sign-out' ? row.signIn.url : undefined;
             return (
               <li key={row.server}>
                 <code>{row.server}</code>
@@ -246,6 +287,16 @@ export function RunsSettings() {
                   </span>
                 ) : null}
                 {row.note ? <span className="x-h">{row.note}</span> : null}
+                {row.signIn?.act === 'sign-in' ? (
+                  <Button small onClick={() => signIn(x.name, x.def)}>
+                    Sign in
+                  </Button>
+                ) : null}
+                {signedInAt !== undefined ? (
+                  <Button small onClick={() => void forgetSignIn(signedInAt).then(() => load(true)).catch((e: unknown) => setNote(`Not signed out: ${errorText(e, UNREACHABLE)}`))}>
+                    Sign out
+                  </Button>
+                ) : null}
               </li>
             );
           })}

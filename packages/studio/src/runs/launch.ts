@@ -13,7 +13,7 @@
 import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { basename } from 'node:path';
-import { Author, harnessName, type EngineEvent, type InstallAnswer, type MachineReadiness, type PreflightAnswer, type ReadinessAsk } from '@flowbench/contracts';
+import { Author, Republish, harnessName, republishReason, type EngineEvent, type InstallAnswer, type MachineReadiness, type PreflightAnswer, type ReadinessAsk } from '@flowbench/contracts';
 import { fold, inFlight } from '@flowbench/engine';
 import { planContinue, whyNotContinue } from '@flowbench/run-view';
 import { COMPILER_VERSION, CONFIG_PATH, addMissingKeys, applySet, providersOf, runBindings, envValue, compile, runPlan, resolveTargets, runHarnesses, validate, pluginEnv } from '@flowbench/core';
@@ -159,6 +159,8 @@ export type EngineStart = (o: {
   dress?: { set?: Record<string, string>; replace?: boolean };
   /** A run that continues another, carrying `carry` (done in `run`, its work at `commit`, merged by the engine). */
   continues?: { run: string; commit: string; carry: string[] };
+  /** ADR-0048 amendment 5: the machine secret the person granted for pushes to the run's origin, by name. */
+  push?: { secret: string };
 }) => Promise<string>;
 
 /**
@@ -455,13 +457,18 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
         pre = await ask(runBindings(doc, (k) => envValue(out.cfg, k) || kept.get(k)).bindings);
       }
     } catch (e) {
-      fail('check', `FlowBench could not check ${plan.folderName}: ${(e as Error).message}`, fixOf('Check that FlowBench is running.', 'look'));
+      // ADR-0058, P7-2: a version the Registry says cannot run as it is kept stops here, with the way on its reason names
+      const stop = republishStop(e, body.version);
+      if (stop !== undefined) fail('check', stop.text, stop.fix, stop.output !== undefined ? { output: stop.output } : {});
+      else fail('check', `FlowBench could not check ${plan.folderName}: ${(e as Error).message}`, fixOf('Check that FlowBench is running.', 'look'));
       return finish();
     }
     const d = pre.dress;
     // ADR-0047 amendment 1: what the run's agents will act as, listed before the person starts it
     if (pre.credentials !== undefined && pre.credentials.length > 0) plan.credentials = pre.credentials;
     if (pre.repository !== undefined) plan.repository = pre.repository;
+    // ADR-0048 amendment 5: where the run can push, and what the person can grant for it
+    if (pre.push !== undefined) plan.push = pre.push;
     if (d !== undefined) {
       plan.files = d.files;
       if (d.replaced !== undefined) plan.replaced = d.replaced;
@@ -680,6 +687,9 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
     if (missed) return stop('start', `A step needs a ${missed.capability}, and ${a.plan.folderName} picks none.`, fixOf(`Pick ${missed.choices.length ? missed.choices.join(' or ') : 'a Library plugin that provides it'} as its ${missed.key}.`, 'look'));
     const wrongPick = picks.wrong[0];
     if (wrongPick) return stop('start', `${wrongPick.key}=${wrongPick.value} names no Library plugin with a server that provides a ${wrongPick.need}.`, fixOf(`Pick ${wrongPick.choices.length ? wrongPick.choices.join(' or ') : 'a Library plugin that provides it'} instead.`, 'look'));
+    // ADR-0048 amendment 5: a push credential only as the person picked it, from what the check offered
+    const grant = b.push === undefined || b.push === null || b.push === '' ? undefined : b.push;
+    if (grant !== undefined && (typeof grant !== 'string' || a.plan.push?.host === undefined || !a.plan.push.secrets.some((x) => x.name === grant))) throw new RunError(400, a.plan.push?.host === undefined ? 'This repository takes no push credential. Start without one.' : `Pick the push credential from ${a.plan.push.secrets.map((x) => x.name).join(', ') || 'the secrets in Settings › Runs'}.`);
     const versionSet = Object.fromEntries((kept.body.doc.params ?? []).filter((p) => p.scope === 'target' && p.value !== undefined && p.value !== '').map((p) => [p.name, String(p.value)]));
     let rid: string;
     try {
@@ -695,6 +705,7 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
         ...(a.baseRef !== undefined ? { baseRef: a.baseRef } : {}),
         ...dressOf({ ...versionSet, ...settings }, kept.body.replace),
         ...(continues ? { continues } : {}),
+        ...(grant !== undefined ? { push: { secret: grant } } : {}),
       });
     } catch (e) {
       return stop('start', (e as Error).message);
@@ -763,3 +774,23 @@ function dressOf(values: Record<string, string>, replace: boolean | undefined): 
 }
 
 export type Launcher = ReturnType<typeof createLauncher>;
+
+/**
+ * ADR-0058, P7-2: the Check stop for a version the Registry refuses to plan because it cannot run
+ * as it is kept, read from the refusal's details (`{republish, problems}`), never from its words.
+ * `plan-unreadable`: its workflow compiles today, so it is published again as the next version;
+ * `does-not-compile`: it is opened as a draft and fixed. Any other failure: undefined.
+ */
+export function republishStop(e: unknown, version: number): { text: string; fix: NonNullable<LaunchStep['fix']>; output?: string } | undefined {
+  const details = (e as { service?: { details?: Record<string, unknown> } } | null)?.service?.details;
+  if (details?.['republish'] === undefined) return undefined;
+  const r = Republish.safeParse(details['republish']);
+  // a reason this FlowBench does not know (must-understand): said so, never read as one it does
+  if (!r.success) return { text: r.error.issues[0]?.message ?? 'A version cannot run for a reason this FlowBench does not know: update FlowBench.', fix: fixOf('Update FlowBench, then look again.', 'look') };
+  const problems = Array.isArray(details?.['problems']) ? (details['problems'] as unknown[]).flatMap((p) => (typeof p === 'object' && p !== null && typeof (p as { message?: unknown }).message === 'string' ? [(p as { message: string }).message] : [])) : [];
+  const output = problems.length > 0 ? problems.join('\n') : undefined;
+  const v = `v${String(version)}`;
+  if (republishReason(r.data) === 'plan-unreadable')
+    return { text: `${v} keeps a run plan in a format this FlowBench cannot read`, fix: fixOf(`Its workflow compiles today: publishing it again as the next version keeps the workflow and builds it with today's compiler.`, 'republish'), ...(output !== undefined ? { output } : {}) };
+  return { text: `${v} cannot run as it is kept, and today's compiler cannot build it${problems[0] !== undefined ? `: ${problems[0]}` : ''}`, fix: fixOf('Open it as a draft, change what the problem names, and save a version.', 'draft'), ...(output !== undefined ? { output } : {}) };
+}

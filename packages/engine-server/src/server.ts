@@ -16,7 +16,7 @@ import { DRESS_BASE_DIRS, DRESS_STATE_PATHS, REPOSITORY_SLOT, RUN_LAYOUT, checkE
 import { asPlanServer, harnessOf, type ServerDefs } from '@flowbench/agent-acp';
 import { fingerprint, repoFolder, urlOf } from '@flowbench/service-node';
 import type { Workers } from '@flowbench/engine';
-import { InstallMoved, NoAuthor, SqliteLogStore, cloneIn, commitIn, installHarness, readAt, dropMirror, makeRunPlace, mirrorBranch, nodeWorkers, originRepository, removeRunPlace, runFolder, runPlaceIn, syncClone, type DressEffect, type MachineTools, type TurnRunner } from '@flowbench/engine-node';
+import { InstallMoved, NoAuthor, SqliteLogStore, cloneIn, commitIn, installHarness, readAt, dropMirror, makeRunPlace, mirrorBranch, nodeWorkers, originRepository, originUrl, credentialHost, pushKeeper, removeRunPlace, runFolder, runPlaceIn, syncClone, type DressEffect, type MachineTools, type TurnRunner } from '@flowbench/engine-node';
 import { CommandStore, Idempotent, KEY_DAYS } from './commands.js';
 import type { EngineConfig } from './config.js';
 import { CallSecrets, guarded } from './guard.js';
@@ -97,6 +97,8 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
   const calls = new CallSecrets();
   const runner = d.runner(calls);
   const secrets = secretsIn(cfg.secretsDir, d.posix);
+  // ADR-0048 amendment 5: the engine's own credential helper, answering a run's worktrees with the push secret the person granted
+  const push = await pushKeeper({ dataDir: cfg.dataDir, value: (name) => d.machine.value(name), report: d.report });
 
   /**
    * The engine's own clone of a repository (ADR-0054 item 2), fetched from the person's folder now:
@@ -106,7 +108,7 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
     const source = repoOf(repo);
     if (source === undefined) return fail('refused', `This engine has no clone of the repository "${repo}". ${ADD_IT} Then start the run again.`);
     try {
-      return ok({ source, clone: await syncClone(source, cloneIn(cfg.dataDir, repo)) });
+      return ok({ source, clone: await syncClone(source, cloneIn(cfg.dataDir, repo), undefined, { helper: push.helper }) });
     } catch (e) {
       return fail('refused', `Could not bring ${repo} up to date in the engine's clone: ${said(e)}`);
     }
@@ -130,10 +132,15 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
     const unscoped = repository === undefined && scoped.length > 0 ? [`${scoped.join(', ')} ${scoped.length === 1 ? 'is' : 'are'} limited to the run's repository, but ${repo} has no origin on a host (its remote "origin" names no owner/name), so there is nothing to limit ${scoped.length === 1 ? 'it' : 'them'} to. Add the origin to ${repo}, or use a definition that does not read \${${REPOSITORY_SLOT}}.`] : [];
     const problems = [...undefinedServers, ...unscoped, ...machineGaps(demand, ready).filter((g) => g.level === 'error').map((g) => g.message), ...unhooked(plan, hooked, ready.harnesses, harnessOf(cfg.agent))];
     const credentials = credentialsOf(demand, ready, defs, repository);
+    // ADR-0048 amendment 5: where the run can push, and every secret the machine holds that the person can grant for it
+    const origin = await originUrl(source);
+    const host = origin === undefined ? undefined : credentialHost(origin);
+    const held = host === undefined ? [] : ready.secrets.filter((x) => x.present).map((x) => ({ name: x.name, ...(x.reach !== undefined ? { reach: x.reach } : {}) }));
+    const push = origin === undefined ? undefined : { origin, ...(host !== undefined ? { host } : {}), secrets: held };
     // P17-1: what the person picked for this project's needs on this repository at its last start
     const picks = project === undefined ? [] : machine.picks(project, repo);
     const values = project === undefined ? [] : machine.values(project, repo);
-    return { problems, ...(credentials.length > 0 ? { credentials } : {}), ...(repository !== undefined ? { repository } : {}), ...(picks.length > 0 ? { picks } : {}), ...(values.length > 0 ? { values } : {}) };
+    return { problems, ...(credentials.length > 0 ? { credentials } : {}), ...(repository !== undefined ? { repository } : {}), ...(push !== undefined ? { push } : {}), ...(picks.length > 0 ? { picks } : {}), ...(values.length > 0 ? { values } : {}) };
   };
 
   /** engine-api 1.11 (ADR-0056): what a dress plan reads, at a commit or branch of the repository as the person's folder holds it now. */
@@ -241,8 +248,16 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
         const ours = overlay !== undefined;
         const clone = ours ? cloneIn(cfg.dataDir, pin.repo) : source;
         const place = await makeRunPlace(clone, runDir(runId, layout), runId, { base: pin.base, branch: pin.branch, layout, overlay });
+        // ADR-0048 amendment 5: the push credential the person granted, answered to this run's folder only
+        const granted = (await startedOf(runId))?.push;
+        if (granted !== undefined && ours) push.grant(runDir(runId, layout), granted);
         const mirror = ours ? () => mirrorBranch(clone, source, pin.branch, undefined, pin.base) : undefined;
-        return guarded(nodeWorkers({ place, runner, tools: d.tools, ...(mirror !== undefined ? { mirror } : {}) }), { turnDeadlineMs: cfg.turnDeadlineMs, effectDeadlineMs: cfg.effectDeadlineMs, secrets, calls });
+        // the granted value is redacted from everything the run's workers say, as a tool server's is
+        const held = (): ReadonlyMap<string, string> => {
+          const v = granted === undefined ? undefined : d.machine.value(granted.secret);
+          return granted === undefined || v === undefined ? new Map() : new Map([[granted.secret, v]]);
+        };
+        return guarded(nodeWorkers({ place, runner, tools: d.tools, ...(mirror !== undefined ? { mirror } : {}), ...(granted !== undefined ? { withheld: [granted.secret] } : {}) }), { turnDeadlineMs: cfg.turnDeadlineMs, effectDeadlineMs: cfg.effectDeadlineMs, secrets, calls, held });
       })());
     return {
       perform: async (e, ctx) => {
@@ -269,6 +284,7 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
     const ours = clone !== undefined && existsSync(clone) ? clone : undefined;
     if (ours === undefined && source === undefined && branches.length > 0) throw new Error(`This engine has no clone of the run's repository, so it cannot delete its branches (${branches.join(', ')}). Delete the run keeping its branches.`);
     const dir = runDir(runId, await layoutOf(runId));
+    push.forget(dir);
     const gone = await removeRunPlace(ours ?? source, dir, ours !== undefined ? branches : []);
     const deleted = new Set(gone.branches);
     if (source !== undefined) {
@@ -302,12 +318,16 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
     },
     admit: async (start) => {
       const c = await startCheck(start.place.repo, start.plan, start.bindings, start.dress?.hooked);
-      if (c.problems.length > 0) return fail('refused', `${c.problems.join(' ')} Then start the run again.`);
+      // ADR-0048 amendment 5: a grant is for the origin as the engine reads it now, with a secret the machine holds
+      const grant = start.push === undefined ? [] : grantProblems(start.push.secret, c.push, start.place.repo);
+      const problems = [...c.problems, ...grant];
+      if (problems.length > 0) return fail('refused', `${problems.join(' ')} Then start the run again.`);
       // P17-1: the person's picks are kept for this project and repository until they pick again
       machine.keepPicks(start.project, start.place.repo, start.bindings);
       const unkept = machine.keepValues(start.project, start.place.repo, start.params, secretNames(start.plan, start.secrets));
       if (unkept.length > 0) d.info?.(`Did not keep ${String(unkept.length)} setting${unkept.length === 1 ? '' : 's'} of ${start.project}'s start on ${start.place.repo} for the Run dialog, as ${unkept.length === 1 ? 'it is' : 'they are'} or name${unkept.length === 1 ? 's' : ''} a secret: ${unkept.join(', ')}.`);
-      return ok(c.repository !== undefined ? { repository: c.repository } : {});
+      const pushTo = start.push !== undefined && c.push !== undefined ? { secret: start.push.secret, origin: c.push.origin } : undefined;
+      return ok({ ...(c.repository !== undefined ? { repository: c.repository } : {}), ...(pushTo !== undefined ? { push: pushTo } : {}) });
     },
   });
   const idempotent = new Idempotent(commands, () => d.clock.ms());
@@ -366,7 +386,8 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
         await stopped;
         await host.close();
         // its checks in flight end with it: an agent that does not answer must not keep the engine alive
-        machine.close();
+        await machine.stop();
+        await push.close();
         commands.close();
         store.close();
       })()),
@@ -431,4 +452,16 @@ export function unhooked(plan: RunPlanContract, hooked: readonly string[], harne
 /** What a thrown value says. */
 function said(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
+}
+
+/**
+ * ADR-0048 amendment 5: why a push grant cannot be taken: the repository has no origin (a push has
+ * nowhere to go), git asks no credential for it (SSH, a local path), or the machine has no value
+ * for the secret. Each says how to start without it.
+ */
+export function grantProblems(secret: string, push: StartCheckAnswer['push'], repo: string): string[] {
+  if (push === undefined) return [`${repo} has no origin, so a push from the run has nowhere to go and there is nothing to grant ${secret} for. Start the run without a push credential, or add an origin to ${repo}.`];
+  if (push.host === undefined) return [`git asks no credential for ${push.origin} (SSH or a local path), so ${secret} cannot be granted for it. Start the run without a push credential.`];
+  if (!push.secrets.some((x) => x.name === secret)) return [`This machine has no value for ${secret}, the push credential granted. Set it in Settings › Runs, or grant another.`];
+  return [];
 }

@@ -165,6 +165,7 @@ export function fake(script: Script): { connect: Connect; log: Log; exit: (e: Er
       close: () => {
         log.closed += 1;
         c.close();
+        return Promise.resolve();
       },
     };
   };

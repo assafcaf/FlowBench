@@ -264,6 +264,11 @@ describe('a dressed harness runs end to end on the engine', { timeout: 180_000 }
     stops.push(running.stop);
     const web = running.web;
     const headers = { 'flowbench-client': 'web', 'content-type': 'application/json' };
+    // Settings › Runs' Services read the Gateway's readiness through the door: every service named, with the contracts it speaks (ADR-0055)
+    const readyz = await fetch(`${web}/__flowbench/gateway/readyz`, { headers: { 'flowbench-client': 'web' } });
+    const said = (await readyz.json()) as { ready?: boolean; checks?: Array<{ name: string; ok: boolean }>; contracts?: string[] };
+    expect(said.checks?.map((c) => c.name)).toContain('engine');
+    expect(said.contracts?.some((c) => c.startsWith('gateway/'))).toBe(true);
     const made = await fetch(`${web}/__flowbench/gateway/v1/registry`, { method: 'POST', headers: { ...headers, 'idempotency-key': 'k-create-lib' }, body: JSON.stringify({ type: 'project.create', v: 1, body: { project: 'lib-server', name: 'Library server', doc, note: '' } }) });
     expect(made.status, await made.clone().text()).toBe(200);
 

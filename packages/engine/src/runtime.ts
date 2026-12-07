@@ -176,6 +176,7 @@ export class Run {
         secrets: c.secrets,
         ...(c.restartOf !== undefined ? { restartOf: c.restartOf } : {}),
         ...(c.repository !== undefined ? { repository: c.repository } : {}),
+        ...(c.push?.origin !== undefined ? { push: { secret: c.push.secret, origin: c.push.origin } } : {}),
         ...(c.continues ? { continues: { run: c.continues.run, commit: c.continues.commit, carry: [...c.continues.carry] } } : {}),
         ...(c.key !== undefined ? { key: c.key } : {}),
         ...(c.dress !== undefined ? { dress: { hash: c.dress.hash, effects: c.dress.effects.length } } : {}),

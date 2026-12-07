@@ -8,6 +8,7 @@
  * engine's. The client only carries the request and proves the answer.
  */
 import type {
+  PlanServer,
   ReadinessAsk} from '@flowbench/contracts';
 import {
   asServiceError,
@@ -23,6 +24,8 @@ import {
   RunFilesAnswer,
   EngineAgent,
   MachineReadiness,
+  OAuthForgotten,
+  OAuthStarted,
   SetupView,
   Me,
   MyRun,
@@ -131,6 +134,16 @@ export class GatewayClient {
   /** GW18: back to what the environment says for this harness. */
   removeHarness(harness: string): Promise<Result<SetupView>> {
     return this.call('DELETE', `/v1/engine/setup/harnesses/${encodeURIComponent(harness)}`, SetupView);
+  }
+
+  /** ADR-0057: start a tool server's sign-in; the address to open in the person's browser. */
+  signInStart(server: string, def: PlanServer, redirectUri: string): Promise<Result<OAuthStarted>> {
+    return this.call('POST', '/v1/engine/oauth/start', OAuthStarted, { server, def, redirectUri });
+  }
+
+  /** ADR-0057: forget the sign-in kept for a server's address. */
+  signInForget(url: string): Promise<Result<OAuthForgotten>> {
+    return this.call('POST', '/v1/engine/oauth/forget', OAuthForgotten, { url });
   }
 
   /** GW18: a secret's value, written and never read back. */

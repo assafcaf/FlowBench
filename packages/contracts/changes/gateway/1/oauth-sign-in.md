@@ -1,0 +1,1 @@
+ADR-0057: `POST /v1/engine/oauth/start` and `POST /v1/engine/oauth/forget` pass a person's tool-server sign-in to the engine; `GET /v1/engine/oauth/callback` takes the browser's return without a session (only `code`, `state`, `iss`, `error`, rate limited) and answers one fixed page. A tool check's `signIn` comes through as the engine answers it.

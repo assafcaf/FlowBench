@@ -382,13 +382,13 @@ export class RunHost {
     return (await this.o.store.headsOf(runIds)).map((h) => this.summary(h));
   }
 
-  /** Which store this engine writes (engine-api 1.15). */
+  /** Which store this engine writes (engine-api 1.17). */
   store(): EngineStore {
     return this.o.store.identity;
   }
 
   /**
-   * One run (engine-api 1.15), or why not. Only a store with no line of the run and no part of an
+   * One run (engine-api 1.17), or why not. Only a store with no line of the run and no part of an
    * import of it answers "no such run", by its reason and naming itself: what a client makes of that
    * depends on whether this store existed when the client recorded the run.
    */

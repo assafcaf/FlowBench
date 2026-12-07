@@ -13,7 +13,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { delimiter, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readRepos } from '@flowbench/stack';
-import { dropFirst, refuseOldSetup } from '@flowbench/service-node';
+import { checkSetup, dropFirst } from '@flowbench/service-node';
 import { hostAllowed, serveFile, staticFile } from './static.js';
 import { claudeHandler, servicesOn, wireServices } from './wire.js';
 
@@ -26,9 +26,9 @@ const WEB_VERSION = '0.1.0';
 async function main(): Promise<void> {
   if (!dropFirst('web app')) return;
   const env = process.env;
-  // ADR-0055: a setup older or newer than this code is refused, with a page that says what to do
+  // ADR-0055 item 5, QA P16-1: under a setup older or newer than this code the app is still served; the services refuse new work and the page shows a banner
   const log = (what: string): void => void process.stderr.write(`${JSON.stringify({ at: new Date().toISOString(), level: 'error', what })}\n`);
-  if (await refuseOldSetup({ service: 'web', version: WEB_VERSION, env, prefix: 'FLOWBENCH_WEB_', host: '0.0.0.0', port: 5173, log })) return;
+  if ((await checkSetup({ service: 'web', version: WEB_VERSION, env, prefix: 'FLOWBENCH_WEB_', host: '0.0.0.0', port: 5173, log })) === 'refused') return;
   try {
     const repos = readRepos(env['FLOWBENCH_ENGINE_REPOS']);
     // the folders runs start in, and the Run dialog's words for adding a repository here

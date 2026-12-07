@@ -18,6 +18,7 @@ import {
   RunFilesAnswer,
   RunLookupAnswer,
   RunFound,
+  RepoInstallAnswer,
   RepoReadAnswer,
   StartCheckAnswer,
   ServiceErrorSchema,
@@ -29,6 +30,7 @@ import {
   type Probe,
   type Result,
   type RunFilesQuery,
+  type RepoInstallInput,
   type RepoReadInput,
   type StartCheckInput,
   type EngineImport,
@@ -93,6 +95,14 @@ export class EngineClient {
     return a.ok ? a : this.broken('a repository read', a.error.message);
   }
 
+  /** Part 2b: the installable harness as one commit on its flowbench/install- branch of the engine's clone, mirrored. */
+  async install(q: RepoInstallInput): Promise<Result<RepoInstallAnswer>> {
+    const r = await this.call('/v1/repos/install', { method: 'POST', body: JSON.stringify(q) });
+    if (!r.ok) return r;
+    const a = readAnswer(RepoInstallAnswer, r.value);
+    return a.ok ? a : this.broken('an install', a.error.message);
+  }
+
   /** 1.11 (ADR-0048 item 3): why the engine could not start this plan on this repository now (admission's own reasons). */
   async check(q: StartCheckInput): Promise<Result<string[]>> {
     const r = await this.call('/v1/check', { method: 'POST', body: JSON.stringify(q) });
@@ -143,7 +153,7 @@ export class EngineClient {
     return a.ok ? ok(a.value.runs) : this.broken('a lookup', a.error.message);
   }
 
-  /** One run and the store it is in (engine-api 1.15), or the engine's refusal as it gave it (its reason kept). */
+  /** One run and the store it is in (engine-api 1.17), or the engine's refusal as it gave it (its reason kept). */
   async find(run: string): Promise<Result<RunFound>> {
     const r = await this.call(`/v1/runs/${encodeURIComponent(run)}`, { method: 'GET' });
     if (!r.ok) return r;

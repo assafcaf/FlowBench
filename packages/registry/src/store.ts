@@ -8,7 +8,7 @@
  * The contract is asynchronous so that a server store (Postgres) fits behind it unchanged; the
  * local store (SQLite through better-sqlite3, ADR-0010) answers at once.
  */
-import type { Probe, Problem, RegistryEvent, RunPlanContract, WorkflowDocument } from '@flowbench/contracts';
+import type { KeptBuild, Probe, Problem, Rebuilt, RegistryEvent, Republish, RunPlanContract, WorkflowDocument } from '@flowbench/contracts';
 
 /** A project as the store keeps it: its summary and where its draft stands. The draft's document is read on its own. */
 export interface ProjectRow {
@@ -28,7 +28,10 @@ export interface ProjectRow {
 
 /** What a version compiled to: a run plan, or the problems that stop it. */
 /** `harness` is the compiled harness's content hash, `sha256:<hex>`, as the compiler gives it. */
-export type Compiled = { runnable: true; plan: RunPlanContract; harness: string } | { runnable: false; problems: [Problem, ...Problem[]] };
+/** `rebuilt`: the build was recorded by the one-time upgrade (ADR-0058); `republish`: it cannot run until published again. */
+export type Compiled =
+  | { runnable: true; plan: RunPlanContract; harness: string; rebuilt?: Rebuilt }
+  | { runnable: false; problems: [Problem, ...Problem[]]; republish?: Republish; rebuilt?: Rebuilt };
 
 /** A version without its document: what a list shows. */
 export interface VersionHead {
@@ -40,11 +43,25 @@ export interface VersionHead {
   by: string;
   compiler: string;
   runnable: boolean;
+  /** From what it compiled to (ADR-0058): its build was recorded by the upgrade, or it must be published again. */
+  rebuilt?: Rebuilt;
+  republish?: Republish;
 }
 
 export interface VersionRow extends VersionHead {
   doc: WorkflowDocument;
   compiled: Compiled;
+  /** Its build, kept under its pin when it is written (ADR-0058); `version()` leaves it out (`build()` reads it). */
+  build?: KeptBuild;
+}
+
+/** A version's build recorded once, for a version published before builds were kept (ADR-0058). */
+export interface Rebuild {
+  project: string;
+  version: number;
+  compiler: string;
+  compiled: Compiled;
+  build?: KeptBuild;
 }
 
 /** A live project at its newest version, for the catalog. */
@@ -117,6 +134,10 @@ export interface RegistryStore {
   /** Events after seq `after`, in order, at most `limit`. */
   events(after: number, limit: number): Promise<RegistryEvent[]>;
   write(change: Write): Promise<WriteOutcome>;
+  /** The build kept under the pin `harness`, or undefined when none is (ADR-0058). */
+  build(harness: string): Promise<KeptBuild | undefined>;
+  /** Records a version's build and what it compiled to now (the one-time upgrade, ADR-0058); the version's document is never touched. */
+  rebuild(r: Rebuild): Promise<void>;
   /** What a one-time data fix named `fix` recorded when it was done on this store, or undefined when it was not done yet. */
   fixDone(fix: string): Promise<string | undefined>;
   /** Records that the one-time data fix `fix` is done, with what it did, so it never runs again on this store. */

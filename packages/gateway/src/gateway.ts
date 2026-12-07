@@ -36,6 +36,8 @@ import {
   type StartRequest,
   REASONS,
   refuse,
+  type InstallAnswer,
+  type InstallRequest,
   type PreflightAnswer,
   type PreflightRequest,
   type StartDress,
@@ -350,15 +352,57 @@ export class Gateway {
     });
   }
 
+  /**
+   * Part 2b, Install harness: the installable harness of a published version as one commit of the
+   * person's on its own branch, keyed by ids (bug n), made in the engine's clone and mirrored. The
+   * branch starts at `at`; once it exists, the install plans from its head, so the same version again
+   * makes no commit and a newer one is a forward commit.
+   */
+  async install(req: InstallRequest): Promise<Result<InstallAnswer>> {
+    const compiler = this.d.compiler;
+    if (compiler === undefined) return fail('unavailable', 'This Gateway has no Compiler, so it cannot make an installable harness.');
+    const plan = await this.d.plans.plan(req.project, req.version);
+    if (!plan.ok) return plan;
+    const doc = await this.d.plans.doc(req.project, req.version);
+    if (!doc.ok) return doc;
+    const build = await this.d.plans.build(req.project, req.version);
+    if (!build.ok) return build;
+    const workflow = plan.value.root;
+    const branch = installBranch(req.project, workflow, req.version);
+    const there = await this.d.engine.read({ repo: req.repo, at: branch, paths: [] });
+    if (!there.ok && there.error.code !== 'not_found') return there;
+    const at = there.ok ? there.value.commit : req.at;
+    const planned = await planRunDress(
+      { engine: this.d.engine, compiler, requestId: this.d.requestId, now: this.d.now },
+      { repo: req.repo, at, doc: doc.value, harness: plan.value.harness, build: build.value, install: { project: req.project, workflow, version: req.version } },
+    );
+    if (!planned.ok) return planned;
+    const p = planned.value;
+    const out = { branch, harness: p.harness, files: p.files, conflicts: p.conflicts, blockers: p.blockers };
+    if (p.dress === undefined) return ok({ ok: false, ...out });
+    const made = await this.d.engine.install({
+      repo: req.repo,
+      branch,
+      at: p.commit,
+      dress: p.dress,
+      message: `Install the ${p.harness.name} harness, v${String(req.version)}`,
+      ...(req.author !== undefined ? { author: req.author } : {}),
+    });
+    if (!made.ok) return made;
+    return ok({ ok: true, ...out, commit: made.value.commit, made: made.value.made });
+  }
+
   /** The dress of a version's harness on `at` of a repository (ADR-0056). */
   private async dressOf(project: string, version: number, harness: string, q: { repo: string; at: string; dress?: StartRequest['dress'] }): Promise<Result<PlannedDress>> {
     const compiler = this.d.compiler;
     if (compiler === undefined) return fail('unavailable', 'This Gateway has no Compiler, so it cannot lay a harness down.');
     const doc = await this.d.plans.doc(project, version);
     if (!doc.ok) return doc;
+    const build = await this.d.plans.build(project, version);
+    if (!build.ok) return build;
     return planRunDress(
       { engine: this.d.engine, compiler, requestId: this.d.requestId, now: this.d.now },
-      { repo: q.repo, at: q.at, doc: doc.value, harness, ...(q.dress?.set !== undefined ? { set: q.dress.set } : {}), ...(q.dress?.replace !== undefined ? { replace: q.dress.replace } : {}) },
+      { repo: q.repo, at: q.at, doc: doc.value, harness, build: build.value, ...(q.dress?.set !== undefined ? { set: q.dress.set } : {}), ...(q.dress?.replace !== undefined ? { replace: q.dress.replace } : {}) },
     );
   }
 
@@ -502,6 +546,12 @@ function reused(key: string): Result<never> {
 }
 
 /** Why a planned dress cannot be laid down, in the person's words; undefined when it can. */
+/** The branch a version's installed harness goes on (part 2b): by the project's and workflow's ids, never their names (bug n). */
+export function installBranch(project: string, workflow: string, version: number): string {
+  const seg = (s: string): string => s.replace(/[^A-Za-z0-9._-]/g, '-');
+  return `flowbench/install-${seg(project)}-${seg(workflow)}-v${String(version)}`;
+}
+
 function whyNot(d: PlannedDress): string | undefined {
   if (d.blockers.length > 0) return `The harness cannot be laid down on this base: ${d.blockers.join(' ')}`;
   if (d.conflicts.length > 0) {

@@ -28,7 +28,7 @@ describe('engine database (SQLite)', () => {
     b.close();
   });
 
-  it('names itself once, dated when it was made; a store that already held runs is dated by its own earliest first line, never by an imported one (engine-api 1.15)', async () => {
+  it('names itself once, dated when it was made; a store that already held runs is dated by its own earliest first line, never by an imported one (engine-api 1.17)', async () => {
     const now = () => new Date('2026-12-06T12:00:00.000Z');
     const path = join(tmp('fb-db-'), 'engine.db');
     const a = new SqliteLogStore(path, { now });

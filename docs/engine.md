@@ -86,7 +86,7 @@ harness's own system prompt, never a message of ours:
 | --- | --- | --- |
 | Claude Code | `_meta.claudeCode.options.agent`: `.claude/agents/<agent>.md` | the `claude` target |
 | Codex | `codex-acp -c developer_instructions=<the agent's role>`, its folder trusted (`.codex/` rules and hooks load), `FLOWBENCH_AGENT` | the `codex` target (`.flowbench/agents/<agent>.md`) |
-| Pi | pi-acp starts `pi -a --append-system-prompt <role file> --tools <its tools>` (`PI_ACP_PI_COMMAND`), `FLOWBENCH_AGENT` | the `pi` target (`.flowbench/agents/<agent>.md`, `.pi/extensions/flowbench-guard.ts`) |
+| Pi | pi-acp starts the harness's launcher for the agent (`PI_ACP_PI_COMMAND={cwd}/.pi/flowbench-agents/{agent}`): `pi -a --append-system-prompt <role file> --flowbench-agent=<agent>`; the guard gives the agent its tools and hooks by that flag | the `pi` target (`.flowbench/agents/<agent>.md`, `.pi/extensions/flowbench-guard.ts`, `.pi/flowbench-agents/<agent>`) |
 
 A run whose workflow does not target the chosen agent is refused at launch; a step on a repo with no
 role file for it halts with a plain message. Codex and Pi start through node (their npm entry), never

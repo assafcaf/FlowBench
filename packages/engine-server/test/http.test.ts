@@ -355,7 +355,7 @@ describe('the engine over HTTP', () => {
     }
   });
 
-  it('answers one run with the store it is in, or refuses by its reason, naming the store; a start\'s answer and /readyz name the store too (engine-api 1.15)', async () => {
+  it('answers one run with the store it is in, or refuses by its reason, naming the store; a start\'s answer and /readyz name the store too (engine-api 1.17)', async () => {
     const e = await engine();
     try {
       const ready = (await fetch(`${e.url}/readyz`).then((r) => r.json())) as { store: { id: string; createdAt: string } };

@@ -25,6 +25,7 @@ import { runName } from './history';
 import { loadRuns, useRuns } from './store';
 import './launch.css';
 import { SettingField, settingValue } from './SettingField';
+import { usePending } from '../shell/pending';
 
 
 /** The button a refusal to continue carries (QA P5-4). */
@@ -42,6 +43,8 @@ export const FATE: Record<CarryRow['fate'], { icon: IconName; word: string }> = 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 export function UpdateDialog({ run, to, onClose }: { run: RunSummary; to: { n: number; doc: WorkflowFile }; onClose: () => void }) {
+  // QA P16-3: while an update waits, a button that starts work says so instead of failing on click
+  const waiting = usePending();
   const [plan, setPlan] = useState<LaunchPlan | undefined>();
   const [force, setForce] = useState<string[]>([]);
   const [phase, setPhase] = useState<'plan' | 'launching' | 'failed'>('plan');
@@ -146,7 +149,7 @@ export function UpdateDialog({ run, to, onClose }: { run: RunSummary; to: { n: n
       actions={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button kind="primary" disabled={!plan || phase === 'launching' || (!!u?.blocked && phase !== 'failed')} onClick={() => void go()}>
+          <Button kind="primary" disabled={!plan || phase === 'launching' || (!!u?.blocked && phase !== 'failed') || waiting !== undefined} title={waiting} onClick={() => void go()}>
             {phase === 'failed' ? 'Look again' : `Continue on v${to.n}`}
           </Button>
         </>

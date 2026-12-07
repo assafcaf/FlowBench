@@ -1,0 +1,1 @@
+A version's build (ADR-0058): `version.build` answers the build a runnable version dresses, with its pin; a version summary may say it was `rebuilt` by the one-time upgrade (`{compiler, at, previous}`) or must be published again (`republish: 'build-missing'`).

@@ -5,7 +5,7 @@
 import type { DeletePlan, FolderInfo, LaunchPlan, LaunchStep, RepoClone, RunEvent, RunSummary, RunView as WireRunView, StepRow as WireStepRow, Talk, TalkLine, TranscriptLine } from '@flowbench/schema';
 import { BASE, call as serverCall, reach, send, ServerError, type CallOptions, type Fetch } from '../server/http';
 import { GatewayClient, type Subscribe } from '@flowbench/gateway-client';
-import { LAUNCH_TOPIC } from '@flowbench/contracts';
+import { LAUNCH_TOPIC, type InstallAnswer } from '@flowbench/contracts';
 import { onLive } from '../live';
 import { RunsSource, runPath } from '@flowbench/runs-client';
 import { HALT_UNTRACK, type RunReview } from '@flowbench/run-view';
@@ -71,6 +71,14 @@ export const searchRuns = async (project: string | undefined, q: string, _f: Fet
   return (await runsSource().list(project)).filter((r) => words.every((w) => text(r).includes(w)));
 };
 /** The folders the server may use, this project's recent ones first. */
+/**
+ * Part 2b, Install harness: the version's installable harness as one commit on its own
+ * flowbench/install- branch of the folder's repository, made by the engine and shown there. Nothing
+ * in the folder changes.
+ */
+export const installHarness = async (b: { project: string; version: number; folder: string; author?: { name: string; email: string } }, f: Fetch = fetch): Promise<InstallAnswer> =>
+  (await launchCall<{ install: InstallAnswer }>('/install', post(b), f)).install;
+
 export const listFolders = async (project?: string, f: Fetch = fetch): Promise<RunFolder[]> => (await readFolders(project, f)).folders;
 /** The rows, whether repos can be added here, and where a new one goes by default; `into`: the repositories folder the app adds to (ADR-0044), with its clones. */
 export const readFolders = async (project?: string, f: Fetch = fetch): Promise<{ folders: RunFolder[]; canAdd?: boolean; place?: string; addHow?: string; into?: string; clones?: RepoClone[] }> => {

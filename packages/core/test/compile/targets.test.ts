@@ -117,7 +117,7 @@ describe('pi guard extension', () => {
     };
     mod.RULES.ask.push({ tool: 'Bash', tokens: ['npm', 'publish'], exact: false, rule: 'Bash(npm publish *)' });
     const handlers: Record<string, (e: unknown, c: unknown) => Promise<{ block?: boolean; reason?: string } | undefined>> = {};
-    mod.default({ on: (ev: string, h: (typeof handlers)[string]) => (handlers[ev] = h) });
+    mod.default({ on: (ev: string, h: (typeof handlers)[string]) => (handlers[ev] = h), registerFlag: () => undefined, getFlag: () => undefined });
     const asked: string[] = [];
     const ctx = (hasUI: boolean, yes = true) => ({ cwd: tmp, hasUI, ui: { confirm: (_t: string, m: string) => {
       asked.push(m);
@@ -133,5 +133,44 @@ describe('pi guard extension', () => {
     expect(await call('bash', { command: 'npm publish' }, ctx(true, true))).toBeUndefined();
     expect(await call('bash', { command: 'npm publish' }, ctx(true, false))).toMatchObject({ block: true });
     expect(asked).toEqual(['Allow Bash(npm publish *)?', 'Allow Bash(npm publish *)?']);
+  });
+
+  it('knows its agent by the flag its launcher passes, never by the environment (QA P15-5)', async () => {
+    const f = join(tmp, 'guard-flag.ts');
+    writeFileSync(f, src);
+    const mod = (await import(pathToFileURL(f).href)) as { default: (pi: unknown) => void; TOOLS: Record<string, string[]> };
+    mod.TOOLS['reviewer'] = ['read', 'grep'];
+    const handlers: Record<string, (e: unknown, c: unknown) => Promise<unknown>> = {};
+    const flags: string[] = [];
+    const active: string[][] = [];
+    const env = process.env['FLOWBENCH_AGENT'];
+    process.env['FLOWBENCH_AGENT'] = 'someone-else';
+    try {
+      mod.default({
+        on: (ev: string, h: (typeof handlers)[string]) => (handlers[ev] = h),
+        registerFlag: (name: string) => flags.push(name),
+        getFlag: (name: string) => (name === 'flowbench-agent' ? 'reviewer' : undefined),
+        setActiveTools: (names: string[]) => active.push(names),
+      });
+      await must(handlers['session_start'], "handlers['session_start']")({}, {});
+    } finally {
+      if (env === undefined) delete process.env['FLOWBENCH_AGENT'];
+      else process.env['FLOWBENCH_AGENT'] = env;
+    }
+    expect(flags).toEqual(['flowbench-agent']);
+    expect(active).toEqual([['read', 'grep']]);
+    // the role reaches Pi on its own command line (the launcher's --append-system-prompt), not through the guard
+    expect(handlers['before_agent_start']).toBeUndefined();
+  });
+
+  it('writes a launcher per agent: trust, its role file and which agent it is, on Pi\'s command line', () => {
+    const launchers = tree(['pi']).files.filter((x) => x.path.startsWith('payload/pi/flowbench-agents/'));
+    expect(launchers.length).toBeGreaterThan(0);
+    for (const l of launchers) {
+      const name = l.path.slice('payload/pi/flowbench-agents/'.length);
+      expect(l.executable).toBe(true);
+      expect(l.content).toContain(`exec pi -a --append-system-prompt "$top/.flowbench/agents/${name}.md" --flowbench-agent='${name}' "$@"`);
+      expect(l.content).not.toMatch(/FLOWBENCH_/);
+    }
   });
 });

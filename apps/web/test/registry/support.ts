@@ -58,6 +58,7 @@ export function memoryStorage(init: Record<string, unknown> = {}) {
 /** Runnable when core makes a run plan; else its errors are the problems. */
 function judge(doc: unknown): unknown {
   const p = runPlan(doc);
-  if (p.ok) return { runnable: true, plan: p.plan, harness: `sha256:${'0'.repeat(64)}` };
+  // ADR-0058: the build a version is kept with; these tests never dress it, so one stand-in file
+  if (p.ok) return { runnable: true, plan: p.plan, harness: `sha256:${'0'.repeat(64)}`, build: { source: `sha256:${'0'.repeat(64)}`, files: [{ path: 'harness.json', policy: 'harness-only', executable: false, sha256: '44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a', content: '{}' }] } };
   return { runnable: false, problems: p.diagnostics.filter((d) => d.level === 'error').map((d) => ({ message: d.message })) };
 }

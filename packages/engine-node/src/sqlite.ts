@@ -82,7 +82,7 @@ export interface SqliteLogStoreOptions {
    * Without it there is no fencing: only for a store one process uses alone (tests, tools).
    */
   owner?: string;
-  /** The clock the store's identity is dated by when it is made (engine-api 1.15); the machine's by default. */
+  /** The clock the store's identity is dated by when it is made (engine-api 1.17); the machine's by default. */
   now?: () => Date;
 }
 
@@ -112,7 +112,7 @@ export class SqliteLogStore implements LogStore {
 
   private readonly owner: string | undefined;
   private readonly leaseOf: Database.Statement;
-  /** Which store this is (engine-api 1.15): made once, kept in `meta`. */
+  /** Which store this is (engine-api 1.17): made once, kept in `meta`. */
   readonly identity: EngineStore;
 
   /** `path`: the engine's database file, or `:memory:` (tests). */
@@ -184,7 +184,7 @@ export class SqliteLogStore implements LogStore {
   }
 
   /**
-   * The store's identity, made once (engine-api 1.15). Two rows of `meta`, added like any data
+   * The store's identity, made once (engine-api 1.17). Two rows of `meta`, added like any data
    * (ADR-0012), so the schema stays. A store that already holds lines it wrote itself (not imported)
    * is dated by its earliest such line: it existed then, perhaps earlier, never later, so the date is
    * never before the store was made. A store with none is dated now.

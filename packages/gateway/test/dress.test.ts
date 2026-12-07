@@ -11,7 +11,7 @@ import { openCompiler } from '@flowbench/compiler';
 import { fail, ok, type RequestEnvelope, type Result, type RunPlanContract, type WorkflowDocument } from '@flowbench/contracts';
 import { KIT } from '@flowbench/kit';
 import { describe, expect, it } from 'vitest';
-import { overlay, type CompilerPort, type RunnableVersion } from '../src/index.js';
+import { installBranch, overlay, type CompilerPort, type RunnableVersion } from '../src/index.js';
 import { TableRegistry, V1, clone, folderOf, newKey, world, type World } from './support.js';
 
 const git = (cwd: string, ...args: string[]): string => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8' }).trim();
@@ -26,11 +26,15 @@ const compiler: CompilerPort = { handle: (r) => real.handle(r) };
 const mini = JSON.parse(readFileSync(fileURLToPath(new URL('../../../examples/dogfood/mini.workflow.json', import.meta.url)), 'utf8')) as WorkflowDocument & { harness: { name: string } };
 const other = { ...mini, harness: { ...mini.harness, name: 'other-mini' } } as WorkflowDocument;
 
-/** A version as the Registry publishes it: compiled by the same Compiler. */
+/** Each published version's build, by its pin, as the Registry keeps it (ADR-0058). */
+const builds = new Map<string, unknown>();
+
+/** A version as the Registry publishes it: compiled by the same Compiler, its build kept. */
 function published(project: string, doc: WorkflowDocument): RunnableVersion {
   const r = real.handle({ id: `c-${project}`, type: 'plan.compile', v: 1, at: AT, by: { client: 'test' }, body: { doc } });
   if (!r.ok) throw new Error(r.error.message);
-  const c = r.value as { runnable: true; source: string; harness: string; root: string; plan: RunPlanContract };
+  const c = r.value as { runnable: true; source: string; harness: string; root: string; plan: RunPlanContract; build: unknown };
+  builds.set(c.harness, c.build);
   return { project, version: 1, hash: c.source, harness: c.harness, root: c.root, plan: c.plan };
 }
 
@@ -40,8 +44,12 @@ function registryOf(docs: Record<string, WorkflowDocument>, extra: RunnableVersi
   reg.answer = (r: RequestEnvelope): Result<unknown> => {
     const b = r.body as { project: string; version: number };
     const doc = docs[b.project];
-    if (r.type !== 'version.get' || doc === undefined) return fail('not_found', `No version ${String(b.version)} of ${b.project}.`);
     const v = reg.table.find((x) => x.project === b.project);
+    if (r.type === 'version.build' && v !== undefined) {
+      const build = builds.get(v.harness);
+      return build === undefined ? fail('not_found', `No build of ${b.project}.`) : ok({ project: b.project, version: b.version, harness: v.harness, build });
+    }
+    if (r.type !== 'version.get' || doc === undefined) return fail('not_found', `No version ${String(b.version)} of ${b.project}.`);
     return ok({ project: b.project, version: b.version, hash: v?.hash ?? `sha256:${'2'.repeat(64)}`, note: '', publishedAt: AT, by: 'assaf', runnable: true, compiler: 'test', doc, problems: [] });
   };
   return reg;
@@ -229,7 +237,7 @@ describe('the dress of a run (ADR-0056, GW19)', () => {
     }
   });
 
-  it('says what stops a start: a workflow that cannot start alone, a branch the repository lacks, a document that no longer compiles, a Compiler that fails or breaks its contract', async () => {
+  it('says what stops a start: a workflow that cannot start alone, a branch the repository lacks, a version with no build kept, a Compiler that fails, will not build it or breaks its contract', async () => {
     const broken = { ...mini, workflows: [] } as unknown as WorkflowDocument;
     let port: CompilerPort = compiler;
     const w = await world({ compiler: { handle: (r) => port.handle(r) }, registry: registryOf({ p1: mini, p3: broken }, [{ ...V1, project: 'p3' }]) });
@@ -240,11 +248,16 @@ describe('the dress of a run (ADR-0056, GW19)', () => {
       const lacking = (await pre({ at: 'no-such-branch' })).body as Preflight;
       expect(lacking.ok).toBe(false);
       expect(lacking.problems.join(' ')).toContain('no-such-branch');
-      const notCompiled = (await pre({ project: 'p3' })).body as Preflight;
+      // ADR-0058: a run dresses the version's build, never its document compiled again; with no build kept, it does not start
+      const noBuild = (await pre({ project: 'p3' })).body as Preflight;
+      expect(noBuild.ok).toBe(false);
+      expect(noBuild.problems.join(' ')).toContain('No build of p3');
+      const started = await w.call('/v1/runs', { method: 'POST', session: s, key: newKey(), body: { project: 'p3', version: 1, place: { repo: 'demo', base: w.base, branch: 'flowbench/p3' } } });
+      expect(started.status).toBe(404);
+      port = { handle: () => ok({ runnable: false, compiler: 'test', problems: [{ rule: 'F1', level: 'error', message: 'Block Plan has no agent.' }] }) };
+      const notCompiled = (await pre({})).body as Preflight;
       expect(notCompiled.ok).toBe(false);
       expect(notCompiled.problems.join(' ')).toContain('does not compile with this Compiler');
-      const started = await w.call('/v1/runs', { method: 'POST', session: s, key: newKey(), body: { project: 'p3', version: 1, place: { repo: 'demo', base: w.base, branch: 'flowbench/p3' } } });
-      expect(started.status).toBe(422);
       port = { handle: () => fail('unavailable', 'The Compiler is down.') };
       expect(await pre({})).toMatchObject({ status: 503, body: { message: 'The Compiler is down.' } });
       port = { handle: () => ok({ nonsense: true }) };
@@ -269,6 +282,82 @@ describe('the dress of a run (ADR-0056, GW19)', () => {
     } finally {
       await w.close();
     }
+  });
+});
+
+describe('Install harness (GW20)', () => {
+  const ME = { name: 'Dana', email: 'dana@example.invalid' };
+
+  it('installs the installable harness as one commit on its own branch; again is nothing; the person’s repository moves no other ref', async () => {
+    const repo = clone();
+    writeFileSync(join(repo.dir, 'mine.txt'), 'not committed\n');
+    const w = await world({ hold: true, repo, compiler, registry: registryOf({ p1: mini }) });
+    try {
+      const s = await w.signIn('assaf');
+      const before = look(repo.dir);
+      const branch = installBranch('p1', mini.root, 1);
+      const a = await w.call('/v1/installs', { method: 'POST', session: s, body: { project: 'p1', version: 1, repo: 'demo', at: 'main', author: ME } });
+      expect(a.status, JSON.stringify(a.body)).toBe(200);
+      expect(a.body).toMatchObject({ ok: true, branch, made: true, conflicts: [], blockers: [] });
+      const commit = (a.body as { commit: string }).commit;
+      expect(git(repo.dir, 'rev-parse', branch)).toBe(commit);
+      expect(git(repo.dir, 'log', '-1', '--format=%an|%cn|%P', branch)).toBe(`Dana|FlowBench|${repo.base}`);
+      // the installable form, not the pin's
+      const pin = published('p1', mini).harness;
+      expect(`sha256:${(a.body as { harness: { hash: string } }).harness.hash}`).not.toBe(pin);
+      expect(look(repo.dir)).toEqual(before);
+
+      const again = await w.call('/v1/installs', { method: 'POST', session: s, body: { project: 'p1', version: 1, repo: 'demo', at: 'main', author: ME } });
+      expect(again.body).toMatchObject({ ok: true, branch, commit, made: false });
+      expect((await w.call('/v1/installs', { method: 'GET', session: s })).status).toBe(405);
+      expect((await w.call('/v1/installs', { method: 'POST', session: s, body: { project: 'p1' } })).status).toBe(400);
+    } finally {
+      await w.close();
+    }
+  });
+
+  it('a file of the person’s in the harness’s place stops it, naming it, and nothing is written', async () => {
+    const repo = clone();
+    const w = await world({ hold: true, repo, compiler, registry: registryOf({ p1: mini }) });
+    try {
+      const s = await w.signIn('assaf');
+      const first = (await w.call('/v1/runs/preflight', { method: 'POST', session: s, body: { project: 'p1', version: 1, repo: 'demo', at: 'main' } })).body as Preflight;
+      const owned = first.dress?.files.find((f) => f.action === 'create' && !f.path.startsWith('.flowbench/'))?.path ?? '';
+      mkdirSync(dirname(join(repo.dir, owned)), { recursive: true });
+      writeFileSync(join(repo.dir, owned), 'theirs\n');
+      git(repo.dir, 'add', owned);
+      git(repo.dir, 'commit', '-qm', 'theirs');
+      const a = await w.call('/v1/installs', { method: 'POST', session: s, body: { project: 'p1', version: 1, repo: 'demo', at: 'main', author: ME } });
+      expect(a.body).toMatchObject({ ok: false, conflicts: [{ path: owned }] });
+      expect((a.body as { commit?: string }).commit).toBeUndefined();
+      expect(git(repo.dir, 'branch', '--list', 'flowbench/*')).toBe('');
+    } finally {
+      await w.close();
+    }
+  });
+
+  it('says what stops it: no Compiler, a version that is not published, a repository the engine does not have', async () => {
+    const none = await world({ hold: true });
+    try {
+      const s = await none.signIn('assaf');
+      expect((await none.call('/v1/installs', { method: 'POST', session: s, body: { project: 'p1', version: 1, repo: 'demo', at: 'main' } })).body).toMatchObject({ code: 'unavailable', message: expect.stringContaining('no Compiler') as string });
+    } finally {
+      await none.close();
+    }
+    const repo = clone();
+    const w = await world({ hold: true, repo, compiler, registry: registryOf({ p1: mini }) });
+    try {
+      const s = await w.signIn('assaf');
+      expect((await w.call('/v1/installs', { method: 'POST', session: s, body: { project: 'p9', version: 1, repo: 'demo', at: 'main' } })).status).toBeGreaterThanOrEqual(400);
+      expect((await w.call('/v1/installs', { method: 'POST', session: s, body: { project: 'p1', version: 1, repo: 'elsewhere', at: 'main' } })).status).toBeGreaterThanOrEqual(400);
+    } finally {
+      await w.close();
+    }
+  });
+
+  it('names the branch by ids, one git-safe segment each', () => {
+    expect(installBranch('p1', 'mini', 3)).toBe('flowbench/install-p1-mini-v3');
+    expect(installBranch('my proj', 'a/b', 2)).toBe('flowbench/install-my-proj-a-b-v2');
   });
 });
 

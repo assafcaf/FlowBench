@@ -127,7 +127,7 @@ describe('the Gateway\'s database', () => {
     // its key started again, and the engine took it: the run shows again, in the store that took it
     s.started('assaf:k1', 'old-refused', 's2');
     expect(s.run('old-refused')).toMatchObject({ run: 'old-refused', store: 's2' });
-    // an engine from before engine-api 1.15 names no store: the one known stays
+    // an engine from before engine-api 1.17 names no store: the one known stays
     s.started('assaf:k1', 'old-refused', undefined);
     expect(s.run('old-refused')).toMatchObject({ store: 's2' });
     // a store made later has none of 'ran' or 'new': both are kept elsewhere, listed with their count, newest first

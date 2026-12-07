@@ -50,6 +50,39 @@ export function exactCommand(command: readonly [string, ...string[]], args: read
   return { argv: [tools.bash, EXACT_ARGS_SH, ...command.slice(1)], env: { ...env, ...passed, MSYS: msys === undefined || msys === '' ? 'noglob' : `${msys} noglob` }, stopByInput: true };
 }
 
+/** The engine's own variables: its configuration and plumbing (QA P15-5). */
+export const ENGINE_ENV_PREFIX = 'FLOWBENCH_';
+
+type EnvLayer = Readonly<Record<string, string | undefined>>;
+
+/**
+ * The adapter names a harness's declared agent command may pass to the agent it starts: the agent's
+ * name, which the compiled Codex hooks read to run only for their agent. The one exception to "no
+ * engine variable", allowed only from that declaration, never inherited. Pi has its identity by
+ * construction (its launcher in the harness, QA P15-5 part 2); Codex follows once it is proven how
+ * its hooks load in an engine run (WEB19).
+ */
+export const ADAPTER_ENV: ReadonlySet<string> = new Set(['FLOWBENCH_AGENT']);
+
+/**
+ * The one way the environment of a process the workflow defines is made (QA P15-5): an agent, a
+ * script, a check, a test command. The layers in order, later ones winning, with no engine variable
+ * (`FLOWBENCH_*`, any case) left in it, whatever layer named one: the platform's plumbing never
+ * reaches the workflow's processes, so a repository whose own code reads such a name behaves the
+ * same inside a run as outside. The platform's own helpers find their run by where they sit.
+ * `declared` is an agent command's own `env` as configured, applied last: from it, and only from it,
+ * the `ADAPTER_ENV` names are kept.
+ */
+export function workflowEnv(layers: ReadonlyArray<EnvLayer>, o: { declared?: EnvLayer } = {}): Record<string, string> {
+  const env: Record<string, string> = {};
+  const put = (l: EnvLayer, keep: (k: string) => boolean): void => {
+    for (const [k, v] of Object.entries(l)) if (v !== undefined && (!k.toUpperCase().startsWith(ENGINE_ENV_PREFIX) || keep(k))) env[k] = v;
+  };
+  for (const l of layers) put(l, () => false);
+  if (o.declared !== undefined) put(o.declared, (k) => ADAPTER_ENV.has(k));
+  return env;
+}
+
 /** The environment a script runs with: the passed variables of `machine`, then the project's own. */
 export function scriptEnv(machine: NodeJS.ProcessEnv, project: Readonly<Record<string, string>> = {}): Record<string, string> {
   const env: Record<string, string> = {};
@@ -58,7 +91,7 @@ export function scriptEnv(machine: NodeJS.ProcessEnv, project: Readonly<Record<s
     if (v !== undefined) env[k] = v;
   }
   // ADR-0048 amendment 3: git never asks for a credential in a run
-  return { ...env, ...project, GIT_TERMINAL_PROMPT: '0' };
+  return { ...workflowEnv([env, project]), GIT_TERMINAL_PROMPT: '0' };
 }
 
 const Manifest = z.object({ scripts: z.array(z.object({ name: z.string(), file: z.string() })).default([]) });
@@ -300,7 +333,7 @@ export async function runScript(ws: Workspace, e: Extract<EffectInput, { kind: '
   const cwd = e.kind === 'check' && e.cwd !== undefined ? e.cwd : ws.place.checkout;
   // the arguments exactly as the plan gives them: a run path the workflow writes as
   // `.work/runs/<run>/…` names the run's file from where the script works (ADR-0035)
-  const exact = exactCommand(argv, e.args, { ...o.env, ...ws.kitEnv }, o.tools);
+  const exact = exactCommand(argv, e.args, workflowEnv([o.env]), o.tools);
   const r = await run(exact.argv, cwd, { signal, env: exact.env, stopByInput: exact.stopByInput, ...(e.kind === 'script' && e.timeout !== undefined ? { timeout: e.timeout } : {}), ...(e.kind === 'script' && e.stdout !== undefined ? { toFile: ws.where(e.stdout) } : {}) });
   if (signal.aborted) throw new Error('Stopped.');
   if (e.kind === 'check') return { kind: 'check', passed: r.code === 0, output: r.output };

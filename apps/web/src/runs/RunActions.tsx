@@ -15,11 +15,14 @@ import { loadRuns } from './store';
 import { Dialog } from './FileViewer';
 import { branchWord, runName } from './history';
 import { isFinished } from './words';
+import { usePending } from '../shell/pending';
 
 const toast = (t: string) => editor().getState().toast(t);
 
 /** Restart: one confirm, then the new run opens. */
 export function RestartDialog({ run, onClose }: { run: RunSummary; onClose: () => void }) {
+  // QA P16-3: while an update waits, a button that starts work says so instead of failing on click
+  const waiting = usePending();
   const { busy, err, run: call } = useServerAction();
   const go = () =>
     call(async () => {
@@ -35,7 +38,7 @@ export function RestartDialog({ run, onClose }: { run: RunSummary; onClose: () =
       actions={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button kind="primary" disabled={busy} onClick={() => void go()}>
+          <Button kind="primary" disabled={busy || waiting !== undefined} title={waiting} onClick={() => void go()}>
             Restart
           </Button>
         </>

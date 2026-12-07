@@ -38,7 +38,7 @@ export interface RunRecord {
    * it has none marks it refused, but only a store that already existed when this record was made.
    */
   unproven?: true;
-  /** The engine store the run was written to (engine-api 1.15), as the engine named it at the start or when it proved the record. */
+  /** The engine store the run was written to (engine-api 1.17), as the engine named it at the start or when it proved the record. */
   store?: string;
   /**
    * The engine store that answered it has no such run while the run belongs to another store
@@ -150,7 +150,7 @@ export class GatewayStore {
       // schema 3 → 4 (QA P6-4): a start refused before schema 3 left a record that names a run the
       // engine never had. The store alone cannot tell it from one the engine has, so every live
       // record from before is marked unproven, once; the engine's answer settles each (Gateway.settle).
-      // Each record also gets the engine store it was written to, unknown for these (engine-api 1.15),
+      // Each record also gets the engine store it was written to, unknown for these (engine-api 1.17),
       // and the store that said it has the run elsewhere, none yet.
       this.db.transaction(() => {
         const v3 = proven(z.object({ v: z.string() }), this.db.prepare(`SELECT v FROM meta WHERE k = 'schema'`).get(), 'its schema version').v;
@@ -277,7 +277,7 @@ export class GatewayStore {
     this.db.prepare('UPDATE runs SET refused_at = ? WHERE key = ? AND run = ? AND refused_at IS NULL').run(at, key, run);
   }
 
-  /** A start the engine took (the same key again, too): its run is one, written to `store` (engine-api 1.15; an older engine names none). */
+  /** A start the engine took (the same key again, too): its run is one, written to `store` (engine-api 1.17; an older engine names none). */
   started(key: string, run: string, store: string | undefined): void {
     this.db.prepare('UPDATE runs SET refused_at = NULL, unproven = NULL, elsewhere = NULL, engine_store = COALESCE(?, engine_store) WHERE key = ? AND run = ?').run(store ?? null, key, run);
   }

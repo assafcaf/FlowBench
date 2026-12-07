@@ -184,7 +184,7 @@ async function frontOf(engineUrl: string, front: EngineFront): Promise<{ url: st
   };
 }
 
-export async function world(o: { hold?: boolean; registry?: TableRegistry; library?: LibraryPort; compiler?: CompilerPort; repo?: { dir: string; base: string }; gateway?: Partial<GatewayConfig>; timers?: Array<() => void>; assistantToken?: string; launcherKey?: string; engineFront?: EngineFront } = {}): Promise<World> {
+export async function world(o: { hold?: boolean; registry?: TableRegistry; library?: LibraryPort; compiler?: CompilerPort; repo?: { dir: string; base: string }; gateway?: Partial<GatewayConfig>; timers?: Array<() => void>; assistantToken?: string; launcherKey?: string; engineFront?: EngineFront; pending?: () => string | undefined } = {}): Promise<World> {
   const c = o.repo ?? clone();
   const data = tmp();
   const engineCfg: EngineConfig = {
@@ -241,6 +241,7 @@ export async function world(o: { hold?: boolean; registry?: TableRegistry; libra
       engineToken: ENGINE_TOKEN,
       ...(o.assistantToken !== undefined ? { assistantToken: o.assistantToken } : {}),
       ...(o.launcherKey !== undefined ? { launcherKey: o.launcherKey } : {}),
+      ...(o.pending !== undefined ? { pending: o.pending } : {}),
       registry,
       ...(o.library ? { library: o.library } : {}),
       ...(o.compiler ? { compiler: o.compiler } : {}),

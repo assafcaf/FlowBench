@@ -29,7 +29,7 @@ export function definitionsOf(compiler: Compiler): RegistryDefinitions {
     compiler: compiler.name,
     compile(doc: WorkflowDocument): Promise<unknown> {
       const a = compiler.plan(doc);
-      if (a.runnable) return Promise.resolve({ runnable: true, plan: a.plan, harness: a.harness });
+      if (a.runnable) return Promise.resolve({ runnable: true, plan: a.plan, harness: a.harness, build: a.build });
       // a version that does not compile keeps the errors that stop it; its warnings are the editor's
       const errors = a.problems.filter((p) => p.level === 'error');
       return Promise.resolve({ runnable: false, problems: errors.map(registryProblem) });

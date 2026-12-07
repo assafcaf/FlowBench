@@ -60,9 +60,12 @@ without touching the others; `docker compose down` stops all and keeps every vol
 `docker compose down -v` also deletes the data. After you change `.env`, run `npm run docker:up`
 (or `docker compose up -d`) again: `restart` keeps the old settings.
 
-**Upgrade:** `npm run update`. It pulls the latest FlowBench (fast-forward only), builds the
-images from it, starts them and removes the old ones. When dev mode runs it leaves the rest to it
-(see "Dev mode"). Your projects, versions and runs live in the volumes and are kept; a run in
+**Upgrade:** `npm run update`, the one supported way. It fetches the latest FlowBench and reads
+the setup it needs before applying it: when the setup changes, or the stack is started, it first
+waits for running steps to finish ("waiting for 2 running steps to finish…"). Then it
+fast-forwards, builds the images, starts them and removes the old ones. When dev mode runs it
+leaves the rest to it (see "Dev mode"). **A bare `git pull` on a running stack is unsupported:** if
+it brings a new setup, FlowBench turns read-only (below) until `npm run update` applies it. Your projects, versions and runs live in the volumes and are kept; a run in
 progress waits while the services restart and goes on. Compare `.env` with `.env.example` for new
 settings.
 
@@ -218,8 +221,9 @@ plain `up`):
   image is labelled with the checkout's commit at that rebuild, which `/readyz` reports as `image`;
   compose watch's own rebuild would keep the commit compose started with. A plain
   `docker compose … up --watch` therefore syncs code but does not rebuild.
-- `git pull` (or `npm run update`) is an edit like any other: the changed files are copied and the
-  services restart.
+- `npm run update` brings the latest FlowBench in; a code-only update is an edit like any other:
+  the changed files are copied and the services restart. A bare `git pull` is unsupported, since
+  it can bring a new setup before anything waits for running steps.
 - A change to the setup itself is something a running watch cannot take in: the compose files,
   `.env`, `docker/tools.env`, or the deployment version the code needs (ADR-0055). `docker:dev`
   watches those too and starts FlowBench again by itself from this checkout, saying so in its log:
@@ -231,9 +235,11 @@ plain `up`):
   running as it was. Code-only edits are synced as before, with no wait.
 - A watch started some other way (`docker compose … up --watch`, or a `docker:dev` from before it
   could restart itself) keeps its old setup. The services see that (each knows the deployment
-  version it needs) and refuse to serve, saying "FlowBench was updated but started with its old
-  setup: run npm run update in FlowBench's folder…" on every screen. `npm run update` then takes the
-  stack over in dev mode.
+  version it needs) and turn **read-only, never down** (ADR-0055 amendment 2): every page, run and
+  stream still shows, work in flight finishes, and only new work (starting or resuming a run, an
+  Assistant turn) is refused with "An update is waiting: run npm run update in FlowBench's folder.",
+  which the app also shows as one quiet line at the top. `npm run update` then takes the stack over
+  in dev mode.
 - It writes this checkout's commit to `packages/.flowbench-code` (synced, never committed or built
   in), so each service names on `/readyz` the code it runs (`code`) apart from its image (`image`).
 
@@ -252,7 +258,7 @@ already running: "The running images were built from 1a2b3c4; this checkout is 5
 them.", or an older setup, which they start again with this checkout's. The Gateway's readiness
 names a service that runs code from another commit than its own: one FlowBench runs one checkout.
 
-A refusal says its cause in its body (`reason`: `deployment`, `token`, `session`), and every client
+A refusal says its cause in its body (`reason`: `deployment`, `deployment-pending`, `token`, `session`), and every client
 explains a failure from that, never from the HTTP status (ADR-0055, `check:standard reasons`): a
 service under another setup is never reported as a refused access token.
 
@@ -270,7 +276,7 @@ FlowBench's untagged images that no container uses (ADR-0039):
 
 | Command | What it does |
 |---|---|
-| `npm run update` | `git pull --ff-only`, then what `npm run docker:up` does; when `docker:dev` runs, it syncs and restarts by itself, so nothing more |
+| `npm run update` | fetch; wait for running steps when the setup changes or the stack starts; `git merge --ff-only`; then what `npm run docker:up` does; when `docker:dev` runs, it syncs and restarts by itself, so nothing more |
 | `npm run docker:up` | `docker compose up -d --build --wait` with this checkout's commit, then removes the old images |
 | `npm run docker:dev` | dev mode (`up --build --watch`); after every rebuild, once compose has restarted the services, removes the old images; starts again by itself when the setup changes |
 | `npm run docker:prune` | removes the old images now (`docker image prune -f --filter label=io.flowbench.project=flowbench`) |

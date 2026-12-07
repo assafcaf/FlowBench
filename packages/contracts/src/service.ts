@@ -121,6 +121,11 @@ export const Readiness = z.object({
    * a turn, script or other work in flight). An update waits until it is 0 (ADR-0055 item 5).
    */
   working: z.number().int().min(0).optional(),
+  /**
+   * Set while the code was updated past the setup the service runs under (ADR-0055 item 5): what to
+   * do, in plain words. The service answers reads and refuses new work with `deployment-pending`.
+   */
+  pending: z.string().min(1).max(400).optional(),
 });
 export type Readiness = z.infer<typeof Readiness>;
 

@@ -56,9 +56,9 @@ describe("FlowBench's run files on a branch of the run (ADR-0049 amendment 2)", 
     const h = present(st.halt, 'step a to halt');
     const added = sh(dir, 'log', '-1', '--format=%h').trim();
     expect(h.kind).toBe('worker');
-    // everything `git add -f .work` took: the kit, the ignore file, the run's own files
-    expect(h.why).toBe(`a-a committed FlowBench's run files to the run's branch (commit ${added}: .work/.gitignore, .work/engine/fb.sh, .work/runs/r1/plan.md, …).`);
-    expect(h.tracked).toMatchObject({ branch: 'run-1', paths: expect.arrayContaining(['.work/engine/fb.sh', '.work/runs/r1/plan.md', '.work/runs/r1/run.env']) as unknown });
+    // everything `git add -f .work` took: the kit and its run.env, the ignore file, the run's own files
+    expect(h.why).toBe(`a-a committed FlowBench's run files to the run's branch (commit ${added}: .work/.gitignore, .work/engine/fb.sh, .work/engine/run.env, …).`);
+    expect(h.tracked).toMatchObject({ branch: 'run-1', paths: expect.arrayContaining(['.work/engine/fb.sh', '.work/engine/run.env', '.work/runs/r1/plan.md', '.work/runs/r1/run.env']) as unknown });
     expect(halted(run)).toHaveLength(1);
     expect(pushes).toEqual([]);
     // the only way on is to take them off: Retry would meet them again

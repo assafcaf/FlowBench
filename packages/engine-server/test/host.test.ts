@@ -2,7 +2,8 @@ import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { TurnCall, TurnEnd } from '@flowbench/engine-node';
 import { SqliteLogStore } from '@flowbench/engine-node';
-import { DEPLOYMENT_VAR, refuseOldSetup } from '@flowbench/service-node';
+import { DEPLOYMENT_VAR, checkSetup } from '@flowbench/service-node';
+import { REASONS, UPDATE_PENDING } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
 import { REOPEN_LIMIT } from '../src/index.js';
 import { TestClock, type TestEngine, agent, clone, command, engine, placeOf, reported, settled, sh, startBody, tmp, writingRunner } from './support.js';
@@ -59,6 +60,42 @@ describe('the runs an engine holds (ES2, ES8, ES11–ES16)', () => {
       held.go();
       await settled(e, 'run1');
       expect(await working()).toBe(0);
+    } finally {
+      await e.close();
+    }
+  });
+
+  it('while an update waits it answers reads, refuses new work with the reason, takes a stop, and lets a turn in flight finish (QA P16-1)', async () => {
+    const held = heldRunner();
+    let pending: string | undefined;
+    const e = await engine({ runner: held.runner, pending: () => pending });
+    try {
+      await e.send(command('start', 'run1', startBody(e.clone.base)));
+      await held.started;
+      // the update arrives while a turn is in flight
+      pending = 'deployment 2, this code needs 3';
+      const ready = (await (await fetch(`${e.url}/readyz`)).json()) as { ready: boolean; pending?: string; working?: number };
+      expect(ready).toMatchObject({ ready: true, pending: UPDATE_PENDING, working: 1 });
+      // reads are answered
+      const runs = await e.get('/v1/runs');
+      expect(runs.status).toBe(200);
+      expect((await e.get('/v1/runs/run1/events')).status).toBe(200);
+      // new work is refused, with the reason and the words
+      const refused = await e.send(command('start', 'run2', startBody(e.clone.base)));
+      expect(refused).toEqual({ status: 503, body: { code: 'unavailable', message: UPDATE_PENDING, retryable: false, reason: REASONS.deploymentPending } });
+      // the turn in flight finishes, and the run ends as it would have
+      held.go();
+      await settled(e, 'run1');
+      const log = (await e.get('/v1/runs/run1/events')).body as { events: { type: string }[] };
+      expect(log.events.at(-1)?.type).toBe('RunEnded');
+      expect(e.host.get('run2')).toBeUndefined();
+      // stopping work is still possible
+      expect((await e.send(command('stop', 'run1', {}))).body).not.toMatchObject({ reason: REASONS.deploymentPending });
+      // once the update is applied, work starts again
+      pending = undefined;
+      expect(await e.send(command('start', 'run3', startBody(e.clone.base, undefined, { place: { repo: 'demo', base: e.clone.base, branch: 'flowbench/run3' } })))).toMatchObject({ status: 200 });
+      await settled(e, 'run3');
+      expect(((await (await fetch(`${e.url}/readyz`)).json()) as { pending?: string }).pending).toBeUndefined();
     } finally {
       await e.close();
     }
@@ -137,10 +174,10 @@ describe('the runs an engine holds (ES2, ES8, ES11–ES16)', () => {
     await late; // the old engine's last turn has finished writing
     const files = (): Record<string, string> => Object.fromEntries(readdirSync(data, { recursive: true, encoding: 'utf8' }).filter((f) => lstatSync(join(data, f)).isFile()).sort().map((f) => [f, readFileSync(join(data, f)).toString('base64')]));
     const before = files();
-    // it comes back under a compose file of another deployment: main.ts refuses before it opens anything
+    // it comes back under a setup it cannot read: main.ts refuses before it opens anything
     const said: string[] = [];
-    const refused = await refuseOldSetup({ service: 'engine', version: 'engine-api/1.0', env: { FLOWBENCH_OWN: '1', [DEPLOYMENT_VAR]: '0', FLOWBENCH_ENGINE_PORT: '0' }, prefix: 'FLOWBENCH_ENGINE_', host: '127.0.0.1', port: 0, log: (w) => said.push(w), until: Promise.resolve() });
-    expect(refused).toBe(true);
+    const refused = await checkSetup({ service: 'engine', version: 'engine-api/1.0', env: { FLOWBENCH_OWN: '1', [DEPLOYMENT_VAR]: 'old', FLOWBENCH_ENGINE_PORT: '0' }, prefix: 'FLOWBENCH_ENGINE_', host: '127.0.0.1', port: 0, log: (w: string) => said.push(w), until: Promise.resolve() });
+    expect(refused).toBe('refused');
     expect(said).toHaveLength(1);
     expect(files()).toEqual(before);
     // the right setup starts: the run is opened again, nothing was cancelled, and the turn that had begun waits for the person (D6)

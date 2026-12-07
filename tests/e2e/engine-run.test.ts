@@ -19,6 +19,9 @@ import { ROOT, commit, fb, git, sh, tmp } from './helpers.js';
 
 const WF = join(ROOT, 'tests/e2e/workflows/build-run.json');
 const REQUEST = 'Add a feature flag.';
+// an agent knows its run only from its prompt, which names the run's files as the workflow wrote them (ADR-0038):
+// no FLOWBENCH_ variable reaches it (WEB19)
+const RUN_OF_PROMPT = 'RUN="$(printf %s "$FB_MOCK_PROMPT" | sed -n \'s|.*\\.work/runs/\\([^/]*\\)/.*|\\1|p\' | head -n 1)"; test -n "$RUN"';
 const TEST_COMMAND = 'test -s src/feature.js';
 /** The tracker this repository picks, of the two the workflow's Library offers. */
 const TRACKER = 'tickets-b';
@@ -89,8 +92,9 @@ describe('a dressed harness runs end to end on the engine', { timeout: 180_000 }
           turns: [
             {
               run: [
-                `test "$(cat "$FLOWBENCH_ROOT/.work/runs/$FLOWBENCH_RUN/request.md")" = "${REQUEST}"`,
-                'bash .flowbench/bin/fb.sh config test_command | bash .flowbench/bin/fb.sh put "$FLOWBENCH_RUN" notes/agent-config.md',
+                '! env | grep -q "^FLOWBENCH_"',
+                `${RUN_OF_PROMPT}; test "$(cat ".work/runs/$RUN/request.md")" = "${REQUEST}"`,
+                `${RUN_OF_PROMPT}; bash .flowbench/bin/fb.sh config test_command | bash .flowbench/bin/fb.sh put "$RUN" notes/agent-config.md`,
               ],
               write: 'outputs',
               text: '# Spec: a feature flag\n',
@@ -99,8 +103,8 @@ describe('a dressed harness runs end to end on the engine', { timeout: 180_000 }
         },
         {
           match: 'Write the code',
-          // it also leaves a note it never commits: the person commits it from the run page (ADR-0048 item 6)
-          turns: [{ run: ['test -s "$(bash .flowbench/bin/fb.sh path "$FLOWBENCH_RUN" build.md)"', 'test "$(git rev-parse --abbrev-ref HEAD)" != main', 'echo left > "$FLOWBENCH_ROOT/left-note.md"'], write: 'outputs', text: 'export const flag = true;\n' }],
+          // it also leaves a note it never commits in the run checkout, which fb.sh path names: the person commits it from the run page (ADR-0048 item 6)
+          turns: [{ run: [`${RUN_OF_PROMPT}; test -s "$(bash .flowbench/bin/fb.sh path "$RUN" build.md)"`, 'test "$(git rev-parse --abbrev-ref HEAD)" != main', `${RUN_OF_PROMPT}; f="$(bash .flowbench/bin/fb.sh path "$RUN" x)"; echo left > "\${f%/.work/runs/*}/left-note.md"`], write: 'outputs', text: 'export const flag = true;\n' }],
         },
       ],
       default: [{ say: 'No rule for this step.', write: false }],

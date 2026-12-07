@@ -479,6 +479,8 @@ function runsStub(o: { rid: string; launched: () => Promise<void> }) {
     launchFails: 1,
     /** 'clash': a file of the repo conflicts with the harness's until the plan asks to replace it; 'aside': an uncommitted file, a note. */
     dirty: undefined as 'clash' | 'aside' | undefined,
+    /** A first run: one repository that can run, none used before, and one that cannot. */
+    single: false,
   };
   const { rid } = o;
   const step = (stage: string, state: string, text: string, more: Record<string, unknown> = {}) => ({ stage, state, text, ...more });
@@ -505,6 +507,14 @@ function runsStub(o: { rid: string; launched: () => Promise<void> }) {
     const json = (b: unknown, status = 200) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify(b) });
     // adding a repo is asked of this machine's own server; the stub offers none
     if (path === '/folders/adding') return json({ ok: true });
+    if (path === '/folders' && st.single)
+      return json({
+        ok: true,
+        folders: [
+          { path: '/w/app', name: 'app', dressed: false, commands: [], git: { repo: true, branch: 'main', dirty: 0 } },
+          { path: '/w/notes', name: 'notes', dressed: false, commands: [], git: { repo: false, dirty: 0 } },
+        ],
+      });
     if (path === '/folders')
       return json({
         ok: true,
@@ -575,6 +585,43 @@ async function runsPage(width: number, scheme: 'light' | 'dark', errors: string[
   await p.locator('.fb-toast button[aria-label="Dismiss"]').click();
   return { browser, p, stub, gw, project: () => project };
 }
+
+describe.skipIf(!pw)('A first run and a first project: a single choice is never a click', () => {
+  it('one repository that can run is picked, and the plan goes straight to Check', async () => {
+    const errors: string[] = [];
+    const { browser, p, stub, project } = await runsPage(1440, 'light', errors);
+    try {
+      stub.st.single = true;
+      await p.goto(`${base}#/p/${project()}/workflow/ship`);
+      await p.locator('.fb-head .x-acts .fb-btn.is-primary').click();
+      const dlg = p.locator('.fb-launch');
+      await dlg.locator('.x-stage.is-done', { hasText: 'Check' }).waitFor();
+      expect(stub.st.plans).toHaveLength(1);
+      expect(stub.st.plans[0]).toMatchObject({ folder: '/w/app' });
+      expect(await dlg.locator('footer .fb-btn.is-primary').textContent()).toBe('Run');
+      expect(errors).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  });
+
+  it('New project opens the new project name field, focused', async () => {
+    const errors: string[] = [];
+    const { browser, p, project } = await runsPage(1440, 'light', errors);
+    try {
+      await p.goto(`${base}#/p/${project()}/workflow/ship`);
+      await p.locator('.fb-pswitch button[aria-haspopup="menu"]').click();
+      await p.getByRole('menuitem', { name: 'New project', exact: true }).click();
+      await p.waitForFunction(() => location.hash === '#/projects/new');
+      const field = p.getByRole('textbox', { name: 'New project name' });
+      await field.waitFor();
+      expect(await field.evaluate((el: Element) => el === document.activeElement)).toBe(true);
+      expect(errors).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  });
+});
 
 describe.skipIf(!pw)('Run dialog: a file that conflicts with the harness', () => {
   it('stops Check with its fix and the button that does it; pressing it plans on the workflow\'s version, and the run goes on', async () => {

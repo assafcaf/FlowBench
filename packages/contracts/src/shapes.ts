@@ -13,12 +13,14 @@ import * as compiler from './compiler.js';
 import * as engine from './engine.js';
 import * as engineApi from './engine-api.js';
 import * as envelope from './envelope.js';
+import * as fleetApi from './fleet-api.js';
 import * as gatewayApi from './gateway-api.js';
 import * as importApi from './import-api.js';
 import * as imported from './imported.js';
 import * as library from './library.js';
 import * as live from './live.js';
 import * as machine from './machine.js';
+import * as nodeLink from './node-link.js';
 import * as registry from './registry.js';
 import * as runplan from './runplan.js';
 import * as service from './service.js';
@@ -38,6 +40,7 @@ export const CONTRACT_FILES: readonly ContractFile[] = [
   { file: 'engine.ts', version: engine.ENGINE_CONTRACT, exports: engine },
   { file: 'engine-api.ts', version: engineApi.ENGINE_API_CONTRACT, exports: engineApi },
   { file: 'envelope.ts', version: null, exports: envelope },
+  { file: 'fleet-api.ts', version: fleetApi.FLEET_API_CONTRACT, exports: fleetApi },
   { file: 'gateway-api.ts', version: gatewayApi.GATEWAY_CONTRACT, exports: gatewayApi },
   // engine-api/1.1 (ES27): the engine's import route
   { file: 'import-api.ts', version: engineApi.ENGINE_API_CONTRACT, exports: importApi },
@@ -47,6 +50,7 @@ export const CONTRACT_FILES: readonly ContractFile[] = [
   { file: 'live.ts', version: gatewayApi.GATEWAY_CONTRACT, exports: live },
   // engine-api/1.8 (ADR-0046): the engine's readiness and setup routes
   { file: 'machine.ts', version: engineApi.ENGINE_API_CONTRACT, exports: machine },
+  { file: 'node-link.ts', version: nodeLink.NODE_LINK_CONTRACT, exports: nodeLink },
   { file: 'registry.ts', version: registry.REGISTRY_CONTRACT, exports: registry },
   { file: 'runplan.ts', version: null, exports: runplan },
   { file: 'service.ts', version: null, exports: service },

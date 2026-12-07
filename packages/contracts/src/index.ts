@@ -18,3 +18,5 @@ export * from './shapes.js';
 export * from './sse.js';
 export * from './live.js';
 export * from './repo-name.js';
+export * from './fleet-api.js';
+export * from './node-link.js';

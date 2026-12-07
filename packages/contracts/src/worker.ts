@@ -19,7 +19,8 @@ import { EffectInput, EffectResult, Progress, RunLayout, RunPlace } from './engi
 // 1.5: `perform.pinned.layout` may be 3 (ADR-0049 amendment 1).
 // 1.6: a `work` result names the uncommitted files (`files`).
 // 1.7: a turn's result keeps the end of the agent's stderr (`stderr`, ADR-0051)
-export const WORKER_CONTRACT = 'worker/1.7';
+// 1.8: `perform.env` carries the call's login env, `failed.limited` says the account is at its limit (`resetsAt?`), and `done`/`failed` carry a per-call message number `n` for replay and dedup (fleet).
+export const WORKER_CONTRACT = 'worker/1.8';
 export const WORKER_SERVICE = 'worker';
 
 /** A call's id: the engine's effect id. */
@@ -52,7 +53,7 @@ export const ToWorker = z.discriminatedUnion('type', [
   /** The answer to `hello`: the engine takes calls from this worker (`welcome`), or says why not (`refused`). */
   z.strictObject({ type: z.literal('welcome'), contract: z.string().min(1) }),
   z.strictObject({ type: z.literal('refused'), message: z.string().min(1) }),
-  z.strictObject({ type: z.literal('perform'), call, runId: z.string().min(1), effect: EffectInput, pinned: z.strictObject({ harness: z.string().min(1), place: RunPlace, layout: RunLayout.optional() }) }),
+  z.strictObject({ type: z.literal('perform'), call, runId: z.string().min(1), effect: EffectInput, pinned: z.strictObject({ harness: z.string().min(1), place: RunPlace, layout: RunLayout.optional() }), env: z.record(z.string().min(1), z.string()).optional() }),
   z.strictObject({ type: z.literal('abort'), call }),
   /** The person's choice for permission `ask`, or none when it can no longer be answered. */
   z.strictObject({ type: z.literal('answer'), call, ask: n, option: z.string().min(1).optional() }),
@@ -68,7 +69,7 @@ export const FromWorker = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('permission'), call, ask: n, ...PermissionAsk.shape }),
   /** The call can take the person's words from now on (`true`), or no longer (`false`). */
   z.strictObject({ type: z.literal('steerable'), call, steerable: z.boolean() }),
-  z.strictObject({ type: z.literal('done'), call, result: EffectResult }),
-  z.strictObject({ type: z.literal('failed'), call, error: z.string().min(1) }),
+  z.strictObject({ type: z.literal('done'), call, n: n.optional(), result: EffectResult }),
+  z.strictObject({ type: z.literal('failed'), call, n: n.optional(), error: z.string().min(1), limited: z.strictObject({ resetsAt: z.iso.datetime().optional() }).optional() }),
 ]).meta({ direction: 'command' });
 export type FromWorker = z.infer<typeof FromWorker>;

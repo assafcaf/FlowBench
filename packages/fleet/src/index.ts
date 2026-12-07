@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, createPublicKey, randomBytes, verify } from 'node:crypto';
 
 export const CODE_TTL_MINUTES = 15;
 
@@ -23,6 +23,18 @@ export function redeemCode(record: CodeRecord, code: string, now: number): Redee
   if (record.used) return { ok: false, reason: 'used' };
   if (now > record.expiresAt) return { ok: false, reason: 'expired' };
   return { ok: true, record: { ...record, used: true } };
+}
+
+/** A fresh, unrepeatable challenge for a node to sign. */
+export const newChallenge = (): string => randomBytes(32).toString('base64url');
+
+/** Whether `signature` (base64) is the enrolled Ed25519 key's signature over `challenge`. */
+export function verifyChallenge(publicKeyPem: string, challenge: string, signature: string): boolean {
+  try {
+    return verify(null, Buffer.from(challenge), createPublicKey(publicKeyPem), Buffer.from(signature, 'base64'));
+  } catch {
+    return false;
+  }
 }
 
 // ---------------------------------------------------------------- placement

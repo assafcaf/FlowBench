@@ -135,7 +135,7 @@ export const answerTalkPermission = (_rid: string, tid: string, option: string, 
 export const applyTalkAction = (_rid: string, _tid: string, _action: string, _f: Fetch = fetch): Promise<void> => Promise.reject(new ServerError('This talk proposes nothing to apply.', 501));
 export const stopTalk = (_rid: string, tid: string, _f: Fetch = fetch): Promise<void> => talks.stopTalk(tid);
 /** The dry run (design-2 §1.2 step 4): writes nothing; a failed stage is `plan.ok: false`, not an error. */
-export const planLaunch = async (body: { project: string; workflow: string; version: number; doc: unknown; folder: string; continues?: string; force?: string[]; replace?: boolean }, f: Fetch = fetch): Promise<LaunchPlan> =>
+export const planLaunch = async (body: { project: string; workflow: string; version: number; doc: unknown; folder: string; continues?: string; rerun?: string[]; from?: { branch: string } | { run: string }; replace?: boolean }, f: Fetch = fetch): Promise<LaunchPlan> =>
   (await launchCall<{ plan: LaunchPlan }>('/launch/plan', post(body), f)).plan;
 
 /** What `POST /runs/launch` answered: started, stopped at a stage, or the repo changed (409, a new plan). */

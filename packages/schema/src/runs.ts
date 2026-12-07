@@ -305,6 +305,10 @@ export interface LaunchPlan {
   folder: string; folderName: string; branch?: string;
   /** The commit the run starts from (ADR-0048): the branch's head, or the continued run's work. */
   base?: string;
+  /** ADR-0059 item 6: the folder's own branches a new run may start from (not the platform's flowbench/ ones). */
+  branches?: string[];
+  /** Where the run starts when not the checked-out branch: another branch's head, or a past run's last commit. */
+  from?: { branch: string } | { run: string };
   harness: { name: string; version: string; hash: string };
   command: string; workflowName: string;
   inputs: Array<{ port: string; artifact?: string; path: string; label: string }>;
@@ -319,7 +323,7 @@ export interface LaunchPlan {
   settings?: Array<{
     name: string;
     description?: string;
-    /** A step's need (`use_<need>`): the person picks one of `choices`; `hint` = the one the repo already points at. */
+    /** A step's need (`use_<need>`): the person picks one of `choices`. `hint` (P17-1): the pick, or the value, given at this project's last start on this repository; nothing else is preselected. */
     need?: string;
     choices?: Array<{ name: string; description: string }>;
     hint?: string;
@@ -354,7 +358,8 @@ export interface CarryRow {
   was?: StepStatus;
   why?: string;
   own?: true;
-  forced?: true;
+  /** ADR-0059: the person unticked its carry, so it runs again (and what follows it). */
+  rerun?: true;
 }
 
 /** What continuing a run on a new version does to its work (docs/runs-update.md). */

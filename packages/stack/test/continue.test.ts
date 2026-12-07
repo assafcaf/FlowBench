@@ -87,7 +87,8 @@ describe('continuing a run (START4)', () => {
     expect(g.calls.find((c) => c.what === 'POST /v1/runs')?.body).toEqual({
       project: 'p1',
       version: 3,
-      place: { repo: 'cont', base: C, baseRef: 'main', branch: `flowbench/run-${'f'.repeat(12)}` },
+      // ADR-0059: a continued run starts from a commit, not a branch, whatever is checked out
+      place: { repo: 'cont', base: C, branch: `flowbench/run-${'f'.repeat(12)}` },
       inputs: {},
       params: {},
       bindings: [],

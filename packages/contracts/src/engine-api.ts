@@ -265,7 +265,17 @@ export type RepoInstallAnswer = z.infer<typeof RepoInstallAnswer>;
  * with `bindings` now: the same function a start's admission runs, so the Run dialog and the start
  * refuse for the same reasons. Each problem says what is wrong and how to fix it.
  */
-export const StartCheck = z.strictObject({ repo: z.string().min(1).max(200), plan: RunPlanSchema, bindings: z.array(Binding).default([]), hooked: z.array(z.string().min(1).max(100)).max(500).exactOptional() }).meta({ direction: 'command' });
+/** (P17-1) A plugin the person picked for a need, kept by the engine for one project and repository. */
+export const KeptPick = z.strictObject({ capability: z.string().min(1).max(200), plugin: z.string().min(1).max(200) });
+export type KeptPick = z.infer<typeof KeptPick>;
+/**
+ * (P17-1) A repository setting's value at a project's last start on a repository (`test_command`,
+ * say), kept by the engine so the Run dialog offers it again. One line, as the dialog takes it.
+ */
+export const KeptValue = z.strictObject({ name: z.string().min(1).max(200), value: z.string().min(1).max(1000).regex(/^[^\r\n]*$/) });
+export type KeptValue = z.infer<typeof KeptValue>;
+/** `project` (P17-1): the answer also gives the picks and setting values kept for this project and repository. */
+export const StartCheck = z.strictObject({ repo: z.string().min(1).max(200), project: z.string().min(1).max(200).exactOptional(), plan: RunPlanSchema, bindings: z.array(Binding).default([]), hooked: z.array(z.string().min(1).max(100)).max(500).exactOptional() }).meta({ direction: 'command' });
 export type StartCheck = z.infer<typeof StartCheck>;
 export type StartCheckInput = z.input<typeof StartCheck>;
 /**
@@ -305,5 +315,9 @@ export const StartCheckAnswer = z.strictObject({
   repository: z.string().min(1).max(300).optional(),
   /** Where the run can push and what can be granted for it; absent when the repository has no origin (a push then has nowhere to go). */
   push: RunPush.optional(),
+  /** (P17-1) The plugin picked for each need at this project's last start on this repository, when a project was named. */
+  picks: z.array(KeptPick).max(100).optional(),
+  /** (P17-1) Each repository setting's value at this project's last start on this repository, when a project was named. */
+  values: z.array(KeptValue).max(500).optional(),
 });
 export type StartCheckAnswer = z.infer<typeof StartCheckAnswer>;

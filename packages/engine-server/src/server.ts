@@ -21,7 +21,7 @@ import { CommandStore, Idempotent, KEY_DAYS } from './commands.js';
 import type { EngineConfig } from './config.js';
 import { CallSecrets, guarded } from './guard.js';
 import { RunHost, type Clock } from './host.js';
-import type { Machine } from './machine.js';
+import { secretNames, type Machine } from './machine.js';
 import { engineApi } from './http.js';
 import { secretsIn } from './secrets.js';
 import { StreamHub } from './stream.js';
@@ -118,7 +118,7 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
    * ADR-0048 item 3: why a run of `plan` on `repo` with `bindings` could not start here now. The
    * Run dialog asks it (`/v1/check`) and admission runs it, so both refuse for the same reasons.
    */
-  const startCheck = async (repo: string, plan: RunPlanContract, bindings: readonly Binding[], hooked: readonly string[] = []): Promise<StartCheckAnswer> => {
+  const startCheck = async (repo: string, plan: RunPlanContract, bindings: readonly Binding[], hooked: readonly string[] = [], project?: string): Promise<StartCheckAnswer> => {
     const source = repoOf(repo);
     if (source === undefined) return { problems: [`This engine has no clone of the repository "${repo}". ${ADD_IT}`] };
     // ADR-0046: the machine checked now for what this run asks, by the one function every screen uses
@@ -137,7 +137,10 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
     const host = origin === undefined ? undefined : credentialHost(origin);
     const held = host === undefined ? [] : ready.secrets.filter((x) => x.present).map((x) => ({ name: x.name, ...(x.reach !== undefined ? { reach: x.reach } : {}) }));
     const push = origin === undefined ? undefined : { origin, ...(host !== undefined ? { host } : {}), secrets: held };
-    return { problems, ...(credentials.length > 0 ? { credentials } : {}), ...(repository !== undefined ? { repository } : {}), ...(push !== undefined ? { push } : {}) };
+    // P17-1: what the person picked for this project's needs on this repository at its last start
+    const picks = project === undefined ? [] : machine.picks(project, repo);
+    const values = project === undefined ? [] : machine.values(project, repo);
+    return { problems, ...(credentials.length > 0 ? { credentials } : {}), ...(repository !== undefined ? { repository } : {}), ...(push !== undefined ? { push } : {}), ...(picks.length > 0 ? { picks } : {}), ...(values.length > 0 ? { values } : {}) };
   };
 
   /** engine-api 1.11 (ADR-0056): what a dress plan reads, at a commit or branch of the repository as the person's folder holds it now. */
@@ -319,6 +322,10 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
       const grant = start.push === undefined ? [] : grantProblems(start.push.secret, c.push, start.place.repo);
       const problems = [...c.problems, ...grant];
       if (problems.length > 0) return fail('refused', `${problems.join(' ')} Then start the run again.`);
+      // P17-1: the person's picks are kept for this project and repository until they pick again
+      machine.keepPicks(start.project, start.place.repo, start.bindings);
+      const unkept = machine.keepValues(start.project, start.place.repo, start.params, secretNames(start.plan, start.secrets));
+      if (unkept.length > 0) d.info?.(`Did not keep ${String(unkept.length)} setting${unkept.length === 1 ? '' : 's'} of ${start.project}'s start on ${start.place.repo} for the Run dialog, as ${unkept.length === 1 ? 'it is' : 'they are'} or name${unkept.length === 1 ? 's' : ''} a secret: ${unkept.join(', ')}.`);
       const pushTo = start.push !== undefined && c.push !== undefined ? { secret: start.push.secret, origin: c.push.origin } : undefined;
       return ok({ ...(c.repository !== undefined ? { repository: c.repository } : {}), ...(pushTo !== undefined ? { push: pushTo } : {}) });
     },
@@ -326,6 +333,9 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
   const idempotent = new Idempotent(commands, () => d.clock.ms());
   commands.forget(d.clock.ms() - KEY_DAYS * 24 * HOUR);
   await host.sweep();
+  // P17-1: picks and settings given before the engine kept them, carried forward once from the runs that used them
+  const seeded = await machine.seedPicks(() => store.starts());
+  if (seeded.picks + seeded.values > 0) d.info?.(`Kept ${String(seeded.picks)} plugin pick${seeded.picks === 1 ? '' : 's'} and ${String(seeded.values)} repository setting${seeded.values === 1 ? '' : 's'} from earlier runs, so the Run dialog offers them again.`);
 
   // ADR-0046 §4: the machine is checked when the engine starts; screens and admit read it from here on
   machine.readiness({ fresh: true }).catch((e: unknown) => {
@@ -333,7 +343,7 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
     if (!machine.closed()) d.report('the first readiness check', e);
   });
   const agent = () => Promise.resolve({ target: harnessOf(cfg.agent), harnesses: [...machine.agents().keys()] });
-  const server: Server = createServer(engineApi({ host, hub, idempotent, read: readRepo, install: installRepo, check: (c) => startCheck(c.repo, c.plan, c.bindings, c.hooked), filesOf: async (runId) => {
+  const server: Server = createServer(engineApi({ host, hub, idempotent, read: readRepo, install: installRepo, check: (c) => startCheck(c.repo, c.plan, c.bindings, c.hooked, c.project), filesOf: async (runId) => {
       const layout = await layoutOf(runId);
       return runPlaceIn(runDir(runId, layout), runId, '', layout).files;
     }, agent, machine, token: d.token, probes: async () => [await d.runnerReady()], report: d.report, ...(d.build !== undefined ? { build: d.build } : {}), ...(d.pending !== undefined ? { pending: d.pending } : {}) }));

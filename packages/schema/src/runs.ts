@@ -20,6 +20,7 @@ export interface StepRow {
   gate?: { decision: string; comment?: string };        // from GATE
   outputs?: string[];          // repo-relative paths of the step's manifest outputs, {run} replaced
   made?: string[];             // the outputs this run has written so far (a run-folder file that exists; elsewhere, one changed since the run began)
+  unchanged?: Array<{ path: string; since?: number }>; // made outputs the last try left as they were: since before the step, or since try `since` (ADR-0051 amendment 1)
 }
 
 /** One copy of a nested workflow that a block runs once per item (docs/runs-copies.md). */

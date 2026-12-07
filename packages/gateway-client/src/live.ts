@@ -14,7 +14,7 @@
  *
  * Nothing here decides anything about a run or a conversation: it carries frames and proves them.
  */
-import { CLIENT_HEADER, CONTRACT_HEADER, GATEWAY_CONTRACT, LIVE_EVENTS, LIVE_PATH, LiveFrame, LiveHello, LiveTopics, ServiceErrorSchema, SseParser, isSkipped, readAnswer, readEvent, type LiveChange, type ServiceError } from '@flowbench/contracts';
+import { CLIENT_HEADER, CONTRACT_HEADER, GATEWAY_CONTRACT, LIVE_EVENTS, asServiceError, LIVE_PATH, LiveFrame, LiveHello, LiveTopics, ServiceErrorSchema, SseParser, isSkipped, readAnswer, readEvent, type LiveChange, type ServiceError } from '@flowbench/contracts';
 import type { Fetch } from './client.js';
 
 /** What a reader of one topic hears. */
@@ -285,7 +285,7 @@ export class LiveLink {
 }
 
 /** An error as the contract proved it, as the platform's `ServiceError`. */
-const serviceError = (e: Extract<LiveFrame, { kind: 'ended' }>['error']): ServiceError => ({ code: e.code, message: e.message, retryable: e.retryable, ...(e.details !== undefined ? { details: e.details } : {}) });
+const serviceError = (e: Extract<LiveFrame, { kind: 'ended' }>['error']): ServiceError => asServiceError(e);
 
 interface Reader {
   topic: string;

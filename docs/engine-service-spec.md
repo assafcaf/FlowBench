@@ -110,7 +110,7 @@ Every request except the probes carries `Authorization: Bearer <service token>` 
 
 ## 6. The Gateway (`gateway/1.9`, `packages/gateway`, ADR-0024)
 
-`gateway/1.9`: a run's engine summary names its folder (ADR-0049 amendment 1). `gateway/1.7` (ADR-0051): the run command `resumeHalt`; `retry` stays as its deprecated alias.
+`gateway/1.7` (ADR-0051): the run command `resumeHalt`; `retry` stays as its deprecated alias. `gateway/1.8` (ADR-0048, ADR-0056): preflight and a start's `dress`. `gateway/1.9`: a run's engine summary names its folder (ADR-0049 amendment 1). `gateway/1.10` (ADR-0055): a ServiceError may name its `reason` (`deployment`, `token`, `session`); a client explains a refusal from it, never from the HTTP status.
 
 The Gateway is how a person's client (web, CLI, MCP) reaches FlowBench: `contracts/src/gateway-api.ts`. It decides who a request is and what they may touch; everything about a run is the engine's, passed on as the engine answered. Choices it makes on its own are rows **GA** in `docs/assumptions.md`; its failure model is `docs/failure-modes/gateway.md`.
 

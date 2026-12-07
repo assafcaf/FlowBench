@@ -190,6 +190,18 @@ describe('engine', () => {
     expect([...again.insts.values()].map((i) => [i.id, i.status])).toEqual([...d.run.state.insts.values()].map((i) => [i.id, i.status]));
   });
 
+  it('a pass-through step whose output exists at the end of its turn is done, whether it rewrote the same bytes or left the file alone (ADR-0051 amendment 1)', async () => {
+    for (const how of ['rewrites the same bytes', 'leaves the file alone'])
+      await (async () => {
+        const d = await drive(planOf([agent('a')], [['a']]), (i) =>
+          i.kind === 'snapshot' ? { kind: 'snapshot', hashes: { 'out/a.md': 'h1' } } : i.kind === 'turn' ? { kind: 'turn', stopReason: 'end_turn', last: how, session: 's1', hashes: { 'out/a.md': 'h1' } } : undefined,
+        );
+        expect(d.run.state.insts.get('main:a')?.halt, how).toBeUndefined();
+        expect(d.run.state.insts.get('main:a')?.status, how).toBe('done');
+        expect(d.run.state.ended, how).toBeDefined();
+      })();
+  });
+
   it('a turn that ends without its outputs halts on the facts its log holds: how long, its tool calls, what it did not write, its reply as written (QA P12-1)', async () => {
     const run = runWith('p1', {
       log: new MemLog(),

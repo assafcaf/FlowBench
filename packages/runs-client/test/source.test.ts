@@ -171,6 +171,22 @@ describe('runs from the Gateway (source.ts)', () => {
     expect(f.commands.map((c) => c.type)).toEqual(['resume', 'stop']);
   });
 
+  it('a command whose answer never came is sent again with the same key, so the engine does it once; a new one gets a new key (QA P15-3)', async () => {
+    const f = fakeGateway({ 'run-1': { mine: {}, events: log } });
+    const keys: string[] = [];
+    const answers = [fail('unavailable', 'The Gateway did not answer within 30 s.'), ok({ runId: 'run-1', seq: 9 }), ok({ runId: 'run-1', seq: 10 })];
+    f.gw.command = (_runId, key) => {
+      keys.push(key);
+      return Promise.resolve(answers.shift() ?? ok({ runId: 'run-1', seq: 11 }));
+    };
+    const s = new RunsSource(f.gw);
+    await expect(s.command('run-1', 'retry', { inst: 'main:write' })).rejects.toThrow('did not answer');
+    await s.command('run-1', 'retry', { inst: 'main:write' });
+    await s.command('run-1', 'retry', { inst: 'main:write' });
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[0]);
+  });
+
   it('Restart starts the same version, place and inputs again, linked to the old run', async () => {
     const f = fakeGateway({ 'run-1': { mine: {}, events: log } });
     const s = new RunsSource(f.gw);

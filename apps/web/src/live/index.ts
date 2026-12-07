@@ -163,6 +163,7 @@ const viaWorker = (start: () => SharedWorker): Way => ({
       send: (m) => {
         w.port.postMessage(m);
       },
+      // a worker the tab gave up on keeps nothing of the tab's: its port closed, nothing listening (QA P15-3)
       close: () => {
         w.onerror = null;
         w.port.onmessage = null;

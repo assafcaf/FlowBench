@@ -10,6 +10,7 @@
 import type {
   ReadinessAsk} from '@flowbench/contracts';
 import {
+  asServiceError,
   CLIENT_HEADER,
   CONTRACT_HEADER,
   CommandAnswer,
@@ -69,7 +70,16 @@ export interface ClientOptions {
    * opening a connection of its own. The browser passes it; a tool that follows one run needs none.
    */
   live?: Subscribe;
+  /**
+   * How long a run command may wait for its answer (default 30 s). A command is one append to the
+   * run's log; one that hangs (a server that went away mid-request) is said, never waited on forever:
+   * the page that sent it would show it in flight until a reload (QA P15-3).
+   */
+  commandMs?: number;
 }
+
+/** The default deadline of a run command's answer. */
+export const COMMAND_MS = 30_000;
 
 export type RegistryType = RegistryRequestType;
 
@@ -155,7 +165,7 @@ export class GatewayClient {
 
   /** One command to a run (answer, retry, message, stop, resume, abandon, commitWork). */
   command(runId: string, key: string, type: RunCommandType, body: Record<string, unknown>): Promise<Result<CommandAnswer>> {
-    return this.call('POST', `/v1/runs/${encodeURIComponent(runId)}/commands`, CommandAnswer, { type, body }, key);
+    return this.call('POST', `/v1/runs/${encodeURIComponent(runId)}/commands`, CommandAnswer, { type, body }, key, this.o.commandMs ?? COMMAND_MS);
   }
 
   /**
@@ -369,25 +379,37 @@ export class GatewayClient {
     return h;
   }
 
-  private async call<S extends z.ZodType>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, schema: S, body?: unknown, key?: string): Promise<Result<z.infer<S>>> {
+  /** `ms`: how long the whole answer may take; past it the request is ended and said (none: no deadline). */
+  private async call<S extends z.ZodType>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, schema: S, body?: unknown, key?: string, ms?: number): Promise<Result<z.infer<S>>> {
     const headers = this.headers(key);
     if (body !== undefined) headers['content-type'] = 'application/json';
-    let res: Response;
+    const stop = ms !== undefined ? new AbortController() : undefined;
+    const timer = stop !== undefined ? setTimeout(() => {
+      stop.abort();
+    }, ms) : undefined;
+    const late = (): Result<never> => fail('unavailable', `The Gateway at ${this.o.url} did not answer within ${String((ms ?? 0) / 1000)} s. It may have restarted: send it again, and it is done once.`);
     try {
-      res = await this.fetchFn(`${this.o.url}${path}`, { method, headers, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
-    } catch (e) {
-      return fail('unavailable', `The Gateway at ${this.o.url} does not answer (${e instanceof Error ? e.message : String(e)}). Is FlowBench running?`);
+      let res: Response;
+      try {
+        res = await this.fetchFn(`${this.o.url}${path}`, { method, headers, ...(body !== undefined ? { body: JSON.stringify(body) } : {}), ...(stop !== undefined ? { signal: stop.signal } : {}) });
+      } catch (e) {
+        if (stop?.signal.aborted === true) return late();
+        return fail('unavailable', `The Gateway at ${this.o.url} does not answer (${e instanceof Error ? e.message : String(e)}). Is FlowBench running?`);
+      }
+      if (!res.ok) return await this.refusal(res);
+      let json: unknown;
+      try {
+        json = await res.json();
+      } catch {
+        if (stop?.signal.aborted === true) return late();
+        return this.broken(`its answer to ${method} ${path} is not JSON`);
+      }
+      // ADR-0055: a field a newer Gateway added is dropped, never a reason to refuse its answer
+      const r = readAnswer(schema, json);
+      return r.ok ? r : this.broken(`its answer to ${method} ${path} breaks ${GATEWAY_CONTRACT}: ${r.error.message}`);
+    } finally {
+      clearTimeout(timer);
     }
-    if (!res.ok) return this.refusal(res);
-    let json: unknown;
-    try {
-      json = await res.json();
-    } catch {
-      return this.broken(`its answer to ${method} ${path} is not JSON`);
-    }
-    // ADR-0055: a field a newer Gateway added is dropped, never a reason to refuse its answer
-    const r = readAnswer(schema, json);
-    return r.ok ? r : this.broken(`its answer to ${method} ${path} breaks ${GATEWAY_CONTRACT}: ${r.error.message}`);
   }
 
   /** A non-2xx answer: the Gateway's ServiceError, or one naming what it sent instead. */
@@ -399,7 +421,7 @@ export class GatewayClient {
       return fail(res.status >= 500 ? 'unavailable' : 'invalid', `The Gateway answered ${String(res.status)} with no error in ${GATEWAY_CONTRACT}'s shape.`);
     }
     const e = readAnswer(ServiceErrorSchema, json);
-    if (e.ok) return { ok: false, error: { code: e.value.code, message: e.value.message, retryable: e.value.retryable, ...(e.value.details !== undefined ? { details: e.value.details } : {}) } };
+    if (e.ok) return { ok: false, error: asServiceError(e.value) };
     return fail(res.status >= 500 ? 'unavailable' : 'invalid', `The Gateway answered ${String(res.status)} with no error in ${GATEWAY_CONTRACT}'s shape.`);
   }
 

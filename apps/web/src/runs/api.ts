@@ -49,7 +49,8 @@ export { ServerError as RunsError } from '../server/http';
 const NO_ANSWER = 'The FlowBench server does not answer. Check that FlowBench is running, then try again.';
 const RUNS_CALL: CallOptions = {
   unreachable: NO_ANSWER,
-  notJson: (status) => (status === 404 || (status >= 200 && status < 300) ? 'This server does not prepare repositories for runs. Open FlowBench where it runs its services.' : `The server answered ${status}.`),
+  // an answer that is not JSON carries no reason: say what came, never a cause guessed from its status (A10)
+  notJson: (status) => `The server answered ${status} without a FlowBench answer: it may not be the server that runs FlowBench's services. Open FlowBench where it runs them.`,
 };
 /** A call to this machine's server (adding a folder). */
 const call = <T>(path: string, init: RequestInit | undefined, fetchFn: Fetch): Promise<T> => serverCall<T>(`${RUNS}${path}`, init, fetchFn, RUNS_CALL);
@@ -142,7 +143,7 @@ export async function launch(body: { token: string; inputs: Record<string, strin
   }
   if (!j) throw new ServerError(`The server answered ${r.status}.`, r.status);
   if (r.ok && j.ok !== false && j.rid) return { ok: true, rid: j.rid };
-  return { ok: false, error: j.error ?? j.message ?? (r.status === 409 ? 'The repository changed since you looked.' : `The server answered ${r.status}.`), ...(j.steps ? { steps: j.steps } : {}), ...(j.plan ? { plan: j.plan } : {}) };
+  return { ok: false, error: j.error ?? j.message ?? `The server answered ${r.status} and gave no reason.`, ...(j.steps ? { steps: j.steps } : {}), ...(j.plan ? { plan: j.plan } : {}) };
 }
 
 /** The answer to an item, as the engine command its kind takes. */

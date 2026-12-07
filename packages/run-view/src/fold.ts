@@ -16,6 +16,14 @@ import { SHOWN } from './states.js';
 import { LIMIT_NAMES, RunViewFault, VIEW_LIMITS, need, room, type ViewLimits } from './fault.js';
 import { answerLabel, copyLabel, firstLine, itemTitle, outputPaths, short, shown, sumTokens, type RawTokens } from './words.js';
 
+/** A file's content hash by path; null: no such file. */
+type Hashes = Record<string, string | null>;
+/** What an instance's files held before its step and after each try's last turn. */
+interface Held {
+  before?: Hashes;
+  tries: Array<{ attempt: number; after?: Hashes }>;
+}
+
 /** Who reads the view: their answers say "you", everyone else's "elsewhere". */
 export interface RunFoldOptions {
   viewer?: string;
@@ -119,6 +127,12 @@ export class RunFold {
   private readonly effectLane = new Map<string, string>();
   /** The files each instance has written so far, as its effects answered (a turn's hashes, a script's stdout and report). */
   private readonly made = new Map<InstanceId, Set<string>>();
+  /**
+   * What an agent step's files held, by instance (ADR-0051 amendment 1): before the step (its first
+   * snapshot), and after each try's last turn, by try. Unchanged content is a fact the row shows,
+   * never a reason to halt.
+   */
+  private readonly held = new Map<InstanceId, Held>();
   private readonly items = new Map<string, ItemRec>();
   /** The latest halt item of each instance (its id is the engine's halt id). */
   private readonly haltOf = new Map<InstanceId, string>();
@@ -236,6 +250,7 @@ export class RunFold {
       }
       case 'InstanceReady': {
         this.putInst(e.inst, { startedAt: e.at, ...(e.line !== undefined ? { line: e.line } : {}) });
+        this.newTry(e.inst, e.attempt);
         this.rejected.delete(e.inst);
         this.jumpedFrom.delete(e.inst);
         const p = parseInst(e.inst);
@@ -501,6 +516,7 @@ export class RunFold {
   private effectDone(e: Extract<EngineEvent, { type: 'EffectDone' }>): void {
     const r = e.result;
     this.wrote(e.id, r);
+    this.keepHeld(e.id, r);
     if (r.kind === 'commit') {
       const ef = this.core.effects.get(e.id);
       if (ef?.input.kind === 'commit') this.push({ at: e.at, kind: 'milestone', text: `commit "${ef.input.message}"`, verb: 'commit', fields: [ef.input.message], ok: true });
@@ -583,6 +599,57 @@ export class RunFold {
     const rec = need(this.insts.get(input.inst), `The instance ${input.inst} of a turn`);
     if (r.stderr === undefined) delete rec.stderr;
     else rec.stderr = r.stderr;
+  }
+
+  private heldBy(inst: InstanceId): Held {
+    let h = this.held.get(inst);
+    if (!h) {
+      room(this.held.size, this.limits.places, 'The instances whose files the view compares');
+      this.held.set(inst, (h = { tries: [] }));
+    }
+    return h;
+  }
+
+  private newTry(inst: InstanceId, attempt: number): void {
+    const h = this.heldBy(inst);
+    room(h.tries.length, this.limits.lanes, `The tries of ${inst}`);
+    h.tries.push({ attempt });
+  }
+
+  /** What the files held before the step (its first snapshot) and after each try's last turn. */
+  private keepHeld(id: string, r: Extract<EngineEvent, { type: 'EffectDone' }>['result']): void {
+    const input = this.core.effects.get(id)?.input;
+    if (input?.kind === 'snapshot' && r.kind === 'snapshot') {
+      const h = this.heldBy(input.inst);
+      h.before ??= { ...r.hashes };
+    }
+    if (input?.kind === 'turn' && r.kind === 'turn') {
+      // a turn runs only in a try that InstanceReady opened
+      const t = need(this.held.get(input.inst)?.tries.at(-1), `The try of ${input.inst} a turn ran in`);
+      t.after = { ...r.hashes };
+    }
+  }
+
+  /**
+   * The outputs whose content the last try left as it was: since before the step (no `since`), or
+   * since the earliest try in an unbroken run of tries that left it the same.
+   */
+  private unchangedOf(inst: InstanceId, outs: readonly string[]): Array<{ path: string; since?: number }> {
+    const h = this.held.get(inst);
+    const done = h ? h.tries.filter((t) => t.after !== undefined) : [];
+    const last = done.at(-1);
+    if (!h || !last) return [];
+    const found: Array<{ path: string; since?: number }> = [];
+    for (const path of outs) {
+      const now = last.after?.[path] ?? null;
+      if (now === null) continue;
+      let i = done.length - 1;
+      while (i > 0 && (done[i - 1]?.after?.[path] ?? null) === now) i--;
+      const first = done[i];
+      if (i === 0 && (h.before?.[path] ?? null) === now) found.push({ path });
+      else if (first && first !== last) found.push({ path, since: first.attempt });
+    }
+    return found;
   }
 
   private wrote(id: string, r: Extract<EngineEvent, { type: 'EffectDone' }>['result']): void {
@@ -1137,6 +1204,7 @@ export class RunFold {
     const outs = outputPaths(outputs, { run: this.core.runId, ...(n !== undefined ? { item: n } : {}), ...(copy !== undefined ? { copy } : {}) });
     const wrote = this.made.get(inst);
     const made = wrote ? outs.filter((o) => wrote.has(o)) : [];
+    const same = this.unchangedOf(inst, made);
     return {
       key,
       name: p.name,
@@ -1150,6 +1218,7 @@ export class RunFold {
       ...(st?.answer ? { gate: { decision: st.answer.answer, ...(st.answer.comment !== undefined ? { comment: st.answer.comment } : {}) } } : {}),
       ...(outs.length ? { outputs: outs } : {}),
       ...(made.length ? { made } : {}),
+      ...(same.length ? { unchanged: same } : {}),
     };
   }
 

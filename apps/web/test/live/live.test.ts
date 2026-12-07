@@ -150,11 +150,12 @@ describe('a tab of the live stream (ADR-0050)', () => {
 });
 
 /** A SharedWorker as a browser may give it: one that answers through a host, fails to load, stays silent, or cannot start. */
-function workerOf(kind: 'answers' | 'fails to load' | 'silent' | 'cannot start', host?: () => Host): { start: NonNullable<LiveEnv['worker']>; made: () => number; fail: () => void } {
+function workerOf(kind: 'answers' | 'fails to load' | 'silent' | 'cannot start', host?: () => Host): { start: NonNullable<LiveEnv['worker']>; made: () => number; fail: () => void; released: () => boolean } {
   let made = 0;
-  const all: Array<{ onerror: ((e: Event) => void) | null }> = [];
+  const all: Array<{ onerror: ((e: Event) => void) | null; port: { onmessage: unknown }; closed: boolean }> = [];
   class Fake {
     onerror: ((e: Event) => void) | null = null;
+    closed = false;
     readonly port: { onmessage: ((e: MessageEvent) => void) | null; start: () => void; close: () => void; postMessage: (m: unknown) => void };
     constructor() {
       if (kind === 'cannot start') throw new Error('blocked by a policy');
@@ -164,7 +165,9 @@ function workerOf(kind: 'answers' | 'fails to load' | 'silent' | 'cannot start',
       const port = {
         onmessage: null as ((e: MessageEvent) => void) | null,
         start: () => undefined,
-        close: () => undefined,
+        close: () => {
+          this.closed = true;
+        },
         postMessage: (m: unknown) => {
           const t = tabMsg(m);
           if (h !== undefined && t !== undefined) h.message(t, (a) => port.onmessage?.({ data: a } as MessageEvent));
@@ -175,7 +178,13 @@ function workerOf(kind: 'answers' | 'fails to load' | 'silent' | 'cannot start',
       if (kind === 'fails to load') queueMicrotask(() => this.onerror?.(new Event('error')));
     }
   }
-  return { start: () => new Fake() as unknown as SharedWorker, made: () => made, fail: () => all.at(-1)?.onerror?.(new Event('error')) };
+  return {
+    start: () => new Fake() as unknown as SharedWorker,
+    made: () => made,
+    fail: () => all.at(-1)?.onerror?.(new Event('error')),
+    // a worker the tab gave up on holds nothing of the tab's: its port is closed and nothing listens to it
+    released: () => all.every((w) => w.closed && w.onerror === null && w.port.onmessage === null),
+  };
 }
 
 /** A BroadcastChannel with no other tab on it, and Web Locks granted at once: this tab leads. */
@@ -225,6 +234,7 @@ describe('a tab finds a way to the live stream that answers (P6-2)', () => {
     c.subscribe('run:r', 0, (f) => got.push(f));
     await updates(g, got);
     expect(states.at(-1)).toEqual({ path: 'direct', skipped: ['the shared worker failed to load', 'this browser has no Web Locks or BroadcastChannel'] });
+    expect(w.released()).toBe(true);
   });
 
   it('a worker that never answers (its script threw, or it is silent) is left after the deadline for the leader way', async () => {
@@ -240,6 +250,7 @@ describe('a tab finds a way to the live stream that answers (P6-2)', () => {
     await updates(g, got);
     expect(states.at(-1)).toEqual({ path: 'leader', skipped: [`the shared worker did not answer within ${String(HELLO_MS / 1000)} s`] });
     expect(g.opens).toBe(1);
+    expect(w.released()).toBe(true);
   });
 
   it('a worker the page may not start is skipped at once; a worker that answers is used, and one that fails later hands its readers on from where they are', async () => {

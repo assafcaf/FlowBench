@@ -10,7 +10,7 @@
 import { randomUUID } from 'node:crypto';
 import { findProgram } from '@flowbench/agent-acp';
 import { checkRuntime } from '@flowbench/contracts';
-import { deploymentOf, dropFirst, readSecretFile, refuseOldSetup } from '@flowbench/service-node';
+import { buildOf, dropFirst, readSecretFile, refuseOldSetup } from '@flowbench/service-node';
 import { acpCheck, acpTurns } from './acp.js';
 import { DEFAULT_HOST, DEFAULT_PORT, assistantConfig } from './config.js';
 import { ASSISTANT_VERSION } from './http.js';
@@ -50,9 +50,8 @@ async function main(): Promise<void> {
     process.exitCode = EX_CONFIG;
     return;
   }
-  const build = deploymentOf(process.env).build;
   const assistant = await startAssistant(cfg, {
-    ...(build !== undefined ? { build } : {}),
+    build: () => buildOf(process.env),
     token,
     runner: acpTurns({ agent: cfg.agent, env: process.env }),
     check: acpCheck({ agent: cfg.agent, env: process.env, cwd: checkFolder(cfg.dataDir) }),

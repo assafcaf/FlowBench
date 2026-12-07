@@ -37,7 +37,7 @@ async function fake(): Promise<string> {
     if (path === '/v1/conversations/c2') { json(409, '{"code":"conflict","message":"Busy.","retryable":false}'); return; }
     if (path === '/v1/conversations/c3/stream') { json(500, 'not json'); return; }
     if (path === '/v1/conversations/c4/stream') { json(500, '{"no":"shape"}'); return; }
-    if (path === '/v1/conversations/c5/stream') { json(401, '{"code":"refused","message":"Bad token.","retryable":false}'); return; }
+    if (path === '/v1/conversations/c5/stream') { json(401, '{"code":"refused","message":"Bad token.","retryable":false,"reason":"token"}'); return; }
     if (path === '/v1/conversations/c6/stream') { json(409, '{"code":"conflict","message":"Busy.","retryable":false,"details":{"x":1}}'); return; }
     if (path === '/v1/conversations/c1/stream') {
       res.writeHead(200, { 'content-type': 'text/event-stream' });

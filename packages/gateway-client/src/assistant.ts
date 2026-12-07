@@ -10,6 +10,7 @@ import type {
   AssistantEvent,
   AssistantEventPage} from '@flowbench/contracts';
 import {
+  asServiceError,
   ASSISTANT_CONTRACT,
   AgentCheck,
   AssistantSettings,
@@ -265,7 +266,7 @@ export class AssistantClient {
       return fail(res.status >= 500 ? 'unavailable' : 'invalid', `The Assistant answered ${String(res.status)} with no error in its contract's shape.`);
     }
     const e = readAnswer(ServiceErrorSchema, json);
-    if (e.ok) return { ok: false, error: { code: e.value.code, message: e.value.message, retryable: e.value.retryable, ...(e.value.details !== undefined ? { details: e.value.details } : {}) } };
+    if (e.ok) return { ok: false, error: asServiceError(e.value) };
     return fail(res.status >= 500 ? 'unavailable' : 'invalid', `The Assistant answered ${String(res.status)} with no error in its contract's shape.`);
   }
 

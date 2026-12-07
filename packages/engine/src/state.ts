@@ -193,8 +193,6 @@ export interface RunState {
   feedback: Map<InstanceId, string>;
   /** Steps an exhausted loop sends the run to, run outside their stage's turn. */
   forced: Set<InstanceId>;
-  /** Instances a loop sent back: a try that finds nothing to change keeps what it wrote before. */
-  rerun: Set<InstanceId>;
   /** Instances by the scope they are in (an index of `insts`, kept by putInst/dropInst). */
   inScope: Map<ScopeId, Set<InstanceId>>;
   /** Scopes by the scope their opener is in (an index of `scopes`, kept by putScope/dropScope). */
@@ -242,7 +240,6 @@ export function emptyState(): RunState {
     notes: new Map(),
     feedback: new Map(),
     forced: new Set(),
-    rerun: new Set(),
     inScope: new Map(),
     kids: new Map(),
     stopped: false,
@@ -667,8 +664,6 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       for (const r of b.resets) forget(s, r);
       s.loops.set(b.loop, b.count);
       s.loopFrom.set(b.loop, b.from);
-      for (const r of b.resets) s.rerun.add(r);
-      s.rerun.add(b.to);
       if (b.feedback !== undefined) s.feedback.set(b.to, b.feedback);
       else s.feedback.delete(b.to);
       break;

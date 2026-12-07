@@ -162,9 +162,10 @@ export function acpRunner(o: AcpRunnerOptions): AcpRunner {
  * answer when it advertises the method, else the exit code of its configured readiness command,
  * else whether it opens a session (AC21: signed in first with a variable it reads, as a turn does;
  * only where it can close it again), else `unknown`. No prompt is sent, so no tokens are spent.
- * Never throws.
+ * `signal` ends a check at once, its agent process with it (the engine stopping must not wait on
+ * a check's deadline). Never throws.
  */
-export async function probeHarness(o: Pick<AcpRunnerOptions, 'env' | 'servers' | 'installed'>, harness: string, cmd: AgentCommand, connect: Connect, cwd: string, deadlineMs = SIGN_IN_DEADLINE_MS, exec: Exec = execExit): Promise<Probed> {
+export async function probeHarness(o: Pick<AcpRunnerOptions, 'env' | 'servers' | 'installed'>, harness: string, cmd: AgentCommand, connect: Connect, cwd: string, deadlineMs = SIGN_IN_DEADLINE_MS, exec: Exec = execExit, signal?: AbortSignal): Promise<Probed> {
   const base = { harness, command: cmd.command, authMethods: [] as string[] };
   if (!(await o.installed(cmd))) return { ...base, found: false, started: false, signIn: 'unknown', signInBy: 'none', reason: `"${cmd.command}" is not on this machine.` };
   let conn: Connection | undefined;
@@ -173,13 +174,19 @@ export async function probeHarness(o: Pick<AcpRunnerOptions, 'env' | 'servers' |
   // no agent, role or run yet: the turn variables are empty, so a command that names them still starts
   const vars: TurnVars = { agent: '', cwd, roleFile: '', role: '' };
   let init: InitializeResponse;
+  let onAbort: (() => void) | undefined;
   try {
+    if (signal?.aborted === true) throw new Error('the engine is stopping');
     conn = connect(client({ name: 'flowbench-engine' }), { command: fillVars(cmd.command, vars), args: cmd.args.map((x) => fillVars(x, vars)), cwd, env: env() });
     const c = conn;
     const late = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
         reject(new Error(`it did not answer within ${String(Math.round(deadlineMs / 1000))} s`));
       }, deadlineMs);
+      onAbort = () => {
+        reject(new Error('the engine is stopping'));
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
     });
     const race = <T>(p: Promise<T>): Promise<T> => Promise.race([p, c.exited, late]);
     init = await race(c.agent.request(methods.agent.initialize, { protocolVersion: PROTOCOL_VERSION, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: 'flowbench-engine', version: '0.1.0' } }));
@@ -201,7 +208,7 @@ export async function probeHarness(o: Pick<AcpRunnerOptions, 'env' | 'servers' |
       return { ...seen, signIn, signInBy: 'agent', ...(signIn === 'unknown' ? { reason: 'its answer to "are you signed in?" was not one FlowBench knows' } : {}) };
     }
     if (cmd.readiness !== undefined) {
-      const code = await exec({ command: cmd.readiness.command, args: cmd.readiness.args, cwd, env: env() }, deadlineMs);
+      const code = await race(exec({ command: cmd.readiness.command, args: cmd.readiness.args, cwd, env: env() }, deadlineMs, signal));
       return code === 0 ? { ...seen, signIn: 'signed-in', signInBy: 'command' } : { ...seen, signIn: code === undefined ? 'unknown' : 'signed-out', signInBy: 'command', ...(code === undefined ? { reason: `its readiness command "${cmd.readiness.command}" could not run or did not end in time` } : {}) };
     }
     // AC21: the path a turn takes, with nothing in it: a session opened in the readiness folder (signed in
@@ -228,28 +235,34 @@ export async function probeHarness(o: Pick<AcpRunnerOptions, 'env' | 'servers' |
     return { ...base, found: true, started: false, signIn: 'unknown', signInBy: 'none', reason: `it did not start: ${message(e)}` };
   } finally {
     if (timer !== undefined) clearTimeout(timer);
+    if (onAbort !== undefined) signal?.removeEventListener('abort', onAbort);
     conn?.close();
   }
 }
 
 /** Runs a program to its end and answers its exit code; undefined when it could not start or ran past the deadline. */
-export type Exec = (l: Launch, deadlineMs: number) => Promise<number | undefined>;
+export type Exec = (l: Launch, deadlineMs: number, signal?: AbortSignal) => Promise<number | undefined>;
 
 /** `Exec` with a real process: no shell, output thrown away. */
-export const execExit: Exec = (l, deadlineMs) =>
+export const execExit: Exec = (l, deadlineMs, signal) =>
   new Promise((resolve) => {
     const proc = spawn(l.command, l.args, { cwd: l.cwd, env: l.env, stdio: 'ignore', windowsHide: true });
-    const timer = setTimeout(() => {
-      proc.kill();
-      resolve(undefined);
-    }, deadlineMs);
-    proc.on('error', () => {
+    const end = (code: number | undefined): void => {
       clearTimeout(timer);
-      resolve(undefined);
+      signal?.removeEventListener('abort', stop);
+      resolve(code);
+    };
+    const stop = (): void => {
+      proc.kill();
+      end(undefined);
+    };
+    const timer = setTimeout(stop, deadlineMs);
+    signal?.addEventListener('abort', stop, { once: true });
+    proc.on('error', () => {
+      end(undefined);
     });
     proc.on('exit', (code) => {
-      clearTimeout(timer);
-      resolve(code ?? undefined);
+      end(code ?? undefined);
     });
   });
 

@@ -110,18 +110,25 @@ describe('readiness compares contracts on every check (ADR-0055)', () => {
     expect(await probeService('assistant', 'http://127.0.0.1:1', [ASSISTANT_CONTRACT])).toMatchObject({ name: 'assistant', ok: false, reason: expect.stringMatching(/^The Assistant at http:\/\/127\.0\.0\.1:1 does not answer/) as string });
   });
 
-  it('a service that is not ready says why in its own words; an image built from another commit than the Gateway\'s is named (ADR-0055 item 5)', async () => {
+  it('a service that is not ready says why in its own words; code from another commit than the Gateway\'s is named (ADR-0055 item 5)', async () => {
     const refusing = await at({ service: 'engine', version: '0.1.0', ready: false, checks: [{ name: 'deployment', ok: false, reason: 'FlowBench was updated but started with its old setup: run npm run docker:dev again.' }] }, 503);
     const other = await at({ ...readyz([ENGINE_API_CONTRACT]), build: 'a'.repeat(40) });
+    // dev mode: the image is older, the synced code is the Gateway's
+    const synced = await at({ ...readyz([ENGINE_API_CONTRACT]), build: 'a'.repeat(40), image: 'a'.repeat(40), code: 'b'.repeat(40) });
     try {
       expect(await refusing.probe([ENGINE_API_CONTRACT])).toEqual({ name: 'engine', ok: false, reason: 'The engine is not ready: FlowBench was updated but started with its old setup: run npm run docker:dev again.' });
-      expect(await probeService('engine', other.url, [ENGINE_API_CONTRACT], 'b'.repeat(40))).toEqual({ name: 'engine', ok: false, reason: 'The engine\'s image was built from aaaaaaa, the Gateway\'s from bbbbbbb: run npm run docker:up (or npm run docker:dev) again, so every image is built from the same checkout.' });
-      expect(await probeService('engine', other.url, [ENGINE_API_CONTRACT], 'a'.repeat(40))).toEqual({ name: 'engine', ok: true });
+      // a reader of the older answer (build only) compares that
+      expect(await probeService('engine', other.url, [ENGINE_API_CONTRACT], { image: 'b'.repeat(40), code: 'b'.repeat(40) })).toEqual({ name: 'engine', ok: false, reason: 'The engine runs code from aaaaaaa, the Gateway from bbbbbbb: run npm run update, so every service runs the same checkout.' });
+      expect(await probeService('engine', other.url, [ENGINE_API_CONTRACT], { image: 'a'.repeat(40) })).toEqual({ name: 'engine', ok: true });
+      // the same code in two images is no mix; another code is, whatever the images
+      expect(await probeService('engine', synced.url, [ENGINE_API_CONTRACT], { image: 'c'.repeat(40), code: 'b'.repeat(40) })).toEqual({ name: 'engine', ok: true });
+      expect(await probeService('engine', synced.url, [ENGINE_API_CONTRACT], { image: 'a'.repeat(40), code: 'a'.repeat(40) })).toMatchObject({ ok: false, reason: expect.stringContaining('runs code from bbbbbbb, the Gateway from aaaaaaa') as string });
       // off containers nobody names a build: nothing to compare
       expect(await probeService('engine', other.url, [ENGINE_API_CONTRACT])).toEqual({ name: 'engine', ok: true });
     } finally {
       await refusing.close();
       await other.close();
+      await synced.close();
     }
   });
 });

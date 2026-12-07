@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { HEALTH_PATHS, NODE_MINIMUM, Probe, Readiness, checkRuntime, readConfig, readiness } from '../src/index.js';
+import { HEALTH_PATHS, NODE_MINIMUM, Probe, Readiness, buildFields, buildText, checkRuntime, readConfig, readiness, runsCode } from '../src/index.js';
 
 describe('the runtime check', () => {
   it('accepts the minimum and every later release', () => {
@@ -125,5 +125,38 @@ describe('health probes', () => {
   it('requires a reason for a failing check', () => {
     expect(Probe.safeParse({ name: 'store', ok: false }).success).toBe(false);
     expect(Probe.safeParse({ name: 'store', ok: false, reason: 'locked' }).success).toBe(true);
+  });
+});
+
+describe('the commits a service runs (ADR-0055 item 5)', () => {
+  const A = 'a'.repeat(40);
+  const B = 'b'.repeat(40);
+
+  it('names the image as build and image, and the code apart from it', () => {
+    expect(buildFields({})).toEqual({});
+    expect(buildFields({ image: A })).toEqual({ build: A, image: A });
+    expect(buildFields({ image: A, code: B })).toEqual({ build: A, image: A, code: B });
+    expect(buildFields({ code: B })).toEqual({ code: B });
+  });
+
+  it('compares services by the code they run, falling back to the image and the older build', () => {
+    expect(runsCode({ image: A, code: B })).toBe(B);
+    expect(runsCode({ image: A })).toBe(A);
+    expect(runsCode({ build: A })).toBe(A);
+    expect(runsCode({})).toBeUndefined();
+  });
+
+  it('says "dev sync" only when the code moved ahead of its image', () => {
+    expect(buildText({})).toBeUndefined();
+    expect(buildText({ image: A })).toBe('code aaaaaaa');
+    expect(buildText({ build: A })).toBe('code aaaaaaa');
+    expect(buildText({ code: B })).toBe('code bbbbbbb');
+    expect(buildText({ image: A, code: B })).toBe('code bbbbbbb (image aaaaaaa, dev sync)');
+    expect(buildText({ image: 'local', code: 'local' })).toBe('code local');
+  });
+
+  it('puts the commits on the readiness answer', () => {
+    const r = readiness('engine', '1.0.0', [], ['engine/1.0'], { image: A, code: B });
+    expect(r.ok && Readiness.parse(r.value)).toMatchObject({ build: A, image: A, code: B });
   });
 });

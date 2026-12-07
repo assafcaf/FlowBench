@@ -19,11 +19,11 @@ describe('the engine at its edges', () => {
     }
   });
 
-  it('names the commit its image was built from on /readyz, and leaves it out when nobody said (ADR-0055)', async () => {
-    const built = await engine({ build: 'abc1234' });
+  it('names the commits of its image and of the code it runs on /readyz, and leaves them out when nobody said (ADR-0055)', async () => {
+    const built = await engine({ build: { image: 'abc1234', code: 'def5678' } });
     const plain = await engine();
     try {
-      expect(await (await fetch(`${built.url}/readyz`)).json()).toMatchObject({ service: 'engine', build: 'abc1234' });
+      expect(await (await fetch(`${built.url}/readyz`)).json()).toMatchObject({ service: 'engine', build: 'abc1234', image: 'abc1234', code: 'def5678' });
       expect(await (await fetch(`${plain.url}/readyz`)).json()).not.toHaveProperty('build');
     } finally {
       await built.close();

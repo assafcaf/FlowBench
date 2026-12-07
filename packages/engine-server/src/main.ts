@@ -14,7 +14,7 @@ import { findPython } from '@flowbench/engine-node';
 import { DEFAULT_HOST, DEFAULT_PORT, engineConfig } from './config.js';
 import { ENGINE_VERSION } from './http.js';
 import { machineOf } from './machine.js';
-import { deploymentOf, dropFirst, readSecretFile, refuseOldSetup } from '@flowbench/service-node';
+import { buildOf, dropFirst, readSecretFile, refuseOldSetup } from '@flowbench/service-node';
 import { startEngine, type Every } from './server.js';
 
 const EX_CONFIG = 78;
@@ -65,9 +65,8 @@ async function main(): Promise<void> {
   const machine = machineOf(cfg, process.env, process.platform);
   const make = (secretsOf: (call: string) => ReadonlyMap<string, string>) =>
     acpRunner({ setup: machine, servers: cfg.servers, secretsOf, env: process.env, installed: async (a) => (await findProgram(a.command, process.env, process.platform)) !== undefined });
-  const build = deploymentOf(process.env).build;
   const engine = await startEngine(cfg, {
-    ...(build !== undefined ? { build } : {}),
+    build: () => buildOf(process.env),
     runner: (calls) => make((id) => calls.of(id)).run,
     runnerReady: () => make(() => new Map()).ready(),
     machine,

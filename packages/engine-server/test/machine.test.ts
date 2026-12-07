@@ -47,7 +47,7 @@ describe('the machine (ADR-0046, ES29)', () => {
     const m = machine({
       probe: (harness, cmd, cwd) => {
         probes += 1;
-        return readyProbe(harness, cmd, cwd);
+        return readyProbe(harness, cmd, cwd, new AbortController().signal);
       },
     });
     await m.readiness();
@@ -78,7 +78,7 @@ describe('the machine (ADR-0046, ES29)', () => {
     const m = machine({
       probe: (harness, cmd, cwd) => {
         probes += 1;
-        return new Promise((r) => (done = () => void readyProbe(harness, cmd, cwd).then(r)));
+        return new Promise((r) => (done = () => void readyProbe(harness, cmd, cwd, new AbortController().signal).then(r)));
       },
     });
     const both = Promise.all([m.readiness({ fresh: true }), m.readiness({ fresh: true })]);
@@ -139,5 +139,25 @@ describe('the machine (ADR-0046, ES29)', () => {
     } finally {
       m.close();
     }
+  });
+
+  it('a stopping engine ends its checks in flight at once: an agent that does not answer cannot keep it alive', async () => {
+    let seen: AbortSignal | undefined;
+    const m = machine({
+      probe: (harness, cmd, _cwd, signal) => {
+        seen = signal;
+        return new Promise((r) => {
+          signal.addEventListener('abort', () => { r({ harness, command: cmd.command, found: true, started: false, authMethods: [], signIn: 'unknown', signInBy: 'none', reason: 'it did not start: the engine is stopping' }); });
+        });
+      },
+    });
+    const checking = m.readiness({ fresh: true });
+    expect(m.closed()).toBe(false);
+    m.close();
+    expect(seen?.aborted).toBe(true);
+    expect(m.closed()).toBe(true);
+    // the check ends; what it would have read from the closed store is refused, never awaited forever
+    await expect(checking).rejects.toThrow();
+    m.close();
   });
 });

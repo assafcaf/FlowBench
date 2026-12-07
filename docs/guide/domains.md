@@ -4,7 +4,7 @@ For each domain: what is built and why, where the code is, what to read, the dec
 
 ## Engine and run execution (FLOW-32)
 
-Runs a published version on a repository. Each run is an append-only event log. A pure fold gives its state, and one scheduler decides what happens next. Workers do the side effects (git, scripts, agent turns over ACP) and report facts back. The engine runs in its own process behind the Gateway. It works in its own clone of the repository, lays the harness over the run branch as an overlay, and never writes the person's working tree. Halts resume through one command. Continue starts a new run from an ended run's last commit and carries unchanged steps. Run controls (ADR-0060) and machine capacity (ADR-0061) are being built.
+Runs a published version on a repository. Each run is an append-only event log. A pure fold gives its state, and one scheduler decides what happens next. Workers do the side effects (git, scripts, agent turns over ACP) and report facts back. The engine runs in its own process behind the Gateway. It works in its own clone of the repository, lays the harness over the run branch as an overlay, and never writes the person's working tree. Halts resume through one command. Continue starts a new run from an ended run's last commit and carries unchanged steps.
 
 **Code:** [`packages/engine`](../../packages/engine), [`packages/engine-node`](../../packages/engine-node), [`packages/engine-server`](../../packages/engine-server), [`packages/agent-acp`](../../packages/agent-acp)
 
@@ -144,7 +144,7 @@ Agents are ACP programs named in configuration: Claude Code, Codex and Pi, one A
 
 - Server tokens stay in the engine's environment, never in an agent's reach.
 - Codex runs no hooks headless, so an agent with hooks on Codex is refused (T10).
-- Real ACP transcripts are pinned as test fixtures. Codex and Pi ones are still owed.
+- Real ACP transcripts are pinned as test fixtures; a change to how a harness reports must keep them passing.
 
 ## Platform: services, contracts and Docker (FLOW-36)
 

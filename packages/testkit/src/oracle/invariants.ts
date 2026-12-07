@@ -539,6 +539,10 @@ export function checkRun(input: OracleInput): OracleReport {
           if (n > 0) deliveries.set(k, n - 1);
         }
         break;
+      case 'RunControlled':
+        // ADR-0060: a control paces a live run; an ended run has nothing left to pace
+        if (ended !== undefined) bad('honest-status', seq, 'a run control after the run ended');
+        break;
       case 'WorkCommitted':
         // a person's commit of an ended run's work: a fact about its branch, after the end only
         if (ended === undefined) bad('honest-status', seq, 'a commit of the work of a run that has not ended');
@@ -719,6 +723,7 @@ export function outcomeOf(events: readonly unknown[]): { ended?: string; done: s
       case 'Resumed':
       case 'RunFaulted':
       case 'WorkCommitted':
+      case 'RunControlled':
         break;
     }
   }

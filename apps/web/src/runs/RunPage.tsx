@@ -28,6 +28,7 @@ import { useVersions, versionOf } from '../store/versions';
 import { BuildNote } from '../versions/VersionsPage';
 import { Workspace } from './Workspace';
 import { CommitWork } from './CommitWork';
+import { RunControls } from './RunControls';
 import { runName } from './history';
 import { TalkPanel } from './TalkPanel';
 import { RunReview } from './RunReview';
@@ -362,6 +363,7 @@ export function RunPage({ rid, item, review }: { rid: string; item?: string; rev
         }
       />
       {run.note && !open.length && !review ? <p className="fb-rnote">{run.note}</p> : null}
+      {(run.controls?.length ?? 0) > 0 && !isFinished(run.state) && !review ? <RunControls run={run} /> : null}
       {(run.uncommitted || run.committed) && !run.imported && !review ? <CommitWork key={rid} run={run} /> : null}
       {review ? (
         <RunReview

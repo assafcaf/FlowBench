@@ -129,6 +129,7 @@ export function openOf(events: readonly LogEvent[]): { items: OpenItem[]; halted
         ended = 'faulted';
         break;
       case 'WorkCommitted':
+      case 'RunControlled':
       case 'RunStarted':
       case 'ScopeOpened':
       case 'ScopeEnded':

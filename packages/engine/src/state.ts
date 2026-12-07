@@ -3,7 +3,7 @@
  * it is pure: the same events always give the same state. Every reader (the scheduler, the run
  * page, the terminal, MCP) reads this, so none can disagree (docs/engine-spec.md §State).
  */
-import { EMPTY_PLAN, type Binding, type RunLayout, type RunPlace, type EffectInput, type EffectResult, type EngineEvent, type EngineEventBody, type HaltAction, type HaltKind, type InstanceId, type PlanLoop, type PlanRoute, type PlanStep, type RunPlanContract, type RunFilesTracked, type RunStatus, type ScopeId, type WorkReading } from '@flowbench/contracts';
+import { EMPTY_PLAN, type Binding, type ControlChange, type RunPriority, type RunLayout, type RunPlace, type EffectInput, type EffectResult, type EngineEvent, type EngineEventBody, type HaltAction, type HaltKind, type InstanceId, type PlanLoop, type PlanRoute, type PlanStep, type RunPlanContract, type RunFilesTracked, type RunStatus, type ScopeId, type WorkReading } from '@flowbench/contracts';
 import { EngineFault, must } from './fault.js';
 import { childScope, instId, opened, openerOf, parseInst, scopeChain, within } from './ids.js';
 
@@ -152,6 +152,101 @@ export interface EffectState {
   started?: boolean;
 }
 
+/**
+ * The run controls in force (ADR-0060): when the run's steps start, never what runs. `cap` (the
+ * run) and `stepCaps` (by step key, `<workflow>.<step id>`) are at most so many at once; `held`
+ * are copies (an instance or a scope) that wait until released. Read by the machine's scheduler.
+ */
+export interface RunControls {
+  cap?: number;
+  stepCaps: Map<string, number>;
+  paused: boolean;
+  held: Set<string>;
+  priority: RunPriority;
+}
+
+/** One `RunControlled` as the run keeps it: by the seq it was set at, for its Undo. */
+export interface ControlSet {
+  seq: number;
+  at: string;
+  change: ControlChange;
+  prior: ControlChange;
+  by?: string;
+  /** The seq of the control this one undid. */
+  undoes?: number;
+  /** Undone by the control set at this seq. */
+  undoneBy?: number;
+  /** A later control changed the same setting: this one is no longer what stands. */
+  replacedBy?: number;
+}
+
+export const noControls = (): RunControls => ({ stepCaps: new Map(), paused: false, held: new Set(), priority: 'normal' });
+
+/** Which setting a change is about: one cap (the run's or a step's), the pause, one copy's hold, the priority. */
+export function controlSetting(c: ControlChange): string {
+  switch (c.what) {
+    case 'cap':
+      return `cap|${c.step ?? ''}`;
+    case 'pause':
+      return 'pause';
+    case 'hold':
+      return `hold|${c.copy}`;
+    case 'priority':
+      return 'priority';
+  }
+}
+
+/** The setting `c` is about, as it stands now in `k`: what a change to it replaces. */
+export function standing(k: RunControls, c: ControlChange): ControlChange {
+  switch (c.what) {
+    case 'cap':
+      return { what: 'cap', ...(c.step !== undefined ? { step: c.step } : {}), at: (c.step !== undefined ? k.stepCaps.get(c.step) : k.cap) ?? null };
+    case 'pause':
+      return { what: 'pause', paused: k.paused };
+    case 'hold':
+      return { what: 'hold', copy: c.copy, held: k.held.has(c.copy) };
+    case 'priority':
+      return { what: 'priority', priority: k.priority };
+  }
+}
+
+/** `k` with `c` in force. */
+export function putControl(k: RunControls, c: ControlChange): void {
+  switch (c.what) {
+    case 'cap':
+      if (c.step === undefined) {
+        if (c.at === null) delete k.cap;
+        else k.cap = c.at;
+      } else if (c.at === null) k.stepCaps.delete(c.step);
+      else k.stepCaps.set(c.step, c.at);
+      return;
+    case 'pause':
+      k.paused = c.paused;
+      return;
+    case 'hold':
+      if (c.held) k.held.add(c.copy);
+      else k.held.delete(c.copy);
+      return;
+    case 'priority':
+      k.priority = c.priority;
+      return;
+  }
+}
+
+/** Whether two changes set the same setting to the same value. */
+export function sameControl(a: ControlChange, b: ControlChange): boolean {
+  switch (a.what) {
+    case 'cap':
+      return b.what === 'cap' && a.step === b.step && a.at === b.at;
+    case 'pause':
+      return b.what === 'pause' && a.paused === b.paused;
+    case 'hold':
+      return b.what === 'hold' && a.copy === b.copy && a.held === b.held;
+    case 'priority':
+      return b.what === 'priority' && a.priority === b.priority;
+  }
+}
+
 export interface RunState {
   runId: string;
   plan: RunPlanContract;
@@ -222,6 +317,9 @@ export interface RunState {
   keys: Map<string, EngineEventBody['type']>;
   /** The root's end, waiting for what the repository holds (the `work` effect). */
   rootEnd?: string;
+  /** ADR-0060: the run controls in force, and each one set, by its seq. */
+  controls: RunControls;
+  controlled: Map<number, ControlSet>;
 }
 
 export function emptyState(): RunState {
@@ -256,6 +354,8 @@ export function emptyState(): RunState {
     stopped: false,
     carried: new Set(),
     keys: new Map(),
+    controls: noControls(),
+    controlled: new Map(),
   };
 }
 
@@ -784,6 +884,25 @@ export function apply(s: RunState, e: EngineEvent): RunState {
     case 'RunFaulted':
       s.faulted = b.why;
       break;
+    case 'RunControlled': {
+      // ADR-0060: when steps start, never what runs; the scheduler reads `controls`
+      if (!s.runId) broken(s, e, 'sets a control on a run that has not started');
+      if (s.ended) broken(s, e, 'sets a control on a run that has ended');
+      if (controlSetting(b.change) !== controlSetting(b.prior)) broken(s, e, 'replaces a control of another setting');
+      if (!sameControl(b.prior, standing(s.controls, b.change))) broken(s, e, `replaces ${JSON.stringify(b.prior)}, which is not what stands`);
+      if (b.undoes !== undefined) {
+        const was = s.controlled.get(b.undoes);
+        // an undo is a fact of its own, which nothing undoes again: the person sets the control anew
+        if (!was || was.undoes !== undefined || was.undoneBy !== undefined || was.replacedBy !== undefined) broken(s, e, `undoes the control set at ${String(b.undoes)}, which is not one that stands`);
+        if (!sameControl(b.change, was.prior)) broken(s, e, `undoes the control set at ${String(b.undoes)} with another value than it replaced`);
+        was.undoneBy = e.seq;
+      }
+      const setting = controlSetting(b.change);
+      for (const c of s.controlled.values()) if (c.seq !== b.undoes && c.undoneBy === undefined && c.replacedBy === undefined && controlSetting(c.change) === setting) c.replacedBy = e.seq;
+      putControl(s.controls, b.change);
+      s.controlled.set(e.seq, { seq: e.seq, at: e.at, change: b.change, prior: b.prior, ...(b.by !== undefined ? { by: b.by } : {}), ...(b.undoes !== undefined ? { undoes: b.undoes } : {}) });
+      break;
+    }
     case 'WorkCommitted':
       // a fact about the run's branch, never a move of the run: it stays as it ended (QA P11-1)
       if (!s.ended) broken(s, e, 'commits the work of a run that has not ended');

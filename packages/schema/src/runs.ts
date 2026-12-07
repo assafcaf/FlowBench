@@ -213,6 +213,18 @@ export interface RunView extends RunSummary {
    *  `<wf>.<step>`: the name the plan gave it when the run was compiled (ADR-0052). Absent for a
    *  run imported from before the plan (its step rows carry its names). */
   names?: Record<string, string>;
+  /** The run controls in force (ADR-0060): when its steps start, set by a person through the run's orchestrator. Absent when none is. */
+  controls?: RunControlView[];
+}
+
+/** One run control in force (ADR-0060), in words, with the seq to undo it by when it can be undone. */
+export interface RunControlView {
+  /** Which setting: `cap|` (the run), `cap|<wf>.<step>`, `pause`, `hold|<copy>`, `priority`. */
+  setting: string;
+  text: string;                // "At most 2 at once", "At most 1 at once in Slices", "New starts paused", "Slices · 2 held", "Priority high"
+  at: string;                  // when it was set
+  by?: string;                 // who set it
+  undo?: number;               // the seq of the control that set it: `control {undo}` puts back what it replaced. Absent when an undo put it back.
 }
 
 export interface TranscriptLine {

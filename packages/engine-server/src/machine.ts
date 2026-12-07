@@ -13,7 +13,7 @@
 import { chmodSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import Database from 'better-sqlite3';
-import { SetupHarness, type HarnessReadiness, type MachineReadiness, type PlanServer, type ProgramReadiness, type ReadinessAsk, type SecretReadiness, type ServerFacts, type SetupView, type ToolServerCheck } from '@flowbench/contracts';
+import { SetupHarness, tokenReach, usesRepository, type HarnessReadiness, type MachineReadiness, type PlanServer, type ProgramReadiness, type ReadinessAsk, type SecretReadiness, type ServerFacts, type SetupView, type ToolServerCheck } from '@flowbench/contracts';
 import { join } from 'node:path';
 import { AgentCommand, agentEnv, agentsByHarness, asPlanServer, checkServer, envRefsOf, fillEnv, fillParams, findProgram, harnessOf, probeHarness, serverFacts, specOf, spawnAgent, ToolChecks, type AgentCommands, type MachineSetup, type Probed, type ServerDefs, type ToolCheck, type ToolServerSpec } from '@flowbench/agent-acp';
 import type { EngineConfig } from './config.js';
@@ -216,8 +216,11 @@ export class Machine implements MachineSetup {
     const names = [...new Set([...(ask.secrets ?? []), ...this.o.servers.flatMap((x) => x.secrets), ...this.o.store.secretNames()])];
     const secrets: SecretReadiness[] = names.map((name) => {
       const inStore = this.o.store.secret(name) !== undefined;
-      const present = this.value(name) !== undefined;
-      return { name, present, ...(present ? { from: inStore ? ('setup' as const) : ('environment' as const) } : {}) };
+      const value = this.value(name);
+      if (value === undefined) return { name, present: false };
+      // ADR-0047 amendment 1: what the value's shape says it reaches, never the value
+      const reach = tokenReach(value);
+      return { name, present: true, from: inStore ? ('setup' as const) : ('environment' as const), ...(reach !== undefined ? { reach } : {}) };
     });
     const programs: ProgramReadiness[] = await Promise.all([...new Set([...(ask.programs ?? []), ...this.o.servers.flatMap((x) => (x.program === undefined ? [] : [x.program]))])].map(async (command) => ({ command, found: await this.o.programFound(command) })));
     const toolChecks = ask.tools === undefined ? undefined : await Promise.all(ask.tools.servers.map((x) => this.toolCheck(x.server, x.def, ask.tools?.check ?? 'kept')));
@@ -233,9 +236,12 @@ export class Machine implements MachineSetup {
   private async toolCheck(server: string, def: PlanServer, check: 'kept' | 'due' | 'now'): Promise<ToolServerCheck> {
     const tools = this.o.tools;
     const own = this.o.defs?.[server];
+    const used = own !== undefined ? asPlanServer(own) : def;
+    // ADR-0047 amendment 1: a server limited to a run's repository has no repository until a run gives it one
+    if (usesRepository(used)) return { server, state: 'unchecked', reason: "it is limited to each run's repository, so the step that needs it checks it" };
     let spec: ToolServerSpec;
     try {
-      spec = specOf(server, own !== undefined ? asPlanServer(own) : def, (v) => fillParams(fillEnv(v, (n) => this.value(n), server, { cwd: this.o.cwd, slots: this.folderSlots() }), new Map(), true));
+      spec = specOf(server, used, (v) => fillParams(fillEnv(v, (n) => this.value(n), server, { cwd: this.o.cwd, slots: this.folderSlots() }), new Map(), true));
     } catch (e) {
       return { server, state: 'unchecked', reason: `it is checked before the step that needs it: ${e instanceof Error ? e.message : String(e)}` };
     }

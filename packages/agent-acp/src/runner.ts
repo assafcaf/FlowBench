@@ -507,15 +507,15 @@ export function canSteer(init: InitializeResponse): boolean {
  * The MCP servers of one turn (ADR-0047): exactly the ones it is given (`TurnCall.servers`: its
  * bound needs', named as the need, and its agent's own plugins'), each as the plan pins it, unless
  * this machine overrides that server by name (FLOWBENCH_ENGINE_SERVERS, e.g. a local path to its
- * program). Its `${NAME}`s are filled from the machine's setup, its `{param:…}` from the turn's
+ * program). Its `${NAME}`s are filled from the machine's setup (`${FLOWBENCH_REPOSITORY}` from the run), its `{param:…}` from the turn's
  * secrets. A turn of a plan made before servers were pinned names only bindings: those are the
  * machine's own. A server nobody defines, or one the agent cannot reach (a remote server to an
  * agent that takes only local ones), fails the turn naming it.
  */
-export function serversFor(defs: ServerDefs, c: Pick<TurnCall, 'bindings' | 'servers'> & { cwd?: string; agent?: Pick<AgentCommand, 'toolServers' | 'folderSlots'> }, init: InitializeResponse, secrets: ReadonlyMap<string, string>, value: (name: string) => string | undefined): McpServer[] {
+export function serversFor(defs: ServerDefs, c: Pick<TurnCall, 'bindings' | 'servers' | 'repository'> & { cwd?: string; agent?: Pick<AgentCommand, 'toolServers' | 'folderSlots'> }, init: InitializeResponse, secrets: ReadonlyMap<string, string>, value: (name: string) => string | undefined): McpServer[] {
   const folder = c.cwd === undefined ? undefined : { cwd: c.cwd, slots: c.agent?.folderSlots ?? [] };
   const given: NonNullable<TurnCall['servers']> = c.servers ?? (c.bindings ?? []).flatMap((b) => b.servers.map((server, i) => ({ as: i ? `${b.capability}-${String(i + 1)}` : b.capability, server })));
-  const fill = (v: string, server: string) => fillParams(fillEnv(v, value, server, folder), secrets, true);
+  const fill = (v: string, server: string) => fillParams(fillEnv(v, value, server, folder, c.repository), secrets, true);
   const remote = toolServersOf(c.agent ?? {}, init) === 'http';
   const takes = init.agentCapabilities?.mcpCapabilities;
   return given.map((g): McpServer => {

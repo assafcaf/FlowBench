@@ -261,21 +261,25 @@ export class Gateway {
     if (!plan.ok) return plan;
     const workflow = req.workflow ?? plan.value.root;
     if (plan.value.plan.workflows[workflow]?.isRoot !== true) return fail('invalid', `${req.project} v${String(req.version)} cannot start "${workflow}" on its own.`);
-    const problems = await this.d.engine.check({ repo: req.repo, plan: plan.value.plan, bindings: req.bindings });
-    if (!problems.ok) return problems;
-    if (this.d.compiler === undefined) return ok({ ok: problems.value.length === 0, problems: problems.value });
+    const checked = await this.d.engine.check({ repo: req.repo, plan: plan.value.plan, bindings: req.bindings });
+    if (!checked.ok) return checked;
+    const { problems } = checked.value;
+    // ADR-0047 amendment 1: what the person consents to by starting, as the engine reads it
+    const consent = { ...(checked.value.credentials !== undefined ? { credentials: checked.value.credentials } : {}), ...(checked.value.repository !== undefined ? { repository: checked.value.repository } : {}) };
+    if (this.d.compiler === undefined) return ok({ ok: problems.length === 0, problems, ...consent });
     const planned = await this.dressOf(req.project, req.version, plan.value.harness, { repo: req.repo, at: req.at, ...(req.dress !== undefined ? { dress: req.dress } : {}) });
     if (!planned.ok) {
       // a repository the engine cannot read, a branch it does not have: one more reason, in the same list
       if (planned.error.code === 'unavailable') return planned;
-      return ok({ ok: false, problems: [...problems.value, planned.error.message] });
+      return ok({ ok: false, problems: [...problems, planned.error.message], ...consent });
     }
     const d = planned.value;
     const stop = whyNot(d);
     return ok({
-      ok: problems.value.length === 0 && stop === undefined,
+      ok: problems.length === 0 && stop === undefined,
       commit: d.commit,
-      problems: problems.value,
+      problems,
+      ...consent,
       dress: { harness: d.harness, ...(d.replaced !== undefined ? { replaced: d.replaced } : {}), files: d.files, conflicts: d.conflicts, blockers: d.blockers },
     });
   }

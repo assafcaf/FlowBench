@@ -22,6 +22,7 @@ import {
   RunPageQuery,
   RepoRead,
   StartCheck,
+  type StartCheckAnswer,
   ReadinessAsk,
   HarnessId,
   SecretName,
@@ -61,7 +62,7 @@ export interface ApiOptions {
   /** 1.11 (ADR-0056): fetch a repository into the engine's clone and read what a dress plan reads at a commit or branch. */
   read: (r: RepoRead) => Promise<Result<RepoReadAnswer>>;
   /** 1.11 (ADR-0048 item 3): why this engine could not start a run of a plan on a repository with its bindings now; admission runs the same. */
-  check: (c: StartCheck) => Promise<string[]>;
+  check: (c: StartCheck) => Promise<StartCheckAnswer>;
   /** ADR-0046: the machine's setup and readiness (`/v1/readiness`, `/v1/setup`). */
   machine: Machine;
   /** Readiness checks besides the host's own (the agent runner). */
@@ -135,7 +136,7 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
     if (body === ANSWERED) return body;
     const c = check(StartCheck, body.json);
     if (!c.ok) return error(res, c.error);
-    return send(res, 200, { problems: await o.check(c.value) });
+    return send(res, 200, await o.check(c.value));
   }
 
   if (path === '/v1/commands') {

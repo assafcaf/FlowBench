@@ -8,7 +8,7 @@
  * engine's admit all call it, so a start is refused for exactly the reasons the screens showed.
  */
 import { z } from 'zod';
-import { SignInState } from './engine-api.js';
+import { SignInState, type RunCredential } from './engine-api.js';
 import { PlanServer } from './runplan.js';
 
 const name = z.string().min(1).max(200);
@@ -67,7 +67,13 @@ export const HarnessReadiness = z.strictObject({
 });
 export type HarnessReadiness = z.infer<typeof HarnessReadiness>;
 
-export const SecretReadiness = z.strictObject({ name: SecretName, present: z.boolean(), from: SetupSource.optional() });
+export const SecretReadiness = z.strictObject({
+  name: SecretName,
+  present: z.boolean(),
+  from: SetupSource.optional(),
+  /** (engine-api 1.15) What its value's shape says it reaches, where the shape tells (`TOKEN_SHAPES`): a warning, never the value. */
+  reach: z.string().min(1).max(200).optional(),
+});
 export type SecretReadiness = z.infer<typeof SecretReadiness>;
 
 export const ProgramReadiness = z.strictObject({ command: name, found: z.boolean() });
@@ -91,12 +97,54 @@ export type ServerFacts = z.infer<typeof ServerFacts>;
  */
 export const SLOT = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g;
 export const STEP_DIR_SLOT = 'FLOWBENCH_STEP_DIR';
+/**
+ * ADR-0047 amendment 1 (QA P15-6): the run's repository as `owner/name`, filled by the engine for
+ * the run it serves (`RunStarted.repository`). A server whose definition uses it can limit itself
+ * to that repository; never a secret.
+ */
+export const REPOSITORY_SLOT = 'FLOWBENCH_REPOSITORY';
+/** A repository as a host names it: `owner/name` (a group path, `group/sub/name`, too). */
+export const RepositoryName = z.string().regex(/^[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)+$/).max(300);
+
+/** Slots the engine fills itself, never a secret the machine holds. */
+const PLATFORM_SLOTS: ReadonlySet<string> = new Set([STEP_DIR_SLOT, REPOSITORY_SLOT]);
+
+/** Whether a pinned definition reads the run's repository (`${FLOWBENCH_REPOSITORY}`): a server that can limit itself to it. */
+export function usesRepository(def: PlanServer): boolean {
+  const values = def.transport === 'stdio' ? [def.command, ...def.args, ...Object.values(def.env)] : [def.url, ...Object.values(def.headers)];
+  return values.some((v) => [...v.matchAll(SLOT)].some((m) => m[1] === REPOSITORY_SLOT));
+}
+
+/**
+ * Shapes of real credentials, as data (ADR-0047 amendment 1): F23 refuses any of them in a
+ * workflow, and `reach` says, where the shape alone tells, that a token reaches everything its
+ * owner can (a classic GitHub token, unlike a fine-grained one). Adding a vendor is one row.
+ */
+export const TOKEN_SHAPES: ReadonlyArray<{ pattern: RegExp; what: string; reach?: string }> = [
+  { pattern: /\bgh[po]_[A-Za-z0-9]{20,}/, what: 'a classic GitHub token', reach: 'every repository its owner can reach' },
+  { pattern: /\bgh[usr]_[A-Za-z0-9]{20,}/, what: 'a GitHub App token' },
+  { pattern: /\bgithub_pat_[A-Za-z0-9_]{20,}/, what: 'a fine-grained GitHub token' },
+  { pattern: /\bglpat-[A-Za-z0-9_-]{16,}/, what: 'a GitLab personal token', reach: 'every project its owner can reach' },
+  { pattern: /\bxox[abprs]-[A-Za-z0-9-]{10,}/, what: 'a Slack token' },
+  { pattern: /\bsk-[A-Za-z0-9_-]{20,}/, what: 'an API key' },
+  { pattern: /\bATATT[A-Za-z0-9_=-]{20,}/, what: 'an Atlassian API token', reach: 'everything its owner can reach in Atlassian' },
+  { pattern: /\blin_api_[A-Za-z0-9]{20,}/, what: 'a Linear API key', reach: 'everything its owner can reach in Linear' },
+  { pattern: /\bAKIA[0-9A-Z]{16}\b/, what: 'an AWS access key' },
+  { pattern: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/, what: 'a signed token (JWT)' },
+  { pattern: /:\/\/[^/\s:@]+:[^/\s@]+@/, what: 'a password in an address' },
+  { pattern: /[?&](token|api_?key|key|secret|password|access_token)=(?!\$\{)[^&\s]+/i, what: 'a credential in an address' },
+];
+
+/** What the shape of a secret's value says of its reach, where it says (never the value). */
+export function tokenReach(value: string): string | undefined {
+  return TOKEN_SHAPES.find((t) => t.reach !== undefined && t.pattern.test(value))?.reach;
+}
 
 /** A pinned server definition as facts: its transport, the secrets it needs (slots with no default), a local server's program. */
 export function factsOfServer(name: string, def: PlanServer): ServerFacts {
   const values = def.transport === 'stdio' ? [def.command, ...def.args, ...Object.values(def.env)] : [def.url, ...Object.values(def.headers)];
   const secrets: string[] = [];
-  for (const v of values) for (const m of v.matchAll(SLOT)) if (m[1] !== undefined && m[2] === undefined && m[1] !== STEP_DIR_SLOT && !secrets.includes(m[1])) secrets.push(m[1]);
+  for (const v of values) for (const m of v.matchAll(SLOT)) if (m[1] !== undefined && m[2] === undefined && !PLATFORM_SLOTS.has(m[1]) && !secrets.includes(m[1])) secrets.push(m[1]);
   return { name, transport: def.transport, secrets, ...(def.transport === 'stdio' ? { program: def.command } : {}) };
 }
 
@@ -189,7 +237,7 @@ export interface MachineDemand {
   }>;
 }
 
-export type GapKind = 'harness' | 'program' | 'sign-in' | 'transport' | 'secret' | 'server-program' | 'server-check';
+export type GapKind = 'harness' | 'program' | 'sign-in' | 'transport' | 'secret' | 'server-program' | 'server-check' | 'secret-reach';
 
 /** One reason a version cannot run on this machine as it stands, with its fix. */
 export interface MachineGap {
@@ -230,6 +278,7 @@ export function machineGaps(d: MachineDemand, r: MachineReadiness): MachineGap[]
     else if (x.signIn === 'unknown') out.push({ level: 'warning', kind: 'sign-in', harness: h, message: `FlowBench can't tell if ${who} is signed in${x.reason ? ` (${x.reason})` : ''}. If it is not, its first step stops. ${x.signInBy === 'none' ? `Give it a readiness command in Settings › Runs to check.` : ''}`.trim() });
   }
   const secrets = new Map(r.secrets.map((s) => [s.name, s.present]));
+  const reach = new Map(r.secrets.flatMap((s) => (s.present && s.reach !== undefined ? [[s.name, s.reach] as const] : [])));
   const programs = new Map(r.programs.map((p) => [p.command, p.found]));
   const checks = new Map((r.toolChecks ?? []).map((c) => [c.server, c]));
   const said = new Set<string>();
@@ -251,6 +300,11 @@ export function machineGaps(d: MachineDemand, r: MachineReadiness): MachineGap[]
     const folder = (n: string) => s.harnesses.length > 0 && s.harnesses.every((h) => byHarness.get(h)?.folderSlots?.includes(n) === true);
     for (const n of s.secrets)
       if (!folder(n) && secrets.get(n) !== true) once(`s:${n}`, { level: 'error', kind: 'secret', server: s.server, secret: n, message: `The tool server "${s.server}" (${s.usedBy}) needs ${n}, and this machine has no value for it. Set ${n} in Settings › Runs.` });
+    // ADR-0047 amendment 1: a token whose shape says it reaches all its owner can reach, said, never refused
+    for (const n of s.secrets) {
+      const x = reach.get(n);
+      if (x !== undefined) once(`r:${n}`, { level: 'warning', kind: 'secret-reach', server: s.server, secret: n, message: `${n}, which the tool server "${s.server}" (${s.usedBy}) acts as, is a token that reaches ${x}, and the run's agents can act on all of it. Set a fine-grained token limited to the repositories runs need in Settings › Runs.` });
+    }
     if (s.program !== undefined && programs.get(s.program) === false)
       once(`p:${s.server}`, { level: 'error', kind: 'server-program', server: s.server, message: `The tool server "${s.server}" (${s.usedBy}) runs "${s.program}", which is not on this machine. Install it, or set a local path for "${s.server}" in FLOWBENCH_ENGINE_SERVERS.` });
     const c = checks.get(s.server);
@@ -258,4 +312,47 @@ export function machineGaps(d: MachineDemand, r: MachineReadiness): MachineGap[]
     else if (c?.state === 'unreachable') once(`c:${s.server}`, { level: 'error', kind: 'server-check', server: s.server, message: `The tool server "${s.server}" (${s.usedBy}) cannot be reached${c.reason ? `: ${c.reason}` : ''}. Check that it runs and its address, then check again.` });
   }
   return out;
+}
+
+/**
+ * ADR-0047 amendment 1: every credential a run's agents will hold, per tool server of `demand` that
+ * reads a secret: the secret's name and what its shape reaches (`r`), and `repository` where the
+ * server's definition (`defs`) limits itself to it. A server that reads no secret holds none.
+ */
+export function credentialsOf(demand: MachineDemand, r: Pick<MachineReadiness, 'secrets'>, defs: ReadonlyMap<string, PlanServer>, repository?: string): RunCredential[] {
+  const reach = new Map(r.secrets.map((s) => [s.name, s.reach]));
+  return demand.servers
+    .filter((s) => s.secrets.length > 0)
+    .map((s) => {
+      const def = defs.get(s.server);
+      const limited = repository !== undefined && def !== undefined && usesRepository(def);
+      return {
+        server: s.server,
+        usedBy: s.usedBy,
+        secrets: s.secrets.map((name) => {
+          const x = reach.get(name);
+          return { name, ...(x !== undefined ? { reach: x } : {}) };
+        }),
+        ...(limited ? { limitedTo: repository } : {}),
+      };
+    });
+}
+
+/** A list in people's words: `a`, `a and b`, `a, b and c`. */
+function listed(xs: readonly string[]): string {
+  return xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.slice(-1).join('')}`;
+}
+
+/**
+ * One credential the run's agents will hold, in people's words (ADR-0047 amendment 1): the Run
+ * dialog's Check lists one per tool server, and starting the run consents to them.
+ * `github (the run's tracker): acts as the token in GITHUB_TOKEN, on whatever that token can reach`.
+ */
+export function credentialWords(c: RunCredential): string {
+  const names = c.secrets.map((s) => s.name);
+  const tokens = `${names.length === 1 ? 'the token' : 'the tokens'} in ${listed(names)}`;
+  const reaches = [...new Set(c.secrets.flatMap((s) => (s.reach !== undefined ? [s.reach] : [])))];
+  const on = reaches.length > 0 ? listed(reaches) : `whatever ${names.length === 1 ? 'that token' : 'those tokens'} can reach`;
+  const kept = c.limitedTo !== undefined ? `; it is told to keep to ${c.limitedTo}` : '';
+  return `${c.server} (${c.usedBy}): acts as ${tokens}, on ${on}${kept}`;
 }

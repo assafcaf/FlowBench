@@ -361,6 +361,29 @@ describe('a run is pinned to what runs it (F3, F7, F22)', () => {
     expect(again.state).toMatchObject({ project: 'p1', harness: PIN.harness, place: PIN.place, bindings: tracker });
   });
 
+  it("RunStarted records the run's repository, and a turn given tool servers carries it; one given none does not (ADR-0047 amendment 1)", async () => {
+    const log = new MemLog();
+    const turns: EffectInput[] = [];
+    const workers: Workers = {
+      perform: (i) => {
+        if (i.kind === 'turn') turns.push(i);
+        return Promise.resolve(plainResult(i));
+      },
+    };
+    const run = runWith('repo1', { log, workers });
+    await run.open();
+    await run.start({ plan: needing(false), ...PIN, bindings: tracker, workflow: 'main', params: { token: 't' }, repository: 'acme/shop' });
+    await run.settled();
+    expect(log.of('repo1')[0]).toMatchObject({ type: 'RunStarted', repository: 'acme/shop' });
+    expect(turns[0]).toMatchObject({ kind: 'turn', servers: [{ as: 'tracker', server: 'mock-tracker' }], repository: 'acme/shop' });
+    expect(fold(log.of('repo1')).repository).toBe('acme/shop');
+    const plain = runWith('repo2', { log, workers });
+    await plain.open();
+    await plain.start({ plan: planOf([agent('a')], [['a']]), ...PIN, workflow: 'main', repository: 'acme/shop' });
+    await plain.settled();
+    expect(turns[1]).not.toHaveProperty('repository');
+  });
+
   const refusedStart = async (cmd: Partial<StartRunInput>, plan = needing(true)) => {
     const run = runWith('pin2', { log: new MemLog(), workers: { perform: (i) => Promise.resolve(plainResult(i)) } });
     await run.open();

@@ -21,7 +21,7 @@ export interface MachineCheck {
   bindings?: readonly NeedBinding[];
 }
 
-const RULE: Readonly<Record<GapKind, RuleId>> = { harness: 'M1', program: 'M1', 'sign-in': 'M2', transport: 'M4', secret: 'M5', 'server-program': 'M6', 'server-check': 'M7' };
+const RULE: Readonly<Record<GapKind, RuleId>> = { harness: 'M1', program: 'M1', 'sign-in': 'M2', transport: 'M4', secret: 'M5', 'server-program': 'M6', 'server-check': 'M7', 'secret-reach': 'M8' };
 
 /** A Library server in the plan's shape, the one definition the engine reads too (ADR-0047); F22 judges a missing command or url. */
 function libraryDef(def: McpServerDef): PlanServer {

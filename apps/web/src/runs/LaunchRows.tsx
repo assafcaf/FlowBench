@@ -4,6 +4,7 @@ import { Button, Fold } from '../ui/controls';
 import { Icon } from '../ui/Icon';
 import type { LaunchAct, LaunchStep } from './api';
 import { ACT_LABEL, STAGE_WORD, STATE_SHOW } from './dialogModel';
+import { credentialWords, type RunCredential } from '@flowbench/contracts';
 
 /** Server words with `code` in backticks: the backticks become code, never raw marks. */
 export function Said({ text }: { text: string }): ReactNode {
@@ -69,5 +70,31 @@ export function DialogNote({ note, onAct, busy }: { note: { text: string; act?: 
         </>
       ) : null}
     </p>
+  );
+}
+
+/**
+ * ADR-0047 amendment 1: every credential the run's agents will hold, one line per tool server, as
+ * the engine read them; a token whose shape reaches all its owner can reach is marked. Starting the
+ * run consents to them, and the line under the list says so.
+ */
+export function CredentialList({ credentials }: { credentials: ReadonlyArray<RunCredential> }) {
+  if (credentials.length === 0) return null;
+  return (
+    <section className="x-creds" aria-label="What the run's agents act as" data-credentials>
+      <div className="x-l">What its agents act as</div>
+      <ul>
+        {credentials.map((c) => {
+          const wide = c.secrets.some((s) => s.reach !== undefined);
+          return (
+            <li key={c.server} data-credential={c.server} className={wide ? 'is-wide' : undefined}>
+              <Icon name={wide ? 'warn' : 'key'} size={14} className="x-g" />
+              <span>{credentialWords(c)}</span>
+            </li>
+          );
+        })}
+      </ul>
+      <p className="x-quiet x-cap">Starting the run lets its agents use these. A fine-grained token limited to the repositories runs need keeps them to that (Settings › Runs).</p>
+    </section>
   );
 }

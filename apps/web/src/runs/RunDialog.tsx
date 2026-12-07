@@ -21,7 +21,7 @@ import { compileDoc, KIT, shortHash } from '../preview/compile';
 import { wfOf } from '../store/ops';
 import { Dialog } from './FileViewer';
 import { ACT_LABEL, commandsOf, primaryLabel, repoNameProblem, runBlocker, runTitle, settingsMissing } from './dialogModel';
-import { DialogNote, Said, StageRow } from './LaunchRows';
+import { CredentialList, DialogNote, Said, StageRow } from './LaunchRows';
 import type { LaunchAct } from './api';
 import { useFolders } from './useFolders';
 import { AddInFolder } from './AddInFolder';
@@ -314,6 +314,7 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
               ))}
             </ol>
           )}
+          {plan?.credentials ? <CredentialList credentials={plan.credentials} /> : null}
         </section>
       ) : null}
       {note ? <DialogNote note={note} onAct={act} busy={planning} /> : null}

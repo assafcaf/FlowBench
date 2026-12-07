@@ -348,6 +348,9 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
       return finish();
     }
     const d = pre.dress;
+    // ADR-0047 amendment 1: what the run's agents will act as, listed before the person starts it
+    if (pre.credentials !== undefined && pre.credentials.length > 0) plan.credentials = pre.credentials;
+    if (pre.repository !== undefined) plan.repository = pre.repository;
     if (d !== undefined) {
       plan.files = d.files;
       if (d.replaced !== undefined) plan.replaced = d.replaced;

@@ -324,6 +324,14 @@ export interface LaunchPlan {
     choices?: Array<{ name: string; description: string }>;
     hint?: string;
   }>;
+  /**
+   * ADR-0047 amendment 1: every credential the run's agents will hold, per tool server, as the
+   * engine read them; starting the run consents to them. `limitedTo`: the server is given the
+   * run's repository (`repository`) and keeps to it.
+   */
+  credentials?: Array<{ server: string; usedBy: string; secrets: Array<{ name: string; reach?: string }>; limitedTo?: string }>;
+  /** The run's repository as its host names it (`owner/name`), from the origin of the repository its branch is made in. */
+  repository?: string;
   steps: LaunchStep[];     // the three, in order; one 'failed' = cannot run
   ok: boolean;             // no failed step
   /** Continue a run on this version (docs/runs-update.md): what carries over. */

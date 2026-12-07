@@ -1,5 +1,5 @@
 /**
- * The Gateway's API, `gateway/1.10` (docs/engine-service-spec.md §6, ADR-0024): how a person's
+ * The Gateway's API, `gateway/1.11` (docs/engine-service-spec.md §6, ADR-0024): how a person's
  * client (the web app, the CLI, MCP) reaches FlowBench. A person signs in with an access token
  * issued to them and gets a session; every request after that carries the session. The Gateway
  * fills who acts, keeps each person to their own runs, starts a run from a published version,
@@ -13,14 +13,15 @@
  */
 import { z } from 'zod';
 import { Binding, EngineCommands, RunPlace, StartRun } from './engine.js';
-import { RepoAt, RunId, RunSummary, type EngineCommandType } from './engine-api.js';
+import { RepoAt, RunCredential, RunId, RunSummary, type EngineCommandType } from './engine-api.js';
 import { DressOptions } from './compiler.js';
 
 // 1.7: the run command `resumeHalt` (ADR-0051); `retry` stays as its deprecated alias.
 // 1.8: `POST /v1/runs/preflight` and a start's `dress` (ADR-0048, ADR-0056, GW19).
 // 1.9: a run's engine summary names its folder on the engine's disk (ADR-0049 amendment 1).
 // 1.10: a ServiceError may name its `reason` (ADR-0055): clients explain a refusal from it.
-export const GATEWAY_CONTRACT = 'gateway/1.10';
+// 1.11: a preflight lists every credential the run's agents will hold (`credentials`) and the run's repository (`repository`), ADR-0047 amendment 1.
+export const GATEWAY_CONTRACT = 'gateway/1.11';
 export const GATEWAY_SERVICE = 'gateway';
 
 /** The header a request names its idempotency key in (every POST but sign-in, GW6). */
@@ -126,6 +127,10 @@ export const PreflightAnswer = z.strictObject({
   commit: z.string().regex(/^([0-9a-f]{40}|[0-9a-f]{64})$/).optional(),
   /** Why the engine could not start it now (admission's own words). */
   problems: z.array(z.string().min(1)),
+  /** (1.11, ADR-0047 amendment 1) Every credential the run's agents will hold, per tool server: starting the run consents to them. */
+  credentials: z.array(RunCredential).max(100).optional(),
+  /** (1.11) The run's repository as its host names it: what a server limited to it is limited to. */
+  repository: z.string().min(1).max(300).optional(),
   /** The harness laid down on the run branch, and what it changes there. */
   dress: z
     .strictObject({

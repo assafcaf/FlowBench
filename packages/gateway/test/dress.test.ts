@@ -293,3 +293,33 @@ describe('overlay: the repository as an undress leaves it, in memory', () => {
     expect(overlay(snap as never, [{ op: 'remove', path: '.flowbench/lock.json' }, { op: 'removeTree', path: '.flowbench/base' }])).toMatchObject({ locks: [], base: [] });
   });
 });
+
+describe("what a run's agents act as, before it starts (ADR-0047 amendment 1)", () => {
+  /** The version with its agent steps given a server limited to the run's repository. */
+  function scoped(): RunnableVersion {
+    const v = published('p4', mini);
+    const github = { transport: 'stdio' as const, command: 'github-mcp-server', args: ['stdio', '--repository', '${FLOWBENCH_REPOSITORY}'], env: { GITHUB_PERSONAL_ACCESS_TOKEN: '${GITHUB_TOKEN}' } };
+    const give = (x: unknown): unknown => {
+      if (Array.isArray(x)) return x.map(give);
+      if (typeof x !== 'object' || x === null) return x;
+      const o = Object.fromEntries(Object.entries(x).map(([k, val]) => [k, give(val)]));
+      return o['kind'] === 'agent' ? { ...o, servers: ['github'] } : o;
+    };
+    const plan = { ...(give(v.plan) as RunPlanContract), servers: { github } };
+    return { ...v, plan };
+  }
+
+  it("preflight passes on every credential the engine read and the run's repository", async () => {
+    const repo = clone();
+    git(repo.dir, 'remote', 'add', 'origin', 'https://github.com/acme/shop.git');
+    const w = await world({ hold: true, repo, compiler, registry: registryOf({ p4: mini }, [scoped()]) });
+    try {
+      const s = await w.signIn('assaf');
+      const pre = await w.call('/v1/runs/preflight', { method: 'POST', session: s, body: { project: 'p4', version: 1, repo: 'demo', at: 'main' } });
+      expect(pre.status, JSON.stringify(pre.body)).toBe(200);
+      expect(pre.body).toMatchObject({ repository: 'acme/shop', credentials: [{ server: 'github', secrets: [{ name: 'GITHUB_TOKEN' }], limitedTo: 'acme/shop' }] });
+    } finally {
+      await w.close();
+    }
+  });
+});

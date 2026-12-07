@@ -353,6 +353,15 @@ describe('the tool servers of a turn', () => {
     expect(() => serversFor({}, { agent: { toolServers: 'stdio' }, servers: [{ as: 'tracker', server: 'jira', def: pinned.jira }] }, sse, secrets, () => 't')).toThrow('takes only local servers');
   });
 
+  it("fills ${FLOWBENCH_REPOSITORY} with the run's repository, never a value of the machine's (ADR-0047 amendment 1)", () => {
+    const gh = { transport: 'stdio' as const, command: 'github-mcp-server', args: ['stdio', '--repository', '${FLOWBENCH_REPOSITORY}'], env: { GITHUB_PERSONAL_ACCESS_TOKEN: '${GITHUB_TOKEN}' } };
+    const given = [{ as: 'tracker', server: 'github', def: gh }];
+    const machine = (n: string) => (n === 'GITHUB_TOKEN' ? 't' : n === 'FLOWBENCH_REPOSITORY' ? 'machine/other' : undefined);
+    expect(serversFor({}, { servers: given, repository: 'acme/shop' }, init(true), secrets, machine)).toEqual([{ name: 'tracker', command: 'github-mcp-server', args: ['stdio', '--repository', 'acme/shop'], env: [{ name: 'GITHUB_PERSONAL_ACCESS_TOKEN', value: 't' }] }]);
+    // a run with no repository on a host gets no stand-in: the turn fails naming why
+    expect(() => serversFor({}, { servers: given }, init(true), secrets, machine)).toThrow('is limited to the run\'s repository, and this run has none on a host');
+  });
+
   it('takes what ACP promises: stdio plus what initialize announces; a configuration may declare less, never more (ADR-0047)', () => {
     expect(toolServersOf({ toolServers: 'none' }, { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true } } })).toBe('none');
     expect(toolServersOf({ toolServers: 'stdio' }, { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true } } })).toBe('stdio');

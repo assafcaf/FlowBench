@@ -21,7 +21,8 @@ import { RunPlanSchema } from './runplan.js';
 // 1.12: a run's folder on the engine's disk (`RunSummary.folder`, ADR-0049 amendment 1).
 // 1.13: a harness's readiness names the variables the engine signed it in with to check it (`signedInWith`, AC21)
 // 1.14: readiness answers the tool servers asked about, each as an MCP client last found it (`tools`, `toolChecks`; P7-3, AC23)
-export const ENGINE_API_CONTRACT = 'engine-api/1.14';
+// 1.15: a start check names the credentials the run's agents will hold and the run's repository; a secret says what its shape reaches (ADR-0047 amendment 1)
+export const ENGINE_API_CONTRACT = 'engine-api/1.15';
 export const ENGINE_API_SERVICE = 'engine-api';
 
 /** The header every request names its contract in, and the one that carries the service token. */
@@ -222,5 +223,26 @@ export type RepoReadAnswer = z.infer<typeof RepoReadAnswer>;
 export const StartCheck = z.strictObject({ repo: z.string().min(1).max(200), plan: RunPlanSchema, bindings: z.array(Binding).default([]) }).meta({ direction: 'command' });
 export type StartCheck = z.infer<typeof StartCheck>;
 export type StartCheckInput = z.input<typeof StartCheck>;
-export const StartCheckAnswer = z.strictObject({ problems: z.array(z.string().min(1)).max(100) });
+/**
+ * (1.15, ADR-0047 amendment 1, QA P15-6) A credential a run's agents will hold, through one tool
+ * server: the secrets it reads (`${NAME}`, never a value) with what each one's shape says it
+ * reaches, and the run's repository when the server's definition limits itself to it. Starting the
+ * run is the person's consent to the list.
+ */
+export const RunCredential = z.strictObject({
+  server: z.string().min(1).max(200),
+  /** Who uses it, in people's words: `the run's tracker`, `a plugin of the run's agents`. */
+  usedBy: z.string().min(1).max(500),
+  secrets: z.array(z.strictObject({ name: z.string().min(1).max(200), reach: z.string().min(1).max(200).optional() })).max(100),
+  /** `owner/name`: the server is given the run's repository (`${FLOWBENCH_REPOSITORY}`) and limits itself to it. */
+  limitedTo: z.string().min(1).max(300).optional(),
+});
+export type RunCredential = z.infer<typeof RunCredential>;
+export const StartCheckAnswer = z.strictObject({
+  problems: z.array(z.string().min(1)).max(100),
+  /** (1.15) Every credential the run's agents will hold, per tool server. */
+  credentials: z.array(RunCredential).max(100).optional(),
+  /** (1.15) The run's repository as its host names it (`owner/name`, from the origin of the repository the run's branch is made in), when it has one. */
+  repository: z.string().min(1).max(300).optional(),
+});
 export type StartCheckAnswer = z.infer<typeof StartCheckAnswer>;

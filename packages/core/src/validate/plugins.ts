@@ -7,6 +7,7 @@
  * expansion.
  */
 import type { McpServerDef, PluginDef } from '@flowbench/schema';
+import { REPOSITORY_SLOT, STEP_DIR_SLOT, TOKEN_SHAPES } from '@flowbench/contracts';
 import { needKey, needOf, providersOf } from '../needs/index.js';
 import { stepAt, type Ctx } from './context.js';
 import { must } from '../fault.js';
@@ -17,25 +18,11 @@ const REF = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g;
 const SECRET_KEY = /token|secret|passw|api[_-]?key|apikey|auth|credential|private[_-]?key|cookie|session/i;
 /** What may stand beside a reference in a credential value ("Bearer ${X}"). */
 const SCHEME = /^\s*(bearer|basic|token)?\s*$/i;
-/** Shapes of real credentials, wherever they appear. */
-const TOKEN_SHAPES: RegExp[] = [
-  /\bgh[pousr]_[A-Za-z0-9]{20,}/,
-  /\bgithub_pat_[A-Za-z0-9_]{20,}/,
-  /\bglpat-[A-Za-z0-9_-]{16,}/,
-  /\bxox[abprs]-[A-Za-z0-9-]{10,}/,
-  /\bsk-[A-Za-z0-9_-]{20,}/,
-  /\bATATT[A-Za-z0-9_=-]{20,}/,
-  /\blin_api_[A-Za-z0-9]{20,}/,
-  /\bAKIA[0-9A-Z]{16}\b/,
-  /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/,
-  /:\/\/[^/\s:@]+:[^/\s@]+@/, // user:password@host
-  /[?&](token|api_?key|key|secret|password|access_token)=(?!\$\{)[^&\s]+/i,
-];
 
 /** Environment variables a plugin reads (the `${NAME}`s in its servers), in order of use. */
 export function pluginEnv(p: PluginDef): string[] {
   const out: string[] = [];
-  for (const v of serverValues(p.servers)) for (const m of v.value.matchAll(REF)) if (m[1] !== 'CLAUDE_PROJECT_DIR' && m[1] !== 'FLOWBENCH_STEP_DIR' && !out.includes(must(m[1], 'm[1]'))) out.push(must(m[1], 'm[1]'));
+  for (const v of serverValues(p.servers)) for (const m of v.value.matchAll(REF)) if (m[1] !== 'CLAUDE_PROJECT_DIR' && m[1] !== STEP_DIR_SLOT && m[1] !== REPOSITORY_SLOT && !out.includes(must(m[1], 'm[1]'))) out.push(must(m[1], 'm[1]'));
   return out;
 }
 
@@ -86,7 +73,7 @@ export function checkPlugins(ctx: Ctx): void {
     });
     for (const v of serverValues(p.servers)) {
       const where = v.key ? `${v.field.startsWith('headers') ? 'header' : 'variable'} "${v.key}"` : v.field.replace(/\/\d+$/, '');
-      const shaped = TOKEN_SHAPES.some((re) => re.test(v.value));
+      const shaped = TOKEN_SHAPES.some((t) => t.pattern.test(v.value));
       const literal = v.key && SECRET_KEY.test(v.key) && !SCHEME.test(v.value.replace(REF, (m, _n, d) => (d ? m : '')));
       if (!shaped && !literal) continue;
       const name = v.key ? envName(v.key === 'Authorization' ? `${p.name}_token` : v.key) : `${p.name.toUpperCase().replace(/-/g, '_')}_TOKEN`;

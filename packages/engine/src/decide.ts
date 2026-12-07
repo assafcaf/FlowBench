@@ -422,6 +422,8 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
         ...(needs.length ? { needs: needs.map((x) => ({ capability: x.capability, optional: x.optional })) } : {}),
         ...(bound.length ? { bindings: bound } : {}),
         ...(servers.length ? { servers } : {}),
+        // ADR-0047 amendment 1: what a server's ${FLOWBENCH_REPOSITORY} is filled with
+        ...(servers.length && s.repository !== undefined ? { repository: s.repository } : {}),
         ...(secret.length ? { secrets: secret.map(([param, name]) => ({ param, secret: name })) } : {}),
         ...(p.fills?.length ? { fill: { files: p.fills, params: fillParams } } : {}),
         outputs: watched,

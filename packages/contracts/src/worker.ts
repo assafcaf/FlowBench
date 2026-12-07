@@ -20,7 +20,8 @@ import { EffectInput, EffectResult, Progress, RunLayout, RunPlace } from './engi
 // 1.6: a `work` result names the uncommitted files (`files`).
 // 1.7: a turn's result keeps the end of the agent's stderr (`stderr`, ADR-0051)
 // 1.8: a person's commit names its author; a `work` result names the commit made and the repository's author.
-export const WORKER_CONTRACT = 'worker/1.8';
+// 1.9: a turn names the run's repository (`repository`, ADR-0047 amendment 1)
+export const WORKER_CONTRACT = 'worker/1.9';
 export const WORKER_SERVICE = 'worker';
 
 /** A call's id: the engine's effect id. */

@@ -194,3 +194,41 @@ export async function dropMirror(source: string, branch: string, run: Git = mach
   await gitOk(run, source, ['branch', '-D', '--', branch], `Could not delete the branch ${branch} in ${source}`);
   return true;
 }
+
+/** A repository as a host names it: `owner/name`, or a group path (`group/sub/name`). */
+const REPOSITORY = /^[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)+$/;
+
+/**
+ * The repository a remote URL names on its host (ADR-0047 amendment 1): the path of an `https://`,
+ * `http://` or `ssh://` URL, or of a scp-style `user@host:path`, without a trailing `.git` or `/`.
+ * Undefined for a local path or a `file://` URL (no host names it) and for a path that is not
+ * `owner/name` or a group path. The sign-in a URL may carry is never part of the answer.
+ */
+export function repositoryOfUrl(url: string): string | undefined {
+  const text = url.trim();
+  let path: string | undefined;
+  const scheme = /^(https?|ssh|git):\/\/[^/]+\/(.+)$/i.exec(text);
+  if (scheme !== null) path = scheme[2];
+  else {
+    // scp-style: no scheme, a host before the first `:`, and no `/` before it (a local path has one)
+    const scp = /^(?:[^@/:\s]+@)?[^@/:\s]+:(?!\/\/)(.+)$/.exec(text);
+    // a Windows drive letter (`C:\…` or `C:/…`) is a local path, never a host
+    if (scp !== null && !/^[A-Za-z]:[\\/]/.test(text)) path = scp[1];
+  }
+  if (path === undefined) return undefined;
+  const name = path.replace(/[?#].*$/, '').replace(/\/+$/, '').replace(/\.git$/, '').replace(/^\/+/, '');
+  return REPOSITORY.test(name) ? name : undefined;
+}
+
+/**
+ * The run's repository as its host names it (ADR-0047 amendment 1): what the `origin` remote of
+ * `repo` (the repository the run's branch is made in) names. Undefined when it has no `origin` or
+ * its URL names no hosted repository; the engine never picks another remote in its place.
+ */
+export async function originRepository(repo: string, run: Git = machineGit): Promise<string | undefined> {
+  const r = await run(repo, ['config', '--get', 'remote.origin.url']);
+  // 1: the key is not set
+  if (r.code === 1) return undefined;
+  if (r.code !== 0) throw new Error(`Could not read the origin of ${repo}: ${gitSaid(r)}`);
+  return repositoryOfUrl(r.stdout);
+}

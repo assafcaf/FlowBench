@@ -12,11 +12,11 @@ import { createServer, type Server } from 'node:http';
 import { dirname, join } from 'node:path';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { DRESS_BASE_DIRS, DRESS_STATE_PATHS, RUN_LAYOUT, checkEvent, factsOfServer, fail, machineGaps, ok, type Binding, type EngineEventBody, type MachineDemand, type PlanServer, type Probe, type RepoRead, type RepoReadAnswer, type Result, type RunLayout, type RunPlace as RunPin, type RunPlanContract, type StartDress, type StartRun, type Build } from '@flowbench/contracts';
+import { DRESS_BASE_DIRS, DRESS_STATE_PATHS, REPOSITORY_SLOT, RUN_LAYOUT, checkEvent, credentialsOf, factsOfServer, fail, machineGaps, ok, usesRepository, type StartCheckAnswer, type Binding, type EngineEventBody, type MachineDemand, type PlanServer, type Probe, type RepoRead, type RepoReadAnswer, type Result, type RunLayout, type RunPlace as RunPin, type RunPlanContract, type StartDress, type StartRun, type Build } from '@flowbench/contracts';
 import { asPlanServer, harnessOf, type ServerDefs } from '@flowbench/agent-acp';
 import { fingerprint, repoFolder, urlOf } from '@flowbench/service-node';
 import type { Workers } from '@flowbench/engine';
-import { SqliteLogStore, cloneIn, commitIn, readAt, dropMirror, makeRunPlace, mirrorBranch, nodeWorkers, removeRunPlace, runFolder, runPlaceIn, syncClone, type DressEffect, type MachineTools, type TurnRunner } from '@flowbench/engine-node';
+import { SqliteLogStore, cloneIn, commitIn, readAt, dropMirror, makeRunPlace, mirrorBranch, nodeWorkers, originRepository, removeRunPlace, runFolder, runPlaceIn, syncClone, type DressEffect, type MachineTools, type TurnRunner } from '@flowbench/engine-node';
 import { CommandStore, Idempotent, KEY_DAYS } from './commands.js';
 import type { EngineConfig } from './config.js';
 import { CallSecrets, guarded } from './guard.js';
@@ -114,14 +114,21 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
    * ADR-0048 item 3: why a run of `plan` on `repo` with `bindings` could not start here now. The
    * Run dialog asks it (`/v1/check`) and admission runs it, so both refuse for the same reasons.
    */
-  const startProblems = async (repo: string, plan: RunPlanContract, bindings: readonly Binding[]): Promise<string[]> => {
-    if (repoOf(repo) === undefined) return [`This engine has no clone of the repository "${repo}". ${ADD_IT}`];
+  const startCheck = async (repo: string, plan: RunPlanContract, bindings: readonly Binding[]): Promise<StartCheckAnswer> => {
+    const source = repoOf(repo);
+    if (source === undefined) return { problems: [`This engine has no clone of the repository "${repo}". ${ADD_IT}`] };
     // ADR-0046: the machine checked now for what this run asks, by the one function every screen uses
     const { demand, undefinedServers, defs } = runDemand(plan, bindings, cfg.servers, harnessOf(cfg.agent));
     // P7-3: each server checked as a step would be given it, unless a check young enough is kept
     const tools = [...defs].map(([server, def]) => ({ server, def }));
     const ready = await machine.readiness({ harnesses: [...demand.harnesses], secrets: demand.servers.flatMap((x) => [...x.secrets]), programs: demand.servers.flatMap((x) => (x.program === undefined ? [] : [x.program])), tools: { servers: tools, check: 'due' } });
-    return [...undefinedServers, ...machineGaps(demand, ready).filter((g) => g.level === 'error').map((g) => g.message)];
+    // ADR-0047 amendment 1: the run's repository is the one its branch is made in, as its origin names it; never another
+    const repository = await originRepository(source);
+    const scoped = [...defs].filter(([, def]) => usesRepository(def)).map(([name]) => name);
+    const unscoped = repository === undefined && scoped.length > 0 ? [`${scoped.join(', ')} ${scoped.length === 1 ? 'is' : 'are'} limited to the run's repository, but ${repo} has no origin on a host (its remote "origin" names no owner/name), so there is nothing to limit ${scoped.length === 1 ? 'it' : 'them'} to. Add the origin to ${repo}, or use a definition that does not read \${${REPOSITORY_SLOT}}.`] : [];
+    const problems = [...undefinedServers, ...unscoped, ...machineGaps(demand, ready).filter((g) => g.level === 'error').map((g) => g.message)];
+    const credentials = credentialsOf(demand, ready, defs, repository);
+    return { problems, ...(credentials.length > 0 ? { credentials } : {}), ...(repository !== undefined ? { repository } : {}) };
   };
 
   /** engine-api 1.11 (ADR-0056): what a dress plan reads, at a commit or branch of the repository as the person's folder holds it now. */
@@ -269,8 +276,9 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
       hub.end(runId);
     },
     admit: async (start) => {
-      const problems = await startProblems(start.place.repo, start.plan, start.bindings);
-      return problems.length === 0 ? ok(undefined) : fail('refused', `${problems.join(' ')} Then start the run again.`);
+      const c = await startCheck(start.place.repo, start.plan, start.bindings);
+      if (c.problems.length > 0) return fail('refused', `${c.problems.join(' ')} Then start the run again.`);
+      return ok(c.repository !== undefined ? { repository: c.repository } : {});
     },
   });
   const idempotent = new Idempotent(commands, () => d.clock.ms());
@@ -283,7 +291,7 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
     if (!machine.closed()) d.report('the first readiness check', e);
   });
   const agent = () => Promise.resolve({ target: harnessOf(cfg.agent), harnesses: [...machine.agents().keys()] });
-  const server: Server = createServer(engineApi({ host, hub, idempotent, read: readRepo, check: (c) => startProblems(c.repo, c.plan, c.bindings), filesOf: async (runId) => {
+  const server: Server = createServer(engineApi({ host, hub, idempotent, read: readRepo, check: (c) => startCheck(c.repo, c.plan, c.bindings), filesOf: async (runId) => {
       const layout = await layoutOf(runId);
       return runPlaceIn(runDir(runId, layout), runId, '', layout).files;
     }, agent, machine, token: d.token, probes: async () => [await d.runnerReady()], report: d.report, ...(d.build !== undefined ? { build: d.build } : {}) }));

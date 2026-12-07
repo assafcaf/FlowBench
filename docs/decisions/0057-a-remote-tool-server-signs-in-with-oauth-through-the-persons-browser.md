@@ -15,7 +15,7 @@ The MCP authorization specification (2026-07-28; the 2025-11-25 one is the same 
 - Authorization code with PKCE (S256), the `resource` parameter (RFC 8707) on both the authorization and token requests, scopes from the 401 challenge else `scopes_supported`, and `iss` checked against the recorded issuer (RFC 9207).
 - Tokens go only in the `Authorization` header, to the server they were issued for. Refresh tokens are kept confidential and may not be issued.
 
-## Decision (proposed)
+## Decision
 
 1. **The engine is the OAuth client; the person's browser consents; the Gateway takes the callback.** The engine is the only process that holds secrets (ADR-0046), so it holds the code verifier, the client id, the tokens and the expected issuer. The person's browser is the only place a person can consent. The Gateway is the only service with an address the browser already reaches, so the redirect URI is the Gateway's: `<gateway>/v1/engine/oauth/callback`. The Gateway hands the code and `state` to the engine and never keeps them.
 2. **The flow, started from Settings › Runs ("Sign in" beside a server that needs one):**

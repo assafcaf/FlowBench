@@ -30,6 +30,7 @@ driven by a behaviour script). No test calls a model or the network, so the suit
 | `workers/` | the agent (ACP), script (bash) and workspace (git) workers, each effect of `EffectInput` on real processes and real repositories | `@flowbench/engine/workers` |
 | `services/conformance.test.ts` | what every service must do: live and ready, the handshake, the error shape, restart, two copies, data only in its own folder, structured logs | each service's `start` |
 | `services/per-service.test.ts` | each service's own row of the services doc, as `todo` until its contract exists | — |
+| `dev/dev-run.test.ts` | dev mode: each service's watch set is its import graph as the images bundle it (a contracts change reaches every service), and a synced (replaced) file restarts the service every time (QA P14-1) | `docker/graph.mjs`, `docker/dev-run.mjs` |
 | `e2e/app.test.ts` | the app through the gateway: a run start to end, `since`, idempotency, two clients answering at once, engine restart, web server restart, secrets, Unicode paths | `@flowbench/gateway` `startApp` |
 
 The oracle (`@flowbench/testkit` `checkRun`) reads only the log and the plan. It checks the

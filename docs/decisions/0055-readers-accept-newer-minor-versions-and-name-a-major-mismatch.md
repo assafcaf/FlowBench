@@ -24,12 +24,19 @@ The engine added a field (`signIn`) in a minor version. The web container's serv
    - Each service checks it first thing, before its configuration is read. On a mismatch it serves only the refusal: `/livez` answers, `/readyz` is not ready with the reason, every other request gets 503 with the same plain words ("FlowBench was updated but started with its old setup: run npm run docker:dev (or docker:up) again."), and the web app shows that sentence as its page. The Gateway's readiness passes a service's own reason on, so the Settings readiness row shows it.
    - Each image carries the commit it was built from (`io.flowbench.commit` label, `FLOWBENCH_COMMIT`), and each service names it in `/readyz` as `build`. The Gateway's readiness names a service whose image was built from another commit than its own.
    - `docker:dev` and `docker:up` always build (the cache keeps an unchanged image cheap), and say first when the running FlowBench has an older setup or older images: "The running images were built from …; this checkout is …: rebuilding them." Dev watch also rebuilds on a change to the Dockerfile or docker/.
+   - Amendment 1 (tech-lead ruling, 2026-12-06, after PC QA phase 7: every service refused as designed, but FlowBench stayed down until someone restarted it):
+     - **The person runs one thing.** `npm run update` pulls (fast-forward only), builds, starts and prunes. When `docker:dev` runs, it leaves the rest to it.
+     - **`docker:dev` supervises itself.** It watches the setup (compose files, `.env`, `docker/tools.env`, `DEPLOYMENT_VERSION`) and, when it changed, starts the stack again from the checkout, saying so in its log. The images' sources (`package.json`, the lockfile, the `Dockerfile`, `docker/`) count too: docker:dev rebuilds them itself, reading the commit at each rebuild for the label (QA P8-5). **An update never interrupts a working run:** before it restarts, docker:dev asks the engine's own `/readyz` for `working` (the steps with work in flight) and waits, saying so, until it is 0; a turn cut off mid-way would halt its step. Runs waiting on a person survive the restart (the engine gives its leases back and takes them again).
+     - **`/readyz` names the code apart from the image.** `image` is the commit the image was built from (`build` keeps it for older readers); `code` is the commit of the code the process runs. In dev mode `docker:dev` writes the checkout's commit into a synced file (`FLOWBENCH_CODE_FILE`), so `code` moves ahead of `image` between rebuilds ("code X (image Y, dev sync)"). The Gateway compares `code`.
+6. **A client explains a refusal from its reason, never from the HTTP status** (tech-lead ruling, 2026-12-06, PC QA finding P7-1: during a deployment mismatch the web door said "The Gateway refused the access token (503). Issue a new one", the wrong cause and the wrong fix). A `ServiceError` may name its `reason` (`deployment`, `token`, `session`; `REASONS` in `packages/contracts`, gateway/1.10); a client acts on it or shows `message`. A body with no refusal in the contract's shape is named as such ("answered HTTP 502 with no reason"), with no cause guessed. `check:standard reasons` (rule A10) fails on a status compared with a 4xx or 5xx number.
 
 ## Consequences
 
 - An engine that adds a field never stops an older web app again.
 - A test runs each client against an answer that has an extra field, and each service against a command that has an unknown field.
 - An update that changes how FlowBench is set up never runs half-applied: a service under an older setup says to start again, and an image older than the checkout is rebuilt or named.
+- An update is one command, and dev mode restarts itself, so a refusal for an older setup is rare and short.
+- A refusal names its cause; a screen never tells the person to fix the wrong thing.
 
 ## Alternatives considered
 

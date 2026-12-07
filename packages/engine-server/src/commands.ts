@@ -53,7 +53,8 @@ export class CommandStore {
     try {
       this.db.pragma('journal_mode = WAL');
       this.db.pragma('synchronous = FULL');
-      this.db.exec(`
+      // one transaction: one sync to disk, not one per statement (each would wait on the disk, slow on Windows)
+      this.db.transaction(() => this.db.exec(`
         CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
         INSERT OR IGNORE INTO meta (k, v) VALUES ('schema', '${SCHEMA_VERSION}');
         CREATE TABLE IF NOT EXISTS commands (
@@ -65,7 +66,7 @@ export class CommandStore {
           at          INTEGER NOT NULL
         ) WITHOUT ROWID;
         CREATE INDEX IF NOT EXISTS commands_at ON commands (at);
-      `);
+      `))();
       const row: unknown = this.db.prepare(`SELECT v FROM meta WHERE k = 'schema'`).get();
       const v = z.object({ v: z.string() }).parse(row).v;
       if (v !== SCHEMA_VERSION) throw new Error(`The commands database ${path} has schema ${v}; this engine reads schema ${SCHEMA_VERSION}.`);

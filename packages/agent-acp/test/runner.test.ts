@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { methods, RequestError } from '@agentclientprotocol/sdk';
 import type { TurnCall } from '@flowbench/engine-node';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { signInMethods, signInHelp, usableSignIn, AUTH_REQUIRED_CODE, AgentCommand, AgentCommands, ServerDefs, acpRunner, agentEnv, envSetup, toolServersOf, agentsByHarness, harnessClash, canSteer, envRefsOf, fillVars, harnessOf, pickChoice, execExit, probeHarness, serverFacts, serversFor, turnError, type Exec, usesRole, type AcpRunnerOptions } from '../src/index.js';
 import { ctx, fake, type Script } from './fake.js';
 
@@ -493,6 +493,18 @@ describe('one harness\'s agent checked now (ADR-0046)', () => {
     const late = fake({ auth: 'hang' });
     expect(await probe(late, agent, {}, undefined, 10)).toMatchObject({ signIn: 'unknown', reason: expect.stringContaining('did not answer within') as string });
     expect(late.log.closed).toBe(1);
+    // the engine stopping ends a check at once, its agent with it, however long its deadline
+    const stopping = new AbortController();
+    const hung = fake({ auth: 'hang' });
+    const checking = probeHarness(options(hung), 'claude', agent, hung.connect, '/d', 3_600_000, undefined, stopping.signal);
+    await vi.waitFor(() => { expect(hung.log.launches).toHaveLength(1); });
+    stopping.abort();
+    expect(await checking).toMatchObject({ started: false, signIn: 'unknown', reason: 'it did not start: the engine is stopping' });
+    expect(hung.log.closed).toBe(1);
+    // already stopping: no agent is started at all
+    const never = fake({ auth: 'authenticated' });
+    expect(await probeHarness(options(never), 'claude', agent, never.connect, '/d', undefined, undefined, stopping.signal)).toMatchObject({ started: false, reason: 'it did not start: the engine is stopping' });
+    expect(never.log.closed).toBe(0);
     const cannot: ReturnType<typeof fake>['connect'] = () => {
       throw new Error('spawn my-agent ENOENT');
     };
@@ -505,6 +517,11 @@ describe('one harness\'s agent checked now (ADR-0046)', () => {
     expect(await execExit({ command: process.execPath, ...l, args: ['-e', 'process.exit(3)'] }, 10_000)).toBe(3);
     expect(await execExit({ command: join(tmpdir(), 'no-such-program'), ...l }, 10_000)).toBeUndefined();
     expect(await execExit({ command: process.execPath, ...l, args: ['-e', 'setTimeout(() => {}, 60000)'] }, 50)).toBeUndefined();
+    // a stop ends it before its deadline
+    const stop = new AbortController();
+    const running = execExit({ command: process.execPath, ...l, args: ['-e', 'setTimeout(() => {}, 60000)'] }, 3_600_000, stop.signal);
+    stop.abort();
+    expect(await running).toBeUndefined();
   });
 
   it('a turn whose agent asks for a sign-in is signed in with a key it reads, once, and the run\'s log says so (AC21)', async () => {

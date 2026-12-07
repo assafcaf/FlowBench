@@ -30,12 +30,13 @@ export class SetupStore {
     try {
       this.db.pragma('journal_mode = WAL');
       this.db.pragma('synchronous = FULL');
-      this.db.exec(`
+      // one transaction: one sync to disk, not one per statement (each would wait on the disk, slow on Windows)
+      this.db.transaction(() => this.db.exec(`
         CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
         INSERT OR IGNORE INTO meta (k, v) VALUES ('schema', '${SCHEMA_VERSION}');
         CREATE TABLE IF NOT EXISTS harnesses (harness TEXT PRIMARY KEY, def TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS secrets (name TEXT PRIMARY KEY, value TEXT NOT NULL);
-      `);
+      `))();
       const v = (this.db.prepare("SELECT v FROM meta WHERE k = 'schema'").get() as { v: string } | undefined)?.v;
       if (v !== SCHEMA_VERSION) throw new Error(`The setup store ${path} has schema ${String(v)}; this engine reads schema ${SCHEMA_VERSION}.`);
       // the secrets' values live here: only the engine's own user reads the file (ADR-0023)
@@ -98,8 +99,8 @@ export interface MachineOptions {
   store: SetupStore;
   /** The tool servers this machine defines (FLOWBENCH_ENGINE_SERVERS), as facts. */
   servers: readonly ServerFacts[];
-  /** Checks one harness's agent now (agent-acp `probeHarness`), started in `cwd`. */
-  probe: (harness: string, cmd: AgentCommand, cwd: string) => Promise<Probed>;
+  /** Checks one harness's agent now (agent-acp `probeHarness`), started in `cwd`; `signal` ends it at once. */
+  probe: (harness: string, cmd: AgentCommand, cwd: string, signal: AbortSignal) => Promise<Probed>;
   /** Whether a program is on this machine. */
   programFound: (command: string) => Promise<boolean>;
   /** An empty folder of its own the checks start agents in. */
@@ -111,6 +112,8 @@ export interface MachineOptions {
 export class Machine implements MachineSetup {
   private readonly checked = new Map<string, HarnessReadiness>();
   private readonly checking = new Map<string, Promise<HarnessReadiness>>();
+  /** Aborted by `close`: ends the checks in flight. */
+  private readonly stopping = new AbortController();
 
   constructor(private readonly o: MachineOptions) {}
 
@@ -161,7 +164,18 @@ export class Machine implements MachineSetup {
     return this.o.store.removeSecret(name);
   }
 
+  /**
+   * Ends every check in flight (its agent process with it), then closes the store. A stopping engine
+   * never waits on a check's deadline: an agent that does not answer would keep it alive for as long.
+   */
+  /** Whether `close` ran. */
+  closed(): boolean {
+    return this.stopping.signal.aborted;
+  }
+
   close(): void {
+    if (this.stopping.signal.aborted) return;
+    this.stopping.abort();
     this.o.store.close();
   }
 
@@ -171,7 +185,7 @@ export class Machine implements MachineSetup {
     if (running !== undefined) return running;
     const from = this.o.store.harnesses().has(harness) ? ('setup' as const) : ('environment' as const);
     const p = this.o
-      .probe(harness, cmd, this.o.cwd)
+      .probe(harness, cmd, this.o.cwd, this.stopping.signal)
       .then((r): HarnessReadiness => ({ ...r, from, checkedAt: this.o.now() }))
       .finally(() => this.checking.delete(harness));
     this.checking.set(harness, p);
@@ -218,7 +232,7 @@ export function machineOf(cfg: Pick<EngineConfig, 'dataDir' | 'agent' | 'agents'
     env,
     store: new SetupStore(join(cfg.dataDir, 'setup.db'), platform !== 'win32'),
     servers: serverFacts(cfg.servers),
-    probe: (harness, cmd, cwd) => probeHarness({ env, servers: cfg.servers, installed: (a) => found(a.command) }, harness, cmd, spawnAgent, cwd),
+    probe: (harness, cmd, cwd, signal) => probeHarness({ env, servers: cfg.servers, installed: (a) => found(a.command) }, harness, cmd, spawnAgent, cwd, undefined, undefined, signal),
     programFound: found,
     cwd: join(cfg.dataDir, 'readiness'),
     now: () => new Date().toISOString(),

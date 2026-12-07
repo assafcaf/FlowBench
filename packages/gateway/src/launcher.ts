@@ -11,7 +11,7 @@
  * Gateway, and a Gateway without one still serves everything else.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { GATEWAY_LIMITS, LAUNCH_GRANT_HEADER, LAUNCH_PREFIX, LAUNCH_ROUTES, fail, ok, type Result } from '@flowbench/contracts';
+import { GATEWAY_LIMITS, LAUNCH_GRANT_HEADER, LAUNCH_PREFIX, LAUNCH_ROUTES, ServiceErrorSchema, asServiceError, fail, ok, readAnswer, type Result, type ServiceError } from '@flowbench/contracts';
 
 /** The launcher's route for its launch progress (the studio's `/runs/stream`). */
 export const LAUNCH_STREAM = '/stream';
@@ -78,8 +78,11 @@ export class LauncherLink {
       return fail('unavailable', `The server that prepares repositories (${this.url}) does not answer: ${e instanceof Error ? e.message : String(e)}. Is the web app running?`);
     }
     if (up.ok && (up.headers.get('content-type') ?? '').startsWith('text/event-stream')) return ok(up);
-    await up.body?.cancel();
-    return fail(up.status === 403 || up.status === 401 ? 'refused' : 'unavailable', `The server that prepares repositories answered its launch progress with HTTP ${String(up.status)} and no stream. Is ${this.url} the web app's /__flowbench/claude?`);
+    // its own refusal, when it gives one in the contract's shape, is passed on: the cause is in the body, never guessed from the status
+    const text = (up.headers.get('content-type') ?? '').startsWith('application/json') ? await bounded(up, LAUNCH_ANSWER_BYTES) : (await up.body?.cancel(), undefined);
+    const said = text === undefined ? undefined : refusalOf(text);
+    if (said !== undefined) return { ok: false, error: said };
+    return fail('unavailable', `The server that prepares repositories answered its launch progress with HTTP ${String(up.status)} and no stream. Is ${this.url} the web app's /__flowbench/claude?`);
   }
 
   private unknown(res: ServerResponse, method: string, url: URL, route: string): Answered {
@@ -90,6 +93,20 @@ export class LauncherLink {
 }
 
 /** The body as text, or undefined when it passes `max` bytes. */
+/** The launcher's own refusal in `text`: a ServiceError, or the `{ ok: false, error }` its routes answer with. */
+function refusalOf(text: string): ServiceError | undefined {
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  const e = readAnswer(ServiceErrorSchema, json);
+  if (e.ok) return asServiceError(e.value);
+  const words = typeof json === 'object' && json !== null && 'error' in json && typeof json.error === 'string' && json.error !== '' ? json.error : undefined;
+  return words === undefined ? undefined : fail('refused', words).error;
+}
+
 async function bounded(up: Response, max: number): Promise<string | undefined> {
   if (up.body === null) return '';
   const chunks: Uint8Array[] = [];

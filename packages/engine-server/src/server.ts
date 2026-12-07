@@ -12,7 +12,7 @@ import { createServer, type Server } from 'node:http';
 import { dirname, join } from 'node:path';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { DRESS_BASE_DIRS, DRESS_STATE_PATHS, RUN_LAYOUT, checkEvent, factsOfServer, fail, machineGaps, ok, type Binding, type EngineEventBody, type MachineDemand, type Probe, type RepoRead, type RepoReadAnswer, type Result, type RunLayout, type RunPlace as RunPin, type RunPlanContract, type StartDress, type StartRun } from '@flowbench/contracts';
+import { DRESS_BASE_DIRS, DRESS_STATE_PATHS, RUN_LAYOUT, checkEvent, factsOfServer, fail, machineGaps, ok, type Binding, type EngineEventBody, type MachineDemand, type Probe, type RepoRead, type RepoReadAnswer, type Result, type RunLayout, type RunPlace as RunPin, type RunPlanContract, type StartDress, type StartRun, type Build } from '@flowbench/contracts';
 import { factsOf, harnessOf, type ServerDefs } from '@flowbench/agent-acp';
 import { fingerprint, repoFolder, urlOf } from '@flowbench/service-node';
 import type { Workers } from '@flowbench/engine';
@@ -31,7 +31,7 @@ const ADD_IT = 'Add it from the Run dialog, put it in the repositories folder (F
 
 export interface EngineDeps {
   /** The commit this process's image was built from (`FLOWBENCH_COMMIT`), named in `/readyz`. */
-  build?: string;
+  build?: () => Build;
   /** Runs agent turns. It reads the secret values of its call from `calls`. */
   runner: (calls: CallSecrets) => TurnRunner;
   /** Whether the runner can start an agent now (the `runner` readiness check). */
@@ -277,7 +277,8 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
 
   // ADR-0046 §4: the machine is checked when the engine starts; screens and admit read it from here on
   machine.readiness({ fresh: true }).catch((e: unknown) => {
-    d.report('the first readiness check', e);
+    // a check the engine's own stop ended is no news
+    if (!machine.closed()) d.report('the first readiness check', e);
   });
   const agent = () => Promise.resolve({ target: harnessOf(cfg.agent), harnesses: [...machine.agents().keys()] });
   const server: Server = createServer(engineApi({ host, hub, idempotent, read: readRepo, check: (c) => startProblems(c.repo, c.plan, c.bindings), filesOf: async (runId) => {
@@ -322,6 +323,8 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
         server.closeAllConnections();
         await stopped;
         await host.close();
+        // its checks in flight end with it: an agent that does not answer must not keep the engine alive
+        machine.close();
         commands.close();
         store.close();
       })()),

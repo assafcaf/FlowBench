@@ -42,14 +42,14 @@ async function fakeGateway(answer: (s: Seen, res: ServerResponse) => void, opts:
         const ok = (JSON.parse(s.body) as { token: string }).token === (opts.token ?? 't');
         n++;
         res.writeHead(ok ? 200 : 401, { 'content-type': 'application/json' });
-        res.end(JSON.stringify(ok ? { session: `s${String(n)}`, person: 'ana', expiresAt: AT } : { code: 'invalid', message: 'no', retryable: false }));
+        res.end(JSON.stringify(ok ? { session: `s${String(n)}`, person: 'ana', expiresAt: AT } : { code: 'refused', message: 'This access token was not issued by this Gateway.', retryable: false, reason: 'token' }));
         return;
       }
       seen.push(s);
       // the session the Gateway forgot: s1 after `forget` requests
       if (opts.forget !== undefined && seen.length > opts.forget && s.headers.authorization === 'Bearer s1') {
         res.writeHead(401, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ code: 'invalid', message: 'sign in', retryable: false }));
+        res.end(JSON.stringify({ code: 'refused', message: 'sign in', retryable: false, reason: 'session' }));
         return;
       }
       answer(s, res);
@@ -160,7 +160,7 @@ describe('the web door (DOOR1–DOOR4)', () => {
     expect(await (await fetch(`${d.url}/__flowbench/gatewayx`)).text()).toBe('not the door');
     const r = await fetch(`${d.url}/__flowbench/gateway/v1/me`, { headers: web });
     expect(r.status).toBe(503);
-    expect(((await r.json()) as { message: string }).message).toMatch(/refused the access token/);
+    expect(((await r.json()) as { message: string }).message).toBe(`FlowBench's Gateway cannot be reached: This access token was not issued by this Gateway. Issue a new one: npm run token -w @flowbench/gateway -- create <person>.`);
     expect(d.reports).toHaveLength(1);
 
     const down = await door('http://127.0.0.1:9');
@@ -172,6 +172,32 @@ describe('the web door (DOOR1–DOOR4)', () => {
     });
     const b = await fetch(`${garbled.url}/__flowbench/gateway/v1/me`, { headers: web });
     expect(((await b.json()) as { message: string }).message).toMatch(/outside gateway/);
+  });
+
+  it('DOOR1: explains a refusal from the reason the Gateway gives, never from the status (ADR-0055)', async () => {
+    // a Gateway under another deployment setup refuses everything, sign-in too: its words, no token advice
+    const setup = { code: 'unavailable', message: 'FlowBench was set up for deployment 2; this service knows 1.', retryable: false, reason: 'deployment' };
+    const old = await door('http://gw', { fetch: () => Promise.resolve(Response.json(setup, { status: 503 })) });
+    const r = await fetch(`${old.url}/__flowbench/gateway/v1/me`, { headers: web });
+    expect(((await r.json()) as { message: string }).message).toBe(`FlowBench's Gateway cannot be reached: ${setup.message}`);
+    // a sign-in answer with no refusal in the contract's shape is named as such
+    const odd = await door('http://gw', { fetch: () => Promise.resolve(new Response('busy', { status: 401 })) });
+    expect(((await (await fetch(`${odd.url}/__flowbench/gateway/v1/me`, { headers: web })).json()) as { message: string }).message).toMatch(/answered sign-in with HTTP 401 and no reason/);
+    // a 401 for another cause than the session is passed on as said: no second sign-in
+    let signIns = 0;
+    const other = await door('http://gw', {
+      fetch: (url) => {
+        if (url.endsWith('/v1/sign-in')) {
+          signIns++;
+          return Promise.resolve(Response.json({ session: 's1', person: 'ana', expiresAt: AT }));
+        }
+        return Promise.resolve(Response.json({ code: 'refused', message: 'Not yours.', retryable: false }, { status: 401 }));
+      },
+    });
+    const o = await fetch(`${other.url}/__flowbench/gateway/v1/runs/r`, { headers: web });
+    expect(o.status).toBe(401);
+    expect(await o.json()).toEqual({ code: 'refused', message: 'Not yours.', retryable: false });
+    expect(signIns).toBe(1);
   });
 
   it('DOOR4: a Gateway that breaks a stream midway cuts the browser’s too; a failed sign-in is tried again next time', async () => {

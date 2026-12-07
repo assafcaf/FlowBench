@@ -16,6 +16,9 @@ import {
   fail,
   ok,
   type Result,
+  REASONS,
+  refusedFor,
+  asServiceError,
 } from '@flowbench/contracts';
 import { readSecretFile } from '@flowbench/service-node';
 import { z } from 'zod';
@@ -128,9 +131,8 @@ function refusal(url: string, status: number, body: unknown): Result<never> {
   const e = readAnswer(ServiceErrorSchema, body);
   if (!e.ok) return broken(url, `HTTP ${String(status)}`, e.error.message);
   // WT11: the grant itself was refused: it ended or was revoked; the person must start again
-  if (status === 401) return fail('refused', 'The Gateway refused this conversation\'s grant: it has ended or was revoked. Tell the person; a new conversation gets a new grant.');
-  const { details, ...rest } = e.value;
-  return { ok: false, error: details === undefined ? rest : { ...rest, details } };
+  if (refusedFor(e.value, REASONS.session)) return fail('refused', 'The Gateway refused this conversation\'s grant: it has ended or was revoked. Tell the person; a new conversation gets a new grant.');
+  return { ok: false, error: asServiceError(e.value) };
 }
 
 function broken(url: string, what: string, why: string): Result<never> {

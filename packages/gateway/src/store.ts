@@ -59,7 +59,8 @@ export class GatewayStore {
     try {
       this.db.pragma('journal_mode = WAL');
       this.db.pragma('synchronous = FULL');
-      this.db.exec(`
+      // one transaction: one sync to disk, not one per statement (each would wait on the disk, slow on Windows)
+      this.db.transaction(() => this.db.exec(`
         CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
         INSERT OR IGNORE INTO meta (k, v) VALUES ('schema', '${SCHEMA_VERSION}');
         CREATE TABLE IF NOT EXISTS tokens (
@@ -94,7 +95,7 @@ export class GatewayStore {
           refused_at  INTEGER
         );
         CREATE INDEX IF NOT EXISTS runs_person ON runs (person, n);
-      `);
+      `))();
       // schema 1 → 2: a run can be deleted (GW11), and an imported one may name no project or
       // version (GW12). SQLite cannot drop NOT NULL in place, so the table is copied whole, in one
       // transaction: done once or not at all, keeping every run and its number.

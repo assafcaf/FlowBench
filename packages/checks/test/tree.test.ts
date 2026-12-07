@@ -75,7 +75,7 @@ function run(args: string[], root: string): { code: number; out: string; err: st
 describe('the checks on a whole tree', () => {
   it('pass a clean tree and say so', () => {
     const r = run([], cleanRepo());
-    expect(r).toEqual({ code: 0, out: 'architecture: clean\ncontracts: clean\ndecisions: clean\ndeployment: clean\nstack: clean\noverlays: clean\nwaiting for assaf: 0 decisions and 0 assumptions.\n', err: '' });
+    expect(r).toEqual({ code: 0, out: 'architecture: clean\ncontracts: clean\ndecisions: clean\ndeployment: clean\nstack: clean\noverlays: clean\nreasons: clean\nwaiting for assaf: 0 decisions and 0 assumptions.\n', err: '' });
   });
 
   it('report findings and exit 1', () => {

@@ -164,8 +164,13 @@ describe('the engine as the Gateway reaches it', () => {
       expect(await client.hello()).toMatchObject({ ok: false, error: { message: expect.stringContaining('hello') as string } });
       expect(await client.command({ id: 'i', type: 'stop', v: 1, at: '2026-12-02T10:00:00.000Z', by: { client: 'gateway', person: 'assaf' }, idempotencyKey: 'k', runId: 'r1', body: {} })).toMatchObject({ ok: false, error: { message: expect.stringContaining('a command') as string } });
       expect(await client.events('r1', 0, 10)).toMatchObject({ ok: false, error: { message: expect.stringContaining('an event page') as string } });
-      answer = json(401, { code: 'refused', message: 'Sign in.', retryable: false });
+      answer = json(401, { code: 'refused', message: 'Sign in.', retryable: false, reason: 'token' });
       expect(await client.events('r1', 0, 10)).toMatchObject({ ok: false, error: { code: 'unavailable', message: expect.stringContaining('service token') as string } });
+      // a 401 or 503 for another cause is the engine's own words, with its reason: never read as the token (ADR-0055)
+      answer = json(503, { code: 'unavailable', message: 'FlowBench was set up for deployment 2.', retryable: false, reason: 'deployment' });
+      expect(await client.events('r1', 0, 10)).toEqual({ ok: false, error: { code: 'unavailable', message: 'FlowBench was set up for deployment 2.', retryable: false, reason: 'deployment' } });
+      answer = json(401, { code: 'refused', message: 'Not this run.', retryable: false });
+      expect(await client.events('r1', 0, 10)).toEqual({ ok: false, error: { code: 'refused', message: 'Not this run.', retryable: false } });
       answer = json(404, { code: 'not_found', message: 'No run.', retryable: false, details: { run: 'r1' } });
       expect(await client.events('r1', 0, 10)).toEqual({ ok: false, error: { code: 'not_found', message: 'No run.', retryable: false, details: { run: 'r1' } } });
       expect(await client.stream('r1', 0, new AbortController().signal)).toMatchObject({ ok: false, error: { code: 'not_found' } });

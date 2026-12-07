@@ -33,6 +33,8 @@ import {
   type ImportPart,
   type SessionAnswer,
   type StartRequest,
+  REASONS,
+  refuse,
   type PreflightAnswer,
   type PreflightRequest,
   type StartDress,
@@ -90,7 +92,7 @@ export class Gateway {
 
   signIn(token: string): Result<SessionAnswer> {
     const person = this.d.store.tokenOwner(token);
-    if (person === undefined) return fail('refused', 'This access token was not issued by this Gateway, or it was revoked. Ask whoever runs the Gateway for a new one.');
+    if (person === undefined) return refuse(REASONS.token, 'refused', 'This access token was not issued by this Gateway, or it was revoked. Ask whoever runs the Gateway for a new one.');
     const session = this.d.secret();
     const expiresAt = this.d.now() + this.d.sessionMs;
     this.d.store.openSession(session, person, expiresAt);
@@ -100,7 +102,7 @@ export class Gateway {
   /** The person a session is, while it lasts. */
   who(session: string): Result<Me> {
     const s = session === '' ? undefined : this.d.store.session(session, this.d.now());
-    if (s === undefined) return fail('refused', 'Sign in: this request has no session, or its session has ended.');
+    if (s === undefined) return refuse(REASONS.session, 'refused', 'Sign in: this request has no session, or its session has ended.');
     return ok({ person: s.person, expiresAt: iso(s.expiresAt) });
   }
 
@@ -123,7 +125,7 @@ export class Gateway {
   /** Who a grant acts for, while it lasts. */
   grantee(grant: string): Result<string> {
     const p = grant === '' ? undefined : this.d.store.grantee(grant, this.d.now());
-    return p === undefined ? fail('refused', 'Sign in: this request has no session, or its session has ended.') : ok(p);
+    return p === undefined ? refuse(REASONS.session, 'refused', 'Sign in: this request has no session, or its session has ended.') : ok(p);
   }
 
   /** Forget sessions and grants that have ended (a timer calls it). */

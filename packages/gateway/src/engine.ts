@@ -35,7 +35,9 @@ import {
   type ReadinessAsk,
   type SecretWrite,
   type SetupHarness,
-} from '@flowbench/contracts';
+  REASONS,
+  refusedFor,
+  asServiceError, type Build } from '@flowbench/contracts';
 import { z } from 'zod';
 import { probeService } from './probe.js';
 
@@ -186,7 +188,7 @@ export class EngineClient {
    * updated to another major is named in plain words, with what to restart. `build`: the Gateway's
    * own image commit, which the engine's must equal.
    */
-  async ready(build?: string): Promise<Probe> {
+  async ready(build?: Build): Promise<Probe> {
     return probeService('engine', this.url, [ENGINE_API_CONTRACT, ENGINE_CONTRACT], build);
   }
 
@@ -223,9 +225,8 @@ export class EngineClient {
     const e = readAnswer(ServiceErrorSchema, body);
     if (!e.ok) return this.broken(`HTTP ${String(res.status)}`, e.error.message);
     // the engine refuses the Gateway's token only when the two were given different ones: the Gateway's fault, not the person's
-    if (res.status === 401) return fail('unavailable', 'The engine refused the Gateway\'s service token. The two must read the same token file; restart both after changing it.');
-    const { details, ...rest } = e.value;
-    return { ok: false, error: details === undefined ? rest : { ...rest, details } };
+    if (refusedFor(e.value, REASONS.token)) return fail('unavailable', 'The engine refused the Gateway\'s service token. The two must read the same token file; restart both after changing it.');
+    return { ok: false, error: asServiceError(e.value) };
   }
 
   /** An answer the Gateway cannot read: another version of the engine, said in plain words (ADR-0055), or the engine's fault. */

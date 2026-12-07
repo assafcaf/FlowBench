@@ -1,6 +1,6 @@
 # ADR-0057: A remote tool server signs in with OAuth, through the person's browser, and the engine keeps its token
 
-- **Status:** Accepted
+- **Status:** Accepted; built in #235
 - **Date:** 2026-12-07
 - **Decided by:** proposed by the integrations thread (P14-2); the tech-lead thread reviewed it and accepted it on assaf's delegation of 2026-12-06, with the conditions under "Tech-lead review".
 - **Builds on:** ADR-0046 (the engine owns the machine's setup and its secrets), ADR-0047 (a plugin's servers are defined once in the Library; amendment 2: what a run's agents act as), ADR-0040 (secrets fill `${NAME}` and never reach an agent's files), ADR-0024 (the Gateway), ADR-0026 (the engine never recognises a server by name).
@@ -76,6 +76,7 @@ Result: on a local install every one of the four signs in through Dynamic Client
 - **Condition 3.** The tokens table is in `setup.db`; sign-in events (started, finished, refreshed, lapsed, refused, forgotten) carry the server's address and a reason, never a token, a refresh token or a code (`oauth.test.ts` checks every event).
 - **Condition 4.** A definition with its own `Authorization` header gets no token and no offer; Settings › Runs shows the conflict.
 - **Condition 6.** A refused `state`, a wrong `iss` and an expired token each leave the server unsigned, so its check before a step answers "Needs sign-in" and the step stops before its turn (`oauth.test.ts`, `machine.test.ts`).
+- A pending sign-in is kept in the engine's memory, not in `setup.db`: an engine restart drops every sign-in in progress, and the person starts it again. At 10 minutes' life that costs at most one click, and nothing that can finish a sign-in is ever written to disk.
 - The token is given to the exact address it was issued for, and refreshed when it is within 5 minutes of its expiry; an expired token without a refresh token, a failed refresh, or a changed authorization server lapses it.
 
 ## Alternatives considered

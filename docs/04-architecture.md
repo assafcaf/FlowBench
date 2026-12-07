@@ -136,6 +136,7 @@ Messages name steps by name in quotes; the table shows the template.
 | M4 | Every agent given a remote (http/sse) tool server runs on a harness whose ACP agent takes remote servers | `the run's tracker is the tool server "jira-mcp", reached over HTTP, and Pi's agent takes only local (stdio) servers. …` |
 | M5 | Every `${NAME}` a bound tool server reads has a value on the machine (Settings › Runs, or the engine's environment) | `The tool server "jira-mcp" (the run's tracker) needs JIRA_TOKEN, and this machine has no value for it. Set JIRA_TOKEN in Settings › Runs.` |
 | M6 | Every tool server a run binds is defined, and a local one's program is on the machine | `The tool server "gh" (the run's tracker) runs "gh-mcp", which is not on this machine. …` |
+| M7 | (P7-3, AC23) Every tool server a run binds, where it was checked, can serve: an MCP client's `initialize` and `tools/list` answered, not HTTP 401/403, not unreachable | `The tool server "tracker" (the run's tracker) needs a sign-in: it answers HTTP 401 without a sign-in it takes. Set its token in Settings › Runs, then check again.` |
 
 Compile refuses (`ok:false`) on any error. Warnings compile. The CLI prints
 `error C22 ship/approve: Decision "reject"…`, one per line, and `--json` prints `Diagnostic[]`.

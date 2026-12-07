@@ -8,7 +8,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CONTRACT_HEADER, GATEWAY_CONTRACT, IDEMPOTENCY_HEADER, MyRun, fail, ok, type PlanAgent, type PlanStep, type Readiness, type RequestEnvelope, type Result, type RunPlanContract } from '@flowbench/contracts';
-import { Machine, SetupStore, startEngine, type EngineConfig, type EngineDeps, type RunningEngine } from '@flowbench/engine-server';
+import { Machine, SetupStore, ToolChecks, startEngine, type EngineConfig, type EngineDeps, type RunningEngine } from '@flowbench/engine-server';
 import { afterEach, expect } from 'vitest';
 import { startGateway, type CompilerPort, type GatewayConfig, type LibraryPort, type RegistryPort, type RunnableVersion, type RunningGateway } from '../src/index.js';
 
@@ -171,6 +171,7 @@ export async function world(o: { hold?: boolean; registry?: TableRegistry; libra
         env: {},
         store: new SetupStore(':memory:', false),
         servers: [],
+        tools: new ToolChecks({ check: () => Promise.resolve({ state: 'reachable', tools: 1 }), now: () => 0, cwd: join(data, 'engine', 'readiness'), env: {} }),
         probe: (harness, cmd) => Promise.resolve({ harness, command: cmd.command, found: true, started: true, transports: { http: true, sse: true }, authMethods: [], signIn: 'signed-in', signInBy: 'agent' }),
         programFound: () => Promise.resolve(true),
         cwd: join(data, 'engine', 'readiness'),

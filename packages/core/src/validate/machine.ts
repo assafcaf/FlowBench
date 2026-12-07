@@ -8,7 +8,7 @@
  * the tool server of every need the run binds: as the machine defines it when it does
  * (FLOWBENCH_ENGINE_SERVERS, the definition the engine runs), else as the Library's plugin does.
  */
-import { factsOfServer, machineGaps, type GapKind, type MachineDemand, type MachineReadiness, type ServerFacts } from '@flowbench/contracts';
+import { factsOfServer, machineGaps, type GapKind, type MachineDemand, type MachineReadiness, type PlanServer, type ServerFacts } from '@flowbench/contracts';
 import type { DiagnosticTarget, McpServerDef, RuleId, WorkflowFile } from '@flowbench/schema';
 import { harnessOfAgent, runHarnesses } from '../compile/targets/config.js';
 import { needsOf, type NeedBinding } from '../needs/index.js';
@@ -21,18 +21,22 @@ export interface MachineCheck {
   bindings?: readonly NeedBinding[];
 }
 
-const RULE: Readonly<Record<GapKind, RuleId>> = { harness: 'M1', program: 'M1', 'sign-in': 'M2', transport: 'M4', secret: 'M5', 'server-program': 'M6' };
+const RULE: Readonly<Record<GapKind, RuleId>> = { harness: 'M1', program: 'M1', 'sign-in': 'M2', transport: 'M4', secret: 'M5', 'server-program': 'M6', 'server-check': 'M7' };
 
-/** A Library server as facts, by the one definition the engine reads too (ADR-0047). */
+/** A Library server in the plan's shape, the one definition the engine reads too (ADR-0047); F22 judges a missing command or url. */
+function libraryDef(def: McpServerDef): PlanServer {
+  return def.transport === 'stdio' ? { transport: 'stdio' as const, command: def.command ?? '', args: def.args ?? [], env: def.env ?? {} } : { transport: def.transport, url: def.url ?? '', headers: def.headers ?? {} };
+}
+
+/** A Library server as facts. */
 function libraryFacts(def: McpServerDef): ServerFacts {
-  const d = def.transport === 'stdio' ? { transport: 'stdio' as const, command: def.command ?? '', args: def.args ?? [], env: def.env ?? {} } : { transport: def.transport, url: def.url ?? '', headers: def.headers ?? {} };
-  return factsOfServer(def.name, d);
+  return factsOfServer(def.name, libraryDef(def));
 }
 
 /** Every server the file's Library plugins define, as facts (ADR-0047): what Settings › Runs shows per server. */
-export function libraryServers(file: WorkflowFile): Array<ServerFacts & { plugin: string }> {
-  const out: Array<ServerFacts & { plugin: string }> = [];
-  for (const p of file.library.plugins ?? []) for (const x of p.servers) if (!out.some((o) => o.name === x.name)) out.push({ ...libraryFacts(x), plugin: p.name });
+export function libraryServers(file: WorkflowFile): Array<ServerFacts & { plugin: string; def: PlanServer }> {
+  const out: Array<ServerFacts & { plugin: string; def: PlanServer }> = [];
+  for (const p of file.library.plugins ?? []) for (const x of p.servers) if (!out.some((o) => o.name === x.name)) out.push({ ...libraryFacts(x), plugin: p.name, def: libraryDef(x) });
   return out;
 }
 

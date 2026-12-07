@@ -60,7 +60,11 @@ export function openAsDraft(n: number): boolean {
  */
 export function draftToFix(n: number): boolean {
   const st = editor().getState();
-  if (st.draft) return true;
+  if (st.draft) {
+    // the person's own draft is never replaced: it opens, and says so
+    st.toast(`Your open draft is shown: change what v${n}'s problem names there, and save a version.`);
+    return true;
+  }
   if (cannotOpenAsDraft(n) === undefined) return openAsDraft(n);
   if (versions.getState().list[0]?.n !== n) return false;
   st.startDraft();

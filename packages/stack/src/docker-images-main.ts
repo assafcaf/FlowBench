@@ -18,6 +18,8 @@ import { dirname, join } from 'node:path';
 import { planSetup, reposOf } from './docker-setup.ts';
 import {
   CHANGES_DIR,
+  DEPLOYMENT_SOURCE,
+  deploymentIn,
   CODE_FILE,
   VERSIONS_SCRIPT,
   DEV_PID_FILE,
@@ -39,6 +41,7 @@ import {
   setupOf,
   staleNotes,
   unlabelledFlowBench,
+  updateGate,
   updatePlan,
   waitNote,
   workingArgs,
@@ -357,6 +360,34 @@ async function running(): Promise<readonly Running[]> {
   return inspected.code === 0 ? runningOf(inspected.out) : [];
 }
 
+/** A file at a commit (`<ref>:<path>`), or undefined when git can't show it. */
+function gitShow(dir: string, spec: string): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    const child = spawn('git', ['show', spec], { cwd: dir, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+    let out = '';
+    child.stdout.setEncoding('utf8').on('data', (d: string) => (out += d));
+    child.on('error', () => {
+      resolve(undefined);
+    });
+    child.on('close', (code) => {
+      resolve(code === 0 ? out : undefined);
+    });
+  });
+}
+
+/** Waits until the engine works on no step (an update never interrupts a working run); at once when it does not answer (not up). */
+async function untilIdle(ask: readonly string[]): Promise<void> {
+  let said: number | undefined;
+  for (;;) {
+    const r = await docker(ask, false);
+    const n = r.code === 0 ? workingOf(r.out) : undefined;
+    if (n === undefined || n === 0) return;
+    if (n !== said) say(waitNote(n));
+    said = n;
+    await new Promise((r2) => setTimeout(r2, WORKING_POLL_MS));
+  }
+}
+
 /** Runs git in this checkout, its output on this terminal. */
 function git(args: readonly string[]): Promise<number> {
   return new Promise((resolve) => {
@@ -372,19 +403,33 @@ function git(args: readonly string[]): Promise<number> {
 }
 
 /**
- * `npm run update` (ADR-0055 item 5): one command that brings FlowBench to the latest checkout.
- * It pulls (fast-forward only: a checkout with its own commits is left for the person), then starts
- * the stack from it (`up`: build, start, prune) or, when `docker:dev` runs, leaves it to it.
+ * `npm run update` (ADR-0055 item 5, QA P16-1): the one way to bring FlowBench to the latest
+ * checkout. It fetches, and reads the deployment version of what it fetched before it applies it:
+ * a change of setup, or a start that recreates the engine, waits until running steps finish. Then
+ * it fast-forwards (a checkout with its own commits is left for the person) and starts the stack
+ * from it (`up`: build, start, prune) or, when `docker:dev` runs, leaves the restart to it.
  */
 async function update(upArgs: readonly string[], devArgs: readonly string[]): Promise<number> {
   const dir = process.cwd();
-  say('pulling the latest FlowBench');
-  const pulled = await git(['pull', '--ff-only']);
-  if (pulled !== 0) {
-    process.stderr.write('[flowbench] git pull did not finish (see above): FlowBench was not updated. Once this checkout pulls cleanly, run npm run update again.\n');
-    return pulled;
+  say('fetching the latest FlowBench');
+  const fetched = await git(['fetch']);
+  if (fetched !== 0) {
+    process.stderr.write('[flowbench] git fetch did not finish (see above): FlowBench was not updated. Once this checkout fetches cleanly, run npm run update again.\n');
+    return fetched;
+  }
+  if ((await git(['merge-base', '--is-ancestor', 'HEAD', '@{u}'])) !== 0) {
+    process.stderr.write('[flowbench] this checkout has commits of its own, or follows no branch: FlowBench was not updated. Once git pull --ff-only would work here, run npm run update again.\n');
+    return 1;
   }
   const plan = updatePlan(await running(), await devAlive(dir));
+  const gate = updateGate(deploymentIn(await gitShow(dir, `HEAD:${DEPLOYMENT_SOURCE}`)), deploymentIn(await gitShow(dir, `@{u}:${DEPLOYMENT_SOURCE}`)), plan);
+  if (gate.note !== undefined) say(gate.note);
+  if (gate.wait) await untilIdle(workingArgs(plan === 'up' ? upArgs : devArgs));
+  const pulled = await git(['merge', '--ff-only', '@{u}']);
+  if (pulled !== 0) {
+    process.stderr.write('[flowbench] git merge --ff-only did not finish (see above): FlowBench was not updated. Once this checkout pulls cleanly, run npm run update again.\n');
+    return pulled;
+  }
   if (plan === 'dev-runs') {
     await writeCode(dir);
     say('docker:dev is running: it syncs the code now, and starts FlowBench again by itself if the setup changed.');

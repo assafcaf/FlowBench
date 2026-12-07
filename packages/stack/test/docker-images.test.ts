@@ -1,8 +1,10 @@
+import { DEPLOYMENT_VERSION } from '@flowbench/service-node';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   CODE_FILE,
+  deploymentIn,
   composeDeployment,
   createPruner,
   DEPLOYMENT_SOURCE,
@@ -24,6 +26,7 @@ import {
   setupOf,
   staleNotes,
   unlabelledFlowBench,
+  updateGate,
   updatePlan,
   USAGE,
   waitNote,
@@ -271,6 +274,21 @@ describe('docker:dev keeps its setup, and npm run update is one command (ADR-005
     expect(updatePlan([up], true)).toBe('up');
     expect(updatePlan([dev, up], true)).toBe('dev-runs');
     expect(updatePlan([dev], false)).toBe('dev');
+  });
+
+  it('IMG17: npm run update reads the deployment of what it fetched before applying it, and waits for running steps when the setup changes or the stack starts (QA P16-1)', () => {
+    const here = readFileSync(join(ROOT, DEPLOYMENT_SOURCE), 'utf8');
+    expect(deploymentIn(here)).toBe(DEPLOYMENT_VERSION);
+    expect(deploymentIn('export const DEPLOYMENT_VERSION = 12;')).toBe(12);
+    expect(deploymentIn('nothing here')).toBeUndefined();
+    expect(deploymentIn(undefined)).toBeUndefined();
+    // a change of setup waits and says so, whatever runs
+    for (const plan of ['up', 'dev', 'dev-runs'] as const) expect(updateGate(3, 4, plan)).toEqual({ wait: true, note: expect.stringMatching(/deployment 3 → 4\): it is applied once running steps finish/u) as string });
+    expect(updateGate(undefined, 4, 'dev-runs').note).toMatch(/deployment \? → 4/u);
+    // the same setup: a running docker:dev syncs the code as it is; a start recreates the engine, so it waits
+    expect(updateGate(3, 3, 'dev-runs')).toEqual({ wait: false });
+    expect(updateGate(3, 3, 'up')).toEqual({ wait: true });
+    expect(updateGate(3, 3, 'dev')).toEqual({ wait: true });
   });
 
   it('IMG14: the dev compose file names the code file to every service, and the file is never committed or built in', () => {

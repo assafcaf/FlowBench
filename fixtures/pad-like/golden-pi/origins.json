@@ -20,7 +20,11 @@
   "payload/flowbench/scripts/run-tests.sh": [{"from":1,"to":1,"origin":{"kind":"script","id":"run-tests","field":"runtime"}},{"from":2,"to":9,"origin":{"kind":"script","id":"run-tests","field":"body"}}],
   "payload/flowbench/scripts/spec-lint.mjs": [{"from":1,"to":1,"origin":{"kind":"script","id":"spec-lint","field":"runtime"}},{"from":2,"to":20,"origin":{"kind":"script","id":"spec-lint","field":"body"}}],
   "payload/flowbench/workflow.json": [{"from":1,"to":788,"origin":{"kind":"harness","id":"","field":"source"}}],
-  "payload/gitattributes.lines": [{"from":1,"to":3,"origin":{"kind":"compiler","id":"","field":"gitattributes"}}],
+  "payload/gitattributes.lines": [{"from":1,"to":4,"origin":{"kind":"compiler","id":"","field":"gitattributes"}}],
   "payload/gitignore.lines": [{"from":1,"to":3,"origin":{"kind":"compiler","id":"","field":"gitignore"}}],
-  "payload/pi/extensions/flowbench-guard.ts": [{"from":1,"to":12,"origin":{"kind":"compiler","id":"","field":"pi-guard"}},{"from":13,"to":13,"origin":{"kind":"compiler","id":"","field":"permissions"}},{"from":14,"to":14,"origin":{"kind":"compiler","id":"","field":"hooks"}},{"from":15,"to":15,"origin":{"kind":"compiler","id":"","field":"tools"}},{"from":16,"to":103,"origin":{"kind":"compiler","id":"","field":"pi-guard"}}]
+  "payload/pi/extensions/flowbench-guard.ts": [{"from":1,"to":12,"origin":{"kind":"compiler","id":"","field":"pi-guard"}},{"from":13,"to":13,"origin":{"kind":"compiler","id":"","field":"permissions"}},{"from":14,"to":14,"origin":{"kind":"compiler","id":"","field":"hooks"}},{"from":15,"to":15,"origin":{"kind":"compiler","id":"","field":"tools"}},{"from":16,"to":109,"origin":{"kind":"compiler","id":"","field":"pi-guard"}}],
+  "payload/pi/flowbench-agents/owner": [{"from":1,"to":5,"origin":{"kind":"agent","id":"owner","field":"harness"}}],
+  "payload/pi/flowbench-agents/planner": [{"from":1,"to":5,"origin":{"kind":"agent","id":"planner","field":"harness"}}],
+  "payload/pi/flowbench-agents/spec-writer": [{"from":1,"to":5,"origin":{"kind":"agent","id":"spec-writer","field":"harness"}}],
+  "payload/pi/flowbench-agents/test-designer": [{"from":1,"to":5,"origin":{"kind":"agent","id":"test-designer","field":"harness"}}]
 }

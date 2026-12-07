@@ -114,7 +114,7 @@ export const StartRun = z.strictObject({
    */
   secrets: z.record(z.string(), z.string().min(1)).default({}),
   /**
-   * (1.11, ADR-0047 amendment 1) The run's repository as its host names it (`owner/name`): the
+   * (ADR-0047 amendment 1) The run's repository as its host names it (`owner/name`): the
    * engine's own reading of the origin of the repository the run's branch is made in (`place.repo`),
    * set by the engine at start; what a client sends here is replaced.
    */
@@ -273,7 +273,7 @@ export const EffectInput = z.discriminatedUnion('kind', [
      * pinned definition when the plan has one. The worker gives the agent exactly these.
      */
     servers: z.array(z.strictObject({ as: nonEmpty, server: nonEmpty, def: PlanServer.optional() })).optional(),
-    /** (1.11) The run's repository (RunStarted): what a server's `${FLOWBENCH_REPOSITORY}` is filled with. */
+    /** The run's repository (RunStarted): what a server's `${FLOWBENCH_REPOSITORY}` is filled with. */
     repository: nonEmpty.optional(),
     /** Secret params the prompt names as `{param:<name>}`, left for the worker to fill from the secret store. */
     secrets: z.array(z.strictObject({ param: nonEmpty, secret: nonEmpty })).optional(),
@@ -460,7 +460,7 @@ export const EngineEventBody = z.discriminatedUnion('type', [
     params,
     secrets: params,
     restartOf: nonEmpty.optional(),
-    /** (1.11) The run's repository (`StartRun.repository`): what `${FLOWBENCH_REPOSITORY}` is filled with. */
+    /** The run's repository (`StartRun.repository`): what `${FLOWBENCH_REPOSITORY}` is filled with. */
     repository: nonEmpty.optional(),
     continues: z.strictObject({ run: nonEmpty, commit: z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/), carry: z.array(inst).min(1) }).optional(),
     key: nonEmpty.optional(),

@@ -38,6 +38,7 @@ export interface Page {
   goto(url: string): Promise<unknown>;
   url(): string;
   reload(): Promise<unknown>;
+  route(url: string, handler: (route: { fulfill(o: { json: unknown }): Promise<void>; continue(): Promise<void> }) => Promise<void> | void): Promise<void>;
   waitForURL(url: RegExp | ((u: URL) => boolean), o?: { timeout?: number }): Promise<void>;
   locator(selector: string): Locator;
   waitForFunction<A>(fn: (arg: A) => boolean, arg: A, o?: { timeout?: number; polling?: number }): Promise<unknown>;

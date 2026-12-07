@@ -111,7 +111,9 @@ export async function registryDoor(ctx: any): Promise<void> {
   const { runPlan } = await import('@flowbench/core');
   const judge = (doc: unknown): unknown => {
     const p = runPlan(doc);
-    if (p.ok) return { runnable: true, plan: p.plan, harness: `sha256:${'0'.repeat(64)}` };
+    // the harness hash and its build are placeholders: no run in these tests dresses a repository
+    const build = { source: `sha256:${'0'.repeat(64)}`, files: [{ path: 'README.md', policy: 'managed', executable: false, sha256: createHash('sha256').update('').digest('hex'), content: '' }] };
+    if (p.ok) return { runnable: true, plan: p.plan, harness: `sha256:${'0'.repeat(64)}`, build };
     return { runnable: false, problems: p.diagnostics.filter((d) => d.level === 'error').map((d) => ({ message: d.message })) };
   };
   const registry = new Registry({

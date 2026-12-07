@@ -111,7 +111,8 @@ describe('dress.plan', () => {
     expect(effects.at(-2)).toEqual(expect.objectContaining({ op: 'write', path: LOCK_PATH }));
     expect(effects.filter((e) => e.path === LOCK_PATH)).toHaveLength(1);
     expect(first.answer.noop).toBe(false);
-    expect(first.answer.harness.hash).toBe(first.harness.slice('sha256:'.length));
+    expect(first.answer.harness.hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(first.answer.harness.hash).not.toBe(first.harness.slice('sha256:'.length)); // the lock names the tree, the pin its intent
     expect(effects.some((e) => e.op === 'write' && e.mode === 'exec')).toBe(true);
     const again = dressBoth(doc('pad-like'), a, b);
     expect(again.answer.effects).toEqual([]);

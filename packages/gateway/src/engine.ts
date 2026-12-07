@@ -17,6 +17,7 @@ import {
   RunDeleted,
   RunFilesAnswer,
   RunLookupAnswer,
+  RepoInstallAnswer,
   RepoReadAnswer,
   StartCheckAnswer,
   ServiceErrorSchema,
@@ -28,6 +29,7 @@ import {
   type Probe,
   type Result,
   type RunFilesQuery,
+  type RepoInstallInput,
   type RepoReadInput,
   type StartCheckInput,
   type EngineImport,
@@ -92,7 +94,15 @@ export class EngineClient {
     return a.ok ? a : this.broken('a repository read', a.error.message);
   }
 
-  /** 1.11 (ADR-0048 item 3): why the engine could not start this plan on this repository now (admission's own reasons); 1.16: the credentials the run would hold and its repository. */
+  /** Part 2b: the installable harness as one commit on its flowbench/install- branch of the engine's clone, mirrored. */
+  async install(q: RepoInstallInput): Promise<Result<RepoInstallAnswer>> {
+    const r = await this.call('/v1/repos/install', { method: 'POST', body: JSON.stringify(q) });
+    if (!r.ok) return r;
+    const a = readAnswer(RepoInstallAnswer, r.value);
+    return a.ok ? a : this.broken('an install', a.error.message);
+  }
+
+  /** 1.11 (ADR-0048 item 3): why the engine could not start this plan on this repository now (admission's own reasons); it also names the credentials the run would hold and its repository (ADR-0047 amendment 1). */
   async check(q: StartCheckInput): Promise<Result<StartCheckAnswer>> {
     const r = await this.call('/v1/check', { method: 'POST', body: JSON.stringify(q) });
     if (!r.ok) return r;

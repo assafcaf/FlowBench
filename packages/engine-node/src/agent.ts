@@ -41,8 +41,6 @@ export interface TurnCall {
   secrets?: Array<{ param: string; secret: string }>;
   /** Folders the agent may read besides its own (the run's files live in the main checkout). */
   readDirs: string[];
-  /** Variables the agent's process gets on top of the runner's own: the run kit's (ADR-0035), so the harness's fb.sh reaches its run. */
-  env: Record<string, string>;
   ctx: WorkerCtx;
 }
 
@@ -119,7 +117,6 @@ export async function runTurn(ws: Workspace, runner: TurnRunner, e: Extract<Effe
     ...(e.repository !== undefined ? { repository: e.repository } : {}),
     ...(e.secrets !== undefined && e.secrets.length > 0 ? { secrets: e.secrets } : {}),
     readDirs,
-    env: ws.kitEnv,
     ctx,
   });
   if (ctx.signal.aborted) throw new Error('Stopped.');

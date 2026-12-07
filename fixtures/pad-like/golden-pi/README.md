@@ -22,7 +22,7 @@ Files you edited are merged on upgrade, never silently overwritten.
 
 ## Targets
 
-- Pi: the agents' roles (`.flowbench/agents/`), `.agents/skills/` and the `.pi/extensions/flowbench-guard.ts` extension.
+- Pi: the agents' roles (`.flowbench/agents/`), `.agents/skills/`, the `.pi/extensions/flowbench-guard.ts` extension and a launcher per agent (`.pi/flowbench-agents/<agent>`, what pi-acp starts as `PI_ACP_PI_COMMAND`).
 
 ## Commands
 

@@ -3,14 +3,14 @@
  * holds to the port's contract as `@flowbench/registry` proves it (`compileProven`: the answer's
  * shape, `checkRunPlan`, and the Registry's `Problem` bounds).
  */
-import { DocHash, Problem, REGISTRY_LIMITS, checkRunPlan } from '@flowbench/contracts';
+import { DocHash, HarnessBuild, Problem, REGISTRY_LIMITS, checkRunPlan } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { definitionsOf, registryProblem, within } from '../src/index.js';
 import { ask, compiler, doc, docAt, goldenPlan, NAMES } from './support.js';
 
 /** The answer the Registry's port reads (packages/registry/src/definitions.ts). */
-const PortAnswer = z.discriminatedUnion('runnable', [z.strictObject({ runnable: z.literal(true), plan: z.unknown(), harness: DocHash }), z.strictObject({ runnable: z.literal(false), problems: z.tuple([Problem], Problem) })]);
+const PortAnswer = z.discriminatedUnion('runnable', [z.strictObject({ runnable: z.literal(true), plan: z.unknown(), harness: DocHash, build: HarnessBuild }), z.strictObject({ runnable: z.literal(false), problems: z.tuple([Problem], Problem) })]);
 
 const { compiler: c } = await compiler();
 const port = definitionsOf(c);
@@ -27,6 +27,8 @@ describe('definitionsOf', () => {
     expect(checkRunPlan(a.plan, doc(name).root).ok).toBe(true);
     const h = ask(c, 'harness.compile', { doc: doc(name) });
     expect(h.runnable && h.harness).toBe(a.harness);
+    // ADR-0058: the build the Registry keeps is the harness, file for file
+    if (h.runnable) expect(a.build.files).toEqual(h.files);
   });
 
   it('gives a document that does not compile its errors, rule first, and leaves its warnings to the editor (DEF3)', async () => {

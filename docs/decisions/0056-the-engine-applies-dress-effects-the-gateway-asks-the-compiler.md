@@ -42,6 +42,14 @@ A first version committed the dress as the run branch's first commit. Then every
 - The clone's exclude file accumulates the paths of every harness laid over it. A workflow that creates a file at such a path itself, in another run, would not see it staged by `git add -A`; it can still `git add -f` it.
 - A remote engine (ADR-0032) works the same way: everything the Gateway learns about the repository comes through the engine's API.
 
+### Known limits
+
+A tracked file the harness changes is skip-worktree in the run's index, so git sees no change to it and keeps the harness's version out of every commit. Git commands inside a run that move between commits can still meet it:
+- `git stash` says there is nothing to save, because git does not see the harness's change.
+- `git checkout <branch>` or `git switch` to a commit where that file differs stops with "Your local changes to the following files would be overwritten by checkout", naming the file.
+
+A workflow step that switches branches in its checkout gets git's own error. The engine reports it as the step's failure, in git's words. It never repairs it: it does not clear the flag, does not stash, and does not drop the harness. The person sees what happened and changes the step, for example to work in a worktree or on a new branch made from the run's HEAD.
+
 ## Alternatives considered
 
 - **The engine runs the Compiler** (the first plan): simplest wire, but it couples the engine's release to the compiler core and puts the core on every engine machine.

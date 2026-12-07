@@ -10,7 +10,7 @@ import type { Perms } from '../perms.js';
 import { O, type Model } from '../model.js';
 import { scriptFile } from '../paths.js';
 import { PI_BUILTIN_COMMANDS, PI_HOOK_EVENTS, PI_TOOLS } from './caps.js';
-import { bashPrefix } from './exec.js';
+import { bashPrefix, shq } from './exec.js';
 import { GUARD_BODY } from './pi-guard.generated.js';
 import type { TargetAdapter } from './types.js';
 import { must } from '../../fault.js';
@@ -65,8 +65,8 @@ export function emitGuard(m: Model, p: Perms): FileEntry {
   w.add(`// FlowBench guard for Pi, harness "${m.file.harness.name}" (generated: do not edit; dress again).`, c);
   w.add('// Pi has no permission prompts: this extension blocks the harness\'s deny rules, asks for its ask rules', c);
   w.add('// (and blocks them where nobody can be asked: `pi -p`), and runs the agents\' hooks for the agent that', c);
-  w.add('// the engine started (FLOWBENCH_AGENT); it gives that agent its tools and appends its definition', c);
-  w.add('// (FLOWBENCH_ROLE) to Pi\'s system prompt. Pi loads it only in a trusted project, or with -a.', c);
+  w.add('// its launcher started (`--flowbench-agent`, `.pi/flowbench-agents/<agent>`), and gives that agent its', c);
+  w.add('// tools. Pi loads it only in a trusted project, or with -a.', c);
   w.add("import { spawnSync } from 'node:child_process';", c);
   w.add("import { join, relative, resolve, sep } from 'node:path';", c);
   w.add("import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';", c);
@@ -85,15 +85,39 @@ export function emitGuard(m: Model, p: Perms): FileEntry {
   return entryOf('payload/pi/extensions/flowbench-guard.ts', w);
 }
 
+/** Where an agent's launcher sits in the harness (`.pi/flowbench-agents/<agent>`). */
+export const piLauncherPath = (agent: string): string => `payload/pi/flowbench-agents/${agent}`;
+
+/**
+ * An agent's launcher (QA P15-5): what pi-acp starts as Pi (`PI_ACP_PI_COMMAND`, pi-acp's own
+ * channel), so the agent's identity reaches Pi by construction, on Pi's own command line: trust in
+ * this folder (`-a`, decided here and nowhere else, so the guard loads), the agent's definition
+ * (`--append-system-prompt` with its role file) and which agent it is (`--flowbench-agent`, the
+ * guard's flag: its tools and hooks). pi-acp's own arguments (`--mode rpc`…) follow. A POSIX
+ * script: it runs where the engine's Pi agent runs (its image).
+ */
+export function emitLauncher(m: Model, a: AgentDef): FileEntry {
+  const name = m.agentName(a.name);
+  const c = O.ent('agent', a.name, 'harness');
+  const w = new LineWriter();
+  w.add('#!/bin/sh', c);
+  w.add(`# FlowBench: starts Pi as the agent ${shq(name)} of harness "${m.file.harness.name}" (generated: do not edit; dress again).`, c);
+  w.add('# pi-acp runs it as PI_ACP_PI_COMMAND. Its own folder names the harness: <top>/.pi/flowbench-agents/.', c);
+  w.add('top="$(cd "$(dirname "$0")/../.." && pwd)" || exit 2', c);
+  w.add(`exec pi -a --append-system-prompt "$top/.flowbench/agents/${name}.md" --flowbench-agent=${shq(name)} "$@"`, c);
+  return entryOf(piLauncherPath(name), w, true);
+}
+
 export const pi: TargetAdapter = {
   id: 'pi',
   orchestration: 'exec',
   emit(m, ctx) {
     const files: FileEntry[] = [];
     files.push(emitGuard(m, ctx.perms));
+    for (const a of m.usedAgents) files.push(emitLauncher(m, a));
     return files;
   },
   check: () => [],
-  readme: 'Pi: the agents\' roles (`.flowbench/agents/`), `.agents/skills/` and the `.pi/extensions/flowbench-guard.ts` extension.',
+  readme: 'Pi: the agents\' roles (`.flowbench/agents/`), `.agents/skills/`, the `.pi/extensions/flowbench-guard.ts` extension and a launcher per agent (`.pi/flowbench-agents/<agent>`, what pi-acp starts as `PI_ACP_PI_COMMAND`).',
   builtins: { agents: [], commands: PI_BUILTIN_COMMANDS },
 };

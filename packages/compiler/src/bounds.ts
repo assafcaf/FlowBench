@@ -46,3 +46,12 @@ export function snapshotBeyondBounds(repo: RepoSnapshot): string | undefined {
   if (bytes > COMPILER_LIMITS.snapshotBytes) return `The snapshot holds ${String(bytes)} bytes of text; the most is ${String(COMPILER_LIMITS.snapshotBytes)}.`;
   return undefined;
 }
+
+/** Why a version's build is past its bounds, or `undefined`: a snapshot's bounds (K4), as it is laid down like one. */
+export function buildBeyondBounds(build: { files: ReadonlyArray<{ content: string }> }): string | undefined {
+  if (build.files.length > COMPILER_LIMITS.snapshotFiles) return `The build holds ${String(build.files.length)} files; the most is ${String(COMPILER_LIMITS.snapshotFiles)}.`;
+  let bytes = 0;
+  for (const f of build.files) bytes += utf8.encode(f.content).length;
+  if (bytes > COMPILER_LIMITS.snapshotBytes) return `The build holds ${String(bytes)} bytes of text; the most is ${String(COMPILER_LIMITS.snapshotBytes)}.`;
+  return undefined;
+}

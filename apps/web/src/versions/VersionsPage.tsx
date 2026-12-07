@@ -19,6 +19,7 @@ import { MiniGraph } from '../home/MiniGraph';
 import { blockSummary, diffDocs, type DocDiff, type Mark, type WorkflowDiff } from './diff';
 import './versions.css';
 import { asShown } from '../store/names';
+import { InstallHarness } from './InstallHarness';
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const MARK_WORD: Record<Mark, string> = { added: 'Added', removed: 'Removed', changed: 'Changed', same: 'Same' };
@@ -90,6 +91,7 @@ export function VersionsPage() {
                   {ago(v.at)}
                 </span>
                 {i === 0 && rows.length > 1 ? <span className="x-when">latest</span> : null}
+                <BuildNote v={v} />
               </span>
               {diff ? <ChangeStrip diff={diff} /> : null}
             </a>
@@ -144,10 +146,37 @@ function ChangeStrip({ diff }: { diff: DocDiff }) {
   );
 }
 
+/**
+ * ADR-0058: a version whose build the one-time upgrade recorded says so, and one that must be
+ * published again to run says that. `full`: the sentence on the version's own page.
+ */
+export function BuildNote({ v, full = false }: { v: SavedVersion; full?: boolean }) {
+  if (v.republish === 'build-missing')
+    return full ? (
+      <p className="fb-buildnote is-republish" role="note">
+        This version was published before builds were kept, and today's compiler cannot build it. Publish it again to run it.
+      </p>
+    ) : (
+      <span className="fb-buildnote is-republish">Publish again to run</span>
+    );
+  if (v.rebuilt === undefined) return null;
+  const said = `Build recorded on ${v.rebuilt.compiler} at upgrade, ${when(v.rebuilt.at)}`;
+  return full ? (
+    <p className="fb-buildnote" role="note">
+      {said}. It was published before builds were kept; runs of it dress this build.
+    </p>
+  ) : (
+    <span className="fb-buildnote" title={said}>
+      Build recorded at upgrade
+    </span>
+  );
+}
+
 /* ───────── one version ───────── */
 
 export function VersionPage({ n, vs }: { n: number; vs?: number | undefined }) {
   const list = useVersions();
+  const [installing, setInstalling] = useState(false);
   const v = versionOf(list, n);
   const base = vs !== undefined ? versionOf(list, vs) : v ? versionBefore(list, v.n) : undefined;
   const diff = useMemo(() => (v && base ? diffDocs(base.doc, v.doc) : undefined), [v, base]);
@@ -179,9 +208,14 @@ export function VersionPage({ n, vs }: { n: number; vs?: number | undefined }) {
           <>
             {list.length > 1 ? <ComparePicker list={list} b={v.n} {...(base ? { a: base.n } : {})} /> : null}
             {!latest ? <OpenAsDraft n={v.n} /> : null}
+            <button type="button" className="fb-btn is-small is-quiet" aria-expanded={installing} title="Put this version's harness on its own branch of a repository, for Claude Code used directly" onClick={() => setInstalling((x) => !x)}>
+              <Icon name="branch" size={14} /> Install harness
+            </button>
           </>
         }
       />
+      <BuildNote v={v} full />
+      {installing ? <InstallHarness n={v.n} onClose={() => setInstalling(false)} /> : null}
       {diff ? <DiffView diff={diff} doc={v.doc} /> : <Snapshot doc={v.doc} />}
     </div>
   );

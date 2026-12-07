@@ -39,6 +39,7 @@ import { asRun } from '../store/names';
 import { RUN_STATE, agoWord, between, clock, runEnd, isFinished, size, tokensTitle, tokensWord } from './words';
 
 import './runs.css';
+import { usePending } from '../shell/pending';
 
 type Tab = 'transcript' | 'files';
 
@@ -155,6 +156,8 @@ function land(el: HTMLElement): void {
 }
 
 export function RunPage({ rid, item, review }: { rid: string; item?: string; review?: boolean }) {
+  // QA P16-3: while an update waits, a button that starts work says so instead of failing on click
+  const waiting = usePending();
   useEffect(() => {
     void loadView(rid);
     return () => closeView();
@@ -234,7 +237,7 @@ export function RunPage({ rid, item, review }: { rid: string; item?: string; rev
         <Icon name="stop" size={14} /> Stop
       </Button>
     ) : run.state === 'stopped' ? (
-      <Button kind="primary" disabled={busy} onClick={() => void act(() => resumeRun(rid), 'The run did not resume.')}>
+      <Button kind="primary" disabled={busy || waiting !== undefined} title={waiting} onClick={() => void act(() => resumeRun(rid), 'The run did not resume.')}>
         Resume
       </Button>
     ) : null;

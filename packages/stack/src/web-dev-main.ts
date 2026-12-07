@@ -10,7 +10,7 @@
 import { spawn } from 'node:child_process';
 import { delimiter, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { dropFirst, refuseOldSetup } from '@flowbench/service-node';
+import { checkSetup, dropFirst } from '@flowbench/service-node';
 import { readRepos } from './start.js';
 
 /** How a person adds a repository to FlowBench on containers: the repositories folder and its names (docs/docker.md). */
@@ -20,9 +20,9 @@ const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', '..', '
 
 // started as root in a container: become the user first; the server it starts runs as that user (ADR-0054)
 if (!dropFirst('web app')) process.exit(78);
-// ADR-0055: a setup older or newer than this code is refused, with a page that says what to do
+// ADR-0055 item 5, QA P16-1: under a setup older or newer than this code the app is still served; the services refuse new work and the page shows a banner
 const log = (what: string): void => void process.stderr.write(`${JSON.stringify({ at: new Date().toISOString(), level: 'error', what })}\n`);
-if (await refuseOldSetup({ service: 'web', version: '0.1.0', env: process.env, prefix: 'FLOWBENCH_WEB_', host: '0.0.0.0', port: 5173, log })) process.exit(0);
+if ((await checkSetup({ service: 'web', version: '0.1.0', env: process.env, prefix: 'FLOWBENCH_WEB_', host: '0.0.0.0', port: 5173, log })) === 'refused') process.exit(0);
 
 let repos: Record<string, string>;
 try {

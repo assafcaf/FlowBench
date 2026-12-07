@@ -70,6 +70,15 @@ describe('GatewayClient (GC1–GC6)', () => {
     expect(JSON.parse(bodyOf(seen[0]))).toEqual(part);
   });
 
+  it('GC2 (part 2b): an install goes to /v1/installs and its answer is proven', async () => {
+    const answer = { ok: true, branch: 'flowbench/install-p-main-v1', commit: 'a'.repeat(40), made: true, files: [], conflicts: [], blockers: [] };
+    const { f, seen } = fake(() => json(200, answer));
+    const c = new GatewayClient({ url: 'http://g', client: 'web', fetch: f });
+    expect(await c.install({ project: 'p', version: 1, repo: 'r', at: 'main' })).toEqual({ ok: true, value: answer });
+    expect(seen[0]?.url).toBe('http://g/v1/installs');
+    expect(JSON.parse(bodyOf(seen[0]))).toEqual({ project: 'p', version: 1, repo: 'r', at: 'main' });
+  });
+
   it('GC1: a door in front holds the session: none is sent', async () => {
     const { f, seen } = fake(() => json(200, { person: 'ana', expiresAt: AT }));
     const c = new GatewayClient({ url: '/door', client: 'web', fetch: f });

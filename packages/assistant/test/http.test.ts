@@ -1,7 +1,7 @@
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ASSISTANT_CONTRACT, ASSISTANT_LIMITS, CONTRACT_HEADER, GRANT_HEADER, IDEMPOTENCY_HEADER, PERSON_HEADER, type Probe } from '@flowbench/contracts';
+import { ASSISTANT_CONTRACT, ASSISTANT_LIMITS, CONTRACT_HEADER, GRANT_HEADER, IDEMPOTENCY_HEADER, PERSON_HEADER, REASONS, UPDATE_PENDING, type Probe } from '@flowbench/contracts';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AssistantConfig } from '../src/config.js';
 import { startAssistant, type RunningAssistant } from '../src/server.js';
@@ -23,7 +23,7 @@ interface Up {
   call: (method: string, path: string, o?: { body?: unknown; key?: string; person?: string | null; headers?: Record<string, string>; token?: string; raw?: string }) => Promise<{ status: number; json: unknown }>;
 }
 
-async function up(dataDir = mkdtempSync(join(tmpdir(), 'fb-as-http-')), heartbeatMs?: number): Promise<Up> {
+async function up(dataDir = mkdtempSync(join(tmpdir(), 'fb-as-http-')), heartbeatMs?: number, pending?: () => string | undefined): Promise<Up> {
   const runner = new Driven();
   const files = new MemoryFiles();
   const timers = new Timers();
@@ -43,7 +43,7 @@ async function up(dataDir = mkdtempSync(join(tmpdir(), 'fb-as-http-')), heartbea
     questionDeadlineMs: 1_800_000,
     shutdownMs: 1000,
   };
-  const a = await startAssistant(cfg, { token: TOKEN, runner: runner.run, check: checks.check, runnerReady: () => Promise.resolve(ready.probe), now: () => T0, id: () => `id${String(++n)}`, after: timers.after, report, files, ...(heartbeatMs !== undefined ? { heartbeatMs } : {}) });
+  const a = await startAssistant(cfg, { token: TOKEN, runner: runner.run, check: checks.check, runnerReady: () => Promise.resolve(ready.probe), now: () => T0, id: () => `id${String(++n)}`, after: timers.after, report, files, ...(heartbeatMs !== undefined ? { heartbeatMs } : {}), ...(pending !== undefined ? { pending } : {}) });
   open.push(a);
   const call: Up['call'] = async (method, path, o = {}) => {
     const headers: Record<string, string> = { authorization: `Bearer ${o.token ?? TOKEN}`, [CONTRACT_HEADER]: ASSISTANT_CONTRACT, 'content-type': 'application/json', ...o.headers };
@@ -165,6 +165,19 @@ describe('the Assistant over HTTP', () => {
     expect(await u.call('DELETE', `/v1/conversations/${id}`)).toMatchObject({ status: 400 });
     expect(await u.call('DELETE', `/v1/conversations/${id}`, { key: 'd1' })).toMatchObject({ status: 200, json: { conversation: id } });
     expect(await u.call('GET', `/v1/conversations/${id}`)).toMatchObject({ status: 404 });
+  });
+
+  it('while an update waits it keeps conversations readable, starts no turn, and says why (QA P16-1)', async () => {
+    let pending: string | undefined = 'deployment 2, this code needs 3';
+    const u = await up(undefined, undefined, () => pending);
+    expect(await (await fetch(`${u.a.url}/readyz`)).json()).toMatchObject({ ready: true, pending: UPDATE_PENDING });
+    const id = idOf((await u.call('POST', '/v1/conversations', { body: { profile: 'ask' }, key: 'k1' })).json);
+    expect(await u.call('GET', `/v1/conversations/${id}`)).toMatchObject({ status: 200 });
+    const refused = { status: 503, json: { code: 'unavailable', message: UPDATE_PENDING, retryable: false, reason: REASONS.deploymentPending } };
+    expect(await u.call('POST', `/v1/conversations/${id}/turns`, { body: { text: 'hi' }, key: 's1' })).toEqual(refused);
+    expect(await u.call('POST', `/v1/conversations/${id}/answers`, { body: { question: 'q1', option: 'y' }, key: 'a1' })).toEqual(refused);
+    pending = undefined;
+    expect(await u.call('POST', `/v1/conversations/${id}/turns`, { body: { text: 'hi' }, key: 's2' })).toMatchObject({ status: 200 });
   });
 
   it('runs a turn: the message, its grant, its events, a question answered, and the stream', async () => {

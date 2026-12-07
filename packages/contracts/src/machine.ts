@@ -71,7 +71,7 @@ export const SecretReadiness = z.strictObject({
   name: SecretName,
   present: z.boolean(),
   from: SetupSource.optional(),
-  /** (engine-api 1.15) What its value's shape says it reaches, where the shape tells (`TOKEN_SHAPES`): a warning, never the value. */
+  /** What its value's shape says it reaches, where the shape tells (`TOKEN_SHAPES`): a warning, never the value. */
   reach: z.string().min(1).max(200).optional(),
 });
 export type SecretReadiness = z.infer<typeof SecretReadiness>;

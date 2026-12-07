@@ -45,7 +45,7 @@ export interface Page {
   on(event: 'pageerror', fn: (e: Error) => void): void;
   on(event: 'console', fn: (m: { type(): string; text(): string }) => void): void;
   on(event: 'response', fn: (r: { status(): number; url(): string; request(): { method(): string }; text(): Promise<string> }) => void): void;
-  on(event: 'request', fn: (r: { url(): string; method(): string }) => void): void;
+  on(event: 'request' | 'requestfinished' | 'requestfailed', fn: (r: { url(): string; method(): string }) => void): void;
   keyboard: { press(key: string): Promise<void>; type(text: string): Promise<void> };
   mouse: {
     click(x: number, y: number, o?: { button?: 'left' | 'right' }): Promise<void>;

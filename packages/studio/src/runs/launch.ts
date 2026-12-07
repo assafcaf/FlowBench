@@ -92,7 +92,9 @@ export function launchBody(b: Record<string, unknown>): LaunchBody {
   if (continues !== undefined && (typeof continues !== 'string' || !continues)) throw new RunError(400, 'Send the run to continue.');
   if (rerun !== undefined && (!Array.isArray(rerun) || rerun.some((k) => typeof k !== 'string' || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(k)))) throw new RunError(400, 'Send the steps to run again as step keys.');
   const start = startFrom(from);
-  if (start !== undefined && continues) throw new RunError(400, 'A run that continues another starts from its work: send no start point.');
+  // ADR-0059 amendment 1: a run from before the engine recorded its checkout's place continues from
+  // a branch the person picks; it never starts from a third run's work
+  if (start !== undefined && continues && !('branch' in start)) throw new RunError(400, 'A run that continues another starts from its work: send no other run to start from.');
   if (replace !== undefined && typeof replace !== 'boolean') throw new RunError(400, 'Send replace as true or false.');
   return {
     ...(project !== undefined ? { project } : {}),
@@ -175,6 +177,8 @@ export type EnginePreflight = (o: {
   at: string;
   bindings: Array<{ capability: string; servers: string[]; plugin?: string }>;
   dress?: { set?: Record<string, string>; replace?: boolean };
+  /** ADR-0059 amendment 1: the run a continued start carries from, and what it carries. */
+  continues?: { run: string; carry: string[] };
 }) => Promise<PreflightAnswer>;
 
 /**
@@ -245,6 +249,22 @@ function branchHead(dir: string, branch: string): { commit: string } | { why: st
   return r.code === 0 ? { commit: r.stdout.trim() } : { why: `${basename(dir)} has no branch ${branch}.` };
 }
 
+/**
+ * ADR-0059 amendment 1: the branches a run from before the engine recorded its checkout's place may
+ * continue from: its own branch, then every branch of the repository that holds its first commit
+ * (the branches its commits reach), each once. [] when neither is there.
+ */
+function reachOf(dir: string, base: string | undefined, branch: string | undefined): string[] {
+  if (branch === undefined || 'why' in branchHead(dir, branch)) return [];
+  const out = [branch];
+  const first = base === undefined ? undefined : git(dir, ['rev-list', '--reverse', `${base}..refs/heads/${branch}`]).stdout.split('\n')[0]?.trim();
+  if (first) {
+    const r = git(dir, ['for-each-ref', '--contains', first, '--format=%(refname:short)', 'refs/heads']);
+    if (r.code === 0) for (const b of r.stdout.split('\n').map((x) => x.trim()).filter(Boolean)) if (!out.includes(b)) out.push(b);
+  }
+  return out;
+}
+
 /** The folder's own local branches a run may start from: every one but the platform's (flowbench/), which past runs stand for. */
 function localBranches(dir: string): string[] {
   const r = git(dir, ['for-each-ref', '--format=%(refname:short)', 'refs/heads']);
@@ -259,10 +279,12 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
   };
 
   /**
-   * A past run's last commit (ADR-0059): its run branch's head as the repository's mirror holds it.
-   * The run must be of this repository; a branch that is gone is a refusal, never another commit.
+   * A past run's last commit (ADR-0059 amendment 1): where its checkout stood when it last recorded
+   * it (a step's end, its end), never its run branch's head, which a workflow that moved to a branch
+   * of its own left behind. The run must be of this repository; one from before the engine recorded
+   * it is a refusal saying to pick its branch instead, never a guess.
    */
-  async function runHead(runId: string, dir: string): Promise<{ commit: string } | { why: string }> {
+  async function runHead(runId: string, dir: string): Promise<{ commit: string; branch?: string } | { why: string }> {
     if (!o.engine) return { why: NO_ENGINE };
     let facts: Awaited<ReturnType<EngineReader['run']>>;
     try {
@@ -272,14 +294,17 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
     }
     const state = fold(facts.events);
     if (facts.dir === undefined || !samePath(facts.dir, dir)) return { why: `Run ${runId} is of another repository, so ${basename(dir)} cannot start from its work.` };
-    const branch = state.place?.branch;
-    if (branch === undefined) return { why: `Run ${runId} has no branch, so there is no work of it to start from.` };
-    const at = branchHead(dir, branch);
-    return 'why' in at ? { why: `Run ${runId}'s branch ${branch} is not in ${basename(dir)} any more, so its work cannot be started from.` } : at;
+    const head = state.head;
+    if (head === undefined) return { why: `Run ${runId} is from before FlowBench recorded where a run's work stands, so its last commit is not known. Start from its branch${state.place?.branch !== undefined ? ` (${state.place.branch})` : ''} or another branch instead.` };
+    return { commit: head.commit, ...(head.branch !== undefined ? { branch: head.branch } : {}) };
   }
 
-  /** The plan of `body`, the run starting from `base` (a continued run's work) or the branch's head. */
-  async function analyse(body: LaunchBody, machine: Machine, base?: string): Promise<Analysis> {
+  /**
+   * The plan of `body`, the run starting from `start` (a continued run's last commit, with what it
+   * carries: the engine checks the carried steps' files) or where the person picked.
+   */
+  async function analyse(body: LaunchBody, machine: Machine, start?: { commit: string; branch?: string; continues?: { run: string; carry: string[] } }): Promise<Analysis> {
+    const base = start?.commit;
     const doc = body.doc;
     const steps: LaunchStep[] = STAGES.map((stage) => ({ stage, state: 'todo', text: '' }));
     const at = (s: LaunchStage) => steps[STAGES.indexOf(s)]!;
@@ -388,7 +413,7 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
     let commit = base;
     let from = base === undefined ? (body.from === undefined ? 'here' : 'branch' in body.from ? `${body.from.branch} at ` : '') : '';
     if (base === undefined && body.from !== undefined) {
-      const at = 'branch' in body.from ? branchHead(dir, body.from.branch) : await runHead(body.from.run, dir);
+      const at: { commit: string; branch?: string } | { why: string } = 'branch' in body.from ? branchHead(dir, body.from.branch) : await runHead(body.from.run, dir);
       if ('why' in at) {
         // never another start point in its place: the person picked this one
         fail('check', at.why, fixOf('Pick another place to start from.', 'look'));
@@ -398,10 +423,13 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
       if ('branch' in body.from) out.baseRef = body.from.branch;
       else from = `run ${body.from.run}'s work at `;
       plan.from = body.from;
+      const named = 'branch' in body.from ? body.from.branch : at.branch;
+      plan.startsFrom = { commit: at.commit, ...(named !== undefined ? { branch: named } : {}) };
     } else if (base === undefined) {
       commit = g.head;
       if (g.branch !== undefined) out.baseRef = g.branch;
-    }
+      if (g.head !== undefined) plan.startsFrom = { commit: g.head, ...(g.branch !== undefined ? { branch: g.branch } : {}) };
+    } else if (start !== undefined) plan.startsFrom = { commit: start.commit, ...(start.branch !== undefined ? { branch: start.branch } : {}) };
     if (commit === undefined) {
       fail('check', `${plan.folderName} has no commit yet, and a run starts from one`, fixOf('Commit something there.', 'look'));
       return finish();
@@ -444,7 +472,7 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
     const project = body.project;
     const version = body.version;
     const preflight = o.preflight;
-    const ask = (bindings: ReturnType<typeof runBindings>['bindings']) => preflight({ dir, project, version, workflow: body.workflow, at: commit, bindings, ...dressOf(set, body.replace) });
+    const ask = (bindings: ReturnType<typeof runBindings>['bindings']) => preflight({ dir, project, version, workflow: body.workflow, at: commit, bindings, ...dressOf(set, body.replace), ...(start?.continues !== undefined ? { continues: start.continues } : {}) });
     try {
       pre = await ask(runBindings(doc, (k) => envValue(out.cfg, k)).bindings);
       // P17-1: the plugin the person picked for each need, and the value they gave each setting, at
@@ -571,42 +599,72 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
     if (state.version !== undefined) u.from.version = state.version;
     if (!facts.dir) return refuse(await analyse(body, machine), `This server does not know the run's repository ${state.place?.repo ?? ''}. Add it to FLOWBENCH_ENGINE_REPOS, then look again.`);
     const b: LaunchBody = { ...body, folder: facts.dir, workflow: state.workflow };
-    // the run starts from the old run's work: its branch's head, which the engine mirrors into the repository
-    const branch = state.place?.branch ?? '';
-    const head = branch ? git(facts.dir, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}^{commit}`]) : undefined;
-    const commit = head?.code === 0 ? head.stdout.trim() : undefined;
-    const a = await analyse(b, machine, commit);
-    a.body = b;
+    const dir = facts.dir;
     // ADR-0059: any run that is not running continues, whether it stopped or ended
     const why = whyNotContinue({ working: !state.stopped && inFlight(state).length > 0, continuedAs: facts.continuedAs, version: state.version, branch: state.place?.branch }, body.version ?? 0);
-    if (why) return refuse(a, why);
-    if (!a.tree || !a.dir) return refuse(a, a.plan.steps.find((s) => s.state === 'failed')?.text ?? 'The new version cannot be compared.');
-    // the old version's harness, compiled here as the Run dialog compiles the new one
-    let oldTree: FileTree | undefined;
+    // ADR-0059 amendment 1: both versions compiled here, by one compiler, so a step compares by what
+    // its version defines; the old run's own plan came from the compiler of its day, and a change of
+    // the compiler alone (a brief's loop text, QA P17-5) is no change of the step
+    const sideOf = (doc: WorkflowFile): { tree: FileTree; plan: typeof state.plan } | undefined => {
+      const targets = resolveTargets(doc).map((t) => t.id);
+      const r = compile(doc, { kit: KIT, compilerVersion: COMPILER_VERSION, targets, servers: 'engine' });
+      const p = runPlan(doc, { targets });
+      return r.ok && r.tree !== undefined && p.ok ? { tree: r.tree, plan: p.plan as unknown as typeof state.plan } : undefined;
+    };
+    let oldSide: ReturnType<typeof sideOf>;
     try {
       const doc = state.version === undefined ? undefined : ((await o.engine.version(state.project, state.version)) as WorkflowFile);
-      const r = doc === undefined ? undefined : compile(doc, { kit: KIT, compilerVersion: COMPILER_VERSION, targets: resolveTargets(doc).map((t) => t.id), servers: 'engine' });
-      oldTree = r?.ok ? r.tree : undefined;
+      oldSide = doc === undefined ? undefined : sideOf(doc);
     } catch {
-      oldTree = undefined;
+      oldSide = undefined;
     }
-    if (!oldTree) return refuse(a, `v${String(state.version ?? '?')} of the run cannot be compiled here, so the versions cannot be compared. Restart it from scratch instead.`);
-    const next = runPlan(b.doc, { targets: resolveTargets(b.doc).map((t) => t.id) });
-    if (!next.ok) return refuse(a, 'The new version has no run plan.');
-    const carry = planContinue({ old: { plan: state.plan, harness: oldTree.files }, next: { plan: next.plan as unknown as typeof state.plan, harness: a.tree.files }, root: state.workflow, insts: state.insts.values(), ...(body.rerun ? { rerun: body.rerun } : {}) });
+    let nextSide: ReturnType<typeof sideOf>;
+    try {
+      nextSide = sideOf(b.doc);
+    } catch {
+      nextSide = undefined;
+    }
+    const carry = oldSide !== undefined && nextSide !== undefined ? planContinue({ old: { plan: oldSide.plan, harness: oldSide.tree.files }, next: { plan: nextSide.plan, harness: nextSide.tree.files }, root: state.workflow, insts: state.insts.values(), ...(body.rerun ? { rerun: body.rerun } : {}) }) : undefined;
+    // ADR-0059 amendment 1: the new run starts where the old run's checkout last stood, as the engine
+    // recorded it; a run from before that record has no default: the person picks among its own
+    // branch and the branches its commits reach
+    let pick: string[] | undefined;
+    const startAt = ((): { commit: string; branch?: string } | string => {
+      const head = state.head;
+      if (head !== undefined) return b.from !== undefined ? `This run recorded where its work stands (${head.branch ?? 'no branch'} @ ${head.commit.slice(0, 7)}), so it continues from there; send no other place to start from.` : head;
+      pick = reachOf(dir, state.place?.base, state.place?.branch);
+      if (!pick.length) return `This run is from before FlowBench recorded where a run's work stands, and neither its branch nor a branch with its commits is in ${basename(dir)}, so there is nothing of it to start from. Restart it from scratch instead.`;
+      if (b.from === undefined || !('branch' in b.from)) return `This run is from before FlowBench recorded where a run's work stands. Pick where the new run starts under Start from: ${pick.join(', ')}.`;
+      const picked = b.from.branch;
+      if (!pick.includes(picked)) return `${picked} holds none of this run's work. Pick one of ${pick.join(', ')}.`;
+      const at = branchHead(dir, picked);
+      return 'why' in at ? at.why : { commit: at.commit, branch: picked };
+    })();
+    const carrying = carry !== undefined && carry.carry.length > 0 ? { run: runId, carry: carry.carry } : undefined;
+    const { from: _from, ...plain } = b;
+    const a = typeof startAt === 'string' ? await analyse(plain, machine) : await analyse(b, machine, { ...startAt, ...(carrying !== undefined ? { continues: carrying } : {}) });
+    a.body = b;
+    // nothing starts from the checkout the plan looked at in place of a start the run cannot name
+    if (typeof startAt === 'string') delete a.plan.startsFrom;
+    if (why) return refuse(a, why);
+    if (!a.tree || !a.dir) return refuse(a, a.plan.steps.find((s) => s.state === 'failed')?.text ?? 'The new version cannot be compared.');
+    if (!oldSide) return refuse(a, `v${String(state.version ?? '?')} of the run cannot be compiled here, so the versions cannot be compared. Restart it from scratch instead.`);
+    if (carry === undefined) return refuse(a, 'The new version has no run plan.');
     u.rows = carry.rows;
     u.carried = carry.carried;
     if (carry.startsAt !== undefined) u.startsAt = carry.startsAt;
     if (carry.blocked !== undefined) return refuse(a, carry.blocked);
-    u.branch = branch;
-    // ADR-0059 item 2: the new run starts from that commit or not at all, never from the base instead
-    if (commit === undefined) return refuse(a, `The run's branch ${branch} is not in ${a.plan.folderName} any more, so its last commit is gone and its work cannot come along. Restart it from scratch instead.`);
-    if (!carry.carry.length) return refuse(a, 'Nothing of the run has finished, so nothing carries over. Restart it from scratch instead.');
-    a.cont = { run: runId, commit, carry: carry.carry, inputs: { ...state.inputs }, params: { ...state.params } };
+    const branch = state.place?.branch;
+    if (branch !== undefined) u.branch = branch;
+    if (!carrying) return refuse(a, 'Nothing of the run has finished, so nothing carries over. Restart it from scratch instead.');
+    // the person picks where a run from before the recorded place starts, and may change the pick
+    if (pick?.length) u.pick = pick;
+    if (typeof startAt === 'string') return refuse(a, startAt);
+    a.cont = { run: runId, commit: startAt.commit, carry: carrying.carry, inputs: { ...state.inputs }, params: { ...state.params } };
     a.plan.update = u;
     const start = a.plan.steps[STAGES.indexOf('start')]!;
     if (start.state !== 'failed') start.text = `Continues ${runId} on a new branch, with its work`;
-    a.plan.token = createHash('sha256').update(JSON.stringify([a.plan.token, u, body.rerun ?? [], commit, carry.carry])).digest('hex');
+    a.plan.token = createHash('sha256').update(JSON.stringify([a.plan.token, u, body.rerun ?? [], startAt, carrying.carry])).digest('hex');
     return a;
   }
 

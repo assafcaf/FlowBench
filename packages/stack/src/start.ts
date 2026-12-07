@@ -174,6 +174,8 @@ export interface PreflightSpec {
   at: string;
   bindings: Array<{ capability: string; servers: string[]; plugin?: string }>;
   dress?: { set?: Record<string, string>; replace?: boolean };
+  /** ADR-0059 amendment 1: the run this start continues and the steps it carries; the engine checks their files. */
+  continues?: { run: string; carry: string[] };
 }
 
 /** ADR-0048 item 3: the Gateway's preflight of a start from `at` of the folder's repository; nothing is written anywhere. */
@@ -182,7 +184,7 @@ export function enginePreflight(o: Pick<StartOptions, 'gateway' | 'keeper' | 're
   return async (s) => {
     const repo = await repoOf(o, s.dir);
     return ask((client) =>
-      client.preflight({ project: s.project, version: s.version, repo, at: s.at, bindings: s.bindings, ...(s.workflow !== undefined ? { workflow: s.workflow } : {}), ...(s.dress !== undefined ? { dress: s.dress } : {}) }),
+      client.preflight({ project: s.project, version: s.version, repo, at: s.at, bindings: s.bindings, ...(s.workflow !== undefined ? { workflow: s.workflow } : {}), ...(s.dress !== undefined ? { dress: s.dress } : {}), ...(s.continues !== undefined ? { continues: s.continues } : {}) }),
     );
   };
 }

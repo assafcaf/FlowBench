@@ -265,6 +265,13 @@ export type RepoInstallAnswer = z.infer<typeof RepoInstallAnswer>;
  * with `bindings` now: the same function a start's admission runs, so the Run dialog and the start
  * refuse for the same reasons. Each problem says what is wrong and how to fix it.
  */
+/**
+ * `continues` (ADR-0059 amendment 1): the run a continued start carries from, and what it carries.
+ * The engine checks that every run file those steps wrote is still in that run's folder as the run
+ * recorded it, and names each one that is not: a start that would carry it is refused here.
+ */
+export const CheckContinues = z.strictObject({ run: z.string().min(1).max(200), carry: z.array(z.string().min(1).max(500)).min(1).max(5000) });
+export type CheckContinues = z.infer<typeof CheckContinues>;
 /** (P17-1) A plugin the person picked for a need, kept by the engine for one project and repository. */
 export const KeptPick = z.strictObject({ capability: z.string().min(1).max(200), plugin: z.string().min(1).max(200) });
 export type KeptPick = z.infer<typeof KeptPick>;
@@ -275,7 +282,7 @@ export type KeptPick = z.infer<typeof KeptPick>;
 export const KeptValue = z.strictObject({ name: z.string().min(1).max(200), value: z.string().min(1).max(1000).regex(/^[^\r\n]*$/) });
 export type KeptValue = z.infer<typeof KeptValue>;
 /** `project` (P17-1): the answer also gives the picks and setting values kept for this project and repository. */
-export const StartCheck = z.strictObject({ repo: z.string().min(1).max(200), project: z.string().min(1).max(200).exactOptional(), plan: RunPlanSchema, bindings: z.array(Binding).default([]), hooked: z.array(z.string().min(1).max(100)).max(500).exactOptional() }).meta({ direction: 'command' });
+export const StartCheck = z.strictObject({ repo: z.string().min(1).max(200), project: z.string().min(1).max(200).exactOptional(), plan: RunPlanSchema, bindings: z.array(Binding).default([]), hooked: z.array(z.string().min(1).max(100)).max(500).exactOptional(), continues: CheckContinues.exactOptional() }).meta({ direction: 'command' });
 export type StartCheck = z.infer<typeof StartCheck>;
 export type StartCheckInput = z.input<typeof StartCheck>;
 /**

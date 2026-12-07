@@ -13,7 +13,7 @@
  */
 import { z } from 'zod';
 import { Author, Binding, EngineCommands, RunPlace, StartRun } from './engine.js';
-import { KeptPick, KeptValue, RepoAt, RunCredential, RunId, RunPush, RunSummary, type EngineCommandType } from './engine-api.js';
+import { CheckContinues, KeptPick, KeptValue, RepoAt, RunCredential, RunId, RunPush, RunSummary, type EngineCommandType } from './engine-api.js';
 import { DressOptions } from './compiler.js';
 import { VERSIONS } from './versions.gen.js';
 
@@ -114,6 +114,8 @@ export const PreflightRequest = z.strictObject({
   at: RepoAt,
   bindings: StartRequest.shape.bindings,
   dress: StartRequest.shape.dress,
+  /** ADR-0059 amendment 1: the run a continued start carries from, and what it carries: the engine checks that run's files are still there as it wrote them. */
+  continues: CheckContinues.optional(),
 }).meta({ direction: 'command' });
 export type PreflightRequest = z.infer<typeof PreflightRequest>;
 export type PreflightRequestInput = z.input<typeof PreflightRequest>;

@@ -47,6 +47,12 @@ describe('engine with its node workers', () => {
     expect(readFileSync(join(dir, 'notes', '2.md'), 'utf8')).toBe('note 2\n');
     expect(sh(dir, 'rev-parse', '--abbrev-ref', 'HEAD').trim()).toBe('run-1');
     expect(ended.notice).toMatch(/Its work is on the branch run-1/);
+    // ADR-0059 amendment 1: where the checkout stood as steps ended and as the run ended, as git says
+    const head = { commit: sh(dir, 'rev-parse', 'HEAD').trim(), branch: 'run-1' };
+    const ends = run.events.filter((e) => e.type === 'InstanceDone');
+    expect(ends.find((e) => e.inst === 'main:plan')?.head).toMatchObject({ branch: 'run-1' });
+    expect(ends.find((e) => e.inst === 'main:chk')?.head).toEqual(head);
+    expect(run.events.find((e) => e.type === 'RunEnded')).toMatchObject({ head });
     // the database is the run: folding it again gives the same end
     const again = runWith('r1', { log, workers: workers(place, runner) });
     await again.open();

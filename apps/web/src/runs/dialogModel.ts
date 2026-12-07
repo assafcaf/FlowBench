@@ -175,6 +175,12 @@ export function startFromOf(key: string): { branch: string } | { run: string } |
   if (key.startsWith('r:') && key.length > 2) return { run: key.slice(2) };
   return undefined;
 }
+/** ADR-0059 amendment 1: where a planned run starts, named the same way in the Run and Continue dialogs (pure). */
+export function startsFromText(at: LaunchPlan['startsFrom']): string | undefined {
+  if (at === undefined) return undefined;
+  const sha = at.commit.slice(0, 7);
+  return at.branch !== undefined ? `Starts from ${at.branch} @ ${sha}` : `Starts from ${sha}`;
+}
 /** The past runs of this repository whose last commit a run may start from: they have a branch; newest first, at most 10 (pure). */
 export function startRunsOf(runs: readonly RunSummary[], folder: string | undefined): RunSummary[] {
   if (folder === undefined) return [];

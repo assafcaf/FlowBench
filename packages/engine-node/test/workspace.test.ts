@@ -1,6 +1,7 @@
 /** The workspace worker on real git repos: every answer, and every failure named (R6). */
 import { DRESS_LIMITS, RUN_LAYOUT } from '@flowbench/contracts';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -112,7 +113,11 @@ describe('the workspace', () => {
   it('copies and writes start files; a source that is not there fails (W5)', async () => {
     const p = repo();
     const ws = new Workspace(p);
-    await ws.perform({ kind: 'files', inst: 'main:n', copy: [{ from: 'shared.md', to: '.work/runs/r1/in.md' }], write: [{ to: '.work/runs/r1/b.md', text: 'brief' }] });
+    // ADR-0059 amendment 1: what it wrote, hashed, so a run that carries this step can prove it
+    expect(await ws.perform({ kind: 'files', inst: 'main:n', copy: [{ from: 'shared.md', to: '.work/runs/r1/in.md' }], write: [{ to: '.work/runs/r1/b.md', text: 'brief' }] })).toEqual({
+      kind: 'files',
+      hashes: { '.work/runs/r1/in.md': createHash('sha256').update('base\n').digest('hex'), '.work/runs/r1/b.md': createHash('sha256').update('brief').digest('hex') },
+    });
     expect(readFileSync(join(p.dir, '.work', 'runs', 'r1', 'in.md'), 'utf8')).toBe('base\n');
     expect(ws.read('.work/runs/r1/b.md')).toBe('brief');
     await expect(ws.perform({ kind: 'files', inst: 'main:n', copy: [{ from: 'gone.md', to: 'x.md' }], write: [] })).rejects.toThrow('gone.md is not there to copy to x.md.');
@@ -242,7 +247,7 @@ describe('the workspace', () => {
     const ws = new Workspace(p);
     ws.write('.work/runs/r1/c1.md', 'one\n\n');
     ws.write('.work/runs/r1/c2.md', 'two');
-    expect(await ws.perform({ kind: 'gather', inst: 'main:g', out: 'all.md', tpl: 'c{n}.md', copies: [{ n: 1, line: '- first' }, { n: 2 }] })).toEqual({ kind: 'gather', ok: true });
+    expect(await ws.perform({ kind: 'gather', inst: 'main:g', out: 'all.md', tpl: 'c{n}.md', copies: [{ n: 1, line: '- first' }, { n: 2 }] })).toEqual({ kind: 'gather', ok: true, hashes: { '.work/runs/r1/all.md': createHash('sha256').update('## first\n\none\n\n## Item 2\n\ntwo\n').digest('hex') } });
     expect(ws.read('.work/runs/r1/all.md')).toBe('## first\n\none\n\n## Item 2\n\ntwo\n');
     ws.write('.work/runs/r1/j1.json', ' {"a":1} ');
     ws.write('.work/runs/r1/j2.json', '{"a":2}');

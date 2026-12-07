@@ -9,4 +9,5 @@ export * from './install.js';
 export * from './script.js';
 export * from './agent.js';
 export * from './workers.js';
+export * from './carry.js';
 export * from './sqlite.js';

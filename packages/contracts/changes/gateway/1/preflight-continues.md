@@ -1,0 +1,1 @@
+ADR-0059 amendment 1: `POST /v1/runs/preflight` takes `continues` (the run a continued start carries from, and the steps it carries) and passes it to the engine's check, so a carried step whose run files are gone is refused at Check, named.

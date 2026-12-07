@@ -74,20 +74,26 @@ export function nodeWorkers(o: NodeWorkersOptions): Workers & { workspace: Works
               // ADR-0049 amendment 2: FlowBench's run files on the branch it worked on are named with its result, so its own step halts
               if (r.kind !== 'turn') return r;
               const tracked = await ws.runFiles(e.cwd);
-              return tracked === undefined ? r : { ...r, tracked };
+              return { ...(tracked === undefined ? r : { ...r, tracked }), head: await ws.head() };
             });
         }
         case 'deliver':
           return settle(() => deliver(ws, takes, e));
         case 'script':
         case 'check':
-          return runScript(ws, e, ctx.signal, { env, tools: o.tools });
+          return runScript(ws, e, ctx.signal, { env, tools: o.tools }).then(async (r) => {
+            // ADR-0059 amendment 1: the run files a script step wrote (its stdout, its report), and where the checkout stands after it
+            const wrote = e.kind === 'script' ? [e.stdout, e.report].filter((x): x is string => x !== undefined) : [];
+            if (r.kind === 'script') return { ...r, ...(wrote.length ? { hashes: ws.hashes(wrote) } : {}), head: await ws.head() };
+            return r.kind === 'check' ? { ...r, head: await ws.head() } : r;
+          });
         case 'commit':
         case 'integrate':
         case 'work':
           return ws.perform(e, ctx.signal).then(async (r) => {
             if (o.mirror !== undefined) await o.mirror();
-            return r;
+            // ADR-0059 amendment 1: where the run checkout stands after it
+            return r.kind === 'commit' || r.kind === 'integrate' || r.kind === 'work' ? { ...r, head: await ws.head() } : r;
           });
         case 'worktree':
         case 'snapshot':

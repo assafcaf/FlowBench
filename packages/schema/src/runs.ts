@@ -323,6 +323,8 @@ export interface LaunchPlan {
   branches?: string[];
   /** Where the run starts when not the checked-out branch: another branch's head, or a past run's last commit. */
   from?: { branch: string } | { run: string };
+  /** ADR-0059 amendment 1: the start, as the dialog says it ("Starts from <branch> @ <short sha>"): the commit, and the branch it is the head of or was recorded on (absent: none). */
+  startsFrom?: { commit: string; branch?: string };
   harness: { name: string; version: string; hash: string };
   command: string; workflowName: string;
   inputs: Array<{ port: string; artifact?: string; path: string; label: string }>;
@@ -387,6 +389,12 @@ export interface UpdatePlan {
   blocked?: string;            // why it cannot continue now
   /** The action `blocked` asks for, drawn as its button (QA P5-4): restart from scratch, stop the run, or look again. */
   act?: 'restart' | 'stop' | 'look';
+  /**
+   * ADR-0059 amendment 1: the branches the person picks from when the old run recorded no place of
+   * its checkout (a run from before the engine recorded it): its own branch and the branches its
+   * commits reach. Absent when the run recorded one: it continues from there.
+   */
+  pick?: string[];
 }
 
 /** A repository the app is cloning into the repositories folder, or failed to (ADR-0044); `GET /runs/folders` `clones`. */

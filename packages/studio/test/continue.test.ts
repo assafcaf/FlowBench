@@ -97,8 +97,12 @@ function runBranch(d: string, branch: string, file = 'note.md', text = 'A note.\
 }
 
 const AT = '2026-12-02T10:00:00.000Z';
-/** The old run's log: started on v4 of MINI on `branch`, with these steps done (and `more` after). */
-function log(o: { branch: string; done: string[]; more?: Array<Record<string, unknown>>; version?: number }): EngineEvent[] {
+/**
+ * The old run's log: started on v4 of MINI on `branch`, with these steps done (and `more` after).
+ * `head`: where its checkout stood as each step ended (ADR-0059 amendment 1), on `headBranch`
+ * (default `branch`); none for a run from before the engine recorded it.
+ */
+function log(o: { branch: string; done: string[]; more?: Array<Record<string, unknown>>; version?: number; head?: string; headBranch?: string; base?: string }): EngineEvent[] {
   const plan = runPlan(MINI);
   if (!plan.ok) throw new Error('MINI has no plan');
   const bodies: Array<Record<string, unknown>> = [
@@ -111,7 +115,7 @@ function log(o: { branch: string; done: string[]; more?: Array<Record<string, un
       versionHash: 'h',
       version: o.version ?? 4,
       harness: `sha256:${'0'.repeat(64)}`,
-      place: { repo: 'r', base: '0'.repeat(40), branch: o.branch },
+      place: { repo: 'r', base: o.base ?? '0'.repeat(40), branch: o.branch },
       bindings: [],
       workflow: 'main',
       inputs: { request: 'a note on tea' },
@@ -124,8 +128,11 @@ function log(o: { branch: string; done: string[]; more?: Array<Record<string, un
     ]),
     ...(o.more ?? []),
   ];
-  return bodies.map((b, i) => ({ ...b, seq: i + 1, at: AT }) as unknown as EngineEvent);
+  const head = o.head === undefined ? undefined : { commit: o.head, branch: o.headBranch ?? o.branch };
+  return bodies.map((b, i) => ({ ...b, ...(head !== undefined && b['type'] === 'InstanceDone' ? { head } : {}), seq: i + 1, at: AT }) as unknown as EngineEvent);
 }
+/** Where `branch` stands in `d`: the head a run on it recorded. */
+const headOf = (d: string, branch: string) => sh(d, 'rev-parse', branch);
 
 /** fb.sh is never called (ADR-0048). */
 const noFb: Fb = () => Promise.resolve({ code: 2, stdout: '', stderr: 'no' });
@@ -161,7 +168,7 @@ describe('CONT1: what carries over, against real compiles', () => {
   it('a changed agent definition runs that step again, and what follows; the steps before it carry', async () => {
     const d = repo();
     runBranch(d, 'flowbench/run-a');
-    const { launcher } = setup(d, { events: log({ branch: 'flowbench/run-a', done: ['start', 'write', 'read'] }) });
+    const { launcher } = setup(d, { events: log({ branch: 'flowbench/run-a', head: headOf(d, 'flowbench/run-a'), done: ['start', 'write', 'read'] }) });
     const p = await launcher.plan(cont(edit((x) => (x.library.agents[1]!.system = 'You read the note twice.'))));
     expect(p.ok).toBe(true);
     expect(fates(p)).toEqual({ 'main.write': 'keep', 'main.read': 'again', 'main.ok': 'todo', 'main.done': 'todo' });
@@ -183,7 +190,7 @@ describe('CONT1: what carries over, against real compiles', () => {
   it('a changed task (the brief the engine sends) is a changed step', async () => {
     const d = repo();
     runBranch(d, 'flowbench/run-b');
-    const { launcher } = setup(d, { events: log({ branch: 'flowbench/run-b', done: ['start', 'write', 'read'] }) });
+    const { launcher } = setup(d, { events: log({ branch: 'flowbench/run-b', head: headOf(d, 'flowbench/run-b'), done: ['start', 'write', 'read'] }) });
     const p = await launcher.plan(cont(edit((x) => (x.workflows[0]!.steps[1]!['task'] = 'Write three sentences.'))));
     expect(fates(p)).toMatchObject({ 'main.write': 'again', 'main.read': 'again' });
     expect(p.update?.rows.find((r) => r.key === 'main.write')).toMatchObject({ why: 'its instructions' });
@@ -199,7 +206,7 @@ describe('CONT2: what the plan refuses', () => {
     const d = repo();
     runBranch(d, 'flowbench/run-c');
     const at = (more: Array<Record<string, unknown>>, o: { continuedAs?: string; version?: number } = {}) =>
-      setup(d, { events: log({ branch: 'flowbench/run-c', done: ['start', 'write'], more, ...(o.version !== undefined ? { version: o.version } : {}) }), ...(o.continuedAs !== undefined ? { continuedAs: o.continuedAs } : {}) }).launcher.plan(cont(next));
+      setup(d, { events: log({ branch: 'flowbench/run-c', head: headOf(d, 'flowbench/run-c'), done: ['start', 'write'], more, ...(o.version !== undefined ? { version: o.version } : {}) }), ...(o.continuedAs !== undefined ? { continuedAs: o.continuedAs } : {}) }).launcher.plan(cont(next));
     const working = await at([
       { type: 'InstanceReady', inst: 'main:read', attempt: 1 },
       { type: 'EffectRequested', id: 'e1', inst: 'main:read', input: { kind: 'turn', inst: 'main:read', agent: 'reader', me: 'reader', prompt: 'p', cwd: '.', worktree: false } },
@@ -214,7 +221,7 @@ describe('CONT2: what the plan refuses', () => {
       expect(ended.ok).toBe(true);
     }
     expect((await at([], { continuedAs: 'newer' })).update?.blocked).toMatch(/already continued/);
-    const same = await setup(d, { events: log({ branch: 'flowbench/run-c', done: ['start'], version: 5 }) }).launcher.plan(cont(next));
+    const same = await setup(d, { events: log({ branch: 'flowbench/run-c', head: headOf(d, 'flowbench/run-c'), done: ['start'], version: 5 }) }).launcher.plan(cont(next));
     expect(same.update?.blocked).toMatch(/already works with this version/);
     expect(same.ok).toBe(false);
     expect(startText(same)).toMatch(/already works/);
@@ -223,15 +230,16 @@ describe('CONT2: what the plan refuses', () => {
   it('no engine, a run it cannot read, a repository this server does not know, a branch that is gone, an old version that does not compile, nothing finished', async () => {
     const d = repo();
     runBranch(d, 'flowbench/run-d');
-    const events = log({ branch: 'flowbench/run-d', done: ['start', 'write'] });
+    const events = log({ branch: 'flowbench/run-d', head: headOf(d, 'flowbench/run-d'), done: ['start', 'write'] });
     const runs = createRunManager({ readDirs: [d], fb: noFb, streams: new Set(), recents: configStore(join(TMP, 'rootx')) });
     expect((await createLauncher(runs, {}).plan({ ...cont(next), folder: d })).update?.blocked).toMatch(/not connected/);
     expect((await setup(d, { fail: 'No such run.' }).launcher.plan({ ...cont(next), folder: d })).update?.blocked).toBe('The run could not be read: No such run.');
     const unknown = (await setup(d, { events, dir: undefined }).launcher.plan({ ...cont(next), folder: d })).update;
     expect(unknown).toMatchObject({ blocked: expect.stringMatching(/does not know the run's repository r/), act: 'look' });
-    expect((await setup(d, { events: log({ branch: 'flowbench/gone', done: ['start', 'write'] }) }).launcher.plan(cont(next))).update).toMatchObject({ blocked: expect.stringMatching(/branch flowbench\/gone is not in/), act: 'restart' });
+    // a run from before the engine recorded where its work stands, whose branch is gone: nothing of it to start from
+    expect((await setup(d, { events: log({ branch: 'flowbench/gone', done: ['start', 'write'] }) }).launcher.plan(cont(next))).update).toMatchObject({ blocked: expect.stringMatching(/neither its branch nor a branch with its commits is in/), act: 'restart' });
     expect((await setup(d, { events, doc: { broken: true } }).launcher.plan(cont(next))).update?.blocked).toMatch(/v4 of the run cannot be compiled here/);
-    expect((await setup(d, { events: log({ branch: 'flowbench/run-d', done: [] }) }).launcher.plan(cont(next))).update?.blocked).toMatch(/Nothing of the run has finished/);
+    expect((await setup(d, { events: log({ branch: 'flowbench/run-d', head: headOf(d, 'flowbench/run-d'), done: [] }) }).launcher.plan(cont(next))).update?.blocked).toMatch(/Nothing of the run has finished/);
     // a new version that does not compile says so on its compile stage, and the continue refuses with it
     const bad = await setup(d, { events }).launcher.plan(cont(edit((x) => (x.workflows[0]!.steps[1]!['agent'] = 'nobody'))));
     expect(bad.ok).toBe(false);
@@ -243,7 +251,7 @@ describe('CONT3–4: the start', () => {
   it('starts from the new dress with the old branch merged in, carrying what holds, with the old run’s input', async () => {
     const d = repo();
     const work = runBranch(d, 'flowbench/run-e');
-    const { launcher, started, asked } = setup(d, { events: log({ branch: 'flowbench/run-e', done: ['start', 'write'] }) });
+    const { launcher, started, asked } = setup(d, { events: log({ branch: 'flowbench/run-e', head: headOf(d, 'flowbench/run-e'), done: ['start', 'write'] }) });
     const p = await launcher.plan(cont(edit((x) => (x.workflows[0]!.steps[3]!['question'] = 'Ship this note?'))));
     expect(p.ok).toBe(true);
     const r = await launcher.launch({ token: p.token, inputs: { request: 'ignored' } });
@@ -263,7 +271,7 @@ describe('CONT3–4: the start', () => {
   it('CONT4: the old run\'s work is merged by the engine, not here: the launcher passes the old head as it is', async () => {
     const e = repo();
     sh(e, 'branch', 'flowbench/run-g');
-    const g = setup(e, { events: log({ branch: 'flowbench/run-g', done: ['start', 'write'] }) });
+    const g = setup(e, { events: log({ branch: 'flowbench/run-g', head: headOf(e, 'flowbench/run-g'), done: ['start', 'write'] }) });
     const q = await g.launcher.plan(cont(edit((x) => (x.workflows[0]!.steps[3]!['question'] = 'Ship this note?'))));
     expect(await g.launcher.launch({ token: q.token, inputs: {} })).toMatchObject({ ok: true });
     expect(g.started[0]!.continues).toEqual({ run: 'old', commit: sh(e, 'rev-parse', 'flowbench/run-g'), carry: ['main:start', 'main:write'] });
@@ -309,7 +317,7 @@ describe('START: where a new run starts (ADR-0059 item 6)', () => {
   it("from a past run's last commit: its branch head, with no base branch", async () => {
     const d = repo();
     const work = runBranch(d, 'flowbench/run-i');
-    const { launcher, started } = setup(d, { events: log({ branch: 'flowbench/run-i', done: ['start', 'write'], more: [{ type: 'RunEnded', result: 'failure', notice: 'Failed.' }] }) });
+    const { launcher, started } = setup(d, { events: log({ branch: 'flowbench/run-i', head: headOf(d, 'flowbench/run-i'), done: ['start', 'write'], more: [{ type: 'RunEnded', result: 'failure', notice: 'Failed.' }] }) });
     const p = await launcher.plan(fresh(d, { from: { run: 'old' } }));
     expect(p).toMatchObject({ ok: true, from: { run: 'old' }, base: work });
     expect(await launcher.launch({ token: p.token, inputs: { request: 'tea' } })).toMatchObject({ ok: true });
@@ -327,10 +335,10 @@ describe('START: where a new run starts (ADR-0059 item 6)', () => {
     expect(checkText(p)).toMatch(/nope/);
   });
 
-  it("refuses a run of another repository, a run that cannot be read, and a run whose branch is gone", async () => {
+  it("refuses a run of another repository, a run that cannot be read, and a run that recorded no last commit (ADR-0059 amendment 1)", async () => {
     const d = repo();
     runBranch(d, 'flowbench/run-j');
-    const other = await setup(d, { events: log({ branch: 'flowbench/run-j', done: ['start'] }), dir: join(TMP, 'elsewhere') }).launcher.plan(fresh(d, { from: { run: 'old' } }));
+    const other = await setup(d, { events: log({ branch: 'flowbench/run-j', head: headOf(d, 'flowbench/run-j'), done: ['start'] }), dir: join(TMP, 'elsewhere') }).launcher.plan(fresh(d, { from: { run: 'old' } }));
     expect(other.ok).toBe(false);
     expect(checkText(other)).toMatch(/of another repository/);
     const unread = await setup(d, { fail: 'No such run.' }).launcher.plan(fresh(d, { from: { run: 'old' } }));
@@ -338,15 +346,168 @@ describe('START: where a new run starts (ADR-0059 item 6)', () => {
     const gone = await setup(d, { events: log({ branch: 'flowbench/gone', done: ['start'] }) }).launcher.plan(fresh(d, { from: { run: 'old' } }));
     expect(gone.ok).toBe(false);
     expect(gone).not.toHaveProperty('base');
-    expect(checkText(gone)).toMatch(/branch flowbench\/gone is not in/);
+    expect(checkText(gone)).toMatch(/from before FlowBench recorded where a run's work stands.*Start from its branch \(flowbench\/gone\)/);
   });
 
   it('refuses a start point together with a run to continue, and a start point that is not one', async () => {
     const d = repo();
     const { launcher } = setup(d, {});
-    await expect(launcher.plan(fresh(d, { continues: 'old', from: { branch: 'main' } }))).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/send no start point/) });
+    await expect(launcher.plan(fresh(d, { continues: 'old', from: { run: 'other' } }))).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/send no other run to start from/) });
     for (const from of [null, 'main', ['main'], {}, { branch: 'main', run: 'old' }, { branch: 'main', x: 1 }, { branch: '-x' }, { branch: 'a..b' }, { branch: 'a b' }, { branch: 'a\u0001' }, { branch: 'a\u007f' }, { branch: 7 }, { run: '../x' }, { run: '' }])
       await expect(launcher.plan(fresh(d, { from }))).rejects.toMatchObject({ status: 400 });
     for (const rerun of ['main.write', [7], ['write']]) await expect(launcher.plan({ ...cont(MINI), rerun })).rejects.toMatchObject({ status: 400 });
+  });
+});
+
+/** QA P17-5's shape (matt-peacock v4 → v5): Main runs Develop in place; Develop grills, a gate loops back to the grill, then writes a spec. */
+const DEVELOP = {
+  format: 'flowbench.workflow/v1',
+  harness: { name: 'dev', version: '0.1.0', description: 'Grill, agree the plan, write the spec.' },
+  params: [],
+  library: {
+    agents: [
+      { name: 'griller', description: 'Grills the person', system: 'You ask until the plan is clear.', model: 'haiku', tools: ['Read', 'Write'] },
+      { name: 'writer', description: 'Writes the spec', system: 'You write the spec from the plan.', model: 'haiku', tools: ['Read', 'Write'] },
+    ],
+    skills: [],
+    rules: [],
+    artifacts: [
+      { name: 'request', description: 'What to build', format: 'markdown' },
+      { name: 'plan', description: 'The plan', format: 'markdown', path: '.work/runs/{run}/plan.md' },
+      { name: 'spec', description: 'The spec', format: 'markdown', path: '.work/runs/{run}/spec.md' },
+    ],
+    scripts: [],
+  },
+  workflows: [
+    {
+      id: 'main',
+      name: 'Main',
+      description: 'Develop it.',
+      steps: [
+        { id: 'start', kind: 'trigger', name: 'Start', on: 'manual', command: 'dev', outputs: [{ name: 'request', artifact: 'request' }] },
+        { id: 'develop', kind: 'workflow', name: 'Grill, spec, TDD', workflow: 'develop' },
+        { id: 'done', kind: 'end', name: 'Done', result: 'success', inputs: [{ name: 'spec', artifact: 'spec' }] },
+      ],
+      connections: [
+        { id: 'c1', kind: 'handoff', from: { step: 'start', port: 'request' }, to: { step: 'develop', port: 'topic' } },
+        { id: 'c2', kind: 'handoff', from: { step: 'develop', port: 'spec' }, to: { step: 'done', port: 'spec' } },
+      ],
+    },
+    {
+      id: 'develop',
+      name: 'Develop',
+      description: 'Grill, agree, spec.',
+      steps: [
+        { id: 'start', kind: 'trigger', name: 'Start', on: 'manual', command: 'develop', outputs: [{ name: 'topic', artifact: 'request' }] },
+        { id: 'grill', kind: 'agent', name: 'Grill me', agent: 'griller', task: 'Grill the person on the topic, then write the plan.', inputs: [{ name: 'topic', artifact: 'request' }], outputs: [{ name: 'plan', artifact: 'plan' }] },
+        { id: 'plan-ok', kind: 'gate', name: 'Plan agreed?', question: 'Is the plan complete?', inputs: [{ name: 'plan', artifact: 'plan' }] },
+        { id: 'spec', kind: 'agent', name: 'Write the spec', agent: 'writer', task: 'Write the spec from the plan.', inputs: [{ name: 'plan', artifact: 'plan' }], outputs: [{ name: 'spec', artifact: 'spec' }] },
+        { id: 'done', kind: 'end', name: 'Done', result: 'success', inputs: [{ name: 'spec', artifact: 'spec' }] },
+      ],
+      connections: [
+        { id: 'd1', kind: 'handoff', from: { step: 'start', port: 'topic' }, to: { step: 'grill', port: 'topic' } },
+        { id: 'd2', kind: 'handoff', from: { step: 'grill', port: 'plan' }, to: { step: 'plan-ok', port: 'plan' } },
+        { id: 'd3', kind: 'handoff', from: { step: 'plan-ok', port: 'approve' }, to: { step: 'spec', port: 'plan' } },
+        { id: 'd4', kind: 'loop', from: { step: 'plan-ok', port: 'reject' }, to: { step: 'grill', port: 'topic' }, maxAttempts: 5 },
+        { id: 'd5', kind: 'handoff', from: { step: 'spec', port: 'spec' }, to: { step: 'done', port: 'spec' } },
+      ],
+    },
+  ],
+  root: 'main',
+} as unknown as WorkflowFile;
+
+describe('CARRY at every depth (ADR-0059 amendment 1, QA P17-5)', () => {
+  it("QA's v4 → v5: the old run's plan came from an older compiler; the grill inside the block still carries, and only the changed spec runs again", async () => {
+    const d = repo();
+    runBranch(d, 'flowbench/run-q');
+    const v5 = structuredClone(DEVELOP) as unknown as { workflows: Array<{ steps: Array<Record<string, unknown>> }> };
+    v5.workflows[1]!.steps[3]!['task'] = 'Write the spec from the plan, one story per heading.';
+    // the plan the old run started with, as the compiler of its day wrote it: no loop text in the grill's brief
+    const old = runPlan(DEVELOP);
+    if (!old.ok) throw new Error('DEVELOP has no plan');
+    const older = structuredClone(old.plan) as unknown as { workflows: Record<string, { steps: Record<string, { kind: string; brief?: { again?: unknown } }> }> };
+    let stripped = 0;
+    for (const w of Object.values(older.workflows))
+      for (const st of Object.values(w.steps))
+        if (st.kind === 'agent' && st.brief?.again !== undefined) {
+          delete st.brief.again;
+          stripped++;
+        }
+    expect(stripped).toBe(1);
+    const events = log({ branch: 'flowbench/run-q', head: headOf(d, 'flowbench/run-q'), done: ['start'], more: [
+      { type: 'InstanceReady', inst: 'main:develop', attempt: 1 },
+      { type: 'ScopeOpened', scope: 'main/develop', workflow: 'develop', parent: 'main:develop' },
+      ...['start', 'grill', 'plan-ok', 'spec'].flatMap((s) => [{ type: 'InstanceReady', inst: `main/develop:${s}`, attempt: 1 }, { type: 'InstanceDone', inst: `main/develop:${s}` }]),
+    ] }).map((e) => (e.type === 'RunStarted' ? ({ ...e, plan: older } as unknown as EngineEvent) : e));
+    const p = await setup(d, { events, doc: DEVELOP }).launcher.plan(cont(v5 as unknown as WorkflowFile));
+    expect(p.ok).toBe(true);
+    expect(fates(p)).toMatchObject({ 'develop.grill': 'keep', 'develop.plan-ok': 'keep', 'develop.spec': 'again', 'main.develop': 'todo' });
+    expect(p.update?.rows.find((r) => r.key === 'develop.spec')).toMatchObject({ why: 'its instructions', own: true });
+    expect(p.update).toMatchObject({ carried: 2, startsAt: 'Grill, spec, TDD' });
+    // the engine carries each finished step inside the block, by its own instance
+    const r = await setup(d, { events, doc: DEVELOP });
+    const q = await r.launcher.plan(cont(v5 as unknown as WorkflowFile));
+    expect(await r.launcher.launch({ token: q.token, inputs: {} })).toMatchObject({ ok: true });
+    expect(r.started[0]?.continues?.carry).toEqual(['main/develop:grill', 'main/develop:plan-ok', 'main/develop:start', 'main:start']);
+  });
+});
+
+describe('FROM: where a continued run starts (ADR-0059 amendment 1, QA P17-5)', () => {
+  const next = edit((x) => (x.workflows[0]!.steps[3]!['question'] = 'Ship this note?'));
+  const startsFrom = (p: LaunchPlan) => p.startsFrom;
+
+  it("starts from the head the old run last recorded, on the branch its workflow moved to, never its run branch's head", async () => {
+    const d = repo();
+    runBranch(d, 'flowbench/run-k');
+    // the run's own workflow moved its work to a feature branch of its own (run-3a283b11's shape)
+    const feature = runBranch(d, 'feature/fleet', 'fleet.md', 'Fleet.\n');
+    const { launcher, started, asked } = setup(d, { events: log({ branch: 'flowbench/run-k', head: feature, headBranch: 'feature/fleet', done: ['start', 'write'] }) });
+    const p = await launcher.plan(cont(next));
+    expect(p.ok).toBe(true);
+    expect(startsFrom(p)).toEqual({ commit: feature, branch: 'feature/fleet' });
+    expect(p.update).not.toHaveProperty('pick');
+    // the engine checks the carried steps' files at Check, before anything starts
+    expect(asked.at(-1)).toMatchObject({ at: feature, continues: { run: 'old', carry: ['main:start', 'main:write'] } });
+    expect(await launcher.launch({ token: p.token, inputs: {} })).toMatchObject({ ok: true });
+    expect(started[0]).toMatchObject({ base: feature, continues: { run: 'old', commit: feature } });
+    // a run that recorded its place takes no other start point
+    const other = await launcher.plan({ ...cont(next), from: { branch: 'main' } });
+    expect(other.ok).toBe(false);
+    expect(other.update?.blocked).toMatch(/recorded where its work stands \(feature\/fleet @ [0-9a-f]{7}\).*send no other place/);
+    expect(other).not.toHaveProperty('startsFrom');
+  });
+
+  it('a run from before the record offers no default: the person picks its branch or a branch its commits reach', async () => {
+    const d = repo();
+    const work = runBranch(d, 'flowbench/run-l');
+    // a feature branch the run's work reached, and one it did not
+    sh(d, 'branch', 'feature/onward', work);
+    sh(d, 'branch', 'feature/other', 'main');
+    const { launcher, started } = setup(d, { events: log({ branch: 'flowbench/run-l', base: headOf(d, 'main'), done: ['start', 'write'] }) });
+    const p = await launcher.plan(cont(next));
+    expect(p.ok).toBe(false);
+    expect(p.update).toMatchObject({ pick: ['flowbench/run-l', 'feature/onward'], blocked: expect.stringMatching(/Pick where the new run starts under Start from: flowbench\/run-l, feature\/onward/) });
+    expect(p).not.toHaveProperty('startsFrom');
+    // a branch that holds none of its work is refused
+    const wrong = await launcher.plan({ ...cont(next), from: { branch: 'feature/other' } });
+    expect(wrong.update?.blocked).toMatch(/feature\/other holds none of this run's work/);
+    // the pick is where it starts, named
+    const picked = await launcher.plan({ ...cont(next), from: { branch: 'feature/onward' } });
+    expect(picked.ok).toBe(true);
+    expect(startsFrom(picked)).toEqual({ commit: work, branch: 'feature/onward' });
+    expect(picked.update?.pick).toEqual(['flowbench/run-l', 'feature/onward']);
+    expect(picked.token).not.toBe(p.token);
+    expect(await launcher.launch({ token: picked.token, inputs: {} })).toMatchObject({ ok: true });
+    expect(started[0]).toMatchObject({ base: work, continues: { run: 'old', commit: work } });
+  });
+
+  it('every plan names where it starts: the checked-out branch, a picked branch', async () => {
+    const d = repo();
+    const { launcher } = setup(d, {});
+    const here = await launcher.plan({ project: 'p1', workflow: 'main', version: 4, doc: MINI, folder: d });
+    expect(startsFrom(here)).toEqual({ commit: headOf(d, 'main'), branch: 'main' });
+    sh(d, 'branch', 'feature/y');
+    const there = await launcher.plan({ project: 'p1', workflow: 'main', version: 4, doc: MINI, folder: d, from: { branch: 'feature/y' } });
+    expect(startsFrom(there)).toEqual({ commit: headOf(d, 'feature/y'), branch: 'feature/y' });
   });
 });

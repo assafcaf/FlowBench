@@ -168,7 +168,7 @@ describe.skipIf(!workspaceWorker)(`workspace worker${workspaceWorker ? '' : ` ($
     it('merges every branch when they do not touch the same lines', async () => {
       const r = runCheckout();
       const branches = await twoBranches(r, { 'a.md': 'A' }, { 'b.md': 'B' });
-      expect(await go(r, { kind: 'integrate', inst: 'main:build', branches })).toEqual({ kind: 'integrate', ok: true });
+      expect(await go(r, { kind: 'integrate', inst: 'main:build', branches })).toEqual({ kind: 'integrate', ok: true, head: { commit: head(r), branch: 'fb/run-1' } });
       expect(r.read('a.md')).toBe('A');
       expect(r.read('b.md')).toBe('B');
       expect(r.git('rev-parse', '--abbrev-ref', 'HEAD'), 'the run stays on its branch').toBe('fb/run-1');
@@ -195,7 +195,7 @@ describe.skipIf(!workspaceWorker)(`workspace worker${workspaceWorker ? '' : ` ($
       const branches = await twoBranches(r, { 'a.md': 'A' }, { 'b.md': 'B' });
       await go(r, { kind: 'integrate', inst: 'main:build', branches });
       const after = head(r);
-      expect(await go(r, { kind: 'integrate', inst: 'main:build', branches })).toEqual({ kind: 'integrate', ok: true });
+      expect(await go(r, { kind: 'integrate', inst: 'main:build', branches })).toEqual({ kind: 'integrate', ok: true, head: { commit: head(r), branch: 'fb/run-1' } });
       expect(head(r)).toBe(after);
     });
   });

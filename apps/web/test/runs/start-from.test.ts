@@ -1,6 +1,6 @@
 /** The Run dialog's "Start from" pick (ADR-0059 item 6): what the select holds, and which past runs it offers. */
 import { describe, expect, it } from 'vitest';
-import { startFromOf, startRunsOf } from '../../src/runs/dialogModel';
+import { startFromOf, startRunsOf, startsFromText } from '../../src/runs/dialogModel';
 import type { RunSummary } from '../../src/runs/api';
 
 const run = (rid: string, o: Partial<RunSummary> = {}): RunSummary => ({ rid, runId: rid, folder: '/repos/shop', folderName: 'shop', command: '/ship', workflow: 'Ship', workflowId: 'ship', branch: `flowbench/${rid}`, state: 'done', startedAt: '2026-12-07T10:00:00Z', open: 0, ...o });
@@ -13,6 +13,14 @@ describe('startFromOf', () => {
     expect(startFromOf('b:')).toBeUndefined();
     expect(startFromOf('r:')).toBeUndefined();
     expect(startFromOf('x:main')).toBeUndefined();
+  });
+});
+
+describe('startsFromText (ADR-0059 amendment 1)', () => {
+  it('names the branch and the short commit, or the commit alone', () => {
+    expect(startsFromText({ commit: 'd596ffac0123456789abcdef0123456789abcdef', branch: 'feature/fleet' })).toBe('Starts from feature/fleet @ d596ffa');
+    expect(startsFromText({ commit: 'd596ffac0123456789abcdef0123456789abcdef' })).toBe('Starts from d596ffa');
+    expect(startsFromText(undefined)).toBeUndefined();
   });
 });
 

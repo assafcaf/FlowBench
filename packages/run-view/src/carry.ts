@@ -24,6 +24,11 @@
  *   in the old version), `todo` (not finished; why only when it changed itself), `gone` (in the old
  *   version with progress, not in the new). `startsAt`: the first step of the root workflow that
  *   is not kept.
+ * - ADR-0059 amendment 1: both sides must come from one compiler (the caller compiles the old
+ *   version now, never the old run's own plan), so a change of the compiler alone is no change of a
+ *   step. Each step inside a nested workflow carries by itself; a block that runs copies carries per
+ *   copy only while its copies (how many, from which list) are unchanged: otherwise every copy runs
+ *   again ("how it runs its copies", or its list's producer changed).
  */
 import type { InstanceId, RunPlanContract } from '@flowbench/contracts';
 import { openerOf, parseInst, scopeChain, type InstState } from '@flowbench/engine';
@@ -124,6 +129,12 @@ function gateOf(side: Side, wf: string, id: string): string {
   return g ? JSON.stringify([g.question, g.decisions.map((d) => [d.decision, d.advances])]) : '';
 }
 
+/** A workflow block's copies as its run plan holds them (how many, from which list, how many at once), '' when it runs in place. */
+function copiesOf(side: Side, wf: string, id: string): string {
+  const p = side.plan.workflows[wf]?.steps[id];
+  return p?.kind === 'workflow' && p.copies !== undefined ? JSON.stringify(canonical(p.copies)) : '';
+}
+
 /** In words, what differs between the old and the new step; [] when nothing does (CARRY1). */
 function stepChanges(oldSide: Side, a: ManifestStep, newSide: Side, b: ManifestStep, wf: string): string[] {
   if (a.kind !== b.kind) return ['its kind'];
@@ -132,6 +143,7 @@ function stepChanges(oldSide: Side, a: ManifestStep, newSide: Side, b: ManifestS
   else if (text(oldSide, agentFile(oldSide.manifest, a.agent)) !== text(newSide, agentFile(newSide.manifest, b.agent))) out.push("its agent's definition");
   if ((a.script ?? '') !== (b.script ?? '') || text(oldSide, a.script) !== text(newSide, b.script)) out.push('its script');
   if ((a.workflow ?? '') !== (b.workflow ?? '')) out.push('the workflow it runs');
+  else if (a.kind === 'workflow' && copiesOf(oldSide, wf, a.id) !== copiesOf(newSide, wf, b.id)) out.push('how it runs its copies');
   if (JSON.stringify([a.inputs, a.outputs]) !== JSON.stringify([b.inputs, b.outputs])) out.push('its inputs or outputs');
   if (brief(oldSide, wf, a.id) !== brief(newSide, wf, b.id)) out.push('its instructions');
   if (a.kind === 'gate' && gateOf(oldSide, wf, a.id) !== gateOf(newSide, wf, b.id)) out.push('its question or answers');

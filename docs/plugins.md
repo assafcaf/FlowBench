@@ -88,7 +88,7 @@ version and hash.
 | Plugin | `provides: ["tracker"]` (free words; the catalogue fills them: Jira, GitHub, Linear → tracker, Sentry → errors) |
 | Agent step | `needs: ["tracker"]`, or `[{ "capability": "tracker", "optional": true }]`. The canvas shows a hollow `tracker` chip; the inspector's **Needs** field picks it |
 | Repo | `use_tracker=linear` in `.flowbench/config.env` (yours once written). Dress writes it: one choice → picked; several → `flowbench dress … --use tracker=linear`, else left empty |
-| Run dialog | An empty required pick is asked as a choice of the plugins that provide it, with the one the repo already points at preselected (a server in its `.mcp.json`, or a git remote's host). Saved to `config.env` and committed before the run, like any repo setting |
+| Run dialog | An empty required pick is asked as a choice of the plugins that provide it. Only the plugin picked at the project's last start on that repository is preselected; the engine keeps it, with every other setting's value (P17-1, AC29). Nothing is written into the repository |
 | Engine | The step's own ACP session gets the picked plugin's servers, and its agent's own plugins' servers, in `session/new` `mcpServers`, as the version's plan pins them (ADR-0047): stdio for every agent, http/sse only where the agent says it takes them. `${NAME}` (and `${NAME:-default}`) is filled from the machine's secrets and never written; `${FLOWBENCH_STEP_DIR}` is the step's folder, and a harness's own name for it (Claude Code's `CLAUDE_PROJECT_DIR`) is mapped in that harness's agent configuration (`folderSlots`). Nothing is added to the prompt |
 
 Before a run starts, the engine checks the version against the machine (ADR-0046): a server's

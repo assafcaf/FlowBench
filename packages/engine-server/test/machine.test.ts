@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
-import { Machine, SetupStore, machineOf } from '../src/index.js';
+import { Machine, SetupStore, machineOf, secretNames } from '../src/index.js';
 import { readyProbe, testTools } from './support.js';
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'fb-machine-'));
@@ -133,7 +133,7 @@ describe('the machine (ADR-0046, ES29)', () => {
     try {
       const r = await m.readiness();
       expect(r.harnesses).toMatchObject([{ harness: 'claude', found: false, started: false, signIn: 'unknown' }]);
-      expect(r.servers).toEqual([{ name: 'gh', transport: 'stdio', secrets: ['GH_TOKEN'], program: 'no-such-server-program' }]);
+      expect(r.servers).toEqual([{ name: 'gh', transport: 'stdio', secrets: ['GH_TOKEN'], program: 'no-such-server-program', keys: ['T'] }]);
       expect(r.secrets).toEqual([{ name: 'GH_TOKEN', present: false }]);
       expect(r.programs).toEqual([{ command: 'no-such-server-program', found: false }]);
     } finally {
@@ -202,5 +202,85 @@ describe('the machine (ADR-0046, ES29)', () => {
       { name: 'NARROW', present: true, from: 'environment' },
     ]);
     expect(JSON.stringify(r)).not.toContain(classic);
+  });
+});
+
+describe('the plugin picked for each need and each setting\'s value, kept per project and repository (P17-1)', () => {
+  it('keeps a pick across a restart, one per need, the newest winning, and only for its own project and repository', () => {
+    const file = join(tmp(), 'setup.db');
+    const a = machine({ store: new SetupStore(file, false) });
+    a.keepPicks('dogfood', 'flowbench', [{ capability: 'tracker', plugin: 'jira' }, { capability: 'chat' }]);
+    a.keepPicks('dogfood', 'flowbench', [{ capability: 'tracker', plugin: 'atlassian' }, { capability: 'docs', plugin: 'notion' }]);
+    a.keepPicks('other', 'flowbench', [{ capability: 'tracker', plugin: 'linear' }]);
+    a.close();
+    const b = machine({ store: new SetupStore(file, false) });
+    // a binding with no plugin keeps nothing, and a need not picked now keeps its earlier pick
+    expect(b.picks('dogfood', 'flowbench')).toEqual([
+      { capability: 'docs', plugin: 'notion' },
+      { capability: 'tracker', plugin: 'atlassian' },
+    ]);
+    expect(b.picks('other', 'flowbench')).toEqual([{ capability: 'tracker', plugin: 'linear' }]);
+    expect(b.picks('dogfood', 'another-repo')).toEqual([]);
+    b.close();
+  });
+
+  it('keeps each setting\'s value across a restart, the newest winning, never an empty or multi-line one, only for its own project and repository', () => {
+    const file = join(tmp(), 'setup.db');
+    const a = machine({ store: new SetupStore(file, false) });
+    const none = new Set<string>();
+    expect(a.keepValues('dogfood', 'flowbench', { test_command: 'npm test', use_tracker: 'atlassian', lint: 'npm run lint' }, none)).toEqual([]);
+    expect(a.keepValues('dogfood', 'flowbench', { test_command: 'npm run gate', lint: '', notes: 'one\ntwo', long: 'x'.repeat(1001) }, none)).toEqual([]);
+    a.keepValues('other', 'flowbench', { test_command: 'make test' }, none);
+    a.close();
+    const b = machine({ store: new SetupStore(file, false) });
+    expect(b.values('dogfood', 'flowbench')).toEqual([
+      { name: 'lint', value: 'npm run lint' },
+      { name: 'test_command', value: 'npm run gate' },
+      { name: 'use_tracker', value: 'atlassian' },
+    ]);
+    expect(b.values('other', 'flowbench')).toEqual([{ name: 'test_command', value: 'make test' }]);
+    expect(b.values('dogfood', 'another-repo')).toEqual([]);
+    b.close();
+  });
+
+  it('never keeps a secret: a param the plan marks secret, one given as a secret, one naming a ${NAME} slot, or a credential-shaped value, and says which by name', () => {
+    const m = machine();
+    const token = `ghp_${'a'.repeat(36)}`;
+    const plan = { workflows: { main: { steps: { write: { brief: { params: [{ name: 'deploy_key', secret: true }, { name: 'test_command' }] } }, gate: {} } } } };
+    const unkept = m.keepValues('dogfood', 'flowbench', { test_command: 'npm test', deploy_key: 'plain-looking', api: `curl -H "Authorization: token ${token}"`, url: 'https://x.example/?token=abc123', slot: 'Bearer ${JIRA_TOKEN}', given: 'v' }, secretNames(plan, { given: 'GIVEN_SECRET' }));
+    expect(unkept).toEqual(['deploy_key', 'api', 'url', 'slot', 'given']);
+    expect(m.values('dogfood', 'flowbench')).toEqual([{ name: 'test_command', value: 'npm test' }]);
+    expect(JSON.stringify(m.values('dogfood', 'flowbench'))).not.toContain(token);
+    m.close();
+  });
+
+  it('carries the picks of earlier runs forward once, from each run\'s start, the newest winning', async () => {
+    const m = machine();
+    const start = (project: string, repo: string, bindings: unknown[], params: Record<string, string>) => ({ type: 'RunStarted', project, place: { repo, base: 'b', branch: 'flowbench/run-1' }, bindings, params });
+    const starts = [
+      start('dogfood', 'flowbench', [{ capability: 'tracker', servers: ['jira'] }], { use_tracker: 'jira' }),
+      // the grill run: picked before bindings named their plugin, so read from its use_tracker setting
+      start('dogfood', 'flowbench', [{ capability: 'tracker', servers: ['atlassian'] }], { use_tracker: ' atlassian ', test_command: 'npm run gate', key: `sk-${'b'.repeat(30)}` }),
+      start('other', 'flowbench', [{ capability: 'tracker', servers: ['linear'], plugin: 'linear' }], {}),
+      // a need with no setting, and a line that is not a start the engine can read: nothing to carry
+      start('quiet', 'flowbench', [{ capability: 'tracker', servers: ['x'] }], {}),
+      { type: 'RunStarted', project: 'broken' },
+    ];
+    let asked = 0;
+    const read = () => {
+      asked++;
+      return Promise.resolve(starts);
+    };
+    expect(await m.seedPicks(read)).toEqual({ picks: 3, values: 3 });
+    expect(m.values('dogfood', 'flowbench')).toEqual([{ name: 'test_command', value: 'npm run gate' }, { name: 'use_tracker', value: ' atlassian ' }]);
+    expect(m.picks('dogfood', 'flowbench')).toEqual([{ capability: 'tracker', plugin: 'atlassian' }]);
+    expect(m.picks('other', 'flowbench')).toEqual([{ capability: 'tracker', plugin: 'linear' }]);
+    expect(m.picks('quiet', 'flowbench')).toEqual([]);
+    // once per store: a pick the person changes later is never put back
+    m.keepPicks('dogfood', 'flowbench', [{ capability: 'tracker', plugin: 'jira' }]);
+    expect(await m.seedPicks(read)).toEqual({ picks: 0, values: 0 });
+    expect(asked).toBe(1);
+    expect(m.picks('dogfood', 'flowbench')).toEqual([{ capability: 'tracker', plugin: 'jira' }]);
+    m.close();
   });
 });

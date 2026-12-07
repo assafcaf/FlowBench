@@ -90,6 +90,12 @@ afterEach(() => {
   expect(got).toEqual([]);
 });
 
+/** What the engine logged as information (`info`), in order; a test takes the lines it reads. */
+export const infos: string[] = [];
+afterEach(() => {
+  infos.splice(0);
+});
+
 /** Writes across every runner of a test file, so no two turns write the same content. */
 let written = 0;
 
@@ -193,6 +199,7 @@ export async function engine(o: { env?: Record<string, string>; runner?: TurnRun
     },
     posix: process.platform !== 'win32',
     report: (what, error) => reported.push({ what, error }),
+    info: (what) => infos.push(what),
     ...(o.build !== undefined ? { build: () => o.build ?? {} } : {}),
     ...(o.pending !== undefined ? { pending: o.pending } : {}),
   });

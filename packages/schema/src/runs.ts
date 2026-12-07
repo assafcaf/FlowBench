@@ -323,7 +323,7 @@ export interface LaunchPlan {
   settings?: Array<{
     name: string;
     description?: string;
-    /** A step's need (`use_<need>`): the person picks one of `choices`; `hint` = the one the repo already points at. */
+    /** A step's need (`use_<need>`): the person picks one of `choices`. `hint` (P17-1): the pick, or the value, given at this project's last start on this repository; nothing else is preselected. */
     need?: string;
     choices?: Array<{ name: string; description: string }>;
     hint?: string;

@@ -9,6 +9,7 @@
  * stations that need it, in their own ACP session (`session/new` `mcpServers`): no words of ours
  * reach the agent, and any ACP agent takes them.
  */
+import { needKey } from '@flowbench/contracts';
 import type { McpServerDef, PluginDef, Slug, Step, StepNeed, WorkflowFile } from '@flowbench/schema';
 import { must } from '../fault.js';
 import { stepNames } from '../graph/names.js';
@@ -35,10 +36,8 @@ export function needOf(n: StepNeed): Need {
   return typeof n === 'string' ? { capability: n, optional: false } : { capability: n.capability, optional: !!n.optional };
 }
 
-/** The repo setting that holds a need's pick: `use_tracker`. */
-export function needKey(capability: string): string {
-  return `use_${capability.replace(/[^A-Za-z0-9_]/g, '_')}`;
-}
+/** The repo setting that holds a need's pick: `use_tracker` (one definition, in contracts). */
+export { needKey };
 
 /** The Library plugins that can fill a need, in Library order. */
 export function providersOf(file: Pick<WorkflowFile, 'library'>, capability: string): PluginDef[] {
@@ -98,6 +97,8 @@ export interface NeedBinding {
   capability: Slug;
   /** The picked plugin's server names, in its order; the engine names them `needServerName(capability, i)` in a session. */
   servers: string[];
+  /** The Library plugin picked for it (P17-1): the engine keeps it per project and repository. */
+  plugin?: string;
 }
 
 /** What a repo's picks bind for a run of the file, and the needs that cannot be bound. */
@@ -128,7 +129,7 @@ export function runBindings(file: Pick<WorkflowFile, 'library' | 'workflows'>, s
       out.wrong.push({ need: n.capability, key: n.key, value: v, choices: n.choices });
       continue;
     }
-    out.bindings.push({ capability: n.capability, servers: plugin.servers.map((x) => x.name) });
+    out.bindings.push({ capability: n.capability, servers: plugin.servers.map((x) => x.name), plugin: plugin.name });
   }
   return out;
 }
@@ -174,43 +175,3 @@ export function orList(xs: string[]): string {
   return `${xs.slice(0, -1).join(', ')} or ${xs.at(-1)}`;
 }
 
-/**
- * A plugin the repo already points at, to preselect (never to apply unasked): a server in the
- * repo's own `.mcp.json` with the same address, package or name as one choice's, else a git
- * remote whose host names one choice (github.com → a plugin named or served "github…"). Only when
- * exactly one choice matches.
- */
-export function needHint(choices: PluginDef[], repo: { mcpJson?: string; remotes?: string[] }): Slug | undefined {
-  const theirs: Array<{ name: string; url?: string; cmd?: string }> = [];
-  try {
-    const servers = (JSON.parse(repo.mcpJson ?? '{}') as { mcpServers?: Record<string, { url?: unknown; command?: unknown; args?: unknown }> }).mcpServers ?? {};
-    for (const [name, s] of Object.entries(servers)) {
-      const host = typeof s.url === 'string' ? hostOf(s.url) : undefined;
-      theirs.push({ name, ...(host === undefined ? {} : { url: host }), ...(typeof s.command === 'string' ? { cmd: [s.command, ...(Array.isArray(s.args) ? s.args.map((x: unknown) => (typeof x === 'string' || typeof x === 'number' || typeof x === 'boolean' ? String(x) : '')) : [])].join(' ') } : {}) });
-    }
-  } catch {
-    /* not JSON: no hint from it */
-  }
-  const one = (hit: (p: PluginDef) => boolean) => {
-    const m = choices.filter(hit);
-    return m.length === 1 ? must(m[0], 'm[0]').name : undefined;
-  };
-  const byMcp = one((p) =>
-    p.servers.some((s) =>
-      theirs.some((t) => t.name === s.name || (!!s.url && !!t.url && hostOf(s.url) === t.url) || (!!s.command && !!t.cmd && t.cmd === [s.command, ...(s.args ?? [])].join(' '))),
-    ),
-  );
-  if (byMcp) return byMcp;
-  const hosts = (repo.remotes ?? []).map((r) => /^[\w+.-]+:\/\/(?:[^@/]+@)?([^/:]+)|^[^@\s]+@([^:]+):/.exec(r)).flatMap((m) => (m ? [must((m[1] ?? m[2]), '(m[1] ?? m[2])')] : []));
-  const labels = [...new Set(hosts.map((h) => h.toLowerCase().split('.').slice(-2, -1)[0] ?? '').filter((x) => x.length > 2))];
-  if (!labels.length) return undefined;
-  return one((p) => labels.some((l) => [p.name, ...p.servers.map((s) => s.name)].some((n) => n.toLowerCase().includes(l))));
-}
-
-function hostOf(url: string): string | undefined {
-  try {
-    return new URL(url).host.toLowerCase();
-  } catch {
-    return undefined;
-  }
-}

@@ -1,4 +1,4 @@
-/** ADR-0060: room on the machine. A fan-out larger than the machine's slots waits, in order, and completes. */
+/** ADR-0061: room on the machine. A fan-out larger than the machine's slots waits, in order, and completes. */
 import type { EffectInput, EffectResult, EngineEvent } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
 import { Run, type Admission } from '../src/index.js';
@@ -71,7 +71,7 @@ async function until(done: () => boolean): Promise<void> {
 
 const waits = (evs: readonly EngineEvent[]) => evs.flatMap((e) => (e.type === 'EffectWaiting' ? [e.why] : []));
 
-describe('room on the machine (ADR-0060)', () => {
+describe('room on the machine (ADR-0061)', () => {
   it('a fan-out larger than the slots waits, in order, says why once, and then completes', async () => {
     const r = room(1);
     const h = held(r.adm);

@@ -135,7 +135,7 @@ export class SetupStore {
     return z.array(KeptPick).parse(this.db.prepare('SELECT capability, plugin FROM picks WHERE project = ? AND repo = ? ORDER BY capability').all(project, repo));
   }
 
-  /** ADR-0060: the steps at once the person set on this machine, or undefined (the derived number). */
+  /** ADR-0061: the steps at once the person set on this machine, or undefined (the derived number). */
   slots(): number | undefined {
     const v = (this.db.prepare("SELECT v FROM meta WHERE k = 'setting:slots'").get() as { v: string } | undefined)?.v;
     const n = v === undefined ? NaN : Number(v);
@@ -212,7 +212,7 @@ export interface MachineOptions {
   /** An empty folder of its own the checks start agents in. */
   cwd: string;
   now: () => string;
-  /** ADR-0060: the machine's size as the engine sees it, the memory available now, and the floor under which a step waits. */
+  /** ADR-0061: the machine's size as the engine sees it, the memory available now, and the floor under which a step waits. */
   size?: () => MachineSize;
   available?: () => number;
   memoryFloorMb?: number;
@@ -225,14 +225,14 @@ export class Machine implements MachineSetup {
   /** Aborted by `close`: ends the checks in flight. */
   private readonly stopping = new AbortController();
 
-  /** ADR-0060: the room every run on this engine shares for its turns and scripts. */
+  /** ADR-0061: the room every run on this engine shares for its turns and scripts. */
   readonly room: MachineRoom;
 
   constructor(private readonly o: MachineOptions) {
     this.room = new MachineRoom({ slots: () => this.capacity().slots, floorMb: this.floorMb(), available: () => (this.o.available ?? availableMb)() });
   }
 
-  /** ADR-0060: the steps at once in force, where it comes from, and the room's load now. */
+  /** ADR-0061: the steps at once in force, where it comes from, and the room's load now. */
   capacity(): Capacity {
     const size = (this.o.size ?? machineSize)();
     const derived = derivedSlots(size);
@@ -240,7 +240,7 @@ export class Machine implements MachineSetup {
     return { slots: set ?? derived, from: set !== undefined ? 'setup' : 'derived', derived: { slots: derived, cores: size.cores, memoryMb: size.memoryMb }, memoryFloorMb: this.floorMb(), availableMb: (this.o.available ?? availableMb)(), ...this.room.load() };
   }
 
-  /** ADR-0060: the person's steps at once, or null to go back to the derived number; waiting steps look again at once. */
+  /** ADR-0061: the person's steps at once, or null to go back to the derived number; waiting steps look again at once. */
   setSlots(n: number | null): void {
     this.o.store.putSlots(n ?? undefined);
     this.room.changed();

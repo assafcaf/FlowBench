@@ -158,7 +158,7 @@ describe('RV40 one table of states (ADR-0051, runs (r))', () => {
   });
 });
 
-describe('ADR-0060: a step waiting for room on the machine', () => {
+describe('ADR-0061: a step waiting for room on the machine', () => {
   it('says why on its lane and in the transcript until it starts', async () => {
     const d = await drive(planOf([agent('design')], [['design']]));
     const i = d.log.findIndex((e) => e.type === 'EffectRequested' && e.input.kind === 'turn');

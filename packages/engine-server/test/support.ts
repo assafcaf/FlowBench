@@ -159,7 +159,7 @@ export function testTools(check: CheckServer = () => Promise.resolve({ state: 'r
 }
 
 /** A machine for tests: an in-memory store, the probe given (every agent ready by default), programs found unless named missing. */
-/** A machine for tests is a big one with plenty of memory free, unless `size` and `available` say otherwise (ADR-0060). */
+/** A machine for tests is a big one with plenty of memory free, unless `size` and `available` say otherwise (ADR-0061). */
 export function testMachine(cfg: EngineConfig, o: { env?: Record<string, string>; probe?: MachineOptions['probe']; missing?: readonly string[]; tools?: ToolChecks; size?: MachineOptions['size']; available?: MachineOptions['available'] } = {}): Machine {
   return new Machine({
     agent: cfg.agent,

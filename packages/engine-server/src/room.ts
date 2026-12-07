@@ -1,5 +1,5 @@
 /**
- * ADR-0060: how much this machine does at once. A workflow's fan-out is its intent and the engine
+ * ADR-0061: how much this machine does at once. A workflow's fan-out is its intent and the engine
  * runs it exactly; how many agent and script steps run at the same time on this machine is the
  * platform's, and the person sets it (Settings › Runs). Every run on this engine shares one room:
  *
@@ -9,6 +9,11 @@
  *   never stopped for memory: the kernel's OOM choice falls on step processes first (their
  *   oom_score_adj, `STEP_OOM_SCORE`), and the crash-mid-turn halt reports it.
  * - Waiting steps are served in the order they first asked: nothing is dropped or reordered.
+ *
+ * Per-run controls (ADR-0060, proposed: a run's own "at most N at once", priority between runs)
+ * plug in through `RunPolicy` and nowhere else: a step starts when its run is under its cap and a
+ * slot is free for it, after every waiting step of a higher priority (then by first ask). With no
+ * policy every run is uncapped and of one priority, so the order is first come, first served.
  */
 import { availableParallelism, freemem, totalmem } from 'node:os';
 import type { Admission } from '@flowbench/engine';
@@ -45,7 +50,25 @@ export function derivedSlots(m: MachineSize): number {
   return Math.max(1, Math.min(Math.floor(m.cores / 2), Math.floor(m.memoryMb / STEP_MEMORY_MB)));
 }
 
+/** A run's own limits on this machine (ADR-0060's live run controls plug in here; none today). */
+export interface RunPolicy {
+  /** At most this many of the run's steps at once; undefined: no cap of its own. */
+  capOf(run: string): number | undefined;
+  /** Higher goes first among waiting steps; equal ones keep their order. */
+  priorityOf(run: string): number;
+}
+
+const NO_POLICY: RunPolicy = { capOf: () => undefined, priorityOf: () => 0 };
+
+/** The run a ticket is for (tickets are `<run>/<effect>`). */
+function runOf(ticket: string): string {
+  const i = ticket.indexOf('/');
+  return i < 0 ? ticket : ticket.slice(0, i);
+}
+
 export interface RoomOptions {
+  /** Per-run caps and priorities; defaults to none. */
+  runs?: RunPolicy;
   /** The steps at once in force now (read on every ask, so a change in Settings takes effect at once). */
   slots: () => number;
   floorMb: number;
@@ -72,8 +95,23 @@ export class MachineRoom implements Admission {
   take(ticket: string): { release(): void } | { wait: string } {
     if (!this.queue.includes(ticket)) this.queue.push(ticket);
     const n = this.o.slots();
-    // first come, first served: a ticket starts only when every ticket before it can too
-    if (this.queue.indexOf(ticket) >= n - this.busy.size) return { wait: `Waiting for a slot on this machine (${String(this.busy.size)} of ${String(n)} busy)` };
+    const policy = this.o.runs ?? NO_POLICY;
+    const under = (t: string): boolean => {
+      const cap = policy.capOf(runOf(t));
+      return cap === undefined || [...this.busy].filter((b) => runOf(b) === runOf(t)).length < cap;
+    };
+    const run = runOf(ticket);
+    const cap = policy.capOf(run);
+    if (!under(ticket)) return { wait: `Waiting: this run runs at most ${String(cap)} at once` };
+    // effective = min(fan-out, the run's cap, free slots): a ticket starts only when every waiting
+    // ticket ahead of it (higher priority, then first ask) that its run lets start can start too
+    const mine = policy.priorityOf(run);
+    const ahead = this.queue.filter((t, i) => {
+      if (t === ticket || !under(t)) return false;
+      const p = policy.priorityOf(runOf(t));
+      return p > mine || (p === mine && i < this.queue.indexOf(ticket));
+    }).length;
+    if (ahead >= n - this.busy.size) return { wait: `Waiting for a slot on this machine (${String(this.busy.size)} of ${String(n)} busy)` };
     const free = this.o.available();
     if (free < this.o.floorMb) {
       this.pollMemory();

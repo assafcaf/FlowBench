@@ -143,7 +143,7 @@ describe('serverRow (ADR-0047)', () => {
   });
 });
 
-describe('steps at once on the machine (ADR-0060)', () => {
+describe('steps at once on the machine (ADR-0061)', () => {
   const cap = { slots: 4, from: 'derived' as const, derived: { slots: 4, cores: 8, memoryMb: 16 * 1024 }, memoryFloorMb: 1024, availableMb: 9 * 1024, busy: 4, waiting: 1 };
   it('says the number, where it comes from, and the load now', () => {
     expect(capacityLines(cap)).toEqual({ steps: '4 steps', why: 'Worked out for this machine: 4 steps from 8 cores and 16 GB. A step also waits while less than 1.0 GB of memory is free.', now: '4 of 4 busy · 1 waiting · 9.0 GB free' });

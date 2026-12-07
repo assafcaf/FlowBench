@@ -62,7 +62,7 @@ export function killTree(pid: number | undefined, onError: (e: Error) => void, c
 
 
 /**
- * ADR-0060: how willing the kernel is to end a step's process when memory runs out (Linux
+ * ADR-0061: how willing the kernel is to end a step's process when memory runs out (Linux
  * `oom_score_adj`, -1000 to 1000). A step's agent or script is the first choice, well before the
  * engine that records what happened (the crash-mid-turn halt reports it); raising it needs no privilege.
  */

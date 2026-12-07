@@ -150,7 +150,7 @@ export interface EffectState {
   abandoned?: boolean;
   /** Handed to its worker (a turn or a script, decision D6): it may have done part of its work. */
   started?: boolean;
-  /** ADR-0060: why it waits for room on this machine before it starts; cleared when it starts. */
+  /** ADR-0061: why it waits for room on this machine before it starts; cleared when it starts. */
   waiting?: string;
 }
 

@@ -107,7 +107,7 @@ export function ElsewhereView({ found, open, onToggle }: { found: { count: numbe
  * and Look lists them. Nothing when there are none.
  */
 /**
- * ADR-0060: how many agent and script steps run at once on this machine. A workflow's fan-out says
+ * ADR-0061: how many agent and script steps run at once on this machine. A workflow's fan-out says
  * how many copies it wants; past this number they wait their turn, so the machine stays usable.
  */
 function StepsAtOnce({ capacity, onSaved, onError }: { capacity: Capacity; onSaved: (v: SetupView) => void; onError: (text: string) => void }) {

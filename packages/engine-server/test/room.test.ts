@@ -1,13 +1,14 @@
-/** ADR-0060: the machine's room for turns and scripts, shared by every run on the engine. */
+/** ADR-0061: the machine's room for turns and scripts, shared by every run on the engine. */
 import { describe, expect, it } from 'vitest';
-import { MachineRoom, derivedSlots } from '../src/room.js';
+import { MachineRoom, derivedSlots, type RunPolicy } from '../src/room.js';
 
-function roomOf(o: { slots?: number; floor?: number; free?: number } = {}) {
+function roomOf(o: { slots?: number; floor?: number; free?: number; runs?: RunPolicy } = {}) {
   const s = { slots: o.slots ?? 2, free: o.free ?? 8000, told: 0, polls: [] as Array<{ f: () => void; stopped: boolean }> };
   const room = new MachineRoom({
     slots: () => s.slots,
     floorMb: o.floor ?? 1024,
     available: () => s.free,
+    ...(o.runs !== undefined ? { runs: o.runs } : {}),
     every: (f) => {
       const p = { f, stopped: false };
       s.polls.push(p);
@@ -25,7 +26,7 @@ const held = (r: ReturnType<MachineRoom['take']>) => {
   return r;
 };
 
-describe('the machine room (ADR-0060)', () => {
+describe('the machine room (ADR-0061)', () => {
   it('derives steps at once from half the cores, no more than memory holds, at least one', () => {
     expect(derivedSlots({ cores: 8, memoryMb: 16 * 1024 })).toBe(4);
     expect(derivedSlots({ cores: 16, memoryMb: 4 * 1024 })).toBe(2);
@@ -77,5 +78,24 @@ describe('the machine room (ADR-0060)', () => {
     // nobody waits any more: the next time room is told, the polling stops
     held(room.take('b')).release();
     expect(s.polls[0]!.stopped).toBe(true);
+  });
+
+  it("a run's own cap and priority plug in: effective = min(fan-out, the run's cap, free slots) (ADR-0060 seam)", () => {
+    const caps: Record<string, number> = { r1: 1 };
+    const prio: Record<string, number> = { r3: 1 };
+    const { room } = roomOf({ slots: 2, runs: { capOf: (r) => caps[r], priorityOf: (r) => prio[r] ?? 0 } });
+    const a = held(room.take('r1/a'));
+    // r1 is at its cap: its next step waits for its own reason, and holds nobody else back
+    expect(room.take('r1/b')).toEqual({ wait: 'Waiting: this run runs at most 1 at once' });
+    const c = held(room.take('r2/c'));
+    // full now; r2 asked before r3, but r3 has the higher priority and goes first
+    expect(room.take('r2/d')).toEqual({ wait: 'Waiting for a slot on this machine (2 of 2 busy)' });
+    expect(room.take('r3/e')).toEqual({ wait: 'Waiting for a slot on this machine (2 of 2 busy)' });
+    c.release();
+    expect(room.take('r2/d')).toEqual({ wait: 'Waiting for a slot on this machine (1 of 2 busy)' });
+    held(room.take('r3/e'));
+    a.release();
+    held(room.take('r1/b'));
+    expect(room.load()).toEqual({ busy: 2, waiting: 1 });
   });
 });

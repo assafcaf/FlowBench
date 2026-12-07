@@ -91,7 +91,7 @@ export type Probed = Omit<HarnessReadiness, 'from' | 'checkedAt'>;
 /** Start the agent process and wrap its stdio as an ACP stream; `exited` rejects when it ends, with its last stderr lines. */
 export const spawnAgent: Connect = (app, l) => {
   const proc: ChildProcess = spawn(l.command, l.args, { cwd: l.cwd, env: l.env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
-  // ADR-0060: under OOM the kernel ends an agent's process, never the engine
+  // ADR-0061: under OOM the kernel ends an agent's process, never the engine
   markStepProcess(proc.pid);
   const { stdin, stdout, stderr } = proc;
   /* c8 ignore next: a child spawned with three pipes always has them */

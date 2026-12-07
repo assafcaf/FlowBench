@@ -92,7 +92,7 @@ describe('the engine over HTTP', () => {
     }
   });
 
-  it('keeps the steps at once the person sets, goes back to the derived number on null, and refuses a number out of range (ADR-0060)', async () => {
+  it('keeps the steps at once the person sets, goes back to the derived number on null, and refuses a number out of range (ADR-0061)', async () => {
     const e = await engine();
     try {
       expect((await e.put('/v1/setup/capacity', { slots: 3 })).body).toMatchObject({ capacity: { slots: 3, from: 'setup', derived: { slots: 32 } } });

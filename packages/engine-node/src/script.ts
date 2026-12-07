@@ -219,7 +219,7 @@ export function run(argv: readonly [string, ...string[]], cwd: string, o: RunOpt
     // input is a pipe so that closing it can stop a command that ends itself that way; any other
     // command finds it closed at once, as it would find an empty input
     const p = spawn(cmd, args, { cwd, detached: process.platform !== 'win32', windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: { ...o.env } });
-    // ADR-0060: under OOM the kernel ends a step's process, never the engine
+    // ADR-0061: under OOM the kernel ends a step's process, never the engine
     markStepProcess(p.pid);
     if (o.stopByInput !== true) p.stdin.end();
     const out = new Tail(OUTPUT_LIMIT);

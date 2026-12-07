@@ -192,7 +192,7 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
     return send(res, 200, o.machine.view());
   }
 
-  // ADR-0060: the steps at once on this machine, as the person sets it (null: the derived number)
+  // ADR-0061: the steps at once on this machine, as the person sets it (null: the derived number)
   if (path === '/v1/setup/capacity') {
     if (method !== 'PUT') return wrongMethod(res, 'PUT');
     const body = await readBody(req, res, ENGINE_API_LIMITS.bodyBytes);

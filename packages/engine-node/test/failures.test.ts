@@ -330,7 +330,7 @@ describe('a command whose platform fails it', () => {
   });
 });
 
-describe('a step under memory pressure (ADR-0060)', () => {
+describe('a step under memory pressure (ADR-0061)', () => {
   it.skipIf(process.platform !== 'linux')("a script's process is the kernel's first choice under OOM, never the engine", async () => {
     const r = await run([BASH, '-c', 'sleep 0.3; cat /proc/$$/oom_score_adj'], tmp(), { signal: new AbortController().signal, env: { PATH: process.env['PATH'] ?? '' } });
     expect(r.output.trim()).toBe(String(STEP_OOM_SCORE));

@@ -160,7 +160,7 @@ export class Gateway {
     return this.d.engine.setupWrite(kind, name, body);
   }
 
-  /** ADR-0060: the steps at once on the machine, as the person sets it (null: the derived number). */
+  /** ADR-0061: the steps at once on the machine, as the person sets it (null: the derived number). */
   engineCapacity(w: CapacityWrite): Promise<Result<SetupView>> {
     return this.d.engine.setCapacity(w);
   }

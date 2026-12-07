@@ -45,7 +45,7 @@ export interface Workers {
 }
 
 /**
- * ADR-0060: room on this machine for a turn or a script. A workflow's fan-out is its intent; how
+ * ADR-0061: room on this machine for a turn or a script. A workflow's fan-out is its intent; how
  * many steps run at once on the machine is the platform's. The engine asks before it starts one and
  * records why it waits (`EffectWaiting`); nothing is dropped or reordered.
  */
@@ -60,7 +60,7 @@ export interface Admission {
 
 export interface EngineOptions {
   log: LogStore;
-  /** ADR-0060: the machine's room for turns and scripts; none: every one starts at once. */
+  /** ADR-0061: the machine's room for turns and scripts; none: every one starts at once. */
   admission?: Admission;
   workers: Workers;
   /** The clock (ISO 8601). The engine reads no clock of its own (engineering standard R7). */
@@ -120,9 +120,9 @@ export class Run {
   private blocked = new Set<string>();
   /** Who waits for the workers to be done (`settled`): told each time one finishes or blocks. */
   private waiters: Array<() => void> = [];
-  /** ADR-0060: the machine slot each working effect holds, by effect. */
+  /** ADR-0061: the machine slot each working effect holds, by effect. */
   private slots = new Map<string, () => void>();
-  /** ADR-0060: effects waiting for room on the machine, and how to stop listening for it. */
+  /** ADR-0061: effects waiting for room on the machine, and how to stop listening for it. */
   private queued = new Set<string>();
   private unRoom: (() => void) | undefined;
 
@@ -550,7 +550,7 @@ export class Run {
   }
 
   /**
-   * ADR-0060: of the effects to hand out, the ones there is room for on the machine now (a turn or a
+   * ADR-0061: of the effects to hand out, the ones there is room for on the machine now (a turn or a
    * script takes a slot; anything else goes at once), and why each of the others waits. A waiting
    * effect is asked for again when room comes back; one no longer in flight gives up its ticket.
    */

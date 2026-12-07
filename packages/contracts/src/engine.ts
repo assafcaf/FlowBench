@@ -496,7 +496,7 @@ export const EngineEventBody = z.discriminatedUnion('type', [
   /** `key`: only on the effect a person's command asks for (`commitWork`), its idempotency key. */
   z.strictObject({ type: z.literal('EffectRequested'), id: nonEmpty, inst: inst.optional(), input: EffectInput, key: nonEmpty.optional() }),
   /**
-   * ADR-0060 (engine/1.x): a turn or a script waits for room on this machine before it starts (all
+   * ADR-0061 (engine/1.x): a turn or a script waits for room on this machine before it starts (all
    * its slots busy, or its memory under the floor); `why` says which, in the person's words. Written
    * when the wait begins or its reason changes; the effect's `EffectStarted` ends it.
    */

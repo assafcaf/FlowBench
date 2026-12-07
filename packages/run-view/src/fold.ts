@@ -125,7 +125,7 @@ export class RunFold {
   private readonly laneOf = new Map<InstanceId, string>();
   /** Which lane each effect works for, and its turn's tokens so far. */
   private readonly effectLane = new Map<string, string>();
-  /** ADR-0060: lanes whose step waits for room on the machine (their `now` says why). */
+  /** ADR-0061: lanes whose step waits for room on the machine (their `now` says why). */
   private readonly waitingLane = new Set<string>();
   /** The files each instance has written so far, as its effects answered (a turn's hashes, a script's stdout and report). */
   private readonly made = new Map<InstanceId, Set<string>>();
@@ -368,7 +368,7 @@ export class RunFold {
         if (live) this.progress(e);
         break;
       case 'EffectWaiting': {
-        // ADR-0060: no room on the machine yet; the lane says why until the step starts
+        // ADR-0061: no room on the machine yet; the lane says why until the step starts
         const lane = live ? this.laneOfEffect(e.id) : undefined;
         if (lane) {
           lane.now = e.why;

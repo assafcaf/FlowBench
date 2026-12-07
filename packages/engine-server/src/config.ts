@@ -69,7 +69,7 @@ const Schema = z.object({
   FLOWBENCH_ENGINE_PYTHON: z.string().min(1).optional(),
   FLOWBENCH_ENGINE_AGENT: jsonVar(AgentCommand, 'a JSON object naming the ACP agent: {"command", "args", "env", "meta", "options", "target", "modelAt"}'),
   FLOWBENCH_ENGINE_AGENTS: jsonVar(AgentCommands, 'a JSON object of harness (a target id such as "codex") to an ACP agent: {"command", "args", "env", "meta", "options"}').default({}),
-  /** ADR-0060: below this much available memory (MB), a turn or a script waits before it starts. */
+  /** ADR-0061: below this much available memory (MB), a turn or a script waits before it starts. */
   FLOWBENCH_ENGINE_MEMORY_FLOOR_MB: z.coerce.number().int().min(0).max(1_048_576).default(MEMORY_FLOOR_MB),
   FLOWBENCH_ENGINE_SERVERS: jsonVar(ServerDefs, 'a JSON object of tool server name to {"type": "stdio", "command", …} or {"type": "http", "url", …}').default({}),
 });
@@ -99,7 +99,7 @@ export interface EngineConfig {
   agents: AgentCommands;
   /** The tool servers runs may bind, by name. */
   servers: ServerDefs;
-  /** ADR-0060: below this much available memory (MB), a step waits before it starts. */
+  /** ADR-0061: below this much available memory (MB), a step waits before it starts. */
   memoryFloorMb: number;
 }
 

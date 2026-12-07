@@ -229,7 +229,7 @@ export async function world(o: { hold?: boolean; registry?: TableRegistry; libra
         programFound: () => Promise.resolve(true),
         cwd: join(data, 'engine', 'readiness'),
         now: () => new Date(Date.UTC(2026, 11, 2, 10)).toISOString(),
-        // ADR-0060: a big machine with memory to spare, so no test waits on the CI runner's size
+        // ADR-0061: a big machine with memory to spare, so no test waits on the CI runner's size
         size: () => ({ cores: 64, memoryMb: 256 * 1024 }),
         available: () => 128 * 1024,
       }),

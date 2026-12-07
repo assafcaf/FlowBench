@@ -33,7 +33,7 @@ export interface HostOptions {
   leaseMs: number;
   /** Every error nobody asked about (a worker's write that failed, a renewal that failed): the process log. Required (R6). */
   report: (what: string, error: unknown) => void;
-  /** ADR-0060: the machine's room every run shares for its turns and scripts. */
+  /** ADR-0061: the machine's room every run shares for its turns and scripts. */
   admission?: Admission;
   /** Each batch a held run appends (the stream). */
   onEvents?: (runId: string, events: readonly EngineEvent[]) => void;

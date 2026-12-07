@@ -174,7 +174,7 @@ async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse):
     return reply(res, await o.gateway.engineSetup());
   }
 
-  // ADR-0060: how many steps run at once on the machine, as the person sets it
+  // ADR-0061: how many steps run at once on the machine, as the person sets it
   if (path === '/v1/engine/setup/capacity') {
     if (method !== 'PUT') return wrongMethod(res, 'PUT');
     const body = await readBody(req, res, GATEWAY_LIMITS.bodyBytes);

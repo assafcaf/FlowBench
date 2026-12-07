@@ -139,7 +139,7 @@ export class EngineClient {
     return this.setupAnswer(await this.call(path, body === undefined ? { method: 'DELETE' } : { method: 'PUT', body: JSON.stringify(body) }));
   }
 
-  /** ADR-0060: the steps at once on the machine set (or back to derived with null); the setup after it. */
+  /** ADR-0061: the steps at once on the machine set (or back to derived with null); the setup after it. */
   async setCapacity(w: CapacityWrite): Promise<Result<SetupView>> {
     return this.setupAnswer(await this.call('/v1/setup/capacity', { method: 'PUT', body: JSON.stringify(w) }));
   }

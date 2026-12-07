@@ -33,7 +33,7 @@ export const removeSecret = (name: string, port: MachinePort = gateway()): Promi
 export const saveCapacity = (slots: number | null, port: MachinePort = gateway()): Promise<SetupView> => value(port.putCapacity(slots));
 
 /**
- * ADR-0060: the steps at once as the page says it: the number in force and where it comes from,
+ * ADR-0061: the steps at once as the page says it: the number in force and where it comes from,
  * what the machine is (the derived number's reason), and the load now.
  */
 export function capacityLines(c: Capacity): { steps: string; why: string; now: string } {

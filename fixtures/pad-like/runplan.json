@@ -74,7 +74,10 @@
               }
             ],
             "params": [],
-            "question": ".work/runs/{run}/questions/spec.md"
+            "question": ".work/runs/{run}/questions/spec.md",
+            "again": {
+              "ship.r4": "This is try {attempt}: Approve spec sent this step back with the person's words below.\n\nYour outputs so far:\n- spec (spec: what must change: behaviours, each with a confirmed example): `.work/runs/{run}/spec.md`, written by your try {wrote:0}"
+            }
           },
           "talksTo": []
         },
@@ -307,7 +310,10 @@
               {
                 "name": "test_command"
               }
-            ]
+            ],
+            "again": {
+              "build.n7": "This is try {attempt}: Tests pass? sent this step back.\nSent back with:\n- fail (report: why a check failed: the command output): `.work/runs/{run}/reports/run-tests-{back}.md`, from its try {back}\n\nYour outputs so far:\n- change (diff: the code change of one task): `.work/runs/{run}/changes/{item}.diff`, written by your try {wrote:0}"
+            }
           },
           "talksTo": []
         },

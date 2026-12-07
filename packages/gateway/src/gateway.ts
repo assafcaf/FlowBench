@@ -7,6 +7,7 @@
  */
 import {
   ENGINE_API_LIMITS,
+  GATEWAY_LIMITS,
   fail,
   isLibraryCommand,
   isRegistryCommand,
@@ -40,6 +41,8 @@ import {
   type PreflightAnswer,
   type PreflightRequest,
   type StartDress,
+  NoRunDetails,
+  refusedFor,
 } from '@flowbench/contracts';
 import { createHash } from 'node:crypto';
 import { fingerprint } from '@flowbench/service-node';
@@ -164,9 +167,30 @@ export class Gateway {
     const found = await this.d.engine.lookup(page.map((r) => r.run));
     if (!found.ok) return found;
     const byId = new Map(found.value.map((s) => [s.runId, s]));
-    const runs: MyRun[] = page.map((r) => myRun(r, byId.get(r.run) ?? null));
+    const settled = await this.settle(page, byId);
+    const runs: MyRun[] = page.filter((r) => !settled.refused.has(r.run)).map((r) => myRun(r, byId.get(r.run) ?? null, settled.elsewhere.has(r.run)));
     const last = page.at(-1);
     return ok(rows.length > limit && last !== undefined ? { runs, next: last.run } : { runs });
+  }
+
+  /**
+   * The person's runs kept in another engine store (QA P6-4, Settings › Runs): every record of
+   * theirs is checked against the engine first, so the count is of them all, never of a page.
+   */
+  async runsElsewhere(person: string, before: string | undefined, limit: number): Promise<Result<MyRunPage>> {
+    let rows = this.d.store.runsOf(person, undefined, GATEWAY_LIMITS.page);
+    while (rows.length > 0) {
+      const found = await this.d.engine.lookup(rows.map((r) => r.run));
+      if (!found.ok) return found;
+      await this.settle(rows, new Map(found.value.map((s) => [s.runId, s])));
+      const last = rows.at(-1);
+      rows = rows.length < GATEWAY_LIMITS.page || last === undefined ? [] : this.d.store.runsOf(person, last.run, GATEWAY_LIMITS.page);
+    }
+    const kept = this.d.store.elsewhereOf(person, before, limit + 1);
+    const page = kept.runs.slice(0, limit);
+    const last = page.at(-1);
+    const runs = page.map((r) => myRun(r, null, true));
+    return ok(kept.runs.length > limit && last !== undefined ? { runs, next: last.run, count: kept.count } : { runs, count: kept.count });
   }
 
   /** One of the person's runs. */
@@ -175,7 +199,54 @@ export class Gateway {
     if (!r.ok) return r;
     const found = await this.d.engine.lookup([runId]);
     if (!found.ok) return found;
-    return ok(myRun(r.value, found.value[0] ?? null));
+    const settled = await this.settle([r.value], new Map(found.value.map((s) => [s.runId, s])));
+    if (settled.refused.has(runId)) return fail('not_found', `You have no run ${runId}.`);
+    return ok(myRun(r.value, found.value[0] ?? null, settled.elsewhere.has(runId)));
+  }
+
+  /**
+   * QA P6-4: each record is checked against the engine. One the engine has is proven (and no longer
+   * elsewhere). Of one it lacks, the engine is asked once more, by its id: a definite "no such run"
+   * (its reason, never the HTTP status) from a store made after the record, or from a store other
+   * than the one the record was written to, means the run is kept in another store, and the record
+   * says so; from the record's own store, an unproven record from before schema 4 is a refused start,
+   * marked refused, and no list shows it. Any other answer (a timeout, a fault, another setup) leaves
+   * the record as it is, asked again on a later read.
+   */
+  private async settle(records: readonly RunRecord[], found: ReadonlyMap<string, RunSummary>): Promise<{ refused: Set<string>; elsewhere: Set<string> }> {
+    const refused = new Set<string>();
+    const elsewhere = new Set<string>();
+    for (const r of records) {
+      if (found.has(r.run)) {
+        if (r.unproven === true || r.elsewhere !== undefined) this.d.store.proved(r.run, undefined);
+        continue;
+      }
+      const where = await this.whereIs(r);
+      if (where === 'elsewhere') elsewhere.add(r.run);
+      else if (where === 'none' && r.unproven === true && this.d.store.refuseUnproven(r.run, this.d.now())) refused.add(r.run);
+    }
+    return { refused, elsewhere };
+  }
+
+  /**
+   * Where the engine has the run `r` names: `here` (proven), `elsewhere` (its definite "no such run"
+   * from a store made after `r` or other than `r`'s own), `none` (the same from a store `r` was made
+   * in) or `unknown` (any other answer). The record keeps the first two; `unknown` changes nothing.
+   */
+  private async whereIs(r: RunRecord): Promise<'here' | 'elsewhere' | 'none' | 'unknown'> {
+    const a = await this.d.engine.find(r.run);
+    if (a.ok) {
+      this.d.store.proved(r.run, a.value.store.id);
+      return 'here';
+    }
+    if (!refusedFor(a.error, REASONS.noRun)) return 'unknown';
+    const d = NoRunDetails.safeParse(a.error.details);
+    if (!d.success) return 'unknown';
+    const store = d.data.store;
+    const own = Date.parse(store.createdAt) <= r.createdAt && (r.store === undefined || r.store === store.id);
+    // the record follows the store the engine answers from now: elsewhere from this one, or not
+    this.d.store.elsewhere(r.run, own ? null : store.id);
+    return own ? 'none' : 'elsewhere';
   }
 
   /**
@@ -206,14 +277,13 @@ export class Gateway {
     if (rec.deletedAt !== undefined) return fail('conflict', `The idempotency key "${key}" started run ${rec.run}, which you deleted. Use a new key to start a new run.`);
     const answer = await this.launch(by, scoped, rec.run, workflow, plan.value, req);
     // a start that made no run leaves no record: a refusal answers the start, it is not a run (QA P6-4)
-    if (!answer.ok) await this.forgetIfNone(scoped, rec.run);
-    return answer;
-  }
-
-  /** Mark refused a start whose run the engine does not have; one it cannot answer for stays a run, so the same key reaches it again. */
-  private async forgetIfNone(key: string, runId: string): Promise<void> {
-    const found = await this.d.engine.lookup([runId]);
-    if (found.ok && found.value.length === 0) this.d.store.refuse(key, runId, this.d.now());
+    if (!answer.ok) {
+      if ((await this.whereIs(rec)) === 'none') this.d.store.refuse(scoped, rec.run, this.d.now());
+      return answer;
+    }
+    // the engine took it (the same key again, too): the run shows, with the store it is written to
+    this.d.store.started(scoped, rec.run, answer.value.store);
+    return ok({ runId: answer.value.runId, seq: answer.value.seq });
   }
 
   /** Plan the dress of a claimed start and send it to the engine. */
@@ -456,13 +526,14 @@ export class Gateway {
 }
 
 /** A run as the person sees it: what the Gateway recorded, and where the engine has it. */
-function myRun(r: RunRecord, engine: RunSummary | null): MyRun {
+function myRun(r: RunRecord, engine: RunSummary | null, elsewhere: boolean): MyRun {
   return {
     runId: r.run,
     ...(r.project !== undefined ? { project: r.project } : {}),
     ...(r.version !== undefined ? { version: r.version } : {}),
     createdAt: iso(r.createdAt),
     ...(engine?.imported === true ? { imported: true as const } : {}),
+    ...(elsewhere ? { elsewhere: true as const } : {}),
     engine,
   };
 }

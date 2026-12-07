@@ -257,7 +257,7 @@ async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse):
     if (method === 'GET') {
       const q = check(MyRunPageQuery, query(url));
       if (!q.ok) return error(res, q.error);
-      return reply(res, await o.gateway.runs(person, q.value.before, q.value.limit));
+      return reply(res, q.value.only === 'elsewhere' ? await o.gateway.runsElsewhere(person, q.value.before, q.value.limit) : await o.gateway.runs(person, q.value.before, q.value.limit));
     }
     if (method !== 'POST') return wrongMethod(res, 'GET, POST');
     const key = idempotencyKey(req);

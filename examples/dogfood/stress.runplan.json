@@ -127,7 +127,10 @@
                 "args": []
               }
             ],
-            "params": []
+            "params": [],
+            "again": {
+              "main.c7": "This is try {attempt}: Notes there? sent this step back.\nSent back with:\n- fail (report: why the notes check failed): `.work/runs/{run}/reports/check-notes-{back}.md`, from its try {back}\n\nYour outputs so far:\n- change (diff: the note one writer added): `.work/runs/{run}/changes/{item}.diff`, written by your try {wrote:0}"
+            }
           },
           "startedBy": "plan",
           "talksTo": []
@@ -184,7 +187,10 @@
               {
                 "name": "fruit_dir"
               }
-            ]
+            ],
+            "again": {
+              "main.c10": "This is try {attempt}: Approve review sent this step back with the person's words below.\n\nYour outputs so far:\n- review (review: the review of all notes): `.work/runs/{run}/review.md`, written by your try {wrote:0}"
+            }
           },
           "talksTo": []
         },

@@ -41,7 +41,7 @@
       {
         "name": "fixer",
         "description": "Fixes one suspect",
-        "system": "You fix one suspect and say FIXED when it is.",
+        "system": "You fix one suspect. When it is fixed, your fix note has a line that says only FIXED.",
         "model": "haiku",
         "tools": [
           "Read",
@@ -94,9 +94,9 @@
     "scripts": [
       {
         "name": "fixed",
-        "description": "Passes when the fix note says FIXED",
+        "description": "Passes when the fix note has a line FIXED",
         "runtime": "bash",
-        "body": "set -euo pipefail\nin=\"${1:?usage: fixed <fix> <report>}\"\nout=\"${2:?usage: fixed <fix> <report>}\"\nif grep -q \"FIXED\" \"$in\"; then exit 0; fi\nmkdir -p \"$(dirname \"$out\")\"\necho \"not-fixed: $(basename \"$in\") does not say FIXED\" >\"$out\"\nexit 1\n"
+        "body": "set -euo pipefail\nin=\"${1:?usage: fixed <fix> <report>}\"\nout=\"${2:?usage: fixed <fix> <report>}\"\nif grep -qx \"FIXED\" \"$in\"; then exit 0; fi\nmkdir -p \"$(dirname \"$out\")\"\necho \"not-fixed: $(basename \"$in\") has no line FIXED\" >\"$out\"\nexit 1\n"
       }
     ]
   },
@@ -350,7 +350,7 @@
           "name": "Fix it",
           "kind": "agent",
           "agent": "fixer",
-          "task": "TRIAGE-FIX: fix your suspect: {line}",
+          "task": "TRIAGE-FIX: fix your suspect: {line}. Once it is fixed, write a line FIXED in the fix note.",
           "inputs": [
             {
               "name": "suspects",

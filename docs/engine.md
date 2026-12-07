@@ -149,8 +149,13 @@ tokens to an agent's calls, for any ACP harness. What reaches an agent:
   item of a fanned-out step (`Item <n>: <line>`), repository values filled in. A repository
   setting its definition names (agent system text, rules, skills) is `{param:<name>}` in that file,
   and the worker puts the run's value there before the turn, kept out of the run's commits
-  (`fills`, ADR-0041); nothing is added to the brief, and no file tells an agent to run `fb.sh`. A loop's feedback
-  (a reviewer's words, a check's report) and a Retry note follow it as written.
+  (`fills`, ADR-0041); nothing is added to the brief, and no file tells an agent to run `fb.sh`. A try a loop sent
+  back also gets the brief's `again` for that loop (engine/1.11, QA P9). The compiler writes it from the plan:
+  "This is try {attempt}: <step> sent this step back", what the loop's edge carries by its path for the try that
+  sent it (`{back}`), and "Your outputs so far", each with the try of this run that last wrote it (`{wrote:<i>}`).
+  The engine fills those two numbers and leaves out a line whose output no try of this run wrote. A gate's words,
+  a check's output when it writes no report, and a Retry note follow as written. A check's report is named by
+  its path and never pasted.
 - **The person's words, as typed**: an answer, a message while it works, a Retry note.
 - **A failed output check's own output**, as is, at most twice (`CHECK_TRIES`).
 

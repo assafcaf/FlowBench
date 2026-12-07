@@ -11,7 +11,7 @@ import { value } from '../runs/talks';
 import type { BadgeTone } from '../ui/Chip';
 
 /** What the page calls (the app's Gateway client; tests hand in a fake). */
-export type MachinePort = Pick<GatewayClient, 'engineReadiness' | 'engineSetup' | 'putHarness' | 'removeHarness' | 'putSecret' | 'removeSecret'>;
+export type MachinePort = Pick<GatewayClient, 'engineReadiness' | 'engineSetup' | 'putHarness' | 'removeHarness' | 'putSecret' | 'removeSecret' | 'runsElsewhere'>;
 
 let client: GatewayClient | undefined;
 const gateway = (): MachinePort => (client ??= new GatewayClient({ url: DOOR, client: 'web' }));
@@ -30,6 +30,23 @@ export const saveHarness = (harness: string, def: SetupHarness, port: MachinePor
 export const resetHarness = (harness: string, port: MachinePort = gateway()): Promise<SetupView> => value(port.removeHarness(harness));
 export const saveSecret = (name: string, secret: string, port: MachinePort = gateway()): Promise<SetupView> => value(port.putSecret(name, secret));
 export const removeSecret = (name: string, port: MachinePort = gateway()): Promise<SetupView> => value(port.removeSecret(name));
+
+/** A run of the person's that the engine's store does not have: it was written to another engine store (QA P6-4). */
+export interface ElsewhereRun {
+  rid: string;
+  project?: string;
+  createdAt: string;
+}
+
+/** The person's runs kept in another engine store: how many in all, and the newest page of them. */
+export async function readElsewhere(port: MachinePort = gateway()): Promise<{ count: number; runs: ElsewhereRun[] }> {
+  const page = await value(port.runsElsewhere());
+  const runs = page.runs.map((r) => ({ rid: r.runId, ...(r.project !== undefined ? { project: r.project } : {}), createdAt: r.createdAt }));
+  return { count: page.count ?? runs.length, runs };
+}
+
+/** The one line Settings › Runs shows for them; none when there are none. */
+export const elsewhereLine = (count: number): string | null => (count === 0 ? null : count === 1 ? '1 run belongs to another engine store' : `${String(count)} runs belong to another engine store`);
 
 /** One harness as the page shows it: its name, a state in words with its tone, and what to do. */
 export interface HarnessRow {

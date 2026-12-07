@@ -1,8 +1,8 @@
 # ADR-0057: A remote tool server signs in with OAuth, through the person's browser, and the engine keeps its token
 
-- **Status:** Accepted, with the conditions under "Tech-lead review"
+- **Status:** Accepted
 - **Date:** 2026-12-07
-- **Decided by:** proposed by the integrations thread (P14-2); the tech-lead thread reviewed it and accepted it on assaf's delegation of 2026-12-06.
+- **Decided by:** proposed by the integrations thread (P14-2); the tech-lead thread reviewed it and accepted it on assaf's delegation of 2026-12-06, with the conditions under "Tech-lead review".
 - **Builds on:** ADR-0046 (the engine owns the machine's setup and its secrets), ADR-0047 (a plugin's servers are defined once in the Library; amendment 2: what a run's agents act as), ADR-0040 (secrets fill `${NAME}` and never reach an agent's files), ADR-0024 (the Gateway), ADR-0026 (the engine never recognises a server by name).
 
 ## Context

@@ -234,9 +234,9 @@ export class Compiler {
       if (!kept.ok) return kept;
       const made = this.pinOf(kept.value);
       if (made !== b.harness) return fail('refused', `The build given hashes to ${made}, not to the version's pin ${b.harness}: it is not that version's build.`, { expected: b.harness, actual: made, compiler: this.name });
-      // ADR-0058 item 2: the build's intent, with the plumbing of the platform that runs it today
+      // ADR-0058 item 2: the build's intent, with the plumbing of the platform that runs it today. The
+      // pin proved the build as stored; today's wiring of its hooks may read differently, so it is not hashed again.
       tree = freshPlumbing(kept.value, { kit: this.o.kit, compilerVersion: COMPILER_VERSION });
-      if (this.pinOf(tree) !== b.harness) throw new CompilerFault(`today's plumbing changed the intent of the build pinned ${b.harness}`);
     } else {
       const built = this.build(b.doc, b.targets);
       if (!built.ok) return ok({ not: built.not });

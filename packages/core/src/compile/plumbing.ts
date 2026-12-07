@@ -8,11 +8,13 @@
  *
  * What is replaced, by author (build.ts): the kit's files; the line files; the compiler and kit
  * names in the manifests and the lock; the platform's own deny rules in Claude's settings and its
- * hook runner (`claude-hook.mjs`) with the calls of it there; the Pi guard's code around its
+ * hook runner (`claude-hook.mjs`) with the calls of it there (hooks an older release wired in an
+ * agent's frontmatter, which Claude Code never ran headless, are wired there too); the Pi guard's code around its
  * `export const` lines. Codex's hooks file of older releases is left as the build has it: this
  * release emits none (Codex hooks are refused) and has no wrapper of its own to put around them.
  */
 import type { FileEntry, FileTree, KitFiles } from '@flowbench/schema';
+import { parse as parseYaml } from 'yaml';
 import { LineWriter } from '../text/index.js';
 import { byPath, entryOf, treeHash } from './files.js';
 import { HARNESS_DENY } from './fbsh.js';
@@ -102,6 +104,75 @@ function guard(f: FileEntry): FileEntry {
   return entryOf(f.path, w, f.executable);
 }
 
+/** Where Claude agents' definitions sit in a harness; releases before QA P15-5 part 3 wired their hooks in this frontmatter. */
+const CLAUDE_AGENTS = 'payload/claude/agents/';
+/** The tail of a frontmatter hook command those releases wrote: the runtime and the script it runs. */
+const FRONTMATTER_RUN = /; (\S+) "\$CLAUDE_PROJECT_DIR\/([^"]+)" >&2 \|\| exit 2$/;
+
+/** One agent hook as the workflow declares it: whose, on which event and matcher, which script with which runtime. */
+interface Declared {
+  agent: string;
+  event: string;
+  matcher?: string;
+  runtime: string;
+  script: string;
+}
+
+/**
+ * The hooks an agent file's frontmatter wires (releases before QA P15-5 part 3), and the file
+ * without that wiring: which hooks an agent has is intent, how they reach Claude Code is plumbing
+ * (tech lead, by author). Undefined for a file with none, or one this release cannot read.
+ */
+function frontmatterHooks(f: FileEntry): { hooks: Declared[]; file: FileEntry } | undefined {
+  if (!f.path.startsWith(CLAUDE_AGENTS) || !f.content.startsWith('---\n')) return undefined;
+  const end = f.content.indexOf('\n---\n', 3);
+  if (end < 0) return undefined;
+  const lines = f.content.slice(4, end).split('\n');
+  const at = lines.findIndex((l) => l === 'hooks:');
+  if (at < 0) return undefined;
+  let fm: unknown;
+  try {
+    fm = parseYaml(lines.join('\n'));
+  } catch {
+    return undefined;
+  }
+  const agent = record(fm)?.['name'];
+  const events = record(record(fm)?.['hooks']);
+  if (typeof agent !== 'string' || events === undefined) return undefined;
+  const hooks: Declared[] = [];
+  for (const [event, entries] of Object.entries(events))
+    for (const e of Array.isArray(entries) ? entries : []) {
+      const matcher = record(e)?.['matcher'];
+      const calls = record(e)?.['hooks'];
+      for (const h of Array.isArray(calls) ? calls : []) {
+        const command = record(h)?.['command'];
+        const m = typeof command === 'string' ? FRONTMATTER_RUN.exec(command) : null;
+        if (m?.[1] === undefined || m[2] === undefined) return undefined;
+        hooks.push({ agent, event, ...(typeof matcher === 'string' ? { matcher } : {}), runtime: m[1], script: m[2] });
+      }
+    }
+  let stop = at + 1;
+  while (stop < lines.length && /^[\s-]/.test(lines[stop] ?? '')) stop++;
+  const kept = [...lines.slice(0, at), ...lines.slice(stop)];
+  const content = `---\n${kept.join('\n')}${f.content.slice(end)}`;
+  return { hooks, file: { ...text(f.path, content, f.executable), policy: f.policy, ...(f.target === undefined ? {} : { target: f.target }) } };
+}
+
+/** Claude's settings with `hooks` wired as today wires them: runner calls, and the session recorder first. */
+function wire(f: FileEntry, hooks: readonly Declared[]): FileEntry {
+  const o = parsed(f.content);
+  if (o === undefined || !hooks.length) return f;
+  const out: Record<string, unknown[]> = {};
+  for (const [event, entries] of Object.entries(record(o['hooks']) ?? {})) out[event] = Array.isArray(entries) ? [...(entries as unknown[])] : [];
+  const has = (c: string) => JSON.stringify(out).includes(JSON.stringify(c));
+  for (const h of hooks) {
+    const command = hookCommand(h.agent, h.runtime, h.script);
+    if (!has(command)) (out[h.event] ??= []).push({ ...(h.matcher !== undefined ? { matcher: h.matcher } : {}), hooks: [{ type: 'command', command }] });
+  }
+  if (!has(SESSION_RECORDER)) (out['SessionStart'] ??= []).unshift({ hooks: [{ type: 'command', command: SESSION_RECORDER }] });
+  return text(f.path, json({ ...o, hooks: out }));
+}
+
 /** The lock naming today's compiler and kit, and the tree it now sits in. */
 function lock(f: FileEntry, rest: readonly FileEntry[], today: Today): FileEntry {
   const o = parsed(f.content);
@@ -122,8 +193,17 @@ export function freshPlumbing(build: FileTree, today: Today): FileTree {
     const f = byName.get(path);
     if (f) byName.set(path, manifest(f, today));
   }
+  // hooks an older release wired in agents' frontmatter (which Claude Code never runs headless) are wired as today wires them
+  const declared: Declared[] = [];
+  for (const f of [...byName.values()]) {
+    const fm = frontmatterHooks(f);
+    if (fm === undefined) continue;
+    declared.push(...fm.hooks);
+    byName.set(f.path, fm.file);
+  }
   const s = byName.get(SETTINGS);
-  if (s) byName.set(SETTINGS, settings(s));
+  if (s) byName.set(SETTINGS, wire(settings(s), declared));
+  if (declared.length && s) byName.set(RUNNER, entryOf(RUNNER, new LineWriter().add(HOOK_RUNNER, O.compiler('hooks'))));
   const g = byName.get(PI_GUARD);
   if (g) byName.set(PI_GUARD, guard(g));
   if (byName.has(RUNNER)) byName.set(RUNNER, entryOf(RUNNER, new LineWriter().add(HOOK_RUNNER, O.compiler('hooks'))));
@@ -146,7 +226,8 @@ const HOOKS_LINE = 'export const HOOKS: Hook[] = ';
 
 /**
  * The agents whose hooks a build declares, in any form a release wrote them: Claude's settings
- * (runner calls), Pi's guard (`HOOKS`), Codex's hooks file of older releases. Whether the machine's
+ * (runner calls), Claude agents' frontmatter and Codex's hooks file of older releases, Pi's guard
+ * (`HOOKS`). Whether the machine's
  * harness runs them is the engine's to check at admission (ADR-0046 readiness, T10's words), so a
  * stored build's hooks never silently go unrun.
  */
@@ -163,6 +244,7 @@ export function declaredHooks(files: readonly FileEntry[]): string[] {
     }
   };
   for (const f of files) {
+    for (const h of frontmatterHooks(f)?.hooks ?? []) agents.add(h.agent);
     if (f.path === SETTINGS)
       commands(f.content, (c) => {
         const own = hookOf(c);

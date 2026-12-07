@@ -1,6 +1,6 @@
 {
   "compiler": "@flowbench/core 0.1.0 · kit 0.7.0",
-  "harness": "sha256:4a23458ed7717b46ecaa49732b788c032cf66393d6f6eb921adc3ac428774033",
+  "harness": "sha256:ab2e4474be4734de1d7b05ac9438803d1a394bdd9a893dede53799d4e64c501c",
   "source": "sha256:b482670f473ce0c4a43d550f07dd1ce07f33c0548d330beee46ac2086108fd93",
   "targets": [
     "claude"
@@ -40,7 +40,7 @@
       "path": "harness.lock.json",
       "policy": "harness-only",
       "mode": "644",
-      "sha256": "9e42975ec9e8e5d4f61c05cc61059da4c579c5936eac0f020f1cbff614e935a5"
+      "sha256": "a69866b4a13219d890246431d1edfbb72ea1e8d77a5a203d0f719adf101cedf8"
     },
     {
       "path": "install.sh",
@@ -58,7 +58,7 @@
       "path": "origins.json",
       "policy": "harness-only",
       "mode": "644",
-      "sha256": "de20c4ba7eb79e0fef421578730104706381015bc6909ad3feb20ad4edd0fce1"
+      "sha256": "6eb02f6c99ca6f0b61f6dac78872c612766826660849f9b1ff11a5de1330531d"
     },
     {
       "path": "payload/claude/agents/owner.md",
@@ -115,6 +115,13 @@
       "policy": "managed",
       "mode": "644",
       "sha256": "ccfa9e50247a8e20c89f91373b54894d1db7dec6c3694e315bb1da63016b842b"
+    },
+    {
+      "path": "payload/flowbench/bin/claude-hook.mjs",
+      "target": ".flowbench/bin/claude-hook.mjs",
+      "policy": "managed",
+      "mode": "644",
+      "sha256": "1fe0f88099b38de5a10d78112ef3f1448a527cede8d0d65f3885f4f65e71a1ad"
     },
     {
       "path": "payload/flowbench/bin/fb.sh",
@@ -198,7 +205,7 @@
       "target": ".claude/settings.json",
       "policy": "json-merge",
       "mode": "644",
-      "sha256": "11df4a3d99ea474a92e1d08f801ef4b4ddf154315b9b8f7919d6d5ce6dc6ce59"
+      "sha256": "4b3f05171c2596c9f8c959aaa51f9da2b5a923b86a7588fda6af630ab7517b19"
     },
     {
       "path": "uninstall.sh",

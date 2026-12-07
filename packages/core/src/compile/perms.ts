@@ -6,6 +6,7 @@ import { HARNESS_DENY } from './fbsh.js';
 import { entryOf, tag, writeJson } from './files.js';
 import { O, type Model } from './model.js';
 import { scriptFile } from './paths.js';
+import { HOOK_RUNNER, HOOK_RUNNER_PATH } from './hookrunner.js';
 
 /* ──────────────── permissions ──────────────── */
 
@@ -37,52 +38,44 @@ export function permissionsOf(m: Model): Perms {
 
 /* ──────────────── hooks ──────────────── */
 
-/** What every compiled hook command starts with: the hook input (Claude Code's JSON on stdin) as
- *  `$input`, and `v <key>`, the value of one of its string fields, read without jq (Claude Code
- *  writes the input's own fields before `tool_input`, so the first match is the input's own;
- *  AC25). `$sessions` is where the session's agent is recorded (`SESSION_RECORDER`). */
-const PRELUDE =
-  `input="$(cat)"; ` +
-  `v() { printf '%s' "$input" | tr -d '\\n' | grep -o "\\"$1\\"[[:space:]]*:[[:space:]]*\\"[^\\"]*\\"" | head -n 1 | sed 's/^[^:]*:[[:space:]]*"//; s/"$//'; }; ` +
-  `sessions="\${TMPDIR:-/tmp}/flowbench-sessions"; sid="$(v session_id)"; `;
+const RUNNER = `node "$CLAUDE_PROJECT_DIR/${HOOK_RUNNER_PATH}"`;
 
-/** A SessionStart hook that records which agent the session runs as, by session id: a subagent's
- *  hook input names the subagent, never the agent that started it, but it carries the same
- *  session id (proven by tests/docker/harnesses.ts), so this record is how an agent's hooks
+/** The SessionStart hook that records which agent the session runs as (`claude-hook.mjs session`):
+ *  a subagent's hook input names the subagent, never the agent that started it, but it carries the
+ *  same session id (proven by tests/docker/harnesses.ts), so this record is how an agent's hooks
  *  cover the subagents it starts. */
-export const SESSION_RECORDER =
-  PRELUDE + `case "$sid" in ''|*[!0-9A-Za-z-]*) exit 0 ;; esac; mkdir -p "$sessions" && printf '%s' "$(v agent_type)" > "$sessions/$sid"`;
+export const SESSION_RECORDER = `${RUNNER} session`;
 
-/** One agent's hook as a settings.json command: it runs for that agent's calls, and for the calls
- *  of every subagent it starts.
+/** One agent's hook as a settings.json command: `claude-hook.mjs` runs the script for that agent's
+ *  calls and for the calls of every subagent it starts, and lets every other call through.
  *
  *  Why settings.json and not the agent's frontmatter (QA P15-5, proven by tests/docker/harnesses.ts):
- *  Claude Code runs frontmatter hooks of a project agent only after a person accepts the
- *  folder's workspace trust dialog, which no engine run can do, so they never ran. Hooks in
- *  the project's settings.json always run, in every session and subagent of the folder. Whose
- *  call it is: the input's `agent_type` names the agent the session runs as (the session's agent
- *  option); in a subagent (`agent_id` set) it names the subagent, so the session's agent comes
- *  from `SESSION_RECORDER`'s record, and a subagent call with no record is blocked (it cannot be
- *  told whose it is). Other agents' calls go through. The input reaches the script whole on its
- *  stdin, as Claude Code gives it; the session's cwd is not the worktree of an agent working in
- *  one, so the cwd comes from the input as FLOWBENCH_CWD, and the script runs there. Any failure
- *  of the script blocks the call (exit 2). */
+ *  Claude Code runs frontmatter hooks of a project agent only after a person accepts the folder's
+ *  workspace trust dialog, which no engine run can do, so they never ran. Hooks in the project's
+ *  settings.json always run, in every session and subagent of the folder; the runner parses each
+ *  input (compile/hookrunner.ts) and decides whose call it is. Names are slugs and script paths are
+ *  the compiler's own, so the single quotes need no escaping. */
 export function hookCommand(agent: string, runtime: string, script: string): string {
-  return (
-    PRELUDE +
-    `if [ -n "$(v agent_id)" ]; then ` +
-    `case "$sid" in ''|*[!0-9A-Za-z-]*) false ;; esac && [ -f "$sessions/$sid" ] || { echo 'FlowBench: this session has no record of its agent, so the hooks cannot tell whose subagent made this call. Start the session again.' >&2; exit 2; }; ` +
-    `a="$(cat "$sessions/$sid")"; else a="$(v agent_type)"; fi; ` +
-    `[ "$a" = "${agent}" ] || exit 0; ` +
-    `cwd="$(v cwd)"; [ -d "$cwd" ] || cwd="$PWD"; export FLOWBENCH_CWD="$cwd"; cd "$cwd"; ` +
-    `printf '%s' "$input" | ${runtime} "$CLAUDE_PROJECT_DIR/${script}" >&2 || exit 2`
-  );
+  // `|| exit 2`: a runner that cannot start (no node) blocks; any other exit but 2 would let the call through
+  return `${RUNNER} run '${agent}' '${runtime}' '${script}' || exit 2`;
 }
 
-/** The agent a settings.json hook command runs for, when `hookCommand` wrote it; else undefined (a
- *  hook of the repo's own, or the session recorder, which run in every session). */
-export function hookAgent(command: string): string | undefined {
-  return command.startsWith(PRELUDE) ? /; \[ "\$a" = "([a-z0-9-]+)" \] \|\| exit 0; /.exec(command)?.[1] : undefined;
+const RUN_RE = /^node "\$CLAUDE_PROJECT_DIR\/\.flowbench\/bin\/claude-hook\.mjs" run '([a-z0-9-]+)' '([^']+)' '([^']+)' \|\| exit 2$/;
+
+/** The agent, runtime and script of a settings.json hook command `hookCommand` wrote; undefined for
+ *  any other command (a hook of the repo's own, or the session recorder). */
+export function hookOf(command: string): { agent: string; runtime: string; script: string } | undefined {
+  const m = RUN_RE.exec(command);
+  return m?.[1] !== undefined && m[2] !== undefined && m[3] !== undefined ? { agent: m[1], runtime: m[2], script: m[3] } : undefined;
+}
+
+/** The agent a settings.json hook command runs for (see `hookOf`). */
+export const hookAgent = (command: string): string | undefined => hookOf(command)?.agent;
+
+/** The hook runner every compiled Claude hook calls, when an agent has hooks. */
+export function emitHookRunner(m: Model): FileEntry | undefined {
+  if (!m.usedAgents.some((a) => (a.hooks ?? []).some((h) => m.scripts.has(h.script)))) return undefined;
+  return entryOf(`payload/${HOOK_RUNNER_PATH.slice(1)}`, new LineWriter().add(HOOK_RUNNER, O.compiler('hooks')));
 }
 
 /** Every used agent's hooks, in settings.json's shape: event → [{matcher?, hooks: [command]}]. */

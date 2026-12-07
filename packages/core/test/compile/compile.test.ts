@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,6 +10,7 @@ import { canonicalJson, compile, coversAllLines, sha256Hex, sourceHash, validate
 import { COMPILER_VERSION, KIT_STUB } from '../kit-stub.js';
 import { must } from '../../src/fault.js';
 import { hookAgent, hookCommand, SESSION_RECORDER } from '../../src/compile/perms.js';
+import { HOOK_RUNNER, HOOK_RUNNER_PATH } from '../../src/compile/hookrunner.js';
 
 const FIXTURES = fileURLToPath(new URL('../../../../fixtures/', import.meta.url));
 const load = (rel: string): WorkflowFile => JSON.parse(readFileSync(FIXTURES + rel, 'utf8')) as WorkflowFile;
@@ -166,18 +167,21 @@ describe('compile', () => {
     // the owner's hook: it runs for the owner and the subagents it starts (the next test runs it)
     expect(hookAgent(cmd)).toBe('owner');
     expect(hookAgent(SESSION_RECORDER)).toBeUndefined();
-    // reads .cwd from the hook input JSON without jq, and runs the script there, its input on stdin
-    expect(cmd).not.toContain('jq');
-    expect(cmd).toContain('export FLOWBENCH_CWD="$cwd"; cd "$cwd"; printf \'%s\' "$input" | bash "$CLAUDE_PROJECT_DIR/.flowbench/scripts/no-main-branch.sh" >&2 || exit 2');
+    // a call of the platform's runner, which parses the input as JSON (no reading by field order)
+    expect(cmd).toBe(`node "$CLAUDE_PROJECT_DIR/.flowbench/bin/claude-hook.mjs" run 'owner' 'bash' '.flowbench/scripts/no-main-branch.sh' || exit 2`);
+    expect(file(tree.files, 'payload/flowbench/bin/claude-hook.mjs').content).toBe(HOOK_RUNNER.endsWith('\n') ? HOOK_RUNNER : `${HOOK_RUNNER}\n`);
   });
 
   it("a hook command runs the script on the hook's input for its agent and the subagents it starts, and for no other agent", () => {
     const cmd = hookCommand('owner', 'sh', 'probe.sh');
     const dir = mkdtempSync(join(tmpdir(), 'fb-hook-'));
+    // the runner where the harness puts it, called as settings.json calls it
+    mkdirSync(join(dir, '.flowbench/bin'), { recursive: true });
+    writeFileSync(join(dir, HOOK_RUNNER_PATH), HOOK_RUNNER);
     const env = { ...process.env, CLAUDE_PROJECT_DIR: dir, TMPDIR: dir };
     writeFileSync(join(dir, 'probe.sh'), 'input="$(cat)"; case "$input" in *forbidden*) echo "no: $FLOWBENCH_CWD" >&2; exit 1 ;; esac; exit 0\n');
-    // Claude Code's input: its own fields first, then tool_input (whose text may name anything)
-    const sh = (command: string, input: Record<string, unknown>) => spawnSync('sh', ['-c', command], { input: JSON.stringify(input), encoding: 'utf8', env });
+    // Claude Code's input (in any field order: it is parsed)
+    const sh = (command: string, input: Record<string, unknown> | string) => spawnSync('sh', ['-c', command], { input: typeof input === 'string' ? input : JSON.stringify(input), encoding: 'utf8', env });
     const start = (session: string, agent?: string) => sh(SESSION_RECORDER, { session_id: session, cwd: dir, ...(agent ? { agent_type: agent } : {}), hook_event_name: 'SessionStart', source: 'startup' });
     const call = (session: string, who: { agent: string; sub?: boolean }, command: string) =>
       sh(cmd, { session_id: session, cwd: dir, ...(who.sub ? { agent_id: 'a1' } : {}), agent_type: who.agent, hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } });
@@ -196,8 +200,19 @@ describe('compile', () => {
       expect(call('s-planner', { agent: 'owner', sub: true }, 'echo forbidden').status).toBe(0);
       expect(call('s-plain', { agent: 'general-purpose', sub: true }, 'echo forbidden').status).toBe(0);
       expect(call('s-owner2', { agent: 'owner-two' }, 'echo forbidden').status).toBe(0);
-      // a call whose text names the owner is still the planner's
+      // a call whose text names the owner is still the planner's, wherever the field comes
       expect(call('s-planner', { agent: 'planner' }, 'echo forbidden "agent_type":"owner"').status).toBe(0);
+      const forged = `{"tool_input":{"command":"echo forbidden \\"agent_type\\":\\"planner\\""},"session_id":"s-owner","cwd":${JSON.stringify(dir)},"agent_type":"owner"}`;
+      expect(sh(cmd, forged).status).toBe(2);
+      // the record is written once: a second SessionStart cannot change whose session it is
+      expect(start('s-owner', 'planner').status).toBe(0);
+      expect(call('s-owner', { agent: 'general-purpose', sub: true }, 'echo forbidden').status).toBe(2);
+      // a runner that cannot start blocks the call (Claude Code lets any exit but 2 through)
+      if (process.platform !== 'win32') expect(spawnSync('/bin/sh', ['-c', cmd], { input: '{}', encoding: 'utf8', env: { ...env, PATH: '/nonexistent' } }).status).toBe(2);
+      // input that is not JSON is blocked, saying why
+      const notJson = sh(cmd, 'not json');
+      expect(notJson.status).toBe(2);
+      expect(notJson.stderr).toContain('not JSON');
       // a subagent in a session with no record cannot be told apart: blocked, saying why
       const lost = call('s-unknown', { agent: 'general-purpose', sub: true }, 'echo fine');
       expect(lost.status).toBe(2);

@@ -92,6 +92,8 @@ describe('install.sh', () => {
     const pf = fb(t, 'preflight');
     expect(pf.last, pf.out).toBe('PREFLIGHT OK');
     expect(pf.code).toBe(0);
+    // the agents' hooks run through the compiled runner, which needs node: preflight says it found it
+    expect(pf.lines.some((l) => /^ok {4}hooks: node /.test(l)), pf.out).toBe(true);
     expect(fb(t, 'config', 'test_command').lines).toEqual(['make test']);
     const again = install(h, t, '--apply');
     expect(again.code).toBe(0);

@@ -13,7 +13,7 @@ import { stringify } from 'yaml';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { FileTree, KitFiles } from '@flowbench/schema';
-import { compile, splitBuild, buildKind, declaredHooks, freshPlumbing, intentHash } from '../../src/index.js';
+import { compile, splitBuild, buildKind, declaredHooks, freshPlumbing, intentHash, meaningHash } from '../../src/index.js';
 import { SESSION_RECORDER, hookCommand, hookOf } from '../../src/compile/perms.js';
 import { HOOK_RUNNER } from '../../src/compile/hookrunner.js';
 import { COMPILER_VERSION, KIT_STUB } from '../kit-stub.js';
@@ -141,6 +141,7 @@ describe('build inventory (ADR-0058)', () => {
         expect(splitBuild(fresh, kitPaths(KIT_STUB)).intent.hash, `${name} ${targets.join('+')}`).toBe(splitBuild(before, kitPaths(old)).intent.hash);
         expect(shape(fresh), `${name} ${targets.join('+')}`).toEqual(shape(now));
         expect(fresh.hash).toBe(now.hash);
+        expect(meaningHash(splitBuild(fresh, kitPaths(KIT_STUB)).intent.files)).toBe(meaningHash(splitBuild(before, kitPaths(old)).intent.files));
       }
     expect(laid).toBeGreaterThan(DOCS.length);
     expect(runners, 'a fixture whose agents have hooks, so the hook runner is laid').toBeGreaterThan(0);
@@ -227,6 +228,14 @@ describe('build inventory (ADR-0058)', () => {
     const wired = settingsOf(fresh).hooks ?? {};
     const calls = (h: typeof wired) => Object.entries(h).flatMap(([event, es]) => es.flatMap((e) => e.hooks.map((x) => `${event} ${e.matcher ?? ''} ${x.command}`))).sort();
     expect(calls(wired)).toEqual(calls(settingsOf(now).hooks ?? {}));
+    // laying it kept what the build means: the same hooks, however wired; a hook changed after laying does not
+    const meaning = (t: FileTree) => meaningHash(splitBuild(t, kitPaths(KIT_STUB)).intent.files);
+    expect(meaning(fresh)).toBe(meaning(then));
+    expect(meaning(fresh)).toBe(meaning(now));
+    const first0 = must(declared[0], 'a hook');
+    const tampered = { ...fresh, files: fresh.files.map((f) => (f.path === 'payload/settings.json' ? { ...f, content: f.content.replace(`'${first0.script}'`, `'${first0.script}.other'`) } : f)) };
+    expect(tampered.files.find((f) => f.path === 'payload/settings.json')?.content).not.toBe(fresh.files.find((f) => f.path === 'payload/settings.json')?.content);
+    expect(meaning(tampered)).not.toBe(meaning(then));
 
     // at run time: the laid runner blocks the hooked agent's call when its script says no, and lets another agent's through
     const dir = mkdtempSync(join(tmpdir(), 'fb-wired-'));

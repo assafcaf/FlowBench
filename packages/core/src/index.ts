@@ -16,4 +16,4 @@ export * from './search/index.js';
 export { CompilerFault } from './fault.js';
 export { judgeEntity, rankCatalog, type LibraryKind, type JudgeAnswer, type RankCandidate, type RankedWorkflow } from './library/index.js';
 export { buildKind, intentHash, intentView, splitBuild, type BuildKind, type SplitBuild } from './compile/build.js';
-export { declaredHooks, freshPlumbing, type Today } from './compile/plumbing.js';
+export { declaredHooks, freshPlumbing, meaningHash, type Today } from './compile/plumbing.js';

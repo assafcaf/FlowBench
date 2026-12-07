@@ -19,6 +19,8 @@ import { LineWriter } from '../text/index.js';
 import { byPath, entryOf, treeHash } from './files.js';
 import { HARNESS_DENY } from './fbsh.js';
 import { emitGitattributes, emitGitignore } from './meta.js';
+import { intentHash } from './build.js';
+import { sha256Hex } from '../text/hash.js';
 import { O } from './model.js';
 import { HOOK_RUNNER, HOOK_RUNNER_PATH } from './hookrunner.js';
 import { SESSION_RECORDER, hookCommand, hookOf } from './perms.js';
@@ -267,4 +269,46 @@ export function declaredHooks(files: readonly FileEntry[]): string[] {
     }
   }
   return [...agents].sort();
+}
+
+/** Every Claude agent hook a build declares, by its meaning (agent, event, matcher, runtime, script), whatever wires it: runner calls in settings or an older release's frontmatter. */
+function claudeHooks(files: readonly FileEntry[]): Declared[] {
+  const out: Declared[] = [];
+  for (const f of files) {
+    out.push(...(frontmatterHooks(f)?.hooks ?? []));
+    if (f.path !== SETTINGS) continue;
+    for (const [event, entries] of Object.entries(record(parsed(f.content)?.['hooks']) ?? {}))
+      for (const e of Array.isArray(entries) ? (entries as unknown[]) : []) {
+        const matcher = record(e)?.['matcher'];
+        const calls = record(e)?.['hooks'];
+        for (const h of Array.isArray(calls) ? (calls as unknown[]) : []) {
+          const command = record(h)?.['command'];
+          const own = typeof command === 'string' ? hookOf(command) : undefined;
+          if (own) out.push({ ...own, event, ...(typeof matcher === 'string' ? { matcher } : {}) });
+        }
+      }
+  }
+  return out;
+}
+
+/**
+ * What a build means, hashed so that its wiring does not count: the intent hash's view of every
+ * file, with Claude's agent hooks taken out of settings and frontmatter and hashed once by their
+ * meaning. A dress checks that laying today's plumbing kept it (`freshPlumbing` never changes what
+ * the workflow says); the pin itself stays the intent hash of the build as stored.
+ */
+export function meaningHash(intent: readonly FileEntry[]): string {
+  const hooks = claudeHooks(intent)
+    .map((h) => JSON.stringify([h.agent, h.event, h.matcher ?? null, h.runtime, h.script]))
+    .sort();
+  const unwired = intent.map((f) => {
+    const fm = frontmatterHooks(f);
+    if (fm) return { ...f, content: fm.file.content };
+    if (f.path !== SETTINGS) return f;
+    const o = parsed(f.content);
+    if (o === undefined) return f;
+    const { hooks: _wired, ...rest } = o;
+    return { ...f, content: JSON.stringify(rest) };
+  });
+  return sha256Hex(`${intentHash(unwired)}\n${hooks.join('\n')}`);
 }

@@ -67,6 +67,7 @@ Each file here records one decision: its context, what was decided, what follows
 | [0057-a-remote-tool-server-signs-in-with-oauth-through-the-persons-browser.md](0057-a-remote-tool-server-signs-in-with-oauth-through-the-persons-browser.md) | A remote tool server signs in with OAuth through the person's browser; the engine is the client and keeps the token, bound to that server | Accepted |
 | [0058-a-published-version-freezes-its-build.md](0058-a-published-version-freezes-its-build.md) | A published version freezes its build (intent files, content-addressed by the pin); platform plumbing is laid by the engine and stays out of the pin | Accepted |
 | [0059-continue-any-run-from-its-last-commit.md](0059-continue-any-run-from-its-last-commit.md) | Continue any run from its last commit; carry a step only when its compiled step and every input it read are unchanged; Start from a branch or a past run; `fb.sh base` | Accepted |
+| [0060-a-person-steers-a-running-run-without-changing-what-it-runs.md](0060-a-person-steers-a-running-run-without-changing-what-it-runs.md) | A person steers a running run's pace (at most N at once, pause, hold a copy, priority) without changing what it runs | Proposed |
 
 ## Decisions to write next
 

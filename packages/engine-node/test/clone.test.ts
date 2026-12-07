@@ -9,7 +9,7 @@ import { chmodSync, existsSync, readFileSync, statSync, symlinkSync, writeFileSy
 import { join } from 'node:path';
 import { RUN_LAYOUT } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
-import { Workspace, applyEffects, cloneIn, commitIn, dropMirror, layOverlay, makeRunPlace, mirrorBranch, readAt, removeRunPlace, syncClone, type DressEffect } from '../src/index.js';
+import { Workspace, applyEffects, cloneIn, commitIn, dropMirror, layOverlay, makeRunPlace, mirrorBranch, originRepository, readAt, repositoryOfUrl, removeRunPlace, syncClone, type DressEffect } from '../src/index.js';
 import { sh, tmp } from './support.js';
 
 /** The person's repository: main with a README and a script, a remote, a local identity, and uncommitted work. */
@@ -334,5 +334,32 @@ describe('the run\'s harness, laid over its checkout and never committed (ADR-00
     await syncClone(src, clone);
     sh(clone, 'branch', '-f', 'flowbench/run-1', 'main');
     await expect(makeRunPlace(clone, dir, 'r1', { base, branch: 'flowbench/run-1' , layout: RUN_LAYOUT})).rejects.toThrow('has moved');
+  });
+});
+
+describe("the run's repository, as its origin names it (ADR-0047 amendment 1)", () => {
+  it('reads owner/name from https, ssh and scp-style addresses, without a sign-in, .git or a trailing slash', () => {
+    expect(repositoryOfUrl('https://github.com/acme/shop.git')).toBe('acme/shop');
+    expect(repositoryOfUrl('https://x-access-token:secret@github.com/acme/shop/\n')).toBe('acme/shop');
+    expect(repositoryOfUrl('ssh://git@github.com:22/acme/shop.git')).toBe('acme/shop');
+    expect(repositoryOfUrl('git@github.com:acme/shop.git')).toBe('acme/shop');
+    expect(repositoryOfUrl('https://gitlab.example/group/sub/shop')).toBe('group/sub/shop');
+  });
+
+  it('names nothing for a local path, a file URL or a path that is not owner/name', () => {
+    expect(repositoryOfUrl('/srv/git/shop.git')).toBeUndefined();
+    expect(repositoryOfUrl('C:/repos/shop')).toBeUndefined();
+    expect(repositoryOfUrl('C:\\repos\\shop')).toBeUndefined();
+    expect(repositoryOfUrl('file:///srv/git/shop.git')).toBeUndefined();
+    expect(repositoryOfUrl('https://github.com/shop')).toBeUndefined();
+    expect(repositoryOfUrl('../shop')).toBeUndefined();
+  });
+
+  it("reads the origin of the repository the run's branch is made in, and only that remote", async () => {
+    const dir = person();
+    expect(await originRepository(dir)).toBe('me/app');
+    sh(dir, 'remote', 'rename', 'origin', 'upstream');
+    // another remote is never picked in its place
+    expect(await originRepository(dir)).toBeUndefined();
   });
 });

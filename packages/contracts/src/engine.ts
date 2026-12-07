@@ -115,6 +115,12 @@ export const StartRun = z.strictObject({
    * secret. A name is never also a plain param.
    */
   secrets: z.record(z.string(), z.string().min(1)).default({}),
+  /**
+   * (ADR-0047 amendment 1) The run's repository as its host names it (`owner/name`): the
+   * engine's own reading of the origin of the repository the run's branch is made in (`place.repo`),
+   * set by the engine at start; what a client sends here is replaced.
+   */
+  repository: z.string().regex(/^[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)+$/).max(300).optional(),
   /** A run started again from the start: the run it restarts (F6). Nothing of it is carried. */
   restartOf: z.string().min(1).optional(),
   /** A run that goes on from another on a newer version (F6): its steps in `carry` are not run again; each is recorded as carried from `run` at `commit`. */
@@ -269,6 +275,8 @@ export const EffectInput = z.discriminatedUnion('kind', [
      * pinned definition when the plan has one. The worker gives the agent exactly these.
      */
     servers: z.array(z.strictObject({ as: nonEmpty, server: nonEmpty, def: PlanServer.optional() })).optional(),
+    /** The run's repository (RunStarted): what a server's `${FLOWBENCH_REPOSITORY}` is filled with. */
+    repository: nonEmpty.optional(),
     /** Secret params the prompt names as `{param:<name>}`, left for the worker to fill from the secret store. */
     secrets: z.array(z.strictObject({ param: nonEmpty, secret: nonEmpty })).optional(),
     /** Harness files that name repository settings as `{param:<name>}`, and the plain values to put there, where the agent works, before the turn (ADR-0041). */
@@ -454,6 +462,8 @@ export const EngineEventBody = z.discriminatedUnion('type', [
     params,
     secrets: params,
     restartOf: nonEmpty.optional(),
+    /** The run's repository (`StartRun.repository`): what `${FLOWBENCH_REPOSITORY}` is filled with. */
+    repository: nonEmpty.optional(),
     continues: z.strictObject({ run: nonEmpty, commit: z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/), carry: z.array(inst).min(1) }).optional(),
     key: nonEmpty.optional(),
     /** ADR-0048: the harness laid down on the run branch, by its hash and size; the effects themselves the engine keeps beside its log, proven against the hash (an overlay, never in the branch's history). */

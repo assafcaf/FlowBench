@@ -1,5 +1,5 @@
 /**
- * The Gateway's API, `gateway/1.10` (docs/engine-service-spec.md §6, ADR-0024): how a person's
+ * The Gateway's API, `gateway/1.11` (docs/engine-service-spec.md §6, ADR-0024): how a person's
  * client (the web app, the CLI, MCP) reaches FlowBench. A person signs in with an access token
  * issued to them and gets a session; every request after that carries the session. The Gateway
  * fills who acts, keeps each person to their own runs, starts a run from a published version,
@@ -13,7 +13,7 @@
  */
 import { z } from 'zod';
 import { Author, Binding, EngineCommands, RunPlace, StartRun } from './engine.js';
-import { RepoAt, RunId, RunSummary, type EngineCommandType } from './engine-api.js';
+import { RepoAt, RunCredential, RunId, RunSummary, type EngineCommandType } from './engine-api.js';
 import { DressOptions } from './compiler.js';
 import { VERSIONS } from './versions.gen.js';
 
@@ -124,6 +124,10 @@ export const PreflightAnswer = z.strictObject({
   commit: z.string().regex(/^([0-9a-f]{40}|[0-9a-f]{64})$/).optional(),
   /** Why the engine could not start it now (admission's own words). */
   problems: z.array(z.string().min(1)),
+  /** (ADR-0047 amendment 1) Every credential the run's agents will hold, per tool server: starting the run consents to them. */
+  credentials: z.array(RunCredential).max(100).optional(),
+  /** The run's repository as its host names it: what a server limited to it is limited to. */
+  repository: z.string().min(1).max(300).optional(),
   /** The harness laid down on the run branch, and what it changes there. */
   dress: z
     .strictObject({

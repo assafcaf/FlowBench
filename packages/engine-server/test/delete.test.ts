@@ -17,7 +17,7 @@ function host(store: SqliteLogStore, clear: HostOptions['clear'], clock = new Te
     clock,
     leaseMs: 30_000,
     report: () => undefined,
-    admit: () => Promise.resolve({ ok: true, value: undefined }),
+    admit: () => Promise.resolve({ ok: true, value: {} }),
     clear,
   });
 }

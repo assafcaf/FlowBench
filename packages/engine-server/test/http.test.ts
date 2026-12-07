@@ -2,7 +2,7 @@ import { ENGINE_API_CONTRACT, ENGINE_API_LIMITS, ENGINE_CONTRACT, checkEvent, ty
 import type { TurnCall } from '@flowbench/engine-node';
 import { existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { TOKEN, agent, clone, command, engine, placeOf, settled, startBody, testTools, writingRunner } from './support.js';
+import { TOKEN, agent, clone, command, engine, placeOf, settled, sh, startBody, testTools, writingRunner } from './support.js';
 
 const types = (events: unknown): string[] =>
   (events as unknown[]).map((l) => {
@@ -212,6 +212,38 @@ describe('the engine over HTTP', () => {
       expect((await e.send(command('start', 'r2', body()))).status).toBe(200);
       await settled(e, 'r2');
       expect(calls.map((x) => x.servers)).toEqual([[{ as: 'jira', server: 'jira', def: jira }]]);
+    } finally {
+      await e.close();
+    }
+  });
+
+  it("lists what a run's agents act as and limits a server to the run's repository, which only the engine names (ADR-0047 amendment 1)", async () => {
+    const c = clone();
+    const gh = { transport: 'stdio' as const, command: 'github-mcp-server', args: ['stdio', '--repository', '${FLOWBENCH_REPOSITORY}'], env: { GITHUB_PERSONAL_ACCESS_TOKEN: '${GITHUB_TOKEN}' } };
+    const body = (repository?: string): Omit<StartRunInput, 'runId'> => {
+      const b = startBody(c.base, [{ ...agent('write'), servers: ['github'] }]);
+      return { ...b, plan: { ...b.plan, servers: { github: gh } }, ...(repository !== undefined ? { repository } : {}) };
+    };
+    const calls: TurnCall[] = [];
+    // shaped like a classic token, never a real one
+    const e = await engine({ clone: c, env: { GITHUB_TOKEN: `ghp_${'a'.repeat(36)}` }, runner: writingRunner(calls) });
+    try {
+      // no origin on a host: nothing to limit it to, so the run is refused, never given a stand-in
+      const none = await e.post('/v1/check', { repo: 'demo', plan: body().plan, bindings: [] });
+      expect((none.body as { problems: string[] }).problems).toEqual([expect.stringContaining('github is limited to the run\'s repository, but demo has no origin on a host')]);
+      expect((await e.send(command('start', 'r0', body()))).body).toMatchObject({ code: 'refused' });
+      sh(c.dir, 'remote', 'add', 'origin', 'git@github.com:acme/shop.git');
+      const checked = await e.post('/v1/check', { repo: 'demo', plan: body().plan, bindings: [] });
+      expect(checked).toEqual({
+        status: 200,
+        body: { problems: [], repository: 'acme/shop', credentials: [{ server: 'github', usedBy: "a plugin of the run's agents", secrets: [{ name: 'GITHUB_TOKEN', reach: 'every repository its owner can reach' }], limitedTo: 'acme/shop' }] },
+      });
+      // what a client names is replaced by the engine's own reading
+      expect((await e.send(command('start', 'r1', body('someone/else')))).status).toBe(200);
+      await settled(e, 'r1');
+      const first = (await e.get('/v1/runs/r1/events?limit=1')).body as { events: Array<{ repository?: string }> };
+      expect(first.events[0]?.repository).toBe('acme/shop');
+      expect(calls.map((x) => x.repository)).toEqual(['acme/shop']);
     } finally {
       await e.close();
     }

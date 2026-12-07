@@ -43,6 +43,7 @@ import {
   type StartDress,
   NoRunDetails,
   refusedFor,
+  type StartCheckAnswer,
 } from '@flowbench/contracts';
 import { createHash } from 'node:crypto';
 import { fingerprint } from '@flowbench/service-node';
@@ -334,25 +335,29 @@ export class Gateway {
     const workflow = req.workflow ?? plan.value.root;
     if (plan.value.plan.workflows[workflow]?.isRoot !== true) return fail('invalid', `${req.project} v${String(req.version)} cannot start "${workflow}" on its own.`);
     const check = (hooked?: string[]) => this.d.engine.check({ repo: req.repo, plan: plan.value.plan, bindings: req.bindings, ...(hooked !== undefined ? { hooked } : {}) });
+    // ADR-0047 amendment 1: what the person consents to by starting, as the engine reads it
+    const consent = (a: StartCheckAnswer) => ({ ...(a.credentials !== undefined ? { credentials: a.credentials } : {}), ...(a.repository !== undefined ? { repository: a.repository } : {}) });
     if (this.d.compiler === undefined) {
-      const problems = await check();
-      return problems.ok ? ok({ ok: problems.value.length === 0, problems: problems.value }) : problems;
+      const checked = await check();
+      return checked.ok ? ok({ ok: checked.value.problems.length === 0, problems: checked.value.problems, ...consent(checked.value) }) : checked;
     }
     // the dress first: it names whose hooks the harness declares, which the engine's admission checks (ADR-0058)
     const planned = await this.dressOf(req.project, req.version, plan.value.harness, { repo: req.repo, at: req.at, ...(req.dress !== undefined ? { dress: req.dress } : {}) });
     if (!planned.ok && planned.error.code === 'unavailable') return planned;
-    const problems = await check(planned.ok ? planned.value.hooked : undefined);
-    if (!problems.ok) return problems;
+    const checked = await check(planned.ok ? planned.value.hooked : undefined);
+    if (!checked.ok) return checked;
+    const { problems } = checked.value;
     if (!planned.ok) {
       // a branch the engine does not have, a version with no build: one more reason, in the same list
-      return ok({ ok: false, problems: [...problems.value, planned.error.message] });
+      return ok({ ok: false, problems: [...problems, planned.error.message], ...consent(checked.value) });
     }
     const d = planned.value;
     const stop = whyNot(d);
     return ok({
-      ok: problems.value.length === 0 && stop === undefined,
+      ok: problems.length === 0 && stop === undefined,
       commit: d.commit,
-      problems: problems.value,
+      problems,
+      ...consent(checked.value),
       dress: { harness: d.harness, ...(d.replaced !== undefined ? { replaced: d.replaced } : {}), files: d.files, conflicts: d.conflicts, blockers: d.blockers },
     });
   }

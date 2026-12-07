@@ -249,12 +249,17 @@ export function RunsSettings() {
         </ul>
       )}
       <h4>Secrets</h4>
-      <p className="x-h">Tool servers read these as {'${NAME}'}. They stay on the engine; FlowBench shows only that they are set.</p>
+      <p className="x-h">Tool servers read these as {'${NAME}'}. They stay on the engine; FlowBench shows only that they are set. A run's agents act as each token, on all it reaches: use a fine-grained token limited to the repositories runs need.</p>
       <ul className="x-dirs" aria-label="Secrets">
         {ready.secrets.map((s) => (
           <li key={s.name}>
             <code>{s.name}</code>
             <Badge tone={s.present ? 'done' : 'failed'}>{s.present ? (s.from === 'environment' ? "Set in the engine's environment" : 'Set') : 'Missing'}</Badge>
+            {s.reach !== undefined ? (
+              <span className="x-reach" data-reach={s.name}>
+                <Badge tone="needs">Reaches {s.reach}</Badge>
+              </span>
+            ) : null}
             {s.from === 'setup' ? (
               <button type="button" className="fb-btn is-quiet is-small" onClick={() => void removeSecret(s.name).then(() => load(false)).catch((e: unknown) => setNote(`Not removed: ${errorText(e, UNREACHABLE)}`))} aria-label={`Remove ${s.name}`}>
                 Remove

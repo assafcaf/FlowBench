@@ -35,6 +35,8 @@ export interface TurnCall {
   bindings?: Binding[];
   /** Every tool server the turn is given (ADR-0047): by session name, its server, the plan's definition when pinned. */
   servers?: Array<{ as: string; server: string; def?: PlanServer | undefined }>;
+  /** The run's repository as its host names it (ADR-0047 amendment 1): what a server's `${FLOWBENCH_REPOSITORY}` is filled with. */
+  repository?: string;
   /** `{param:<name>}` left in the text and brief, to fill from the secret store under `secret`; never logged. */
   secrets?: Array<{ param: string; secret: string }>;
   /** Folders the agent may read besides its own (the run's files live in the main checkout). */
@@ -112,6 +114,7 @@ export async function runTurn(ws: Workspace, runner: TurnRunner, e: Extract<Effe
     ...(e.needs !== undefined && e.needs.length > 0 ? { needs: e.needs } : {}),
     ...(e.bindings !== undefined && e.bindings.length > 0 ? { bindings: e.bindings } : {}),
     ...(e.servers !== undefined && e.servers.length > 0 ? { servers: e.servers } : {}),
+    ...(e.repository !== undefined ? { repository: e.repository } : {}),
     ...(e.secrets !== undefined && e.secrets.length > 0 ? { secrets: e.secrets } : {}),
     readDirs,
     ctx,

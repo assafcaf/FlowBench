@@ -103,12 +103,12 @@ export class EngineClient {
     return a.ok ? a : this.broken('an install', a.error.message);
   }
 
-  /** 1.11 (ADR-0048 item 3): why the engine could not start this plan on this repository now (admission's own reasons). */
-  async check(q: StartCheckInput): Promise<Result<string[]>> {
+  /** 1.11 (ADR-0048 item 3): why the engine could not start this plan on this repository now (admission's own reasons); it also names the credentials the run would hold and its repository (ADR-0047 amendment 1). */
+  async check(q: StartCheckInput): Promise<Result<StartCheckAnswer>> {
     const r = await this.call('/v1/check', { method: 'POST', body: JSON.stringify(q) });
     if (!r.ok) return r;
     const a = readAnswer(StartCheckAnswer, r.value);
-    return a.ok ? ok(a.value.problems) : this.broken('a start check', a.error.message);
+    return a.ok ? a : this.broken('a start check', a.error.message);
   }
 
   /** What the engine's agent needs of a workflow (ES28): the harness target it reads. */

@@ -212,6 +212,8 @@ export interface RunState {
   work?: WorkReading;
   /** The run this one restarts, if any (F6). */
   restartOf?: string;
+  /** The run's repository as its host names it (RunStarted, ADR-0047 amendment 1). */
+  repository?: string;
   /** The run this one goes on from (F6): its steps in `carry` are recorded as carried, not run. */
   continues?: { run: string; commit: string; carry: ReadonlySet<InstanceId> };
   /** Steps carried so far: one carried and then reset by a loop runs for real. */
@@ -423,6 +425,7 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       s.params = { ...b.params };
       s.secrets = { ...b.secrets };
       if (b.restartOf !== undefined) s.restartOf = b.restartOf;
+      if (b.repository !== undefined) s.repository = b.repository;
       if (b.continues) s.continues = { run: b.continues.run, commit: b.continues.commit, carry: new Set(b.continues.carry) };
       putScope(s, { id: b.workflow, workflow: b.workflow });
       break;

@@ -188,6 +188,20 @@ describe('POST /runs/launch/plan', { timeout: 60_000 }, () => { // real compiles
     actionable(p.steps);
   });
 
+  it("lists every credential the run's agents will hold, and the run's repository, in the plan a start consents to (ADR-0047 amendment 1)", async () => {
+    const d = repo();
+    const credentials = [{ server: 'github', usedBy: "the run's tracker", secrets: [{ name: 'GITHUB_TOKEN', reach: 'every repository its owner can reach' }], limitedTo: 'acme/shop' }];
+    const { launcher } = setup([d], { answer: () => ({ credentials, repository: 'acme/shop' }) });
+    const p = await launcher.plan(body(d));
+    expect(p.credentials).toEqual(credentials);
+    expect(p.repository).toBe('acme/shop');
+    // a plan with other credentials is another plan: its token changes, so a start consents to what it showed
+    const other = setup([d], { answer: () => ({ credentials: [{ ...credentials[0]!, secrets: [{ name: 'GITHUB_TOKEN' }] }], repository: 'acme/shop' }) });
+    expect((await other.launcher.plan(body(d))).token).not.toBe(p.token);
+    // none: no list
+    expect((await setup([d]).launcher.plan(body(d))).credentials).toBeUndefined();
+  });
+
   it('checks the version against the machine\'s readiness, by the compiler\'s rules (ADR-0046)', async () => {
     const d = repo();
     const { runs, preflight, asked: preAsked } = setup([d]);

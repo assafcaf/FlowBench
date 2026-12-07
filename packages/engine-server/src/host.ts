@@ -35,8 +35,11 @@ export interface HostOptions {
   report: (what: string, error: unknown) => void;
   /** Each batch a held run appends (the stream). */
   onEvents?: (runId: string, events: readonly EngineEvent[]) => void;
-  /** Whether this engine can run a start as asked (its repository is one it knows): a refusal names why. */
-  admit: (start: z.infer<typeof StartBody>) => Promise<Result<undefined>>;
+  /**
+   * Whether this engine can run a start as asked (its repository is one it knows): a refusal names
+   * why. An admitted start answers the run's repository as the engine reads it (ADR-0047 amendment 1).
+   */
+  admit: (start: z.infer<typeof StartBody>) => Promise<Result<{ repository?: string }>>;
   /**
    * ADR-0048: make the run's checkout from the engine's clone and lay its harness over it, hidden
    * from git, before the run's log exists. Answers the dress laid (RunStarted records it), or why it
@@ -213,6 +216,9 @@ export class RunHost {
     if (proven.value.type === 'start') {
       const a = await this.o.admit(proven.value.body);
       if (!a.ok) return a;
+      // ADR-0047 amendment 1: the run's repository is the engine's own reading, never what a client sent
+      if (a.value.repository !== undefined) proven.value.body.repository = a.value.repository;
+      else delete proven.value.body.repository;
     }
     // a run that closed itself between two commands (a failed write) is opened again once, here
     for (let attempt = 0; ; attempt++) {

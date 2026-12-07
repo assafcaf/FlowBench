@@ -39,6 +39,8 @@ export interface TurnCall {
   repository?: string;
   /** `{param:<name>}` left in the text and brief, to fill from the secret store under `secret`; never logged. */
   secrets?: Array<{ param: string; secret: string }>;
+  /** Secrets the agent's process never inherits from the machine, by name (ADR-0048 amendment 5: the run's push credential). */
+  withheld?: readonly string[];
   /** Folders the agent may read besides its own (the run's files live in the main checkout). */
   readDirs: string[];
   ctx: WorkerCtx;
@@ -84,7 +86,7 @@ export function readDirsOf(place: RunPlace, cwd: string): string[] {
   return cwd === place.checkout ? [cwd] : [cwd, place.files];
 }
 
-export async function runTurn(ws: Workspace, runner: TurnRunner, e: Extract<EffectInput, { kind: 'turn' }>, ctx: WorkerCtx): Promise<EffectResult> {
+export async function runTurn(ws: Workspace, runner: TurnRunner, e: Extract<EffectInput, { kind: 'turn' }>, ctx: WorkerCtx, withheld: readonly string[] = []): Promise<EffectResult> {
   const cwd = e.cwd ?? ws.place.checkout;
   // the brief and the person's words go to the agent exactly as the engine wrote them: a run path
   // (`.work/runs/<run>/…`) names the run's files from wherever the agent works (ADR-0035)
@@ -116,6 +118,7 @@ export async function runTurn(ws: Workspace, runner: TurnRunner, e: Extract<Effe
     ...(e.servers !== undefined && e.servers.length > 0 ? { servers: e.servers } : {}),
     ...(e.repository !== undefined ? { repository: e.repository } : {}),
     ...(e.secrets !== undefined && e.secrets.length > 0 ? { secrets: e.secrets } : {}),
+    ...(withheld.length > 0 ? { withheld } : {}),
     readDirs,
     ctx,
   });

@@ -41,7 +41,7 @@ export interface HostOptions {
    * Whether this engine can run a start as asked (its repository is one it knows): a refusal names
    * why. An admitted start answers the run's repository as the engine reads it (ADR-0047 amendment 1).
    */
-  admit: (start: z.infer<typeof StartBody>) => Promise<Result<{ repository?: string }>>;
+  admit: (start: z.infer<typeof StartBody>) => Promise<Result<{ repository?: string; push?: { secret: string; origin: string } }>>;
   /**
    * ADR-0048: make the run's checkout from the engine's clone and lay its harness over it, hidden
    * from git, before the run's log exists. Answers the dress laid (RunStarted records it), or why it
@@ -222,6 +222,9 @@ export class RunHost {
       // ADR-0047 amendment 1: the run's repository is the engine's own reading, never what a client sent
       if (a.value.repository !== undefined) proven.value.body.repository = a.value.repository;
       else delete proven.value.body.repository;
+      // ADR-0048 amendment 5: the origin a push grant is for is the engine's own reading too
+      if (a.value.push !== undefined) proven.value.body.push = a.value.push;
+      else delete proven.value.body.push;
     }
     // a run that closed itself between two commands (a failed write) is opened again once, here
     for (let attempt = 0; ; attempt++) {

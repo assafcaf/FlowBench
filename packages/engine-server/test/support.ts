@@ -158,9 +158,8 @@ export function testTools(check: CheckServer = () => Promise.resolve({ state: 'r
   return new ToolChecks({ check, now, cwd: '/tmp', env: {} });
 }
 
-/** A machine for tests: an in-memory store, the probe given (every agent ready by default), programs found unless named missing. */
-/** A machine for tests is a big one with plenty of memory free, unless `size` and `available` say otherwise (ADR-0061). */
-export function testMachine(cfg: EngineConfig, o: { env?: Record<string, string>; probe?: MachineOptions['probe']; missing?: readonly string[]; tools?: ToolChecks; size?: MachineOptions['size']; available?: MachineOptions['available'] } = {}): Machine {
+/** A machine for tests: an in-memory store, the probe given (every agent ready by default), programs found unless named missing; a big one with plenty of memory free unless `size` and `available` say otherwise (ADR-0061). */
+export function testMachine(cfg: EngineConfig, o: { env?: Record<string, string>; probe?: MachineOptions['probe']; missing?: readonly string[]; tools?: ToolChecks; signInFetch?: SignInFetch; size?: MachineOptions['size']; available?: MachineOptions['available'] } = {}): Machine {
   return new Machine({
     agent: cfg.agent,
     agents: cfg.agents,
@@ -176,10 +175,34 @@ export function testMachine(cfg: EngineConfig, o: { env?: Record<string, string>
     size: o.size ?? (() => ({ cores: 64, memoryMb: 256 * 1024 })),
     available: o.available ?? (() => 128 * 1024),
     memoryFloorMb: cfg.memoryFloorMb,
+    // ADR-0057: a sign-in reaches no real provider from a test
+    fetchFn: o.signInFetch ?? (() => Promise.reject(new Error('no network in tests'))),
   });
 }
 
-export async function engine(o: { env?: Record<string, string>; runner?: TurnRunner; dataDir?: string; clone?: { dir: string; base: string }; cfg?: Partial<EngineConfig>; ready?: Probe; clock?: TestClock; probe?: MachineOptions['probe']; missing?: readonly string[]; tools?: ToolChecks; build?: Build; pending?: () => string | undefined; size?: MachineOptions['size']; available?: MachineOptions['available'] } = {}): Promise<TestEngine> {
+export type SignInFetch = (url: string | URL, init?: RequestInit) => Promise<Response>;
+
+/**
+ * A provider for a remote server's sign-in (ADR-0057), answered in memory: its authorization server
+ * sits at the server's own origin (no resource metadata), lets a client register, and gives
+ * `access-1` for the code `good-code`.
+ */
+export function oauthProvider(origin = 'https://mcp.tracker.example'): SignInFetch {
+  const json = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  return (input, init) => {
+    const u = new URL(String(input));
+    if (u.origin !== origin) return Promise.resolve(new Response('not here', { status: 404 }));
+    if (u.pathname.startsWith('/.well-known/oauth-authorization-server'))
+      return Promise.resolve(json({ issuer: origin, authorization_endpoint: `${origin}/authorize`, token_endpoint: `${origin}/token`, registration_endpoint: `${origin}/register`, response_types_supported: ['code'], code_challenge_methods_supported: ['S256'] }));
+    const sent = init?.body;
+    const body = sent instanceof URLSearchParams ? sent.toString() : typeof sent === 'string' ? sent : '';
+    if (u.pathname === '/register') return Promise.resolve(json({ ...(JSON.parse(body) as object), client_id: 'client-1', token_endpoint_auth_method: 'none' }, 201));
+    if (u.pathname === '/token') return Promise.resolve(new URLSearchParams(body).get('code') === 'good-code' ? json({ access_token: 'access-1', token_type: 'Bearer', expires_in: 3600 }) : json({ error: 'invalid_grant' }, 400));
+    return Promise.resolve(new Response('not here', { status: 404 }));
+  };
+}
+
+export async function engine(o: { env?: Record<string, string>; runner?: TurnRunner; dataDir?: string; clone?: { dir: string; base: string }; cfg?: Partial<EngineConfig>; ready?: Probe; clock?: TestClock; probe?: MachineOptions['probe']; missing?: readonly string[]; tools?: ToolChecks; build?: Build; pending?: () => string | undefined; signInFetch?: SignInFetch; size?: MachineOptions['size']; available?: MachineOptions['available'] } = {}): Promise<TestEngine> {
   const c = o.clone ?? clone();
   const cfg = config(o.dataDir ?? tmp('fb-data-'), { demo: c.dir }, o.cfg);
   const clock = o.clock ?? new TestClock();
@@ -191,7 +214,7 @@ export async function engine(o: { env?: Record<string, string>; runner?: TurnRun
       return o.runner ?? writingRunner();
     },
     runnerReady: () => Promise.resolve(o.ready ?? { name: 'runner', ok: true }),
-    machine: testMachine(cfg, { ...(o.env ? { env: o.env } : {}), ...(o.probe ? { probe: o.probe } : {}), ...(o.missing ? { missing: o.missing } : {}), ...(o.tools ? { tools: o.tools } : {}), ...(o.size ? { size: o.size } : {}), ...(o.available ? { available: o.available } : {}) }),
+    machine: testMachine(cfg, { ...(o.env ? { env: o.env } : {}), ...(o.probe ? { probe: o.probe } : {}), ...(o.missing ? { missing: o.missing } : {}), ...(o.tools ? { tools: o.tools } : {}), ...(o.signInFetch ? { signInFetch: o.signInFetch } : {}), ...(o.size ? { size: o.size } : {}), ...(o.available ? { available: o.available } : {}) }),
     token: TOKEN,
     tools: { platform: process.platform, bash: cfg.bash, python: null },
     clock,

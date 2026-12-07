@@ -25,6 +25,9 @@ import {
   StartCheck,
   type StartCheckAnswer,
   ReadinessAsk,
+  OAuthCallback,
+  OAuthForget,
+  OAuthStart,
   HarnessId,
   SecretName,
   SecretWrite,
@@ -42,6 +45,7 @@ import {
   type Probe,
   REASONS, type Build } from '@flowbench/contracts';
 import { ANSWERED, bearer, digest, error, header, pendingField, pendingRefusal, query, readBody, sameSecret, send, wrongMethod, type Answered } from '@flowbench/service-node';
+import { SignInRefused } from '@flowbench/agent-acp';
 import type { CommandResult, Idempotent } from './commands.js';
 import { runFiles } from './files.js';
 import type { RunHost } from './host.js';
@@ -201,6 +205,32 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
     if (!w.ok) return error(res, w.error);
     o.machine.setSlots(w.value.slots);
     return send(res, 200, o.machine.view());
+  }
+
+  // ADR-0057: a remote tool server's OAuth sign-in; the engine is the client and keeps the token
+  if (path === '/v1/oauth/start' || path === '/v1/oauth/callback' || path === '/v1/oauth/forget') {
+    if (method !== 'POST') return wrongMethod(res, 'POST');
+    const body = await readBody(req, res, ENGINE_API_LIMITS.bodyBytes);
+    if (body === ANSWERED) return body;
+    try {
+      if (path === '/v1/oauth/start') {
+        const s = check(OAuthStart, body.json);
+        if (!s.ok) return error(res, s.error);
+        return send(res, 200, { authorizationUrl: await o.machine.startSignIn(s.value.server, s.value.def, s.value.redirectUri) });
+      }
+      if (path === '/v1/oauth/callback') {
+        const c = check(OAuthCallback, body.json);
+        if (!c.ok) return error(res, c.error);
+        return send(res, 200, await o.machine.finishSignIn(c.value));
+      }
+      const f = check(OAuthForget, body.json);
+      if (!f.ok) return error(res, f.error);
+      o.machine.forgetSignIn(f.value.url);
+      return send(res, 200, {});
+    } catch (e) {
+      if (e instanceof SignInRefused) return error(res, fail('refused', e.message).error);
+      throw e;
+    }
   }
 
   const setup = /^\/v1\/setup\/(?<kind>harnesses|secrets)\/(?<name>[^/]+)$/.exec(path)?.groups;

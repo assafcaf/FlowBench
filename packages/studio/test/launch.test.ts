@@ -153,7 +153,7 @@ const untouched = (d: string) => sh(d, 'for-each-ref', '--format=%(refname) %(ob
 
 /** QA P5-4: words that tell the person to do something belong in a fix, with its action. */
 const ORDERS = /\b(then (run|look) again|look again|fix (it|them)|set it|pick (a|the)|add it|commit (it|them)|check that|switch to|remove it)\b/i;
-const ACTS = ['look', 'replace', 'workflow', 'settings'];
+const ACTS = ['look', 'replace', 'workflow', 'settings', 'draft', 'republish'];
 /** Every failed stage names its fix and the action that does it; no other words of a stage give orders. */
 function actionable(steps: LaunchStep[]): void {
   for (const s of steps) {
@@ -200,6 +200,25 @@ describe('POST /runs/launch/plan', { timeout: 60_000 }, () => { // real compiles
     expect((await other.launcher.plan(body(d))).token).not.toBe(p.token);
     // none: no list
     expect((await setup([d]).launcher.plan(body(d))).credentials).toBeUndefined();
+  });
+
+  it('says where the run can push and starts with the push credential the person picked, only one the check offered (ADR-0048 amendment 5)', async () => {
+    const d = repo();
+    const push = { origin: 'https://github.com/acme/shop.git', host: 'https://github.com', secrets: [{ name: 'GH_PUSH' }, { name: 'GITHUB_TOKEN', reach: 'every repository its owner can reach' }] };
+    const { launcher, started } = setup([d], { answer: () => ({ push }) });
+    const p = await launcher.plan(body(d));
+    expect(p.push).toEqual(push);
+    await expect(launcher.launch({ token: p.token, inputs: { request: 'x' }, push: 'OTHER' })).rejects.toThrow('Pick the push credential from GH_PUSH, GITHUB_TOKEN.');
+    expect(await launcher.launch({ token: p.token, inputs: { request: 'x' }, push: 'GH_PUSH' })).toMatchObject({ ok: true });
+    expect(started[0]?.push).toEqual({ secret: 'GH_PUSH' });
+    // none picked: no grant, nothing filled in
+    const q = await launcher.plan(body(d));
+    expect(await launcher.launch({ token: q.token, inputs: { request: 'x' } })).toMatchObject({ ok: true });
+    expect(started[1]?.push).toBeUndefined();
+    // an origin git asks no credential for: nothing can be granted
+    const ssh = setup([d], { answer: () => ({ push: { origin: 'git@github.com:acme/shop.git', secrets: [] } }) });
+    const r = await ssh.launcher.plan(body(d));
+    await expect(ssh.launcher.launch({ token: r.token, inputs: { request: 'x' }, push: 'GH_PUSH' })).rejects.toThrow('This repository takes no push credential. Start without one.');
   });
 
   it('checks the version against the machine\'s readiness, by the compiler\'s rules (ADR-0046)', async () => {
@@ -311,6 +330,21 @@ describe('POST /runs/launch/plan', { timeout: 60_000 }, () => { // real compiles
     // the dress cannot be planned on the branch
     p = await setup([d], { answer: () => ({ blockers: ['.claude/settings.json is not valid JSON.'] }) }).launcher.plan(body(d));
     expect(stage(p, 'check')).toMatchObject({ state: 'failed', text: '.claude/settings.json is not valid JSON.', fix: { act: 'look' } });
+
+    // ADR-0058, P7-2: the Registry refuses the plan of a version that cannot run as it is kept; the reason in its details picks the way on
+    const refused = (republish: string, problems = [{ message: 'v4 keeps a run plan in the format flowbench.runplan/v9.' }]) =>
+      createLauncher(setup([d]).runs, { start: fakeStart().start, preflight: () => Promise.reject(Object.assign(new Error('the Registry\'s own words'), { service: { code: 'refused', message: 'the Registry\'s own words', retryable: false, details: { republish, problems } } })) }).plan(body(d));
+    p = await refused('plan-unreadable');
+    expect(stage(p, 'check')).toMatchObject({ state: 'failed', text: 'v4 keeps a run plan in a format this FlowBench cannot read', fix: { act: 'republish' }, output: 'v4 keeps a run plan in the format flowbench.runplan/v9.' });
+    actionable(p.steps);
+    p = await refused('does-not-compile', [{ message: 'The step "write" names no agent.' }]);
+    expect(stage(p, 'check')).toMatchObject({ state: 'failed', text: 'v4 cannot run as it is kept, and today\'s compiler cannot build it: The step "write" names no agent.', fix: { act: 'draft' } });
+    actionable(p.steps);
+    // an older Registry's word for it
+    expect(stage(await refused('build-missing'), 'check').fix?.act).toBe('draft');
+    // a reason this FlowBench does not know is never read as one it does
+    p = await refused('needs-a-new-thing');
+    expect(stage(p, 'check')).toMatchObject({ state: 'failed', text: expect.stringContaining('update FlowBench') as string, fix: { act: 'look' } });
 
     // the Gateway does not answer
     const down = createLauncher(setup([d]).runs, { start: fakeStart().start, preflight: () => Promise.reject(new Error('The Gateway does not answer.')) });

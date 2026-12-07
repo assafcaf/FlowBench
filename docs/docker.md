@@ -165,9 +165,11 @@ start does too unless a check from the last 10 minutes is kept. A server that an
 **needs a sign-in** (its token is missing, wrong or expired) and one that does not answer **can't be
 reached**: either stops a run before it starts, and stops a step before its turn, naming the server.
 A remote server that signs in with OAuth in a browser (Atlassian's own `mcp.atlassian.com`, Linear,
-Sentry) reads no token, so the engine can't sign in to it yet: it shows "Needs sign-in" with that
-said. Use a token-based server for it in engine runs (for Jira, `mcp-atlassian` with
-`JIRA_API_TOKEN`).
+Sentry, Notion) reads no token: it shows **Sign in**. The provider's consent page opens in a new
+tab and returns to `http://127.0.0.1:5180/__flowbench/gateway/v1/engine/oauth/callback` (the
+address you reach the app on); the engine registers FlowBench with the provider for that exact
+address and keeps the token in its `setup.db`, never in a log or a run (ADR-0057). Reach the app
+on the same address each time, or sign in again. A token-based server still works.
 
 - `FLOWBENCH_ENGINE_SERVERS` (optional): the overrides as JSON, each keyed by the plugin's server
   name: `{"atlassian":{"type":"http","url":"https://tracker.example/mcp","headers":{}}}`, or a local

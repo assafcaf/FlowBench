@@ -53,6 +53,15 @@ describe('a version whose main workflow is empty, beside a started workflow with
     expect(runBlocker({ version: v, workflow: 'hotfix' as Slug })).toBe(`v1 won't run yet: ${head.problems[0]?.message ?? ''}`);
   });
 
+  it('a version that cannot run as it is kept opens the Run dialog, whose Check says why and offers the way on (ADR-0058, P7-2)', () => {
+    const d = emptyRoot();
+    const verdict = { runnable: false as const, problems: [{ message: 'v2 keeps a run plan in a format this FlowBench cannot read.' }] };
+    expect(runBlocker({ version: { n: 2, doc: d, verdict, republish: 'plan-unreadable' }, workflow: 'hotfix' as Slug })).toBeUndefined();
+    expect(runBlocker({ version: { n: 2, doc: d, verdict, republish: 'does-not-compile' }, workflow: 'hotfix' as Slug })).toBeUndefined();
+    // any other version that won't run stays off, quoting the Registry
+    expect(runBlocker({ version: { n: 2, doc: d, verdict }, workflow: 'hotfix' as Slug })).toBe("v2 won't run yet: v2 keeps a run plan in a format this FlowBench cannot read.");
+  });
+
   it('never works the verdict out again from the document: a version kept as runnable runs', () => {
     // A version an older compiler published as runnable (the PC's v2) is runnable here too; publishing it again is P7-2's.
     const d = emptyRoot();

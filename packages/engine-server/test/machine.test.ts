@@ -14,6 +14,39 @@ function machine(o: { store?: SetupStore; probe?: ConstructorParameters<typeof M
   return new Machine({ agent: AGENT, agents: {}, env: { FROM_ENV: 'e' }, store: o.store ?? new SetupStore(':memory:', false), servers: [], tools: testTools(), probe: o.probe ?? readyProbe, programFound: () => Promise.resolve(true), cwd: join(dir, 'readiness'), now: () => '2026-12-06T10:00:00.000Z' });
 }
 
+describe('stopping the machine (bug 16)', () => {
+  it('ends a readiness check in flight and waits for it to finish before it closes the store', async () => {
+    const order: string[] = [];
+    let started: () => void = () => undefined;
+    const running = new Promise<void>((r) => {
+      started = r;
+    });
+    // a probe that ends only when the engine stops, then still has to wait for its process to exit
+    const m = machine({
+      probe: (harness, cmd, _cwd, signal) =>
+        new Promise((resolve) => {
+          started();
+          signal.addEventListener('abort', () => {
+            void Promise.resolve().then(() => {
+              order.push('probe ended');
+              resolve({ harness, command: cmd.command, found: true, started: false, authMethods: [], signIn: 'unknown', signInBy: 'none', reason: 'the engine is stopping' });
+            });
+          }, { once: true });
+        }),
+    });
+    const checked = m.readiness({ fresh: true });
+    await running;
+    await m.stop();
+    order.push('stopped');
+    expect(order).toEqual(['probe ended', 'stopped']);
+    expect(m.closed()).toBe(true);
+    await checked;
+    // stopping or closing again is harmless
+    await m.stop();
+    m.close();
+  });
+});
+
 describe('the machine\'s setup store (ADR-0046, ES30)', () => {
   it('keeps agents and secrets across a restart, readable by the engine\'s user only', () => {
     const file = join(tmp(), 'setup.db');

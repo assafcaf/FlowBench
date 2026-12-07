@@ -5,6 +5,7 @@
 - Every piece of work has a ticket in Jira project **FLOW** with the label `dev`, under its domain epic. A thread starts from a ticket, and creates one if none fits.
 - Statuses: To Do, In Progress, Done. An open PR shows as In Progress with the label `pr-open` and the PR link. The ticket moves to Done when the PR merges.
 - Bugs are issue type **Bug** under the epic **Bugs** (FLOW-122), the top row of the board. Each bug has a domain label (engine, web, compiler, authoring, integrations, platform, qa) and `high` when severe, and it links to the task that fixes it.
+- The session that owns a ticket adds the label `thread-<name>` (for example `thread-runs`, `thread-techlead`) when it starts. A board card then shows who has it, and a label filter shows one session's work.
 - Other labels: `assaf-action` (waits on the owner), `blocked`, `pc` (needs the owner's PC).
 - Dependencies are Blocks links. Follow-ups become To Do tickets.
 - Before starting work, check the [open work](https://assafcaf-s-workspace.atlassian.net/issues/?filter=10035) so nothing is done twice.

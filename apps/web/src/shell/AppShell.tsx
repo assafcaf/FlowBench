@@ -28,6 +28,7 @@ import { useChat } from '../claude/chat';
 import { PageHeader } from './PageHeader';
 import { RailTip, WorkflowFlyout, WorkflowTreeGroup } from './WorkflowNav';
 import './shell.css';
+import { UpdateBanner } from './UpdateBanner';
 
 type Theme = 'system' | 'light' | 'dark';
 const THEME_KEY = KEYS.theme;
@@ -239,6 +240,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         }}
       />
       <div className="fb-col">
+        <UpdateBanner />
         <PageHeader />
         <main className="fb-content">{children}</main>
       </div>

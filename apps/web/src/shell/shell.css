@@ -94,3 +94,6 @@
 .fb-sb .fb-psw .x-menu .x-pt { display: flex; flex-direction: column; min-width: 0; }
 .fb-sb .fb-psw .x-menu .x-tell { font: var(--text-caption); color: var(--fg-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fb-sb .fb-psw .x-menu .x-same { font: var(--text-caption); color: var(--fg-2); }
+
+/* QA P16-1: an update waits to be applied; quiet, one line, above the page header */
+.fb-update { flex: none; padding: var(--sp-1) var(--sp-3); background: var(--bg-sunken); color: var(--fg-2); border-bottom: 1px solid var(--line); font-size: var(--fs-sm); }

@@ -1,5 +1,6 @@
+import { REASONS, UPDATE_PENDING } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
-import { DEPLOYMENT_VERSION, buildOf, deploymentOf, deploymentProblem, refuseOldSetup, refusedReadiness, serveRefusal, signalled } from '../src/deployment.js';
+import { DEPLOYMENT_VERSION, buildOf, deploymentOf, deploymentProblem, checkSetup, pendingField, pendingRefusal, refusedReadiness, updatePending, serveRefusal, signalled } from '../src/deployment.js';
 
 describe('the deployment shape is a versioned contract (ADR-0055 item 5)', () => {
   it('DP1: off containers nothing is checked; the setup this code expects serves', () => {
@@ -60,20 +61,32 @@ describe('the deployment shape is a versioned contract (ADR-0055 item 5)', () =>
     }
   });
 
-  it('DP5: a composition root refuses on an old setup, on its configured port, until it is stopped; the right setup starts the service', async () => {
+  it('DP5: under an older or newer setup a composition root starts and says an update waits (QA P16-1); a setup it cannot read is refused on its configured port until it is stopped', async () => {
     const logged: string[] = [];
     let saidIt = (): void => undefined;
     const said = new Promise<void>((r) => (saidIt = r));
     const base = { service: 'engine', version: '0.1.0', prefix: 'FLOWBENCH_ENGINE_', host: '127.0.0.1', port: 1, log: (w: string) => { logged.push(w); saidIt(); } };
-    expect(await refuseOldSetup({ ...base, env: { FLOWBENCH_DEPLOYMENT: String(DEPLOYMENT_VERSION) } })).toBe(false);
+    expect(await checkSetup({ ...base, env: { FLOWBENCH_DEPLOYMENT: String(DEPLOYMENT_VERSION) } })).toEqual({ pending: undefined });
+    expect(await checkSetup({ ...base, env: {} })).toEqual({ pending: undefined });
+    const old = await checkSetup({ ...base, env: { FLOWBENCH_DEPLOYMENT: '0' } });
+    expect(old).toEqual({ pending: expect.stringMatching(/^FlowBench was updated but started with its old setup/) as string });
+    expect(logged).toEqual([expect.stringMatching(/starts no new work\.$/u) as string]);
+    expect(updatePending({ FLOWBENCH_DEPLOYMENT: String(DEPLOYMENT_VERSION + 1) })).toMatch(/newer than this service's code/u);
+    logged.length = 0;
     let stop = (): void => undefined;
     const until = new Promise<void>((r) => (stop = r));
     // the port comes from the service's own setting (0: any free one), not the default
-    const refusing = refuseOldSetup({ ...base, env: { FLOWBENCH_DEPLOYMENT: '0', FLOWBENCH_ENGINE_PORT: '0', FLOWBENCH_COMMIT: 'abc' }, until });
+    const refusing = checkSetup({ ...base, env: { FLOWBENCH_DEPLOYMENT: 'two', FLOWBENCH_ENGINE_PORT: '0', FLOWBENCH_COMMIT: 'abc' }, until });
     await said;
-    expect(logged).toEqual([expect.stringMatching(/^FlowBench was updated but started with its old setup/) as string]);
+    expect(logged).toEqual([expect.stringMatching(/is "two", not a deployment version/u) as string]);
     stop();
-    expect(await refusing).toBe(true);
+    expect(await refusing).toBe('refused');
+  });
+
+  it('DP8: while an update waits, new work is refused with its reason and the one line, and /readyz names it (QA P16-1)', () => {
+    expect(pendingRefusal()).toEqual({ code: 'unavailable', message: UPDATE_PENDING, retryable: false, reason: REASONS.deploymentPending });
+    expect(pendingField('deployment 2, this code needs 3')).toEqual({ pending: UPDATE_PENDING });
+    expect(pendingField(undefined)).toEqual({});
   });
 
   it('DP6: the refusal page escapes the reason; a port in use is an error; a signal stops the refusal', async () => {

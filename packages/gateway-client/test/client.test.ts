@@ -46,6 +46,20 @@ describe('GatewayClient (GC1–GC6)', () => {
     expect(JSON.parse(bodyOf(seen[0]))).toEqual({ type: 'stop', body: {} });
   });
 
+  it('a run command whose answer never comes is ended at its deadline and said, so nothing waits on it forever (QA P15-3)', async () => {
+    // a server that went away mid-request: the request hangs until it is ended
+    const hangs = ((_url: string, init?: RequestInit) =>
+      new Promise<Response>((_, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          reject(new DOMException('aborted', 'AbortError'));
+        });
+      })) as unknown as typeof fetch;
+    const c = new GatewayClient({ url: 'http://g', client: 'web', fetch: hangs, commandMs: 20 });
+    const r = await c.command('run-1', 'k1', 'retry', {});
+    expect(r).toMatchObject({ ok: false, error: { code: 'unavailable' } });
+    expect(r.ok ? '' : r.error.message).toMatch(/did not answer within 0\.02 s/);
+  });
+
   it('GC2 (proposed, CONV7): an imported run part goes to /v1/runs/import with its own key', async () => {
     const { f, seen } = fake(() => json(200, { runId: 'imported-x', seq: 2 }));
     const c = new GatewayClient({ url: 'http://g', client: 'cli', fetch: f });

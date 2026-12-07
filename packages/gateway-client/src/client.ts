@@ -386,7 +386,7 @@ export class GatewayClient {
     const timer = stop !== undefined ? setTimeout(() => {
       stop.abort();
     }, ms) : undefined;
-    const late = (): Result<never> => fail('unavailable', `The Gateway at ${this.o.url} did not answer within ${String((ms ?? 0) / 1000)} s. It may have restarted: look at the run again before you send this once more.`);
+    const late = (): Result<never> => fail('unavailable', `The Gateway at ${this.o.url} did not answer within ${String((ms ?? 0) / 1000)} s. It may have restarted: send it again, and it is done once.`);
     try {
       let res: Response;
       try {

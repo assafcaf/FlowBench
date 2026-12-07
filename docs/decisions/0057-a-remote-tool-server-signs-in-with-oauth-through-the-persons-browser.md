@@ -1,8 +1,8 @@
 # ADR-0057: A remote tool server signs in with OAuth, through the person's browser, and the engine keeps its token
 
-- **Status:** Proposed
+- **Status:** Accepted, with the conditions under "Tech-lead review"
 - **Date:** 2026-12-07
-- **Decided by:** proposed by the integrations thread (P14-2); the tech-lead thread reviews it before anything is built.
+- **Decided by:** proposed by the integrations thread (P14-2); the tech-lead thread reviewed it and accepted it on assaf's delegation of 2026-12-06.
 - **Builds on:** ADR-0046 (the engine owns the machine's setup and its secrets), ADR-0047 (a plugin's servers are defined once in the Library; amendment 2: what a run's agents act as), ADR-0040 (secrets fill `${NAME}` and never reach an agent's files), ADR-0024 (the Gateway), ADR-0026 (the engine never recognises a server by name).
 
 ## Context
@@ -44,6 +44,17 @@ The MCP authorization specification (2026-07-28; the 2025-11-25 one is the same 
 - A local install (`http://127.0.0.1:5180`) has no public HTTPS address, so it cannot serve a Client ID Metadata Document. There it falls back to Dynamic Client Registration (deprecated in the specification) where the server still offers it, then to a client id the person registers. Which of these Atlassian, Linear, Sentry and Notion accept is checked before the build.
 - Redirect URIs on `127.0.0.1` with any port are allowed for native clients by OAuth 2.1. Whether each server accepts the Gateway's port is part of the same check.
 - No new dependency: the MCP SDK the engine already uses (P7-3) has the client-side OAuth helpers. Whether to use them or write the flow on `fetch` is a build-time choice, to be recorded then.
+
+## Tech-lead review (2026-12-07)
+
+Accepted. The design keeps every secret in the engine, needs no token in an agent's files or prompt, and recognises a server by its URI only, never by name. Building it is bound by these conditions:
+
+1. **The provider check comes first and is recorded here.** Before any code, check Atlassian, Linear, Sentry and Notion for a Client ID Metadata Document, Dynamic Client Registration and a `127.0.0.1` redirect on any port, and add the results to this ADR as a table. If none of the three routes works for a provider on a local install, that provider stays on the token-based answer and the ADR says so; nothing is built around it.
+2. **The callback is the only route without a session, so it is narrow.** It accepts only `code`, `state`, `iss` and `error`, is rate limited, answers one fixed page that never echoes what it was sent, and the engine refuses a `state` it did not make, one that expired, or one already used (a pending sign-in is single-use).
+3. **The token is kept as ADR-0046 keeps secrets.** It lives in the engine's setup store, and is never written to the event log, a readiness answer, an export, a log line or an error message. The log records that a sign-in started, finished, refreshed or lapsed, with the server's URI and the account, never a token.
+4. **The person's definition wins over plumbing.** If a plugin's definition already sets an `Authorization` header for that server, the engine does not replace it: Settings shows the conflict and the sign-in is not offered for it (ADR-0041/0042).
+5. **Use the MCP SDK's OAuth client helpers where they fit;** write no cryptography of our own. The choice, and why, is recorded here at build time.
+6. **Contract changes go through change files** (ADR-0055 item 7), and the build ships with a test that a refused `state`, a wrong `iss` and an expired token each end in "Needs sign-in" without a turn.
 
 ## Alternatives considered
 

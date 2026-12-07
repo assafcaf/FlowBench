@@ -36,6 +36,43 @@ A run's files live in `<data>/runs/<run>/files`, reached from the checkout by a 
 - **Not taken: copy in, collect out** (run agents in a scratch folder and copy files back). It adds a second copy of the run's files and a step that can lose work. An opaque name removes the cause.
 - **Contract bumps (ADR-0055).** `engine/1.5` (layout 3, `layout` must-understand), `worker/1.5`, `engine-api/1.12` (`folder`), `gateway/1.9` (it embeds the summary).
 
+## Amendment 2 (2026-12-07): the run's files never travel on a branch (QA P15-4)
+
+**Principle: the engine does not police what agents do. It guarantees its own files never travel, and it says so where it happened.**
+
+- **Why.** Ignoring `.work/` keeps it out of an ordinary commit, and this ADR assumed that was enough. In the grill run an agent ran `git add -f .work; git commit`. It force-added the engine's run files (`fb.sh`, the plan, `run.env`, …) to the run's branch. A later worktree checked `.work/runs/<run>` out as a real folder, the engine refused to lay its link there, and Retry could not help. `-f` beats an ignore file. This is plumbing colliding with intent.
+- **One invariant, one function.** No path under `.work/` is tracked on a branch of the run that the run's base did not track. A repository's own `.work/` files in its base are its own, not FlowBench's. `runFilesOn` in engine-node is the one check. The engine runs it at four points:
+  - after each agent turn, on the branch where it worked;
+  - before it integrates a branch;
+  - before it adds a worktree;
+  - before it mirrors the run branch to the person's repository.
+- **Where it breaks, the step halts (worker halt), naming it.** When a turn put the files there, it is that step: "<agent> committed FlowBench's run files to the run's branch (commit 7c1b094: .work/engine/fb.sh, …)". Otherwise it is the step whose effect met them, and the message names the branch. The halt carries `tracked {branch, commit, paths, more?}`. Retry is not offered, because it would meet the files again.
+- **The one way on: "Remove them from the branch and continue"** (`resumeHalt {action: 'untrack', author?}`).
+  - The engine asks a worker for a forward commit on that branch: `git rm -r --cached` of the files, so they stay on disk under the ignored `.work/`.
+  - The person is the author: as given (the browser's saved commit author), else as the repository's own git settings name them; never made up. The committer is FlowBench.
+  - `HaltResumed` records the commit.
+  - History is never rewritten.
+  - The step then goes on where it stood. Its turn stands and is not asked again. An effect that stopped on the files is asked again.
+- **The mirror never pushes a branch that breaks the invariant.** The effect that moved the branch stops instead, as above.
+- **Nothing goes into briefs, and there are no git hooks.** The engine adds no words to the agent's prompt and installs nothing in the repository.
+- **Proven by tests.**
+  - `engine-node/test/runfiles.test.ts`:
+    - A force-adding agent halts at its own step, and the removal restores the invariant.
+    - A later worktree lays its link.
+    - The worktree and the integration each refuse a branch that tracks the files.
+    - The mirror refuses in between, and pushes once they are off.
+    - The base's own `.work/` files are not counted.
+  - `engine/test/engine.test.ts` covers the halt, the one way on, and the refusals.
+  - `run-view/test/engine1.test.ts` (RV31) covers the button and the command it sends.
+- **Contract bumps.** `engine/1.10`:
+  - `tracked` on a turn's result, `EffectFailed` and `Halted`;
+  - `HaltAction` `untrack`, now must-understand, so an older reader refuses such a log by name instead of misreading it;
+  - `ResumeHalt.author`;
+  - `HaltResumed.commit` and `HaltResumed.author`;
+  - a `work` effect's `untrack {branch, author?}`, which the engine asks of a worker directly. Its reading names the commit. It is not a new effect kind, so older workers are not refused.
+
+  `worker/1.9` covers the same, from the worker's side.
+
 ## Alternatives considered
 
 - **Keep files outside and tell the agent where they are**: words of the platform's own in the prompt (against the no-injection rule).

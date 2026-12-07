@@ -15,9 +15,10 @@
 import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, lstatSync, mkdirSync, promises as fsp, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { Author, DRESS_LIMITS, RUN_LAYOUT, type EffectInput, type EffectResult, type RunLayout } from '@flowbench/contracts';
+import { Author, DRESS_LIMITS, RUN_LAYOUT, type EffectInput, type EffectResult, type RunFilesTracked, type RunLayout } from '@flowbench/contracts';
 import { asError, settle, unlessAbsent } from './fail.js';
 import { git as machineGit, gitOk, gitSaid, type Git } from './git.js';
+import { holdRunFiles, named, runFilesOn } from './runfiles.js';
 
 export interface RunPlace {
   runId: string;
@@ -563,6 +564,12 @@ export class Workspace {
         });
       case 'work':
         return this.one(async () => {
+          // FlowBench's run files taken off a branch, as the person (ADR-0049 amendment 2)
+          if (e.untrack !== undefined) {
+            const made = await this.untrack(e.untrack.branch, e.untrack.author);
+            const read = await this.work();
+            return read.kind === 'work' ? { ...read, commit: made } : read;
+          }
           // the person's own commit of what the run left (ADR-0048 item 6): what is staged is theirs, said in their words
           if (e.commit === undefined) return this.work();
           const made = await this.commitAs(e.commit.message, e.commit.author);
@@ -593,6 +600,8 @@ export class Workspace {
       return { kind: 'worktree', dir, branch };
     }
     mkdirSync(dirname(dir), { recursive: true });
+    // a worktree of a branch that tracks the run's files would check them out as real files where the link goes (ADR-0049 amendment 2)
+    await holdRunFiles(this.place.checkout, this.place.base, 'HEAD', await this.branchOf(this.place.checkout), this.git);
     await gitOk(this.git, this.place.checkout, ['worktree', 'add', '-b', branch, dir, 'HEAD'], `Could not make a worktree for ${inst}`);
     // the run's harness over this worktree too, hidden from git (ADR-0048 item 2)
     if (this.place.overlay !== undefined) await layOverlay(dir, this.place.overlay, this.git);
@@ -621,6 +630,8 @@ export class Workspace {
     if (await this.merging()) await gitOk(git, co, ['merge', '--abort'], `Could not undo the merge a stopped engine left in ${co}`);
     for (const b of branches) {
       if ((await git(co, ['rev-parse', '--verify', '--quiet', `${b}^{commit}`])).code !== 0) throw new Error(`There is no branch "${b}" to integrate.`);
+      // what it would bring onto the run branch, before it does (ADR-0049 amendment 2)
+      await holdRunFiles(co, this.place.base, b, b, git);
       const m = await git(co, ['merge', '--no-ff', '--no-edit', '-q', '-m', `flowbench ${this.place.runId}: integrate ${b}`, b]);
       if (m.code === 0) continue;
       const files = (await gitOk(git, co, ['diff', '--name-only', '--diff-filter=U'], `Could not list the conflicts of ${b}`)).split(/\r?\n/).filter(Boolean);
@@ -698,6 +709,47 @@ export class Workspace {
     if (name === undefined || email === undefined) return undefined;
     const a = Author.safeParse({ name, email });
     return a.success ? a.data : undefined;
+  }
+
+  /** The branch `dir` is on (`HEAD` when it is on none). */
+  private async branchOf(dir: string): Promise<string> {
+    return (await gitOk(this.git, dir, ['rev-parse', '--abbrev-ref', 'HEAD'], `Could not read the branch of ${dir}`)).trim();
+  }
+
+  /** ADR-0049 amendment 2: FlowBench's run files the branch `dir` works on tracks, or undefined (after a turn). */
+  async runFiles(dir?: string): Promise<RunFilesTracked | undefined> {
+    const d = dir ?? this.place.checkout;
+    const t = await runFilesOn(d, this.place.base, 'HEAD', await this.branchOf(d), this.git);
+    return t === undefined ? undefined : named(t);
+  }
+
+  /**
+   * ADR-0049 amendment 2, the person's way on: a forward commit on `branch` (the run's, or a
+   * worktree's) that stops tracking FlowBench's run files (`git rm --cached`: the files stay on disk,
+   * where `.work/` is ignored). The author is the person, as given or as the repository's own git
+   * settings hold them; the committer is FlowBench. History is never rewritten.
+   */
+  async untrack(branch: string, given: Author | undefined): Promise<string> {
+    const dir = await this.dirOf(branch);
+    const t = await runFilesOn(dir, this.place.base, 'HEAD', branch, this.git);
+    if (t === undefined) throw new Error(`${branch} tracks none of FlowBench's run files now.`);
+    const author = given ?? (await this.author());
+    if (author === undefined) throw new Error("The repository's git settings name no author, and none was given. Give your name and email address for the commit.");
+    await gitOk(this.git, dir, ['rm', '-r', '-q', '--cached', '--', ...t.all], `Could not stop tracking the run files on ${branch}`);
+    const message = `Stop tracking FlowBench's run files (added in ${t.commit.slice(0, 7)})`;
+    await gitOk(this.git, dir, ['-c', `user.name=${COMMITTER.name}`, '-c', `user.email=${COMMITTER.email}`, '-c', 'user.useConfigOnly=false', 'commit', '-q', '--no-verify', '--author', `${author.name} <${author.email}>`, '-m', message], `Could not commit on ${branch}`);
+    return (await gitOk(this.git, dir, ['rev-parse', 'HEAD'], `Could not read the commit made on ${branch}`)).trim();
+  }
+
+  /** The folder of the run where `branch` is checked out: the run checkout, or one of its worktrees. */
+  private async dirOf(branch: string): Promise<string> {
+    const list = await gitOk(this.git, this.place.checkout, ['worktree', 'list', '--porcelain'], `Could not list the worktrees of ${this.place.checkout}`);
+    let at: string | undefined;
+    for (const line of list.split(/\r?\n/)) {
+      if (line.startsWith('worktree ')) at = line.slice('worktree '.length);
+      else if (line === `branch refs/heads/${branch}` && at !== undefined) return at;
+    }
+    throw new Error(`No folder of this run is on ${branch}.`);
   }
 
   /** What the repository holds as the run ends: the branch, commits since the run's base, uncommitted files (W8), and the repository's own author. */

@@ -2,6 +2,6 @@
 export * from './ids.js';
 export * from './text.js';
 export * from './state.js';
-export { decide, CHECK_TRIES } from './decide.js';
+export { decide, CHECK_TRIES, trackedWhy } from './decide.js';
 export * from './runtime.js';
 export * from './fault.js';

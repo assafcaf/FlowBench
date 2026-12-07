@@ -64,6 +64,6 @@ export const FromWorker = z.discriminatedUnion('type', [
   /** The call can take the person's words from now on (`true`), or no longer (`false`). */
   z.strictObject({ type: z.literal('steerable'), call, steerable: z.boolean() }),
   z.strictObject({ type: z.literal('done'), call, result: EffectResult }),
-  z.strictObject({ type: z.literal('failed'), call, error: z.string().min(1) }),
+  z.strictObject({ type: z.literal('failed'), call, error: z.string().min(1), tracked: RunFilesTracked.optional() }),
 ]).meta({ direction: 'command' });
 export type FromWorker = z.infer<typeof FromWorker>;

@@ -1,5 +1,5 @@
 import { EffectResult, STDERR_MAX, type EffectInput, type Progress, type RunPlace } from '@flowbench/contracts';
-import type { WorkerCtx, Workers } from '@flowbench/engine';
+import { RunFilesOnBranch, type WorkerCtx, type Workers } from '@flowbench/engine';
 import { describe, expect, it } from 'vitest';
 import { CallSecrets, DeadlineError, guarded, type SecretSource } from '../src/index.js';
 
@@ -80,6 +80,12 @@ describe('what the engine puts around every worker (ES17, ES18)', () => {
                   throw justWords;
                 }) }, { turnDeadlineMs: 10_000, effectDeadlineMs: 10_000, secrets: source({}), calls: new CallSecrets() });
     await expect(plain.perform({ kind: 'commit', message: 'm' }, ctx())).rejects.toThrow('just words');
+  });
+
+  it('run files on a branch stop the effect as they are, so the step halts naming them (ADR-0049 amendment 2)', async () => {
+    const tracked = { branch: 'flowbench/r1', commit: 'a'.repeat(40), paths: ['.work/engine/fb.sh'] };
+    const g = guarded({ perform: () => Promise.reject(new RunFilesOnBranch(tracked)) }, { turnDeadlineMs: 10_000, effectDeadlineMs: 10_000, secrets: source({}), calls: new CallSecrets() });
+    await expect(g.perform({ kind: 'integrate', inst: 'main:a', branches: ['b'] }, ctx())).rejects.toMatchObject({ tracked });
   });
 
   it('stops a worker that does not answer by its deadline, and fails the effect naming it, whether or not the worker listens', async () => {

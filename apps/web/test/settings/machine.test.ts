@@ -15,6 +15,12 @@ describe('harnessRow', () => {
     expect(harnessRow(h({ signIn: 'signed-out' }))).toMatchObject({ state: 'Not signed in', tone: 'failed', todo: 'Sign Codex in where FlowBench runs it (docs/docker.md, "Sign in"), then check again.' });
   });
 
+  it('says, whatever its state, when the harness runs no hooks in a run (QA P15-5)', () => {
+    expect(harnessRow(h({ hooks: 'none' })).limit).toBe('Codex runs no hooks in a run, so an agent with hooks does not compile for it. Keep such a rule as a permission, or run that agent on another harness.');
+    expect(harnessRow(h({ hooks: 'none', found: false })).limit).toBeDefined();
+    expect(harnessRow(h({ harness: 'pi', hooks: 'enforced' })).limit).toBeUndefined();
+  });
+
   it("says can't tell, with how to make it tell, when the agent does not say", () => {
     expect(harnessRow(h({ signIn: 'unknown', signInBy: 'none' }))).toMatchObject({ state: "Can't tell", tone: 'neutral', todo: expect.stringContaining('Give it a readiness command') as string });
     expect(harnessRow(h({ signIn: 'unknown', signInBy: 'command', reason: 'its check did not answer in time' })).todo).toBe('its check did not answer in time');

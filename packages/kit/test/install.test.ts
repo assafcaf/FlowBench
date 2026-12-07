@@ -200,7 +200,9 @@ describe('install.sh', () => {
 });
 
 describe('preflight per target', () => {
-  const src = JSON.parse(readFileSync(join(REPO_ROOT, 'fixtures/pad-like/workflow.targets.json'), 'utf8')) as unknown;
+  // Codex runs no hooks in an engine run (T10), so this codex + pi harness has agents without hooks
+  const src = JSON.parse(readFileSync(join(REPO_ROOT, 'fixtures/pad-like/workflow.targets.json'), 'utf8')) as { library: { agents: Array<{ hooks?: unknown }> } };
+  for (const a of src.library.agents) delete a.hooks;
   const r = compile(src, { kit: KIT, compilerVersion: '0.1.0', targets: ['codex', 'pi'] });
   const h = harnessDir(r.tree!);
 

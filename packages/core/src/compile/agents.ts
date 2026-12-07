@@ -1,28 +1,11 @@
 /** Agent files: `payload/claude/agents/<ns><name>.md` (+ bundled files): the definition as written. */
-import type { AgentDef, FileEntry, HookDef } from '@flowbench/schema';
+import type { AgentDef, FileEntry } from '@flowbench/schema';
 import { LineWriter, yamlField } from '../text/index.js';
 import { entryOf } from './files.js';
 import { O, type Model } from './model.js';
-import { scriptFile } from './paths.js';
 import { oneLine } from '../text/prose.js';
 
 const ENTITY = (a: AgentDef, field: string) => O.ent('agent', a.name, field);
-
-function hooksYaml(m: Model, hooks: HookDef[]): Record<string, unknown> {
-  const out: Record<string, Array<Record<string, unknown>>> = {};
-  for (const h of hooks) {
-    const s = m.scripts.get(h.script);
-    if (!s) continue;
-    // The hook runs in the session's process cwd, which is not the worktree of an agent
-    // working in one: take the cwd from the hook input JSON (no jq) and hand it to the
-    // script as FLOWBENCH_CWD, running it there too (scripts use `git -C "$FLOWBENCH_CWD"`).
-    const command =
-      `cwd="$(tr -d '\\n' | grep -o '"cwd"[[:space:]]*:[[:space:]]*"[^"]*"' | head -n 1 | sed 's/^"cwd"[[:space:]]*:[[:space:]]*"//; s/"$//')"; ` +
-      `[ -d "$cwd" ] || cwd="$PWD"; export FLOWBENCH_CWD="$cwd"; cd "$cwd"; ${s.runtime} "$CLAUDE_PROJECT_DIR/${scriptFile(s)}" >&2 || exit 2`;
-    (out[h.event] ??= []).push({ ...(h.matcher ? { matcher: h.matcher } : {}), hooks: [{ type: 'command', command }] });
-  }
-  return out;
-}
 
 export function emitAgent(m: Model, a: AgentDef): FileEntry[] {
   const w = new LineWriter();
@@ -46,7 +29,6 @@ export function emitAgent(m: Model, a: AgentDef): FileEntry[] {
   if (servers.length) fm('mcpServers', servers, 'plugins');
   if (a.memory && a.memory !== 'none') fm('memory', a.memory, 'memory');
   if (a.workspace === 'worktree') fm('isolation', 'worktree', 'workspace');
-  if (a.hooks?.length) fm('hooks', hooksYaml(m, a.hooks), 'hooks');
   w.add('---', O.compiler('frontmatter'));
   roleBody(m, a, w);
   return [entryOf(`payload/claude/agents/${name}.md`, w)];

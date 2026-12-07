@@ -56,30 +56,16 @@ export const ENGINE_ENV_PREFIX = 'FLOWBENCH_';
 type EnvLayer = Readonly<Record<string, string | undefined>>;
 
 /**
- * The adapter names a harness's declared agent command may pass to the agent it starts: the agent's
- * name, which the compiled Codex hooks read to run only for their agent. The one exception to "no
- * engine variable", allowed only from that declaration, never inherited. Pi has its identity by
- * construction (its launcher in the harness, QA P15-5 part 2); Codex follows once it is proven how
- * its hooks load in an engine run (WEB19).
- */
-export const ADAPTER_ENV: ReadonlySet<string> = new Set(['FLOWBENCH_AGENT']);
-
-/**
  * The one way the environment of a process the workflow defines is made (QA P15-5): an agent, a
  * script, a check, a test command. The layers in order, later ones winning, with no engine variable
  * (`FLOWBENCH_*`, any case) left in it, whatever layer named one: the platform's plumbing never
  * reaches the workflow's processes, so a repository whose own code reads such a name behaves the
- * same inside a run as outside. The platform's own helpers find their run by where they sit.
- * `declared` is an agent command's own `env` as configured, applied last: from it, and only from it,
- * the `ADAPTER_ENV` names are kept.
+ * same inside a run as outside. The platform's own helpers find their run by where they sit, and
+ * a harness's adapters know their agent by construction (QA P15-5: Pi's launcher in the harness).
  */
-export function workflowEnv(layers: ReadonlyArray<EnvLayer>, o: { declared?: EnvLayer } = {}): Record<string, string> {
+export function workflowEnv(layers: ReadonlyArray<EnvLayer>): Record<string, string> {
   const env: Record<string, string> = {};
-  const put = (l: EnvLayer, keep: (k: string) => boolean): void => {
-    for (const [k, v] of Object.entries(l)) if (v !== undefined && (!k.toUpperCase().startsWith(ENGINE_ENV_PREFIX) || keep(k))) env[k] = v;
-  };
-  for (const l of layers) put(l, () => false);
-  if (o.declared !== undefined) put(o.declared, (k) => ADAPTER_ENV.has(k));
+  for (const l of layers) for (const [k, v] of Object.entries(l)) if (v !== undefined && !k.toUpperCase().startsWith(ENGINE_ENV_PREFIX)) env[k] = v;
   return env;
 }
 

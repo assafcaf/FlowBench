@@ -23,7 +23,7 @@ Files you edited are merged on upgrade, never silently overwritten.
 ## Targets
 
 - Claude Code: each agent step is a Claude Code session as its agent (`.claude/agents/`, `.claude/skills/`, `.claude/settings.json`).
-- Codex CLI: the agents' roles (`.flowbench/agents/`), `.agents/skills/`, `.codex/rules/flowbench.rules` and `.codex/hooks.json`.
+- Codex CLI: the agents' roles (`.flowbench/agents/`), `.agents/skills/` and `.codex/rules/flowbench.rules`.
 - Pi: the agents' roles (`.flowbench/agents/`), `.agents/skills/`, the `.pi/extensions/flowbench-guard.ts` extension and a launcher per agent (`.pi/flowbench-agents/<agent>`, what pi-acp starts as `PI_ACP_PI_COMMAND`).
 
 ## Commands

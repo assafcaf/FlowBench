@@ -10,6 +10,7 @@ export { runPlan, runPlanOf, RUN_PLAN_FORMAT, type RunPlan, type PlanWf, type Pl
 export { COMPILER_VERSION, DRESSED_WORKFLOW } from './compile/index.js';
 export { compile, resolveTargets, targetConfigs, agentHarnesses, harnessOfAgent, runHarnesses, parseTargetList, isTargetId, piTools, piToolList, type ResolvedTarget } from './compile/index.js';
 export { modelFor } from './compile/targets/exec.js';
+export { hookAgent } from './compile/perms.js';
 export * from './search/index.js';
 export { CompilerFault } from './fault.js';
 export { judgeEntity, rankCatalog, type LibraryKind, type JudgeAnswer, type RankCandidate, type RankedWorkflow } from './library/index.js';

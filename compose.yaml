@@ -26,7 +26,7 @@ x-image: &build
 # DEPLOYMENT_VERSION in packages/service-node/src/deployment.ts: change this file or .env*.example
 # and bump both (npm run check:standard says so). A service whose code expects another refuses to
 # serve and says to run npm run docker:dev (or docker:up) again.
-x-deployment: &deployment "4"
+x-deployment: &deployment "5"
 
 # The ACP agent the engine and the Assistant start (ADR-0026) is Claude Code's ACP adapter unless
 # .env names another; it is installed in the images from the lockfile. It signs in with
@@ -68,7 +68,7 @@ services:
       # "Codex and Pi"): Codex with its own sandbox off (the container is the sandbox: it has no
       # bubblewrap), Pi through the harness's own launcher for the agent (.pi/flowbench-agents/<agent>:
       # trust, role and which agent it is, on Pi's command line; QA P15-5)
-      FLOWBENCH_ENGINE_AGENTS: ${FLOWBENCH_ENGINE_AGENTS:-{"codex":{"command":"codex-acp","args":["-c","developer_instructions={role|json}","-c","projects={ {cwd|json} = { trust_level = \"trusted\" } }"],"env":{"FLOWBENCH_AGENT":"{agent}"},"options":{"mode":"full-access"}},"pi":{"command":"pi-acp","args":[],"env":{"PI_ACP_PI_COMMAND":"{cwd}/.pi/flowbench-agents/{agent}"},"toolServers":"none"}}}
+      FLOWBENCH_ENGINE_AGENTS: ${FLOWBENCH_ENGINE_AGENTS:-{"codex":{"command":"codex-acp","args":["-c","developer_instructions={role|json}","-c","projects={ {cwd|json} = { trust_level = \"trusted\" } }"],"options":{"mode":"full-access"}},"pi":{"command":"pi-acp","args":[],"env":{"PI_ACP_PI_COMMAND":"{cwd}/.pi/flowbench-agents/{agent}"},"toolServers":"none"}}}
       # tool servers runs may bind, by name (docs/docker.md "Tool servers"); their programs can live in /tools
       FLOWBENCH_ENGINE_SERVERS: ${FLOWBENCH_ENGINE_SERVERS:-{}}
       ANTHROPIC_API_KEY:

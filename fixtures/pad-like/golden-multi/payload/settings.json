@@ -12,6 +12,29 @@
       "Bash(git push *)"
     ]
   },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "input=\"$(cat)\"; v() { printf '%s' \"$input\" | tr -d '\\n' | grep -o \"\\\"$1\\\"[[:space:]]*:[[:space:]]*\\\"[^\\\"]*\\\"\" | head -n 1 | sed 's/^[^:]*:[[:space:]]*\"//; s/\"$//'; }; sessions=\"${TMPDIR:-/tmp}/flowbench-sessions\"; sid=\"$(v session_id)\"; if [ -n \"$(v agent_id)\" ]; then case \"$sid\" in ''|*[!0-9A-Za-z-]*) false ;; esac && [ -f \"$sessions/$sid\" ] || { echo 'FlowBench: this session has no record of its agent, so the hooks cannot tell whose subagent made this call. Start the session again.' >&2; exit 2; }; a=\"$(cat \"$sessions/$sid\")\"; else a=\"$(v agent_type)\"; fi; [ \"$a\" = \"owner\" ] || exit 0; cwd=\"$(v cwd)\"; [ -d \"$cwd\" ] || cwd=\"$PWD\"; export FLOWBENCH_CWD=\"$cwd\"; cd \"$cwd\"; printf '%s' \"$input\" | bash \"$CLAUDE_PROJECT_DIR/.flowbench/scripts/no-main-branch.sh\" >&2 || exit 2"
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "input=\"$(cat)\"; v() { printf '%s' \"$input\" | tr -d '\\n' | grep -o \"\\\"$1\\\"[[:space:]]*:[[:space:]]*\\\"[^\\\"]*\\\"\" | head -n 1 | sed 's/^[^:]*:[[:space:]]*\"//; s/\"$//'; }; sessions=\"${TMPDIR:-/tmp}/flowbench-sessions\"; sid=\"$(v session_id)\"; case \"$sid\" in ''|*[!0-9A-Za-z-]*) exit 0 ;; esac; mkdir -p \"$sessions\" && printf '%s' \"$(v agent_type)\" > \"$sessions/$sid\""
+          }
+        ]
+      }
+    ]
+  },
   "worktree": {
     "baseRef": "head"
   }

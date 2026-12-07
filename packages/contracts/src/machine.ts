@@ -8,7 +8,7 @@
  * engine's admit all call it, so a start is refused for exactly the reasons the screens showed.
  */
 import { z } from 'zod';
-import { SignInState, type RunCredential } from './engine-api.js';
+import { SignInState, type RunCredential, type RunPush } from './engine-api.js';
 import { PlanServer } from './runplan.js';
 
 const name = z.string().min(1).max(200);
@@ -415,6 +415,25 @@ export function credentialWords(c: RunCredential): string {
   const on = reaches.length > 0 ? listed(reaches) : `whatever ${names.length === 1 ? 'that token' : 'those tokens'} can reach`;
   const kept = c.limitedTo !== undefined ? `; it is told to keep to ${c.limitedTo}` : '';
   return `${c.server} (${c.usedBy}): acts as ${tokens}, on ${on}${kept}`;
+}
+
+/**
+ * ADR-0048 amendment 5: where a run can push, in people's words, as the Run dialog says it next to
+ * the credentials: `p` is the check's `push` (absent: the repository has no origin) and `secret`
+ * the one the person granted, if any. A wide token says so (M9); the engine never pretends to
+ * limit a token's reach.
+ */
+export function pushWords(p: RunPush | undefined, secret?: string): string {
+  if (p === undefined) return "Can't push: the repository has no origin, so a push has nowhere to go";
+  if (p.host === undefined) {
+    // a folder on this machine (a path or file://) takes no credential; anything else reached without one is SSH or git://
+    const local = /^file:\/\//i.test(p.origin) || !/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(p.origin) && !/^[^/\\]+:/.test(p.origin.replace(/^[A-Za-z]:[\\/]/, '/'));
+    if (local) return `Can push to ${p.origin}, a folder on this machine: git asks no credential for it`;
+    return `This origin uses SSH; FlowBench pushes only over https with a granted token. Change the origin to https to grant one`;
+  }
+  if (secret === undefined) return `Can't push to ${p.origin}: no credential is granted, so a push there fails in git's own words`;
+  const reach = p.secrets.find((s) => s.name === secret)?.reach;
+  return `Can push to ${p.origin} as the token in ${secret}${reach !== undefined ? `, a token that reaches ${reach}` : ''}`;
 }
 
 /**

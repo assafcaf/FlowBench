@@ -43,6 +43,8 @@ export interface GuardOptions {
   effectDeadlineMs: number;
   secrets: SecretSource;
   calls: CallSecrets;
+  /** Values the run holds besides its turns' own (ADR-0048 amendment 5: its push credential), by secret name: redacted from everything its workers say. */
+  held?: () => ReadonlyMap<string, string>;
 }
 
 export class DeadlineError extends Error {
@@ -64,7 +66,7 @@ export function guarded(inner: Workers, o: GuardOptions): Workers {
       const ms = e.kind === 'turn' ? o.turnDeadlineMs : o.effectDeadlineMs;
       const what = e.kind === 'turn' ? 'agent turn' : `${e.kind} step`;
       // secret values by secret name (for redaction) and by param (for the runner)
-      const byName = new Map<string, string>();
+      const byName = new Map<string, string>(o.held?.() ?? []);
       const byParam = new Map<string, string>();
       if (e.kind === 'turn') {
         for (const s of e.secrets ?? []) {

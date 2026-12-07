@@ -260,7 +260,8 @@ describe('the engine over HTTP', () => {
       const checked = await e.post('/v1/check', { repo: 'demo', plan: body().plan, bindings: [] });
       expect(checked).toEqual({
         status: 200,
-        body: { problems: [], repository: 'acme/shop', credentials: [{ server: 'github', usedBy: "a plugin of the run's agents", secrets: [{ name: 'GITHUB_TOKEN', reach: 'every repository its owner can reach' }], limitedTo: 'acme/shop' }] },
+        // an SSH origin: git asks no credential for it, so nothing can be granted for a push (ADR-0048 amendment 5)
+        body: { problems: [], repository: 'acme/shop', credentials: [{ server: 'github', usedBy: "a plugin of the run's agents", secrets: [{ name: 'GITHUB_TOKEN', reach: 'every repository its owner can reach' }], limitedTo: 'acme/shop' }], push: { origin: 'git@github.com:acme/shop.git', secrets: [] } },
       });
       // what a client names is replaced by the engine's own reading
       expect((await e.send(command('start', 'r1', body('someone/else')))).status).toBe(200);

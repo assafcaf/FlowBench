@@ -25,7 +25,7 @@ import { Dialog } from './FileViewer';
 import { ACT_LABEL, commandsOf, pendingSteps, primaryLabel, repoNameProblem, runBlocker, runTitle, settingsMissing, startFromOf, startRunsOf } from './dialogModel';
 import { rowTitle } from './history';
 import { usePending } from '../shell/pending';
-import { CredentialList, DialogNote, Said, StageRow } from './LaunchRows';
+import { CredentialList, DialogNote, PushRow, Said, StageRow } from './LaunchRows';
 import type { LaunchAct } from './api';
 import { useFolders } from './useFolders';
 import { AddInFolder } from './AddInFolder';
@@ -74,6 +74,8 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [cmd, setCmd] = useState(commands[0]?.command);
   const [inputs, setInputs] = useState<Record<string, string>>({});
+  // ADR-0048 amendment 5: the push credential the person grants; none until they pick one
+  const [pushAs, setPushAs] = useState<string | undefined>(undefined);
   const { lookAgain, picks, folders, canAdd, addHow, place, creating, setCreating, adding, addNote, loadErr, path, setPath, fixing, fixNote, stateOf, fix, addExisting, changePlace, create, into, clones, adder, setAdder, addIn, dismiss } = useFolders({ project, ...(folder ? { folder } : {}) });
   // the server's name rule for a new repository, checked as you type
   const taken = useMemo(() => (folders ?? []).map((f) => f.name), [folders]);
@@ -122,7 +124,8 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
     if (missing.length) return setNote({ text: `Write ${missing.map((m) => m.label).join(', ')} first.` });
     if (unset.length) return setNote({ text: `Fill in ${unset.join(', ')} first.` });
     const given = Object.fromEntries((plan.settings ?? []).map((x) => [x.name, settingValue(x, settings)]));
-    await start(plan, { inputs, ...(command ? { command: command.command } : {}), ...(plan.settings?.length ? { settings: given } : {}) });
+    const grant = pushAs !== undefined && plan.push?.secrets.some((x) => x.name === pushAs) ? pushAs : undefined;
+    await start(plan, { inputs, ...(command ? { command: command.command } : {}), ...(plan.settings?.length ? { settings: given } : {}), ...(grant !== undefined ? { push: grant } : {}) });
   };
 
   const label = phase === 'failed' || !plan ? 'Look again' : primaryLabel(plan);
@@ -350,6 +353,7 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
             </ol>
           )}
           {plan?.credentials ? <CredentialList credentials={plan.credentials} /> : null}
+          {plan ? <PushRow push={plan.push} secret={pushAs !== undefined && plan.push?.secrets.some((x) => x.name === pushAs) ? pushAs : undefined} onPick={setPushAs} disabled={phase === 'launching'} /> : null}
         </section>
       ) : null}
       {note ? <DialogNote note={note} onAct={act} busy={planning} /> : null}

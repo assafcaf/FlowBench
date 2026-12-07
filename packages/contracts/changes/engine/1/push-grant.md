@@ -1,0 +1,1 @@
+A start takes the push grant the person gave in the Run dialog (`push`: the machine secret's name, ADR-0048 amendment 5); the engine sets its own reading of the run's origin there, and `RunStarted.push` records both, never a value.

@@ -353,7 +353,7 @@ async function turn(o: AcpRunnerOptions, cmd: AgentCommand, connect: Connect, c:
     cwd: c.cwd,
     // the machine's, then the configured agent's: one way to make a workflow process's environment (QA P15-5),
     // and no engine variable survives it
-    env: workflowEnv([agentEnv(o.env, envRefsOf(o.servers, (c.servers ?? []).map((x) => x.def))), Object.fromEntries(Object.entries(cmd.env).map(([k, v]) => [k, fillVars(v, vars)]))]),
+    env: workflowEnv([agentEnv(o.env, new Set([...envRefsOf(o.servers, (c.servers ?? []).map((x) => x.def)), ...(c.withheld ?? [])])), Object.fromEntries(Object.entries(cmd.env).map(([k, v]) => [k, fillVars(v, vars)]))]),
   };
   const conn = connect(app, launch);
   const race = <T>(p: Promise<T>): Promise<T> => Promise.race([p, conn.exited]);

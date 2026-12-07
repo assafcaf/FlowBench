@@ -66,6 +66,24 @@ so it says what each one reaches and gives a server that can limit itself the ru
   **M8** before a run. The shapes are one table, `TOKEN_SHAPES` in `@flowbench/contracts`, which F23
   reads too; a new vendor is one row.
 
+## Where a run can push (ADR-0048 amendment 5)
+
+A run may push to its repository's own `origin` and open a pull request when its workflow says so.
+Pushing, the branch name and the pull request are the workflow's; the engine does not judge them.
+
+- **The Run dialog says where the run can push**, under the credentials: "Can push to
+  https://github.com/acme/shop.git as the token in GH_PUSH". **Push as** lists the secrets the
+  machine holds (Settings › Runs); none is picked until you pick one. With none, a push that needs
+  a credential fails in git's own words. With no origin, there is nowhere to push. An SSH origin
+  takes no token from FlowBench: the dialog says "This origin uses SSH; FlowBench pushes only over
+  https with a granted token. Change the origin to https to grant one." FlowBench never converts the
+  URL; git uses the machine's own SSH setup, if any.
+- **Only git is given the token**, through the engine's own credential helper, for that origin's
+  host and for that run only. It is never written to a file, a prompt or the repository, the run's
+  agents never inherit it, and it is redacted from the run's log. A wide token is marked as above:
+  the engine does not limit what a token reaches, so grant a fine-grained one limited to the
+  repositories runs push to.
+
 ## Why this shape (research, 2026-11-30)
 
 - **Claude Code**: project servers live in `.mcp.json` with `${VAR}` / `${VAR:-default}` expansion

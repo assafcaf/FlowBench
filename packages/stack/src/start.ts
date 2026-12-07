@@ -58,6 +58,8 @@ export interface StartSpec {
   dress?: { set?: Record<string, string>; replace?: boolean };
   /** START4: continue `run`, carrying `carry` (instances done there, their work at `commit`, which the engine merges onto the run's branch). */
   continues?: { run: string; commit: string; carry: string[] };
+  /** ADR-0048 amendment 5: the machine secret the person granted for pushes to the run's origin, by name. */
+  push?: { secret: string };
 }
 
 /** `FLOWBENCH_ENGINE_REPOS`, proven: a JSON object of names to absolute paths. */
@@ -143,6 +145,7 @@ export function engineStart(o: StartOptions): (s: StartSpec) => Promise<string> 
       ...(s.workflow !== undefined ? { workflow: s.workflow } : {}),
       ...(c ? { continues: { run: c.run, commit: c.commit, carry: c.carry } } : {}),
       ...(s.dress !== undefined ? { dress: s.dress } : {}),
+      ...(s.push !== undefined ? { push: s.push } : {}),
     };
     return (await ask((client) => client.start(key, body))).runId;
   };

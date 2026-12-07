@@ -155,6 +155,10 @@ describe('doctor', () => {
     mkdirSync(bin);
     writeFileSync(join(bin, 'pi'), '#!/bin/sh\necho 1.7.0\n', { mode: 0o755 });
     const path = process.env.PATH;
+    // The gate may itself be a step of an engine run; doctor's preflight must not inherit that run's variables.
+    const { FLOWBENCH_RUN: savedRun, FLOWBENCH_ROOT: savedRoot } = process.env;
+    delete process.env.FLOWBENCH_RUN;
+    delete process.env.FLOWBENCH_ROOT;
     if (process.platform !== 'win32') process.env.PATH = `${bin}:${path ?? ''}`;
     try {
       const r = fb('doctor', repo, '--json');
@@ -168,6 +172,8 @@ describe('doctor', () => {
       }
     } finally {
       process.env.PATH = path;
+      if (savedRun !== undefined) process.env.FLOWBENCH_RUN = savedRun;
+      if (savedRoot !== undefined) process.env.FLOWBENCH_ROOT = savedRoot;
     }
   }, 60_000); // git + dress + bash preflight: slow on Windows CI
 });

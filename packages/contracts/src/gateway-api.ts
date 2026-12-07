@@ -39,7 +39,7 @@ export const LAUNCH_PREFIX = '/v1/launch';
 export const LAUNCH_GRANT_HEADER = 'flowbench-launch-grant';
 export const LAUNCH_ROUTES: Readonly<Record<'GET' | 'POST', readonly string[]>> = {
   GET: ['/folders'],
-  POST: ['/folders/fix', '/folders/remove', '/folders/create', '/folders/clone', '/folders/clone/dismiss', '/launch/plan', '/launch', '/install'],
+  POST: ['/folders/remove', '/folders/create', '/folders/clone', '/folders/clone/dismiss', '/launch/plan', '/launch', '/install'],
 };
 
 /** Bounds of the API (rule R5). Each is an assumption in docs/assumptions.md (GA rows). */

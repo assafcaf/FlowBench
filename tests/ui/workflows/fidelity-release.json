@@ -100,9 +100,9 @@
     "scripts": [
       {
         "name": "has-ok",
-        "description": "Passes when the change says OK",
+        "description": "Passes when the change ends with a line OK",
         "runtime": "bash",
-        "body": "set -euo pipefail\nin=\"${1:?usage: has-ok <change> <report>}\"\nout=\"${2:?usage: has-ok <change> <report>}\"\nif grep -q \"OK\" \"$in\"; then exit 0; fi\nmkdir -p \"$(dirname \"$out\")\"\necho \"missing-ok-marker: $(basename \"$in\") has no OK line\" >\"$out\"\nexit 1\n"
+        "body": "set -euo pipefail\nin=\"${1:?usage: has-ok <change> <report>}\"\nout=\"${2:?usage: has-ok <change> <report>}\"\nif [ \"$(tail -n 1 \"$in\" | tr -d '\\r')\" = \"OK\" ]; then exit 0; fi\nmkdir -p \"$(dirname \"$out\")\"\necho \"missing-ok-marker: $(basename \"$in\") does not end with a line OK\" >\"$out\"\nexit 1\n"
       },
       {
         "name": "package",

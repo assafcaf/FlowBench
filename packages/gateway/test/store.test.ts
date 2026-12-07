@@ -36,7 +36,7 @@ describe('the Gateway\'s database', () => {
     const raw = new Database(path);
     raw.prepare("UPDATE meta SET v = '9' WHERE k = 'schema'").run();
     raw.close();
-    expect(() => new GatewayStore(path)).toThrow('has schema 9; this Gateway reads schema 3');
+    expect(() => new GatewayStore(path)).toThrow('has schema 9; this Gateway reads schema 4');
     const mem = new GatewayStore(':memory:');
     mem.close();
     const bad = join(dir, 'bad.db');
@@ -49,7 +49,7 @@ describe('the Gateway\'s database', () => {
     s.close();
   });
 
-  it('reads a schema 1 database as schema 3, keeping its runs, and keeps a deleted run out of the list (ES26)', () => {
+  it('reads a schema 1 database as schema 4, keeping its runs, and keeps a deleted run out of the list (ES26)', () => {
     const path = join(tmp(), 'gateway.db');
     const raw = new Database(path);
     raw.exec(`
@@ -67,13 +67,13 @@ describe('the Gateway\'s database', () => {
     expect(s.run('old')).toMatchObject({ run: 'old', deletedAt: 7 });
     expect(s.runsOf('assaf', undefined, 10).map((r) => r.run)).toEqual(['new']);
     s.close();
-    // opened again: already schema 3, nothing more to do
+    // opened again: already schema 4, nothing more to do
     const again = new GatewayStore(path);
     expect(again.run('old')?.deletedAt).toBe(7);
     again.close();
   });
 
-  it('reads a schema 2 database as schema 3; a refused start keeps its key but names no run (QA P6-4)', () => {
+  it('reads a schema 2 database as schema 4; a refused start keeps its key but names no run (QA P6-4)', () => {
     const path = join(tmp(), 'gateway.db');
     const raw = new Database(path);
     raw.exec(`
@@ -92,5 +92,61 @@ describe('the Gateway\'s database', () => {
     expect(s.run('refused')).toBeUndefined();
     expect(s.runsOf('assaf', undefined, 10).map((r) => r.run)).toEqual(['old']);
     s.close();
+  });
+
+  it('reads a schema 3 database as schema 4: each record from before is unproven once; the engine\'s answer proves it or marks it refused (QA P6-4)', () => {
+    const path = join(tmp(), 'gateway.db');
+    const raw = new Database(path);
+    raw.exec(`
+      CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+      INSERT INTO meta (k, v) VALUES ('schema', '3');
+      CREATE TABLE runs (n INTEGER PRIMARY KEY AUTOINCREMENT, run TEXT NOT NULL UNIQUE, person TEXT NOT NULL, key TEXT NOT NULL UNIQUE, fingerprint TEXT NOT NULL, project TEXT, version INTEGER, created_at INTEGER NOT NULL, deleted_at INTEGER, refused_at INTEGER);
+      INSERT INTO runs (run, person, key, fingerprint, project, version, created_at) VALUES ('ran', 'assaf', 'assaf:k0', 'f', 'p1', 1, 1);
+      INSERT INTO runs (run, person, key, fingerprint, project, version, created_at) VALUES ('old-refused', 'assaf', 'assaf:k1', 'f', 'p1', 1, 2);
+      INSERT INTO runs (run, person, key, fingerprint, project, version, created_at, refused_at) VALUES ('refused', 'assaf', 'assaf:k2', 'f', 'p1', 1, 3, 4);
+      INSERT INTO runs (run, person, key, fingerprint, project, version, created_at, deleted_at) VALUES ('deleted', 'assaf', 'assaf:k3', 'f', 'p1', 1, 5, 6);
+    `);
+    raw.close();
+    const s = new GatewayStore(path);
+    // only the live records from before are unproven; one made now never is
+    expect(s.run('ran')).toMatchObject({ unproven: true });
+    expect(s.run('old-refused')).toMatchObject({ unproven: true });
+    expect(s.run('deleted')).not.toHaveProperty('unproven');
+    s.claim('assaf:k4', { run: 'new', person: 'assaf', fingerprint: 'f', project: 'p1', version: 1, createdAt: 7 });
+    expect(s.run('new')).not.toHaveProperty('unproven');
+    // the engine has 'ran' in store s1, and definitely none of 'old-refused'
+    s.proved('ran', 's1');
+    expect(s.refuseUnproven('old-refused', 8)).toBe(true);
+    expect(s.run('ran')).toEqual({ run: 'ran', person: 'assaf', fingerprint: 'f', project: 'p1', version: 1, createdAt: 1, store: 's1' });
+    expect(s.run('old-refused')).toBeUndefined();
+    expect(s.runsOf('assaf', undefined, 10).map((r) => r.run)).toEqual(['new', 'ran']);
+    // settled once: neither changes again, whatever the engine says later
+    expect(s.refuseUnproven('ran', 9)).toBe(false);
+    s.proved('ran', 's2');
+    expect(s.run('ran')).toMatchObject({ run: 'ran', store: 's1' });
+    // its key started again, and the engine took it: the run shows again, in the store that took it
+    s.started('assaf:k1', 'old-refused', 's2');
+    expect(s.run('old-refused')).toMatchObject({ run: 'old-refused', store: 's2' });
+    // an engine from before engine-api 1.17 names no store: the one known stays
+    s.started('assaf:k1', 'old-refused', undefined);
+    expect(s.run('old-refused')).toMatchObject({ store: 's2' });
+    // a store made later has none of 'ran' or 'new': both are kept elsewhere, listed with their count, newest first
+    s.elsewhere('ran', 's3');
+    s.elsewhere('new', 's3');
+    expect(s.run('ran')).toMatchObject({ elsewhere: 's3' });
+    expect(s.elsewhereOf('assaf', undefined, 1)).toEqual({ runs: [expect.objectContaining({ run: 'new' })], count: 2 });
+    expect(s.elsewhereOf('assaf', 'new', 10)).toEqual({ runs: [expect.objectContaining({ run: 'ran' })], count: 2 });
+    // a cursor that is not one of them starts nowhere
+    expect(s.elsewhereOf('assaf', 'old-refused', 10)).toEqual({ runs: [], count: 2 });
+    expect(s.elsewhereOf('dana', undefined, 10)).toEqual({ runs: [], count: 0 });
+    // the engine has 'ran' again, and the store answering for 'new' is its own: neither is elsewhere
+    s.proved('ran', 's3');
+    s.elsewhere('new', null);
+    expect(s.run('ran')).toEqual({ run: 'ran', person: 'assaf', fingerprint: 'f', project: 'p1', version: 1, createdAt: 1, store: 's1' });
+    expect(s.elsewhereOf('assaf', undefined, 10)).toEqual({ runs: [], count: 0 });
+    s.close();
+    const again = new GatewayStore(path);
+    expect(again.runsOf('assaf', undefined, 10).map((r) => r.run)).toEqual(['new', 'old-refused', 'ran']);
+    again.close();
   });
 });

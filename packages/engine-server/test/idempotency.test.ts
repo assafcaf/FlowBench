@@ -128,7 +128,7 @@ describe('idempotency keys (ES7)', () => {
     const b = await engine({ dataDir, clone });
     try {
       const again = await b.send(c);
-      expect(again).toEqual({ status: 200, body: { runId: 'run1', seq: expect.any(Number) as number } });
+      expect(again).toEqual({ status: 200, body: { runId: 'run1', seq: expect.any(Number) as number, store: expect.any(String) as string } });
       const evs = (await b.get('/v1/runs/run1/events')).body as { events: Array<{ type: string; key?: string }> };
       expect(evs.events.filter((x) => x.type === 'RunStarted')).toEqual([expect.objectContaining({ key: 'start-1' })]);
       // the key the run recorded is the envelope's: another command with it is refused

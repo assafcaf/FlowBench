@@ -1,7 +1,7 @@
 /** Settings › Runs (ADR-0046): each harness in words, never "works" when FlowBench cannot tell; the calls through the Gateway. */
 import type { HarnessReadiness, MachineReadiness, Result, SetupView } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
-import { NO_SIGN_IN, harnessRow, serverRow, readReadiness, removeSecret, resetHarness, saveHarness, saveSecret, type MachinePort } from '../../src/settings/machine';
+import { NO_SIGN_IN, elsewhereLine, harnessRow, serverRow, readElsewhere, readReadiness, removeSecret, resetHarness, saveHarness, saveSecret, type MachinePort } from '../../src/settings/machine';
 
 const at = '2026-12-06T10:00:00.000Z';
 const h = (o: Partial<HarnessReadiness> = {}): HarnessReadiness => ({ harness: 'codex', command: 'codex-acp', found: true, started: true, version: '0.16.0', transports: { http: true, sse: false }, authMethods: [], signIn: 'signed-in', signInBy: 'command', from: 'environment', checkedAt: at, ...o });
@@ -50,6 +50,7 @@ describe('the Runs calls', () => {
       removeHarness: (harness) => okView('remove', harness),
       putSecret: (name, v) => okView('secret', name, v),
       removeSecret: (name) => okView('unset', name),
+      runsElsewhere: () => Promise.resolve({ ok: true, value: { runs: [] } }),
     };
     await readReadiness(true, [], port);
     // a server with its definition: a page load reads its kept check, Check checks it now (P7-3)
@@ -70,6 +71,36 @@ describe('the Runs calls', () => {
     expect(calls[0]).toEqual(['readiness', { fresh: true, secrets: [], programs: [] }]);
     const refused: MachinePort = { ...port, putSecret: () => Promise.resolve({ ok: false, error: { code: 'invalid', message: 'a secret name is letters', retryable: false } }) };
     await expect(saveSecret('bad name', 'x', refused)).rejects.toThrow('a secret name is letters');
+  });
+});
+
+describe('runs kept in another engine store (QA P6-4)', () => {
+  const port = (page: { runs: Array<{ runId: string; project?: string; createdAt: string; elsewhere: true; engine: null }>; count?: number }): Pick<MachinePort, 'runsElsewhere'> => ({ runsElsewhere: () => Promise.resolve({ ok: true, value: page }) });
+  const full = (p: Pick<MachinePort, 'runsElsewhere'>): MachinePort => ({ ...p, engineReadiness: never, engineSetup: never, putHarness: never, removeHarness: never, putSecret: never, removeSecret: never });
+  const never = (): never => {
+    throw new Error('not asked');
+  };
+
+  it('reads how many there are in all and the newest page, through the Gateway', async () => {
+    const r = { runId: 'run-a', project: 'p1', createdAt: at, elsewhere: true as const, engine: null };
+    const imported = { runId: 'run-b', createdAt: at, elsewhere: true as const, engine: null };
+    expect(await readElsewhere(full(port({ runs: [r, imported], count: 120 })))).toEqual({
+      count: 120,
+      runs: [
+        { rid: 'run-a', project: 'p1', createdAt: at },
+        { rid: 'run-b', createdAt: at },
+      ],
+    });
+    // a Gateway that names no count: the page is all of them
+    expect((await readElsewhere(full(port({ runs: [r] })))).count).toBe(1);
+    const refused: MachinePort = { ...full(port({ runs: [] })), runsElsewhere: () => Promise.resolve({ ok: false, error: { code: 'unavailable', message: 'The engine does not answer.', retryable: true } }) };
+    await expect(readElsewhere(refused)).rejects.toThrow('The engine does not answer.');
+  });
+
+  it('says it in one line, and nothing when there are none', () => {
+    expect(elsewhereLine(0)).toBeNull();
+    expect(elsewhereLine(1)).toBe('1 run belongs to another engine store');
+    expect(elsewhereLine(3)).toBe('3 runs belong to another engine store');
   });
 });
 

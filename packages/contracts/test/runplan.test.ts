@@ -1,6 +1,6 @@
 /** The run plan contract: each kind of broken plan is refused by name (the compiler's own plans: @flowbench/engine test/runplan.test.ts). */
 import { describe, expect, it } from 'vitest';
-import { EMPTY_PLAN, PLAN_LIMITS, checkRunPlan, type RunPlanContract } from '../src/index.js';
+import { EMPTY_PLAN, PLAN_LIMITS, checkRunPlan, planHarnesses, type RunPlanContract } from '../src/index.js';
 
 /** A small valid plan to break, one way per test. */
 function base(): RunPlanContract {
@@ -148,6 +148,16 @@ describe('checkRunPlan: placeholders (finding F13)', () => {
     // braces in prose that name no placeholder are the author's text
     expect(refused(withAgent({}, { text: 'Write JSON like {"a": 1} and {name}.' }))).toBe('');
   });
+  /** The check's loop goes back to the agent step, which says what that try is told (engine/1.11). */
+  const sentBack = (again: Record<string, string>, outputs: string[] = ['o.md']) => {
+    const p = withAgent({}, { outputs, again });
+    const c = p.workflows['main']?.steps['check'];
+    if (c?.kind === 'check' && 'loop' in c.fail) c.fail.loop.to = 'a';
+    return p;
+  };
+  it('passes what a try a loop sent back is told, with {back} and {wrote:<i>} (engine/1.11)', () => {
+    expect(refused(sentBack({ 'main.c1': 'Try {attempt} of {run}: `r-{back}.md`; `o.md` by try {wrote:0}.' }))).toBe('');
+  });
   const broken: Array<[string, () => RunPlanContract, RegExp]> = [
     ['{item} outside a step run per item', () => withAgent({}, { outputs: ['out/{item}.md'] }), /main\.a output has \{item\}, which is not filled there/],
     ['{line} outside a step run per item', () => withAgent({}, { text: 'Do {line}.' }), /brief has \{line\}, which is not filled there/],
@@ -164,6 +174,9 @@ describe('checkRunPlan: placeholders (finding F13)', () => {
     ['a question file that is also an output', () => withAgent({ canAsk: true }, { outputs: ['q.md'], question: 'q.md' }), /names q\.md as both an output and its question file/],
     ['{item} in the question file outside a step run per item', () => withAgent({ canAsk: true }, { question: 'q/{item}.md' }), /question file has \{item\}/],
     ['a per-item brief that names no item', () => withAgent(items, { text: 'Do it.' }), /runs per item, but its brief names neither \{item\} nor \{line\}/],
+    ['what a loop that does not go back to the step sends back', () => sentBack({ 'main.zz': 'Again.' }), /main\.a says what loop main\.zz sends back, but no loop of main goes back to it by that key/],
+    ['{wrote:<i>} past the brief\'s outputs', () => sentBack({ 'main.c1': 'By try {wrote:1}.' }), /main\.a again \(main\.c1\) has \{wrote:1\}, but its brief has 1 outputs/],
+    ['{item} in what a try is told outside a step run per item', () => sentBack({ 'main.c1': 'Item {item}.' }), /again \(main\.c1\) has \{item\}, which is not filled there/],
     [
       'an unknown placeholder in a script argument',
       () => {
@@ -242,5 +255,18 @@ describe('checkRunPlan: tool servers (ADR-0047)', () => {
     expect(refused(p)).toMatch(/tool server tracker, which is not in the plan's servers/);
     p.servers = { tracker: { transport: 'stdio', command: 'tracker-mcp', args: [], env: { TOKEN: '${TRACKER_TOKEN}' } } };
     expect(refused(p)).toBe('');
+  });
+});
+
+describe('planHarnesses (ADR-0043)', () => {
+  it('names each harness the agent steps name, once, in order of first use; other steps and unnamed ones add none', () => {
+    const plan = {
+      workflows: {
+        main: { steps: { a: { kind: 'agent', harness: 'codex' }, s: { kind: 'script', harness: 'claude' }, b: { kind: 'agent' }, c: { kind: 'agent', harness: 'pi' } } },
+        sub: { steps: { d: { kind: 'agent', harness: 'codex' } } },
+      },
+    };
+    expect(planHarnesses(plan)).toEqual(['codex', 'pi']);
+    expect(planHarnesses({ workflows: {} })).toEqual([]);
   });
 });

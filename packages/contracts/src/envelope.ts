@@ -175,6 +175,12 @@ export const REASONS = {
   token: 'token',
   /** The credential a request carried (a person's session, or a conversation's grant) is unknown or has ended. */
   session: 'session',
+  /**
+   * engine-api 1.17 (QA P6-4): the engine's store holds no line of the run, nor an import of it. It
+   * says nothing about a client's own record of the run unless the store already existed when that
+   * record was made: the refusal names the store (`details.store`, `EngineStore`).
+   */
+  noRun: 'no-such-run',
 } as const;
 export type Reason = (typeof REASONS)[keyof typeof REASONS];
 

@@ -265,7 +265,7 @@ export type ControlChange = z.infer<typeof ControlChange>;
  */
 export const Control = z
   .strictObject({ change: ControlChange.optional(), undo: z.number().int().positive().optional(), key })
-  .refine((c) => (c.change === undefined) !== (c.undo === undefined), 'A control command sets one change or undoes one, never both or neither.');
+  .refine((c) => (c.change === undefined) !== (c.undo === undefined), 'a control command sets one change or undoes one, never both or neither');
 export type Control = z.infer<typeof Control>;
 
 export const EngineCommands = { start: StartRun, answer: Answer, resumeHalt: ResumeHalt, retry: Retry, message: Message, stop: Stop, resume: Resume, abandon: Abandon, commitWork: CommitWork, control: Control } as const;

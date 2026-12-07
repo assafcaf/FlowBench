@@ -13,12 +13,63 @@
 import { chmodSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import Database from 'better-sqlite3';
-import { SetupHarness, tokenReach, usesRepository, type HarnessReadiness, type MachineReadiness, type PlanServer, type ProgramReadiness, type ReadinessAsk, type SecretReadiness, type ServerFacts, type SetupView, type ToolServerCheck } from '@flowbench/contracts';
+import { z } from 'zod';
+import { KeptPick, KeptValue, needKey, SetupHarness, TOKEN_SHAPES, tokenReach, usesRepository, type HarnessReadiness, type MachineReadiness, type PlanServer, type ProgramReadiness, type ReadinessAsk, type SecretReadiness, type ServerFacts, type SetupView, type ToolServerCheck } from '@flowbench/contracts';
 import { join } from 'node:path';
 import { AgentCommand, agentEnv, agentsByHarness, asPlanServer, checkServer, envRefsOf, fillEnv, fillParams, findProgram, harnessOf, probeHarness, serverFacts, specOf, spawnAgent, ToolChecks, type AgentCommands, type MachineSetup, type Probed, type ServerDefs, type ToolCheck, type ToolServerSpec } from '@flowbench/agent-acp';
 import type { EngineConfig } from './config.js';
 
 const SCHEMA_VERSION = '1';
+
+/** P17-1's one-time fix: the picks and setting values of runs started before the engine kept them. */
+export const SEED_PICKS = 'seed-picks';
+
+/** What a run's first line holds that a pick is read from. */
+const Started = z.looseObject({
+  project: z.string().min(1),
+  place: z.looseObject({ repo: z.string().min(1) }),
+  bindings: z.array(z.looseObject({ capability: z.string().min(1), plugin: z.string().min(1).optional() })),
+  params: z.record(z.string(), z.string()),
+  secrets: z.record(z.string(), z.string()).optional(),
+  plan: z.unknown().optional(),
+});
+
+/** What a plan holds that says which params are secret: each step's brief params (only agent steps have a brief). */
+const PlanParams = z.looseObject({ workflows: z.record(z.string(), z.looseObject({ steps: z.record(z.string(), z.looseObject({ brief: z.looseObject({ params: z.array(z.looseObject({ name: z.string(), secret: z.boolean().optional() })) }).optional() })) })) });
+
+/** A value that names a `${NAME}` slot: a secret's place, never a setting's own value. */
+const NAMES_SECRET = /\$\{[A-Za-z_][A-Za-z0-9_]*(:-[^}]*)?\}/;
+
+/**
+ * A start's params the Run dialog could offer again (`KeptValue`), and, by name only, the ones
+ * not kept because they are or name a secret: a param the plan marks secret or the start gives as
+ * a secret (`secret`), a value naming a `${NAME}` slot, or a value shaped like a credential
+ * (`TOKEN_SHAPES`). A value that is not one line of at most 1000 characters is not kept either.
+ */
+export function keptValues(params: Readonly<Record<string, string>>, secret: ReadonlySet<string>): { values: KeptValue[]; secrets: string[] } {
+  const values: KeptValue[] = [];
+  const secrets: string[] = [];
+  for (const [name, value] of Object.entries(params)) {
+    if (secret.has(name) || NAMES_SECRET.test(value) || TOKEN_SHAPES.some((t) => t.pattern.test(value))) {
+      secrets.push(name);
+      continue;
+    }
+    const v = KeptValue.safeParse({ name, value });
+    if (v.success) values.push(v.data);
+  }
+  return { values, secrets };
+}
+
+/**
+ * The names a start holds as secrets: the params its plan's agent steps mark secret, and the ones
+ * it gives as secrets. A plan this cannot read marks none; the value checks of `keptValues` still hold.
+ */
+export function secretNames(plan: unknown, secrets: Readonly<Record<string, string>> = {}): Set<string> {
+  const out = new Set(Object.keys(secrets));
+  const p = PlanParams.safeParse(plan);
+  if (p.success) for (const w of Object.values(p.data.workflows)) for (const st of Object.values(w.steps)) for (const x of st.brief?.params ?? []) if (x.secret === true) out.add(x.name);
+  return out;
+}
 
 /** The store of what this machine is set up with: one row per harness, one per secret. */
 export class SetupStore {
@@ -36,6 +87,8 @@ export class SetupStore {
         INSERT OR IGNORE INTO meta (k, v) VALUES ('schema', '${SCHEMA_VERSION}');
         CREATE TABLE IF NOT EXISTS harnesses (harness TEXT PRIMARY KEY, def TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS secrets (name TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS picks (project TEXT NOT NULL, repo TEXT NOT NULL, capability TEXT NOT NULL, plugin TEXT NOT NULL, PRIMARY KEY (project, repo, capability));
+        CREATE TABLE IF NOT EXISTS kept_values (project TEXT NOT NULL, repo TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (project, repo, name));
       `))();
       const v = (this.db.prepare("SELECT v FROM meta WHERE k = 'schema'").get() as { v: string } | undefined)?.v;
       if (v !== SCHEMA_VERSION) throw new Error(`The setup store ${path} has schema ${String(v)}; this engine reads schema ${SCHEMA_VERSION}.`);
@@ -74,6 +127,42 @@ export class SetupStore {
 
   removeSecret(name: string): boolean {
     return this.db.prepare('DELETE FROM secrets WHERE name = ?').run(name).changes > 0;
+  }
+
+  /** (P17-1) The plugin picked for each need of `project` on the repository `repo`, by capability. */
+  picks(project: string, repo: string): KeptPick[] {
+    return z.array(KeptPick).parse(this.db.prepare('SELECT capability, plugin FROM picks WHERE project = ? AND repo = ? ORDER BY capability').all(project, repo));
+  }
+
+  /** Whether the one-time fix `fix` was done on this store. */
+  fixDone(fix: string): boolean {
+    return this.db.prepare('SELECT 1 FROM meta WHERE k = ?').get(`fix:${fix}`) !== undefined;
+  }
+
+  /** Records the one-time fix `fix` as done, with what it did. */
+  markFixDone(fix: string, record: string): void {
+    this.db.prepare('INSERT OR IGNORE INTO meta (k, v) VALUES (?, ?)').run(`fix:${fix}`, record);
+  }
+
+  /** Keeps each pick, replacing the one kept for the same need; a need not picked now keeps its earlier pick. */
+  putPicks(project: string, repo: string, picks: readonly KeptPick[]): void {
+    const put = this.db.prepare('INSERT INTO picks (project, repo, capability, plugin) VALUES (?, ?, ?, ?) ON CONFLICT(project, repo, capability) DO UPDATE SET plugin = excluded.plugin');
+    this.db.transaction(() => {
+      for (const p of picks) put.run(project, repo, p.capability, p.plugin);
+    })();
+  }
+
+  /** (P17-1) Each repository setting's value at `project`'s last start on the repository `repo`, by name. */
+  values(project: string, repo: string): KeptValue[] {
+    return z.array(KeptValue).parse(this.db.prepare('SELECT name, value FROM kept_values WHERE project = ? AND repo = ? ORDER BY name').all(project, repo));
+  }
+
+  /** Keeps each value, replacing the one kept under the same name; a setting not given now keeps its earlier value. */
+  putValues(project: string, repo: string, values: readonly KeptValue[]): void {
+    const put = this.db.prepare('INSERT INTO kept_values (project, repo, name, value) VALUES (?, ?, ?, ?) ON CONFLICT(project, repo, name) DO UPDATE SET value = excluded.value');
+    this.db.transaction(() => {
+      for (const v of values) put.run(project, repo, v.name, v.value);
+    })();
   }
 
   close(): void {
@@ -166,6 +255,60 @@ export class Machine implements MachineSetup {
 
   removeSecret(name: string): boolean {
     return this.o.store.removeSecret(name);
+  }
+
+  /** (P17-1) The plugins the person picked for `project`'s needs on `repo`, at its last start there. */
+  picks(project: string, repo: string): KeptPick[] {
+    return this.o.store.picks(project, repo);
+  }
+
+  /** (P17-1) Keeps the plugin of each binding that names one: the person's pick, offered again at the next start. */
+  keepPicks(project: string, repo: string, bindings: readonly { capability: string; plugin?: string | undefined }[]): void {
+    this.o.store.putPicks(project, repo, bindings.flatMap((b) => (b.plugin === undefined ? [] : [{ capability: b.capability, plugin: b.plugin }])));
+  }
+
+  /** (P17-1) Each repository setting's value at `project`'s last start on `repo`. */
+  values(project: string, repo: string): KeptValue[] {
+    return this.o.store.values(project, repo);
+  }
+
+  /**
+   * (P17-1) Keeps each of a start's repository settings (its params) that the Run dialog could
+   * offer again: one line, at most 1000 characters, not empty, and never a secret (`keptValues`).
+   * An empty one keeps the earlier value. Answers the names it did not keep as secrets.
+   */
+  keepValues(project: string, repo: string, params: Readonly<Record<string, string>>, secret: ReadonlySet<string>): string[] {
+    const { values, secrets } = keptValues(params, secret);
+    this.o.store.putValues(project, repo, values);
+    return secrets;
+  }
+
+  /**
+   * (P17-1) Once per store: the picks and setting values of starts made before the engine kept
+   * them, read from the runs that used them (each run's `RunStarted`, oldest first, so the newest
+   * start's stays). A binding names its plugin from now on; an older one is read from the run's
+   * `use_<need>` setting. Answers how many picks and values it kept.
+   */
+  async seedPicks(starts: () => Promise<unknown[]>): Promise<{ picks: number; values: number }> {
+    const s = this.o.store;
+    const kept = { picks: 0, values: 0 };
+    if (s.fixDone(SEED_PICKS)) return kept;
+    for (const raw of await starts()) {
+      const r = Started.safeParse(raw);
+      if (!r.success) continue; // not a start the engine can read a pick from: nothing to carry
+      const { project, place, bindings, params, plan, secrets } = r.data;
+      const picks = bindings.flatMap((b) => {
+        const plugin = (b.plugin ?? params[needKey(b.capability)] ?? '').trim();
+        return plugin === '' ? [] : [{ capability: b.capability, plugin }];
+      });
+      const { values } = keptValues(params, secretNames(plan, secrets));
+      s.putPicks(project, place.repo, picks);
+      s.putValues(project, place.repo, values);
+      kept.picks += picks.length;
+      kept.values += values.length;
+    }
+    s.markFixDone(SEED_PICKS, JSON.stringify(kept));
+    return kept;
   }
 
   /**

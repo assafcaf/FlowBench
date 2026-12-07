@@ -15,7 +15,7 @@ import { basename } from 'node:path';
 import { Author, harnessName, type EngineEvent, type InstallAnswer, type MachineReadiness, type PreflightAnswer, type ReadinessAsk } from '@flowbench/contracts';
 import { fold, inFlight } from '@flowbench/engine';
 import { planContinue, whyNotContinue } from '@flowbench/run-view';
-import { COMPILER_VERSION, CONFIG_PATH, addMissingKeys, applySet, needHint, providersOf, runBindings, envValue, compile, runPlan, resolveTargets, runHarnesses, validate, pluginEnv } from '@flowbench/core';
+import { COMPILER_VERSION, CONFIG_PATH, addMissingKeys, applySet, providersOf, runBindings, envValue, compile, runPlan, resolveTargets, runHarnesses, validate, pluginEnv } from '@flowbench/core';
 import { KIT } from '@flowbench/kit';
 import type { FileTree, Manifest, WorkflowFile } from '@flowbench/schema';
 import { git, gitInfo } from './git.js';
@@ -115,7 +115,7 @@ export type EngineStart = (o: {
   inputs: Record<string, string>;
   params: Record<string, string>;
   /** The capabilities the run's steps need, bound to the servers of the plugins the repo picked (engine/1 `Binding`). */
-  bindings: Array<{ capability: string; servers: string[] }>;
+  bindings: Array<{ capability: string; servers: string[]; plugin?: string }>;
   /** The workflow the person ran (a root one). */
   workflow?: string;
   /** The commit the run starts from (the plan's); the folder's HEAD when absent. */
@@ -136,7 +136,7 @@ export type EnginePreflight = (o: {
   version: number;
   workflow?: string;
   at: string;
-  bindings: Array<{ capability: string; servers: string[] }>;
+  bindings: Array<{ capability: string; servers: string[]; plugin?: string }>;
   dress?: { set?: Record<string, string>; replace?: boolean };
 }) => Promise<PreflightAnswer>;
 
@@ -324,11 +324,9 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
       plan.settings = out.settings.map((k) => {
         const need = m.params.find((p) => p.name === k && p.need);
         if (need?.need) {
-          // a step's need: pick the plugin, with the one the repo already points at preselected
+          // a step's need: pick the plugin; only the person's own earlier pick is preselected (P17-1, below)
           const choices = providersOf(doc, need.need).filter((p) => !need.choices || need.choices.includes(p.name));
-          const mcp = git(dir, ['show', `${commit}:.mcp.json`]);
-          const hint = needHint(choices, { ...(mcp.code === 0 ? { mcpJson: mcp.stdout } : {}), remotes: git(dir, ['remote', '-v']).stdout.split('\n').map((l) => l.split(/\s+/)[1] ?? '').filter(Boolean) });
-          return { name: k, need: need.need, choices: choices.map((p) => ({ name: p.name, description: p.description })), ...(hint ? { hint } : {}) };
+          return { name: k, need: need.need, choices: choices.map((p) => ({ name: p.name, description: p.description })) };
         }
         const d = doc.params?.find((p) => p.name === k)?.description;
         return { name: k, ...(d ? { description: d } : {}) };
@@ -347,17 +345,21 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
       fail('start', 'Only a published version of a project can run.', fixOf('Save a version in the editor.', 'workflow'));
       return finish();
     }
-    const picks = runBindings(doc, (k) => envValue(out.cfg, k));
+    const project = body.project;
+    const version = body.version;
+    const preflight = o.preflight;
+    const ask = (bindings: ReturnType<typeof runBindings>['bindings']) => preflight({ dir, project, version, workflow: body.workflow, at: commit, bindings, ...dressOf(set, body.replace) });
     try {
-      pre = await o.preflight({
-        dir,
-        project: body.project,
-        version: body.version,
-        workflow: body.workflow,
-        at: commit,
-        bindings: picks.bindings,
-        ...dressOf(set, body.replace),
-      });
+      pre = await ask(runBindings(doc, (k) => envValue(out.cfg, k)).bindings);
+      // P17-1: the plugin the person picked for each need, and the value they gave each setting, at
+      // this project's last start here are offered again (the asked setting's hint), and the check
+      // runs with them, so what the run's agents will hold is listed for the run about to start.
+      // Nothing else is preselected: a guess from the repository is never a pick
+      const kept = keptPicks(pre.picks, pre.values, plan.settings);
+      if (kept.size > 0) {
+        plan.settings = (plan.settings ?? []).map((x) => (kept.has(x.name) ? { ...x, hint: kept.get(x.name) ?? '' } : x));
+        pre = await ask(runBindings(doc, (k) => envValue(out.cfg, k) || kept.get(k)).bindings);
+      }
     } catch (e) {
       fail('check', `FlowBench could not check ${plan.folderName}: ${(e as Error).message}`, fixOf('Check that FlowBench is running.', 'look'));
       return finish();
@@ -636,6 +638,25 @@ function continueAct(why: string): UpdatePlan['act'] {
   if (/Stop it first/.test(why)) return 'stop';
   if (/look again/i.test(why)) return 'look';
   return undefined;
+}
+
+/**
+ * (P17-1) What was kept that answers an asked setting, by setting name: for a need (`use_<need>`)
+ * the kept pick, only when it is still one of that need's choices (a plugin since taken out of the
+ * Library is not offered); for any other setting its kept value. A need's setting never takes a
+ * kept value: only a pick answers it.
+ */
+export function keptPicks(picks: readonly { capability: string; plugin: string }[] | undefined, values: readonly { name: string; value: string }[] | undefined, settings: LaunchPlan['settings']): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const p of picks ?? []) {
+    const asked = settings?.find((x) => x.need === p.capability);
+    if (asked?.choices?.some((c) => c.name === p.plugin)) out.set(asked.name, p.plugin);
+  }
+  for (const v of values ?? []) {
+    const asked = settings?.find((x) => x.name === v.name);
+    if (asked !== undefined && asked.need === undefined) out.set(asked.name, v.value);
+  }
+  return out;
 }
 
 /** A start's `dress`: the settings the dress may write into a config.env it makes (the Compiler's `set` keys) and the replace choice; nothing when neither. */

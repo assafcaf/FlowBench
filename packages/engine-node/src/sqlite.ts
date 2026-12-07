@@ -209,6 +209,19 @@ export class SqliteLogStore implements LogStore {
     return settle(() => this.db.prepare('SELECT 1 FROM events WHERE run = ? UNION ALL SELECT 1 FROM imports WHERE run = ? LIMIT 1').get(runId, runId) !== undefined);
   }
 
+  /**
+   * (P17-1) Every run's first line (its `RunStarted`), oldest first, as stored: parsed JSON, not yet
+   * proven. Imported runs are left out: they never ran here.
+   */
+  starts(): Promise<unknown[]> {
+    return settle(() =>
+      this.db
+        .prepare("SELECT body FROM events WHERE seq = 1 AND type = 'RunStarted' AND run NOT IN (SELECT run FROM imports) ORDER BY at, run")
+        .all()
+        .map((row): unknown => JSON.parse(proven(BodyRow, row, 'a run\'s first line').body)),
+    );
+  }
+
   /** The run's lines as stored. Each is parsed JSON, not yet proven: the engine proves it. */
   load(runId: string): Promise<readonly unknown[]> {
     return settle(() => this.select.all(runId).map((row): unknown => JSON.parse(proven(BodyRow, row, `a line of run ${runId}`).body)));

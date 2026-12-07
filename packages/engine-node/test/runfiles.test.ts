@@ -8,7 +8,7 @@ import { existsSync, lstatSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { RunFilesOnBranch, type Run } from '@flowbench/engine';
 import { describe, expect, it } from 'vitest';
-import { SOURCE_REMOTE, SqliteLogStore, Workspace, holdRunFiles, mirrorBranch, nodeWorkers, runFilesOn, type TurnRunner } from '../src/index.js';
+import { SqliteLogStore, Workspace, holdRunFiles, mirrorBranch, nodeWorkers, runFilesOn, type TurnRunner } from '../src/index.js';
 import { TOOLS, agent, pinOf, plan, present, repo, runWith, sh, tmp } from './support.js';
 
 const DANA = { name: 'Dana Q', email: 'dana@example.com' };
@@ -147,7 +147,6 @@ describe("FlowBench's run files on a branch of the run (ADR-0049 amendment 2)", 
     const p = repo();
     const source = tmp('fb-source-');
     sh(source, 'init', '-q', '--bare');
-    sh(p.dir, 'remote', 'add', SOURCE_REMOTE, source);
     sh(p.dir, 'checkout', '-q', '-b', 'flowbench/r1');
     mkdirSync(join(p.dir, '.work'), { recursive: true });
     writeFileSync(join(p.dir, '.work', 'x.md'), 'x\n');

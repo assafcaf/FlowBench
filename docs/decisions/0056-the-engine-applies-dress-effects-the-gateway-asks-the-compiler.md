@@ -15,7 +15,7 @@ A first version committed the dress as the run branch's first commit. Then every
 
 ## Decision
 
-1. **The engine keeps its own clone** of each repository, bare, at `<engine data>/clones/<repo>.git`. At every read and start it fetches the person's branches into its own branches and their tags, never with `--prune`, and keeps the person's `flowbench/` branches apart (under `refs/source/flowbench/`) so a fetch never moves a run's branch back. It copies the person's remotes (fetch and push addresses) and their user name and e-mail, so a workflow script that pushes to `origin` or names the base branch works as it did.
+1. **The engine keeps its own clone** of each repository, bare, at `<engine data>/clones/<repo>.git`. At every read and start it fetches the person's branches into its own branches and their tags, never with `--prune`, and keeps the person's `flowbench/` branches apart (under `refs/source/flowbench/`) so a fetch never moves a run's branch back. It copies their user name and e-mail, so a commit in a run is by whom it would be. (It no longer copies their remotes: since ADR-0048 amendment 3 the clone can push nowhere, and the only way a run's commits leave is the engine's own mirror.)
 2. **The Gateway plans, the engine applies.**
    1. `POST /v1/repos/read` (engine-api/1.11): the engine fetches, then answers the lock files, the base-copy folders and the paths asked, at a branch or commit, read from git objects (never a working tree).
    2. The Gateway asks the Compiler `dress.reads`, reads those paths, then `dress.plan`, pinned to the harness hash the version was published with (finding F3).

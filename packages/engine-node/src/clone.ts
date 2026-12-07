@@ -10,9 +10,14 @@
  *   branches, which live here, and a fetch must never move one back. The person's copies of them
  *   (mirrors, and branches of runs made before ADR-0048) are fetched into `refs/source/flowbench/*`,
  *   so a run that continues an old one has its commits.
- * - The clone carries the person's remotes (their URLs) and their repository's own identity, so a
- *   workflow's script that pushes to `origin`, or commits, does what it did in their checkout.
- * - The source is reached as the remote `flowbench-source`, which no workflow names.
+ * - The clone carries their repository's own identity, so a commit in a run is by whom it would be.
+ * - **It cannot push anywhere (ADR-0048 amendment 3, QA P15-6).** It has no remotes (the source is
+ *   fetched by its path), `push.default=nothing`, no credential helper, and every push URL is
+ *   rewritten to a scheme git has no helper for (`pushInsteadOf` with an empty prefix matches every
+ *   URL: https, ssh, scp-style `host:path`, a local path). So an agent's or a script's
+ *   `git push <anything>` from the run's checkout or worktrees fails with git's own words. The only
+ *   way a run's commits leave is the engine's own mirror, a fetch run in the person's repository
+ *   (`mirrorBranch`), which reads the clone and never pushes from it.
  *
  * Every git move is one command with an argument list (SE3), bounded (W9), and a failure names
  * what failed (R6).
@@ -22,8 +27,18 @@ import { dirname, join } from 'node:path';
 import { gitOk, gitSaid, git as machineGit, type Git } from './git.js';
 import { holdRunFiles } from './runfiles.js';
 
-/** The remote the clone fetches the person's repository from. */
-export const SOURCE_REMOTE = 'flowbench-source';
+/** ADR-0048 amendment 3: the scheme every push from the clone is rewritten to; git has no helper for it, so the push fails. */
+export const NO_PUSH = 'flowbench-no-push://';
+/**
+ * The git settings that make the clone unable to push (ADR-0048 amendment 3): set on every sync, so
+ * a clone made before them gets them too. Its worktrees (the run's checkout and attempts) share them.
+ */
+export const NO_PUSH_CONFIG: ReadonlyArray<readonly [string, string]> = [
+  [`url.${NO_PUSH}.pushInsteadOf`, ''],
+  ['push.default', 'nothing'],
+  // an empty helper clears the helpers of every wider scope: no credential is ever offered
+  ['credential.helper', ''],
+];
 /** Where the person's copies of run branches are, in the clone. */
 export const SOURCE_RUNS = 'refs/source/flowbench/';
 /** Settings of the person's repository the clone copies, so commits and pushes in a run do what they do there. */
@@ -83,17 +98,10 @@ export function syncClone(source: string, clone: string, run: Git = machineGit):
       mkdirSync(dirname(clone), { recursive: true });
       await gitOk(run, dirname(clone), ['init', '--bare', '-q', clone], `Could not make the engine's clone ${clone}`);
     }
-    // the person's remotes, by URL: a workflow's `git push origin` reaches what it reached in their checkout
-    const theirs = (await localConfig(run, source, '^remote\\.')).filter(([k]) => /^remote\.[^.]+(\..+)?\.(url|pushurl)$/.test(k) && !k.startsWith(`remote.${SOURCE_REMOTE}.`));
-    const ours = (await localConfig(run, clone, '^remote\\.')).filter(([k]) => !k.startsWith(`remote.${SOURCE_REMOTE}.`));
-    for (const name of new Set(ours.map(([k]) => k.split('.')[1] ?? ''))) {
-      if (name !== '' && !theirs.some(([k]) => k.startsWith(`remote.${name}.`))) await gitOk(run, clone, ['remote', 'remove', name], `Could not drop the remote ${name} from ${clone}`);
-    }
-    for (const [k, v] of theirs) {
-      await gitOk(run, clone, ['config', '--replace-all', k, v], `Could not set ${k} in ${clone}`);
-      const name = /^remote\.(.+)\.url$/.exec(k)?.[1];
-      if (name !== undefined) await gitOk(run, clone, ['config', '--replace-all', `remote.${name}.fetch`, `+refs/heads/*:refs/remotes/${name}/*`], `Could not set how ${clone} fetches ${name}`);
-    }
+    // ADR-0048 amendment 3: no remotes (a clone made before kept the person's, and the source's), and no push can leave
+    const remotes = new Set((await localConfig(run, clone, '^remote\\.')).map(([k]) => /^remote\.(.+)\.[^.]+$/.exec(k)?.[1] ?? ''));
+    for (const name of remotes) if (name !== '') await gitOk(run, clone, ['remote', 'remove', name], `Could not drop the remote ${name} from ${clone}`);
+    for (const [k, v] of NO_PUSH_CONFIG) await gitOk(run, clone, ['config', '--replace-all', k, v], `Could not set ${k} in ${clone}`);
     for (const key of COPIED) {
       const [found] = (await localConfig(run, source, `^${key.replace('.', '\\.')}$`)).map(([, v]) => v);
       if (found !== undefined) await gitOk(run, clone, ['config', key, found], `Could not set ${key} in ${clone}`);
@@ -103,11 +111,10 @@ export function syncClone(source: string, clone: string, run: Git = machineGit):
         if (r.code !== 0 && r.code !== 5) throw new Error(`Could not clear ${key} in ${clone}: ${gitSaid(r)}`);
       }
     }
-    await gitOk(run, clone, ['config', `remote.${SOURCE_REMOTE}.url`, source], `Could not point ${clone} at ${source}`);
-    // no --prune: it would take the runs' own branches, which the source does not have, for stale ones
-    await gitOk(run, clone, ['fetch', '-q', '--update-head-ok', '--no-write-fetch-head', SOURCE_REMOTE, '+refs/heads/*:refs/heads/*', '^refs/heads/flowbench/*', '+refs/tags/*:refs/tags/*'], `Could not fetch ${source} into the engine's clone`);
+    // the source by its path, never a remote; no --prune: it would take the runs' own branches, which the source does not have, for stale ones
+    await gitOk(run, clone, ['fetch', '-q', '--no-prune', '--update-head-ok', '--no-write-fetch-head', '--', source, '+refs/heads/*:refs/heads/*', '^refs/heads/flowbench/*', '+refs/tags/*:refs/tags/*'], `Could not fetch ${source} into the engine's clone`);
     // a negative refspec holds for the whole fetch, so the person's copies of run branches come in a second one
-    await gitOk(run, clone, ['fetch', '-q', '--no-write-fetch-head', SOURCE_REMOTE, `+refs/heads/flowbench/*:${SOURCE_RUNS}*`], `Could not fetch the run branches of ${source} into the engine's clone`);
+    await gitOk(run, clone, ['fetch', '-q', '--no-prune', '--no-tags', '--no-write-fetch-head', '--', source, `+refs/heads/flowbench/*:${SOURCE_RUNS}*`], `Could not fetch the run branches of ${source} into the engine's clone`);
     return clone;
   });
 }
@@ -165,16 +172,18 @@ export async function readAt(clone: string, commit: string, paths: readonly stri
 }
 
 /**
- * Push the run branch `branch` from the clone to the person's repository, under the same name
+ * Show the run branch `branch` in the person's repository, under the same name
  * (`refs/heads/flowbench/…`, ADR-0048 item 6). It is the platform's ref there: it is moved to the
- * run branch's head whatever it held. A source that is the clone's own folder has it already.
- * Given the run's `base`, a branch that tracks FlowBench's run files is never pushed: the effect
- * that moved it stops naming them (ADR-0049 amendment 2).
+ * run branch's head whatever it held. It is a fetch run in the person's repository from the
+ * clone's path (ADR-0048 amendment 3): the clone itself never pushes, and nothing else of the
+ * person's repository moves (no tags, no pruning, no FETCH_HEAD, no garbage collection).
+ * Given the run's `base`, a branch that tracks FlowBench's run files is never mirrored: the
+ * effect that moved it stops naming them (ADR-0049 amendment 2).
  */
 export async function mirrorBranch(clone: string, source: string, branch: string, run: Git = machineGit, base?: string): Promise<void> {
   if (!branch.startsWith('flowbench/')) throw new Error(`Only a run's own branch is mirrored; ${branch} is not under flowbench/.`);
   if (base !== undefined) await holdRunFiles(clone, base, `refs/heads/${branch}`, branch, run);
-  await gitOk(run, clone, ['push', '-q', '--force', '--no-verify', SOURCE_REMOTE, `refs/heads/${branch}:refs/heads/${branch}`], `Could not show the run branch ${branch} in ${source}`);
+  await gitOk(run, source, ['-c', 'gc.auto=0', 'fetch', '-q', '--no-tags', '--no-prune', '--no-write-fetch-head', '--no-recurse-submodules', '--', clone, `+refs/heads/${branch}:refs/heads/${branch}`], `Could not show the run branch ${branch} in ${source}`);
 }
 
 /**

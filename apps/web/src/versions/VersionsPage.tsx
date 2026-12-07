@@ -19,6 +19,7 @@ import { MiniGraph } from '../home/MiniGraph';
 import { blockSummary, diffDocs, type DocDiff, type Mark, type WorkflowDiff } from './diff';
 import './versions.css';
 import { asShown } from '../store/names';
+import { InstallHarness } from './InstallHarness';
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const MARK_WORD: Record<Mark, string> = { added: 'Added', removed: 'Removed', changed: 'Changed', same: 'Same' };
@@ -148,6 +149,7 @@ function ChangeStrip({ diff }: { diff: DocDiff }) {
 
 export function VersionPage({ n, vs }: { n: number; vs?: number | undefined }) {
   const list = useVersions();
+  const [installing, setInstalling] = useState(false);
   const v = versionOf(list, n);
   const base = vs !== undefined ? versionOf(list, vs) : v ? versionBefore(list, v.n) : undefined;
   const diff = useMemo(() => (v && base ? diffDocs(base.doc, v.doc) : undefined), [v, base]);
@@ -179,9 +181,13 @@ export function VersionPage({ n, vs }: { n: number; vs?: number | undefined }) {
           <>
             {list.length > 1 ? <ComparePicker list={list} b={v.n} {...(base ? { a: base.n } : {})} /> : null}
             {!latest ? <OpenAsDraft n={v.n} /> : null}
+            <button type="button" className="fb-btn is-small is-quiet" aria-expanded={installing} title="Put this version's harness on its own branch of a repository, for Claude Code used directly" onClick={() => setInstalling((x) => !x)}>
+              <Icon name="branch" size={14} /> Install harness
+            </button>
           </>
         }
       />
+      {installing ? <InstallHarness n={v.n} onClose={() => setInstalling(false)} /> : null}
       {diff ? <DiffView diff={diff} doc={v.doc} /> : <Snapshot doc={v.doc} />}
     </div>
   );

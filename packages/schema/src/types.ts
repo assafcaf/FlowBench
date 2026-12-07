@@ -779,6 +779,8 @@ export interface DressLock {
   /** Lines we appended to .gitattributes (LF for the managed files). Absent in an older lock,
    *  and when the harness has no such lines and none were added before. */
   gitattributes?: { added: string[]; created: boolean };
+  /** An installed harness only (part 2b): whose it is, by ids. A run's dress never writes it. */
+  installed?: { project: string; workflow: string; version: number };
 }
 
 /** What the planner needs to know about a target repo. Read by the CLI / bin/dress.mjs (from

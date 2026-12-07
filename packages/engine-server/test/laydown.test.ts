@@ -168,6 +168,33 @@ describe('what the Run dialog asks the engine (engine-api/1.11)', () => {
     }
   });
 
+  it('installs a harness as one commit on its flowbench/install- branch, from the clone, mirrored; the person\'s repository is as it was but for that branch (engine-api 1.15)', async () => {
+    const c = clone();
+    writeFileSync(join(c.dir, 'README.md'), 'being edited\n');
+    const before = stateOf(c.dir);
+    const e = await engine({ clone: c });
+    try {
+      const author = { name: 'Dana', email: 'dana@example.invalid' };
+      const body = { repo: 'demo', branch: 'flowbench/install-p1-mini-v3', at: c.base, dress: dress(), message: 'Install mini v3', author };
+      const r = await e.post('/v1/repos/install', body);
+      expect(r).toMatchObject({ status: 200, body: { repo: 'demo', branch: 'flowbench/install-p1-mini-v3', made: true } });
+      const made = (r.body as { commit: string }).commit;
+      expect(sh(c.dir, 'rev-parse', 'flowbench/install-p1-mini-v3').trim()).toBe(made);
+      expect(sh(c.dir, 'log', '-1', '--format=%an|%cn|%P', made).trim()).toBe(`Dana|FlowBench|${c.base}`);
+      expect(stateOf(c.dir)).toEqual(before);
+      // planned against the old head: the branch moved, plan again
+      expect(await e.post('/v1/repos/install', body)).toMatchObject({ status: 409, body: { code: 'conflict' } });
+      // the same harness on the branch's head: nothing to commit
+      expect((await e.post('/v1/repos/install', { ...body, at: made })).body).toMatchObject({ commit: made, made: false });
+      // a hash that is not the effects', a branch outside flowbench/install-
+      expect((await e.post('/v1/repos/install', { ...body, dress: { ...dress(), hash: `sha256:${'0'.repeat(64)}` } })).body).toMatchObject({ code: 'invalid' });
+      expect((await e.post('/v1/repos/install', { ...body, branch: 'main' })).status).toBe(400);
+      expect(sh(c.dir, 'rev-parse', 'main').trim()).toBe(c.base);
+    } finally {
+      await e.close();
+    }
+  });
+
   it('refuses what is not a read or a check, before anything is fetched', async () => {
     const e = await engine();
     try {

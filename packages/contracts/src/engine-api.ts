@@ -10,7 +10,7 @@
 import { z } from 'zod';
 import { Actor, type ErrorCode } from './envelope.js';
 import { RepoPath, RepoSnapshot } from './compiler.js';
-import { Binding, EngineCommands } from './engine.js';
+import { Author, Binding, DRESS_LIMITS, EngineCommands, StartDress } from './engine.js';
 import { RunPlanSchema } from './runplan.js';
 import { VERSIONS } from './versions.gen.js';
 
@@ -207,6 +207,39 @@ export const RepoReadAnswer = z.strictObject({
   snapshot: RepoSnapshot,
 });
 export type RepoReadAnswer = z.infer<typeof RepoReadAnswer>;
+
+/** The branch an installed harness is built on (part 2b): `flowbench/install-` and the workflow's ids, one segment each. */
+export const INSTALL_BRANCH = /^flowbench\/install-[A-Za-z0-9._-]{1,200}$/;
+
+/**
+ * `POST /v1/repos/install` (engine-api 1.15, part 2b, Install harness): the engine makes one commit
+ * in its own clone on `branch`, `at` (the commit the plan read) with `dress.effects` applied, and
+ * shows the branch in the person's repository through the same mirror as a run's branch. Nothing
+ * is written to the person's working tree or to any other branch. A `branch` that exists must be
+ * at `at` (else a conflict: plan again). The author is the person (as given, else the repository's
+ * own git settings); the committer is FlowBench. `made` is false when the commit would change
+ * nothing: the branch is then left at `at`.
+ */
+export const RepoInstall = z
+  .strictObject({
+    repo: z.string().min(1).max(200),
+    branch: z.string().max(250).regex(INSTALL_BRANCH, 'an install branch is flowbench/install-<workflow>'),
+    at: z.string().regex(/^([0-9a-f]{40}|[0-9a-f]{64})$/, 'a full commit id'),
+    dress: StartDress,
+    message: z.string().min(1).max(DRESS_LIMITS.messageChars),
+    author: Author.optional(),
+  })
+  .meta({ direction: 'command' });
+export type RepoInstall = z.infer<typeof RepoInstall>;
+export type RepoInstallInput = z.input<typeof RepoInstall>;
+export const RepoInstallAnswer = z.strictObject({
+  repo: z.string().min(1),
+  branch: z.string().min(1),
+  /** The branch's head now: the commit made, or `at` when it changed nothing. */
+  commit: z.string().regex(/^([0-9a-f]{40}|[0-9a-f]{64})$/),
+  made: z.boolean(),
+});
+export type RepoInstallAnswer = z.infer<typeof RepoInstallAnswer>;
 
 /**
  * `POST /v1/check` (1.7, ADR-0048 item 3): whether this engine can start a run of `plan` on `repo`

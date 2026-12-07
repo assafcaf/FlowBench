@@ -11,7 +11,7 @@ import { openCompiler } from '@flowbench/compiler';
 import { fail, ok, type RequestEnvelope, type Result, type RunPlanContract, type WorkflowDocument } from '@flowbench/contracts';
 import { KIT } from '@flowbench/kit';
 import { describe, expect, it } from 'vitest';
-import { overlay, type CompilerPort, type RunnableVersion } from '../src/index.js';
+import { installBranch, overlay, type CompilerPort, type RunnableVersion } from '../src/index.js';
 import { TableRegistry, V1, clone, folderOf, newKey, world, type World } from './support.js';
 
 const git = (cwd: string, ...args: string[]): string => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8' }).trim();
@@ -269,6 +269,82 @@ describe('the dress of a run (ADR-0056, GW19)', () => {
     } finally {
       await w.close();
     }
+  });
+});
+
+describe('Install harness (gateway/1.12, GW20)', () => {
+  const ME = { name: 'Dana', email: 'dana@example.invalid' };
+
+  it('installs the installable harness as one commit on its own branch; again is nothing; the person’s repository moves no other ref', async () => {
+    const repo = clone();
+    writeFileSync(join(repo.dir, 'mine.txt'), 'not committed\n');
+    const w = await world({ hold: true, repo, compiler, registry: registryOf({ p1: mini }) });
+    try {
+      const s = await w.signIn('assaf');
+      const before = look(repo.dir);
+      const branch = installBranch('p1', mini.root, 1);
+      const a = await w.call('/v1/installs', { method: 'POST', session: s, body: { project: 'p1', version: 1, repo: 'demo', at: 'main', author: ME } });
+      expect(a.status, JSON.stringify(a.body)).toBe(200);
+      expect(a.body).toMatchObject({ ok: true, branch, made: true, conflicts: [], blockers: [] });
+      const commit = (a.body as { commit: string }).commit;
+      expect(git(repo.dir, 'rev-parse', branch)).toBe(commit);
+      expect(git(repo.dir, 'log', '-1', '--format=%an|%cn|%P', branch)).toBe(`Dana|FlowBench|${repo.base}`);
+      // the installable form, not the pin's
+      const pin = published('p1', mini).harness;
+      expect(`sha256:${(a.body as { harness: { hash: string } }).harness.hash}`).not.toBe(pin);
+      expect(look(repo.dir)).toEqual(before);
+
+      const again = await w.call('/v1/installs', { method: 'POST', session: s, body: { project: 'p1', version: 1, repo: 'demo', at: 'main', author: ME } });
+      expect(again.body).toMatchObject({ ok: true, branch, commit, made: false });
+      expect((await w.call('/v1/installs', { method: 'GET', session: s })).status).toBe(405);
+      expect((await w.call('/v1/installs', { method: 'POST', session: s, body: { project: 'p1' } })).status).toBe(400);
+    } finally {
+      await w.close();
+    }
+  });
+
+  it('a file of the person’s in the harness’s place stops it, naming it, and nothing is written', async () => {
+    const repo = clone();
+    const w = await world({ hold: true, repo, compiler, registry: registryOf({ p1: mini }) });
+    try {
+      const s = await w.signIn('assaf');
+      const first = (await w.call('/v1/runs/preflight', { method: 'POST', session: s, body: { project: 'p1', version: 1, repo: 'demo', at: 'main' } })).body as Preflight;
+      const owned = first.dress?.files.find((f) => f.action === 'create' && !f.path.startsWith('.flowbench/'))?.path ?? '';
+      mkdirSync(dirname(join(repo.dir, owned)), { recursive: true });
+      writeFileSync(join(repo.dir, owned), 'theirs\n');
+      git(repo.dir, 'add', owned);
+      git(repo.dir, 'commit', '-qm', 'theirs');
+      const a = await w.call('/v1/installs', { method: 'POST', session: s, body: { project: 'p1', version: 1, repo: 'demo', at: 'main', author: ME } });
+      expect(a.body).toMatchObject({ ok: false, conflicts: [{ path: owned }] });
+      expect((a.body as { commit?: string }).commit).toBeUndefined();
+      expect(git(repo.dir, 'branch', '--list', 'flowbench/*')).toBe('');
+    } finally {
+      await w.close();
+    }
+  });
+
+  it('says what stops it: no Compiler, a version that is not published, a repository the engine does not have', async () => {
+    const none = await world({ hold: true });
+    try {
+      const s = await none.signIn('assaf');
+      expect((await none.call('/v1/installs', { method: 'POST', session: s, body: { project: 'p1', version: 1, repo: 'demo', at: 'main' } })).body).toMatchObject({ code: 'unavailable', message: expect.stringContaining('no Compiler') as string });
+    } finally {
+      await none.close();
+    }
+    const repo = clone();
+    const w = await world({ hold: true, repo, compiler, registry: registryOf({ p1: mini }) });
+    try {
+      const s = await w.signIn('assaf');
+      expect((await w.call('/v1/installs', { method: 'POST', session: s, body: { project: 'p9', version: 1, repo: 'demo', at: 'main' } })).status).toBeGreaterThanOrEqual(400);
+      expect((await w.call('/v1/installs', { method: 'POST', session: s, body: { project: 'p1', version: 1, repo: 'elsewhere', at: 'main' } })).status).toBeGreaterThanOrEqual(400);
+    } finally {
+      await w.close();
+    }
+  });
+
+  it('names the branch by ids, one git-safe segment each', () => {
+    expect(installBranch('p1', 'mini', 3)).toBe('flowbench/install-p1-mini-v3');
+    expect(installBranch('my proj', 'a/b', 2)).toBe('flowbench/install-my-proj-a-b-v2');
   });
 });
 

@@ -135,6 +135,10 @@ export async function runsRoute(
       json(res, 200, { ok: true, plan: await launcher.plan(await body()) });
       return true;
     }
+    if (launcher && rest === '/install' && method === 'POST') {
+      json(res, 200, { ok: true, install: await launcher.install(await body()) });
+      return true;
+    }
     if (launcher && rest === '/launch' && method === 'POST') {
       json(res, 200, await launcher.launch(await body()));
       return true;

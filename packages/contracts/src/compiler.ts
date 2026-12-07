@@ -127,6 +127,19 @@ export type HarnessFile = z.infer<typeof HarnessFile>;
 /* ─────────── what a dressed repository holds (the snapshot an applier reads) ─────────── */
 
 /**
+ * Whose installed harness a repository holds (part 2b, Install harness): ids, never names, so two
+ * projects that share a name never take each other's harness for their own (bug n).
+ */
+export const Installed = z.strictObject({
+  /** The project the version belongs to (its id). */
+  project: z.string().min(1).max(64),
+  /** The workflow installed (the version's root workflow, by id). */
+  workflow: z.string().min(1).max(200),
+  version: z.number().int().positive(),
+});
+export type Installed = z.infer<typeof Installed>;
+
+/**
  * A dressed repository's lock, `flowbench.lock/v1` or `/v2`, as far as every reader relies on it.
  * The rest is kept as written, so comparing it with the next lock compares what the repo holds.
  */
@@ -147,6 +160,8 @@ export const DressLock = z.looseObject({
   claudeMd: z.looseObject({ path: RepoPath, block: z.string(), sha256: z.string(), created: z.boolean() }).exactOptional(),
   gitignore: z.looseObject({ added: z.array(z.string()), created: z.boolean() }),
   gitattributes: z.looseObject({ added: z.array(z.string()), created: z.boolean() }).exactOptional(),
+  /** An installed harness only (compiler 1.2): whose it is. A run's dress never writes it. */
+  installed: Installed.exactOptional(),
 });
 export type DressLock = z.infer<typeof DressLock>;
 
@@ -250,6 +265,19 @@ export const CompilerQueries = {
    * expects (the one its version was published with); another one is refused, never dressed.
    */
   'dress.plan': z.strictObject({ ...Compile, harness: DocHash, repo: RepoSnapshot, options: DressOptions }),
+  /**
+   * The installable harness (compiler-spec §2, part 2b): the harness for Claude Code used directly,
+   * its tool servers in `.mcp.json`. Its own artifact with its own hash, never compared with a pin:
+   * `harness` pins the version (the document must still compile to the harness it was published
+   * with), then the installable form is compiled. `install.reads` is `dress.reads` for it.
+   */
+  'install.reads': z.strictObject({ ...Compile, harness: DocHash, locks: RepoSnapshot.shape.locks }),
+  /**
+   * How to install the installable harness on a repository: `dress.plan` for it, with `installed`
+   * written into the lock. A repository whose lock is another project's installed harness is a
+   * blocker, whatever its name.
+   */
+  'install.plan': z.strictObject({ ...Compile, harness: DocHash, installed: Installed, repo: RepoSnapshot, options: DressOptions }),
   /** How to take a harness off a repository: every file it wrote, merge it made and line it added. */
   'undress.plan': z.strictObject({ repo: RepoSnapshot, options: DressOptions }),
 } as const;
@@ -298,6 +326,8 @@ export const CompilerAnswers = {
   'harness.compile': z.discriminatedUnion('runnable', [HarnessCompiled, NotCompiled]),
   'dress.reads': z.discriminatedUnion('runnable', [DressReads.extend({ runnable: z.literal(true) }), NotCompiled]),
   'dress.plan': z.discriminatedUnion('runnable', [DressAnswer.extend({ runnable: z.literal(true) }), NotCompiled]),
+  'install.reads': z.discriminatedUnion('runnable', [DressReads.extend({ runnable: z.literal(true) }), NotCompiled]),
+  'install.plan': z.discriminatedUnion('runnable', [DressAnswer.extend({ runnable: z.literal(true) }), NotCompiled]),
   'undress.plan': DressAnswer,
 } as const satisfies Record<CompilerQueryType, z.ZodType>;
 

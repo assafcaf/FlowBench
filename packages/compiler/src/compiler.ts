@@ -38,7 +38,7 @@ import {
   type DressOptions as DressOptionsBody,
   type WorkflowDocument,
 } from '@flowbench/contracts';
-import { COMPILER_VERSION, compile, harnessTargets, planDress, planUndress, runPlan } from '@flowbench/core';
+import { COMPILER_VERSION, compile, harnessTargets, planDress, planUndress, runPlan, sha256Hex } from '@flowbench/core';
 import type { DressPlan, FileTree, KitFiles, TargetSnapshot } from '@flowbench/schema';
 import type { z } from 'zod';
 import { docBeyondBounds, snapshotBeyondBounds } from './bounds.js';
@@ -83,6 +83,12 @@ type Planned = Omit<CompilerAnswer<'undress.plan'>, 'lock'> & { lock: DressPlan[
 type Built = { ok: true; tree: FileTree; source: string; targets: string[]; warnings: ReturnType<typeof problemsOf> } | { ok: false; not: NotCompiled };
 
 const sha = (hex: string): string => `sha256:${hex}`;
+
+/** The installable harness's own hash (compiler-spec §2): over its file tree's hash, under its own name, so it never equals a pin. */
+export const installableHash = (treeHex: string): string => sha256Hex(`flowbench.installable/v1\n${treeHex}`);
+
+/** Which harness a document compiles to: the one a run dresses (under the pin), or the installable one (compiler-spec §2). */
+type Form = 'run' | 'installable';
 
 export class Compiler {
   /** The compiler and kit that judge every request, as answers name them. */
@@ -149,6 +155,10 @@ export class Compiler {
         return this.query(r.type, Q[r.type], r.body, doc, (b) => this.reads(b));
       case 'dress.plan':
         return this.query(r.type, Q[r.type], r.body, (b) => doc(b) ?? repo(b), (b) => this.dress(b));
+      case 'install.reads':
+        return this.query(r.type, Q[r.type], r.body, doc, (b) => this.reads(b, 'installable'));
+      case 'install.plan':
+        return this.query(r.type, Q[r.type], r.body, (b) => doc(b) ?? repo(b), (b) => this.install(b));
       case 'undress.plan':
         return this.query(r.type, Q[r.type], r.body, repo, (b) => this.undress(b.repo, b.options));
     }
@@ -178,8 +188,10 @@ export class Compiler {
    * bindings, settings, repository) is an input. It is the harness an engine run dresses: every tool
    * server through ACP, none in `.mcp.json` (ADR-0047).
    */
-  private build(doc: WorkflowDocument, targets: readonly string[] | undefined): Built {
-    const r = this.core.compile(doc, { kit: this.o.kit, compilerVersion: COMPILER_VERSION, servers: 'engine', ...(targets === undefined ? {} : { targets: [...targets] }) });
+  private build(doc: WorkflowDocument, targets: readonly string[] | undefined, form: Form = 'run'): Built {
+    // the installable harness (compiler-spec §2): its tool servers in .mcp.json, so its own hash
+    const servers = form === 'installable' ? 'harness' : 'engine';
+    const r = this.core.compile(doc, { kit: this.o.kit, compilerVersion: COMPILER_VERSION, servers, ...(targets === undefined ? {} : { targets: [...targets] }) });
     const problems = problemsOf(r.diagnostics);
     if (!r.ok || r.tree === undefined) {
       const [first, ...rest] = problems;
@@ -200,17 +212,23 @@ export class Compiler {
    * The harness of `doc` (`tree`); or the answer when it does not compile (`not`); or a refusal when
    * it is not the harness the caller pinned.
    */
-  private pinned(b: { doc: WorkflowDocument; targets?: string[] | undefined; harness: string }): Result<{ tree: FileTree } | { not: NotCompiled }> {
+  private pinned(b: { doc: WorkflowDocument; targets?: string[] | undefined; harness: string }, form: Form = 'run'): Result<{ tree: FileTree } | { not: NotCompiled }> {
     const built = this.build(b.doc, b.targets);
     if (!built.ok) return ok({ not: built.not });
     const made = sha(built.tree.hash);
+    if (made === b.harness && form === 'installable') {
+      // the pin proves the version; what is installed is the other form, with its own hash, never compared with the pin
+      const installable = this.build(b.doc, b.targets, 'installable');
+      if (!installable.ok) throw new CompilerFault(`${b.doc.root}: it compiled for a run but not as an installable harness.`);
+      return ok({ tree: installable.tree });
+    }
     if (made !== b.harness)
       return fail('refused', `The harness this compiler makes for the document (${made}) is not the one pinned (${b.harness}): the compiler or its kit changed since that version was published. Publish the version again, or dress with the compiler it was published with.`, { expected: b.harness, actual: made, compiler: this.name });
     return ok({ tree: built.tree });
   }
 
-  private reads(b: Body<'dress.reads'>): Result<unknown> {
-    const tree = this.pinned(b);
+  private reads(b: Body<'dress.reads'>, form: Form = 'run'): Result<unknown> {
+    const tree = this.pinned(b, form);
     if (!tree.ok) return tree;
     if ('not' in tree.value) return ok(tree.value.not);
     const state = stateOf(b.locks);
@@ -224,6 +242,36 @@ export class Compiler {
     if ('not' in tree.value) return ok(tree.value.not);
     const harness = tree.value.tree;
     const planned = this.planned(b.repo, (target) => this.core.planDress(harness, target, optionsOf(b.options)), harness);
+    if (!planned.ok) return planned;
+    return ok({ runnable: true, ...planned.value });
+  }
+
+  /**
+   * Part 2b: the installable harness planned on a repository, `installed` written into its lock. A
+   * lock that names another project's or workflow's installed harness blocks it (bug n: two
+   * projects with one name are two harnesses).
+   */
+  private install(b: Body<'install.plan'>): Result<unknown> {
+    const tree = this.pinned(b, 'installable');
+    if (!tree.ok) return tree;
+    if ('not' in tree.value) return ok(tree.value.not);
+    const harness = tree.value.tree;
+    const state = stateOf(b.repo.locks);
+    if (!state.ok) return state;
+    const theirs = state.value.found?.lock.installed;
+    const mine = b.installed;
+    const other = theirs !== undefined && (theirs.project !== mine.project || theirs.workflow !== mine.workflow) ? theirs : undefined;
+    const planned = this.planned(
+      b.repo,
+      (target) => {
+        const p = this.core.planDress(harness, target, optionsOf(b.options));
+        const blockers = other === undefined ? p.blockers : [...p.blockers, `This branch holds the installed harness of another workflow (project ${other.project}, workflow ${other.workflow}, v${String(other.version)}), even if it has the same name. Install on a branch without it.`];
+        // its own hash: the installable harness never shares one with the pin, even where its files are the same (compiler-spec §2)
+        const hash = installableHash(p.harness.hash);
+        return { ...p, harness: { ...p.harness, hash }, blockers, lock: { ...p.lock, harness: { ...p.lock.harness, hash }, installed: { ...mine } } };
+      },
+      harness,
+    );
     if (!planned.ok) return planned;
     return ok({ runnable: true, ...planned.value });
   }

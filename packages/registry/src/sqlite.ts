@@ -19,6 +19,7 @@ import Database from 'better-sqlite3';
 import { KeptBuild, Problem, Rebuilt, RegistryEvent, Republish, RunPlanSchema, WorkflowDocument, type Probe } from '@flowbench/contracts';
 import { z } from 'zod';
 import { nameKey, type CatalogRow, type Compiled, type ProjectRow, type Rebuild, type Recalled, type RegistryStore, type VersionHead, type VersionRow, type Write, type WriteOutcome } from './store.js';
+import { sentenceOf } from './problems.js';
 
 /** The schema this code writes; a database of another version is refused, never guessed at (G9). */
 export const SCHEMA_VERSION = '2';
@@ -325,7 +326,9 @@ export class SqliteRegistryStore implements RegistryStore {
       if (row === undefined) return undefined;
       const what = `version ${String(version)} of ${project}`;
       const r = proven(VersionSql, row, what);
-      const compiled = json(Kept, r.compiled, `what ${what} compiled to`);
+      const kept = json(Kept, r.compiled, `what ${what} compiled to`);
+      // a problem kept before the rule was a field reads as the sentence alone (problems.ts)
+      const compiled: Compiled = kept.runnable ? kept : { ...kept, problems: [sentenceOf(kept.problems[0]), ...kept.problems.slice(1).map(sentenceOf)] };
       if (compiled.runnable !== (r.runnable === 1)) throw new RegistryStoreError(`The Registry database says ${what} is ${r.runnable === 1 ? '' : 'not '}runnable, but keeps ${compiled.runnable ? 'a plan' : 'problems'} for it.`);
       return { ...headOf(r), ...marksOf(r.compiled, `what ${what} compiled to`), doc: json(WorkflowDocument, r.doc, `the document of ${what}`), compiled };
     });

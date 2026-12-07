@@ -10,7 +10,7 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { FIXTURE, ROOT, fbJson, registryDoor, tmp, treeHashOf, walk } from './helpers.js';
+import { FIXTURE, ROOT, fbJson, look, noRuleCodes, registryDoor, tmp, treeHashOf, walk } from './helpers.js';
 import { asked, engineRun, gatewayRuns, gatewayState, type EngineRun, type Worker } from './gateway.js';
 
 // Playwright is not a dependency (its types are not either), so the handle is untyped.
@@ -115,7 +115,7 @@ describe.skipIf(!pw)('SC9 web flow', () => {
         const p = await ctx.newPage();
         p.on('pageerror', (e: Error) => errors.push(String(e)));
         p.on('console', (m: { type(): string; text(): string }) => m.type() === 'error' && errors.push(m.text()));
-        const shot = (name: string) => p.screenshot({ path: join(SHOTS, `${width}-${name}.png`) });
+        const shot = (name: string) => look(p, { path: join(SHOTS, `${width}-${name}.png`) });
 
         // load the example (sidebar), then open its root workflow
         await p.goto(base);
@@ -264,6 +264,7 @@ describe.skipIf(!pw)('a saved version that cannot run', () => {
       // the Registry's first problem, in the sentence the Run button says
       expect((await note.textContent())?.trim()).toMatch(/^v1 won't run yet: "Hotfix" has no step between its Trigger and its End/);
       expect(await p.locator('.fb-ver .fb-phead button:has-text("Open as draft")').count()).toBe(1);
+      await noRuleCodes(p); // the reason is the sentence alone: its rule stays out of the text
       // the runnable version shows none
       await p.goto(base + '#/versions/2');
       await p.waitForSelector('.fb-ver');
@@ -274,6 +275,7 @@ describe.skipIf(!pw)('a saved version that cannot run', () => {
       const marks = p.locator('.fb-vlist [data-verdict="not-runnable"]');
       expect(await marks.count()).toBe(1);
       expect(await marks.getAttribute('title')).toMatch(/^v1 won't run yet: /);
+      await noRuleCodes(p);
       await ctx.close();
     } finally {
       await browser.close();
@@ -437,7 +439,7 @@ describe.skipIf(!pw)('harness targets (task 2.3)', () => {
         const p = await ctx.newPage();
         p.on('pageerror', (e: Error) => errors.push(String(e)));
         p.on('console', (m: { type(): string; text(): string }) => m.type() === 'error' && errors.push(m.text()));
-        const shot = (name: string) => p.screenshot({ path: join(SHOTS, `${width}-${name}.png`) });
+        const shot = (name: string) => look(p, { path: join(SHOTS, `${width}-${name}.png`) });
 
         await p.goto(base);
         await p.click('.fb-psw .x-cur'); // the project switcher holds the File actions
@@ -509,7 +511,7 @@ async function bothThemes(p: PW, name: string, clip?: { x: number; y: number; wi
   for (const colorScheme of ['light', 'dark'] as const) {
     await p.emulateMedia({ colorScheme });
     await p.waitForTimeout(150);
-    await p.screenshot({ path: join(WEB_SHOTS, `${name}-${colorScheme}.png`), ...(clip ? { clip } : {}) });
+    await look(p, { path: join(WEB_SHOTS, `${name}-${colorScheme}.png`), ...(clip ? { clip } : {}) });
   }
   await p.emulateMedia({ colorScheme: 'light' });
 }
@@ -800,7 +802,7 @@ describe.skipIf(!pw || !HAS_GRAPH)('The run as a workspace', () => {
       await band.waitFor();
       await p.setViewportSize({ width: 390, height: 844 });
       await p.waitForTimeout(200);
-      await p.screenshot({ path: join(WEB_SHOTS, 'runs-ws-390.png'), fullPage: true });
+      await look(p, { path: join(WEB_SHOTS, 'runs-ws-390.png'), fullPage: true });
     } finally {
       await browser.close();
     }
@@ -901,7 +903,7 @@ describe.skipIf(!pw)('Runs screens', () => {
       expect(await p.locator('.fb-inboxrow .x-badge').count()).toBe(0);
       // one way to start a run: Run in the header (one workflow here, so it opens the dialog), no workflow × repo rows
       expect(await p.locator('.fb-runs .fb-btn.is-primary').allTextContents()).toEqual(['Run']);
-      await p.screenshot({ path: join(WEB_SHOTS, 'runs-empty.png') });
+      await look(p, { path: join(WEB_SHOTS, 'runs-empty.png') });
 
       // a run of this project that needs you: the row says it, the Inbox counts it
       const r = await engineRun({ runId: RID, project: project(), minutesAgo: 40, worker: holdPlan });
@@ -1013,7 +1015,7 @@ describe.skipIf(!pw)('Run history', () => {
         if (width === 1440) {
           await bothThemes(p, 'runs-history');
           await shot(p, 'runs-history');
-        } else await p.screenshot({ path: join(WEB_SHOTS, 'runs-history-390.png') });
+        } else await look(p, { path: join(WEB_SHOTS, 'runs-history-390.png') });
 
         // the state filter and the words: searched over the runs the page holds (docs/cutover-spec.md §5)
         // (the State switch has no Abandoned; the box's own is: words reach that state)
@@ -1054,4 +1056,4 @@ describe.skipIf(!pw)('Run history', () => {
   }
 });
 
-const shot = (p: PW, name: string) => p.screenshot({ path: join(SHOTS, `1440-${name}.png`) });
+const shot = (p: PW, name: string) => look(p, { path: join(SHOTS, `1440-${name}.png`) });

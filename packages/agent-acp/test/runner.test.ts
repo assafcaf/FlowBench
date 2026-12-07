@@ -54,7 +54,7 @@ describe('one agent turn over ACP', () => {
       tokens: { input: 10, output: 5, cacheRead: 2 },
       model: 'small',
     });
-    expect(f.log.launches).toEqual([{ command: 'my-agent', args: ['--as', 'writer'], cwd: '/runs/r1/checkout', env: { HOME: '/home/x', WHO: 'writer' } }]);
+    expect(f.log.launches).toEqual([{ command: 'my-agent', args: ['--as', 'writer'], cwd: '/runs/r1/checkout', env: { HOME: '/home/x', GIT_TERMINAL_PROMPT: '0', WHO: 'writer' } }]);
     expect(f.log.news[0]).toMatchObject({
       cwd: '/runs/r1/checkout',
       additionalDirectories: ['/runs/r1/files'],
@@ -392,7 +392,7 @@ describe('the tool servers of a turn', () => {
   it('an agent inherits the engine\'s environment without the engine\'s own variables or the servers\' secret ones', () => {
     const defs = ServerDefs.parse({ gh: { type: 'http', url: 'https://gh.example/mcp', headers: { Authorization: 'Bearer ${GH_TOKEN}' } } });
     const machine = { PATH: '/bin', HOME: '/home/x', CLAUDE_CODE_OAUTH_TOKEN: 'agent-own', GH_TOKEN: 'ghp_x', FLOWBENCH_ENGINE_SERVERS: '{"gh":{"headers":{"Authorization":"Bearer literal"}}}', FLOWBENCH_ENGINE_TOKEN_FILE: '/k', flowbench_other: 'x', GONE: undefined };
-    expect(agentEnv(machine, envRefsOf(defs))).toEqual({ PATH: '/bin', HOME: '/home/x', CLAUDE_CODE_OAUTH_TOKEN: 'agent-own' });
+    expect(agentEnv(machine, envRefsOf(defs))).toEqual({ PATH: '/bin', HOME: '/home/x', CLAUDE_CODE_OAUTH_TOKEN: 'agent-own', GIT_TERMINAL_PROMPT: '0' });
   });
 
   it('reads steering support from the agent\'s own words only', () => {
@@ -408,7 +408,7 @@ describe('one harness\'s agent checked now (ADR-0046)', () => {
   it('says what the agent said in initialize, and its own answer to auth/status, asked with no session and no prompt', async () => {
     const out = fake({ auth: 'unauthenticated', caps: { http: true } });
     expect(await probeHarness(options(out), 'claude', agent, out.connect, '/data/sign-in')).toEqual({ harness: 'claude', command: 'my-agent', found: true, started: true, transports: { http: true, sse: false }, toolServers: 'http', authMethods: [], signIn: 'signed-out', signInBy: 'agent' });
-    expect(out.log.launches).toEqual([{ command: 'my-agent', args: ['--as', ''], cwd: '/data/sign-in', env: { HOME: '/home/x', WHO: '' } }]);
+    expect(out.log.launches).toEqual([{ command: 'my-agent', args: ['--as', ''], cwd: '/data/sign-in', env: { HOME: '/home/x', GIT_TERMINAL_PROMPT: '0', WHO: '' } }]);
     expect(out.log.news).toEqual([]);
     expect(out.log.prompts).toEqual([]);
     expect(out.log.closed).toBe(1);

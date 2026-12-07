@@ -1,8 +1,8 @@
-import { ENGINE_API_CONTRACT, ENGINE_API_LIMITS, ENGINE_CONTRACT, checkEvent, type EngineEvent, type StartRunInput } from '@flowbench/contracts';
+import { ENGINE_API_CONTRACT, ENGINE_API_LIMITS, ENGINE_CONTRACT, OAUTH_CALLBACK_PATH, checkEvent, type EngineEvent, type StartRunInput } from '@flowbench/contracts';
 import type { TurnCall } from '@flowbench/engine-node';
 import { existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { TOKEN, agent, clone, command, engine, infos, placeOf, settled, sh, startBody, testTools, writingRunner } from './support.js';
+import { TOKEN, agent, clone, command, engine, infos, oauthProvider, placeOf, settled, sh, startBody, testTools, writingRunner } from './support.js';
 
 const types = (events: unknown): string[] =>
   (events as unknown[]).map((l) => {
@@ -12,6 +12,30 @@ const types = (events: unknown): string[] =>
   });
 
 describe('the engine over HTTP', () => {
+  it('signs a remote tool server in: starts, takes the return once, refuses what it did not start, and forgets (ADR-0057, ES29e)', async () => {
+    const e = await engine({ signInFetch: oauthProvider() });
+    try {
+      const def = { transport: 'http', url: 'https://mcp.tracker.example/mcp', headers: {} };
+      const redirectUri = `http://127.0.0.1:5180/__flowbench/gateway${OAUTH_CALLBACK_PATH}`;
+      const started = await e.post('/v1/oauth/start', { server: 'tracker', def, redirectUri });
+      expect(started.status).toBe(200);
+      const at = new URL((started.body as { authorizationUrl: string }).authorizationUrl);
+      expect(at.origin + at.pathname).toBe('https://mcp.tracker.example/authorize');
+      const state = at.searchParams.get('state') ?? '';
+      expect(await e.post('/v1/oauth/callback', { state, code: 'good-code' })).toEqual({ status: 200, body: { server: 'tracker', url: 'https://mcp.tracker.example/mcp' } });
+      // a state is used once
+      expect(await e.post('/v1/oauth/callback', { state, code: 'good-code' })).toMatchObject({ body: { code: 'refused' } });
+      expect((await e.post('/v1/oauth/callback', { code: 'x' })).status).toBe(400);
+      expect((await e.post('/v1/oauth/start', { server: 'tracker', def, redirectUri: 'http://evil.example/cb' })).status).toBe(400);
+      expect(await e.post('/v1/oauth/start', { server: 'tracker', def: { ...def, url: 'https://elsewhere.example/mcp' }, redirectUri })).toMatchObject({ body: { code: 'refused' } });
+      expect(await e.post('/v1/oauth/forget', { url: 'https://mcp.tracker.example/mcp' })).toEqual({ status: 200, body: {} });
+      expect((await e.post('/v1/oauth/forget', {})).status).toBe(400);
+      expect((await e.get('/v1/oauth/forget')).status).toBe(405);
+    } finally {
+      await e.close();
+    }
+  });
+
   it('starts a run, runs it to its end in its own folder, and serves its events and its summary', async () => {
     const e = await engine();
     try {

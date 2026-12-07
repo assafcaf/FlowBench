@@ -3,7 +3,7 @@ import { CONTRACT_HEADER, ENGINE_API_CONTRACT, GATEWAY_CONTRACT, GATEWAY_LIMITS,
 import { urlOf } from '@flowbench/service-node';
 import { describe, expect, it } from 'vitest';
 import { EngineClient, SIGN_IN_RETURNS_PER_MINUTE, signInPage, startGateway } from '../src/index.js';
-import { ENGINE_TOKEN, TableRegistry, reported, tmp, world } from './support.js';
+import { ENGINE_TOKEN, TableRegistry, oauthProvider, reported, tmp, world } from './support.js';
 
 /** A stand-in engine that answers every request with `answer`. */
 async function fakeEngine(answer: (req: IncomingMessage, res: ServerResponse) => void): Promise<{ url: string; close: () => Promise<void> }> {
@@ -186,6 +186,24 @@ describe('the engine as the Gateway reaches it', () => {
       expect(down).toMatchObject({ body: { code: 'refused', message: expect.stringContaining('no network in tests') as string } });
       expect(await w.call('/v1/engine/oauth/forget', { session: s, method: 'POST', body: { url: 'https://mcp.tracker.example/mcp' } })).toEqual({ status: 200, body: {} });
       expect((await w.call('/v1/engine/oauth/forget', { session: s })).status).toBe(405);
+    } finally {
+      await w.close();
+    }
+  });
+
+  it('signs a server in end to end: the person starts it, the browser comes back without a session, and the machine says signed in (ADR-0057)', async () => {
+    const w = await world({ signInFetch: oauthProvider() });
+    try {
+      const s = await w.signIn('assaf');
+      const def = { transport: 'http', url: 'https://mcp.tracker.example/mcp', headers: {} };
+      const started = await w.call('/v1/engine/oauth/start', { session: s, method: 'POST', body: { server: 'tracker', def, redirectUri: `http://127.0.0.1:5180${OAUTH_CALLBACK_PATH}` } });
+      const state = new URL((started.body as { authorizationUrl: string }).authorizationUrl).searchParams.get('state') ?? '';
+      const back = await fetch(`${w.gw.url}${OAUTH_CALLBACK_PATH}?state=${encodeURIComponent(state)}&code=good-code`, { headers: { [CONTRACT_HEADER]: GATEWAY_CONTRACT } });
+      expect(back.status).toBe(200);
+      expect(await back.text()).toBe(signInPage(true));
+      const r = await w.call('/v1/engine/readiness', { session: s, method: 'POST', body: { tools: { servers: [{ server: 'tracker', def }], check: 'now' } } });
+      expect(r.body).toMatchObject({ toolChecks: [{ server: 'tracker', state: 'reachable', signIn: { state: 'signed-in', issuer: 'mcp.tracker.example' } }] });
+      expect(JSON.stringify(r.body)).not.toContain('access-1');
     } finally {
       await w.close();
     }

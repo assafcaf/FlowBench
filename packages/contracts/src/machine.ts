@@ -440,8 +440,8 @@ export const OAUTH_CALLBACK_PATH = '/v1/engine/oauth/callback';
  */
 export const OAuthStart = z
   .strictObject({ server: name, def: PlanServer, redirectUri: z.url().max(2000) })
-  .refine((s) => s.def.transport === 'http', { message: 'Only a server reached over HTTP signs in with OAuth; a local one reads its credentials from its environment.', path: ['def'] })
-  .refine((s) => redirectAllowed(s.redirectUri), { message: `The sign-in returns only to the Gateway's ${OAUTH_CALLBACK_PATH}, over https or over http on this machine (127.0.0.1, localhost or [::1]).`, path: ['redirectUri'] })
+  .refine((s) => s.def.transport === 'http', { error: 'Only a server reached over HTTP signs in with OAuth; a local one reads its credentials from its environment.', path: ['def'] })
+  .refine((s) => redirectAllowed(s.redirectUri), { error: `The sign-in returns only to the Gateway's ${OAUTH_CALLBACK_PATH}, over https or over http on this machine (127.0.0.1, localhost or [::1]).`, path: ['redirectUri'] })
   .meta({ direction: 'command' });
 export type OAuthStart = z.infer<typeof OAuthStart>;
 

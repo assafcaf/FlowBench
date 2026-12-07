@@ -94,6 +94,7 @@ Old pins hashed plumbing, so today's compiler reproduces almost none of them. A 
 
 - **Platform releases stop breaking published versions.** A compiler or kit release changes what new publishes build and what the engine lays as plumbing. It never changes a stored build or a pin.
 - **"Frozen" means frozen, from the upgrade on.** A run of v3 next month dresses exactly the intent files v3 was published with, even if a compiler fix would emit them differently today. A person who wants the fix publishes v4: the ordinary act, now explicit.
+- **A newer rule reaches a version only through the one-time upgrade.** Versions published before this ADR had no frozen build, so the upgrade compiled them with today's rules, and a version that was never sound was marked to publish again (on the first real store, 11 of 29: an empty Main, an agent without a task, a rule naming `fb.sh`; the tech lead judged each a real "does not compile"). From now on a frozen build is never re-judged.
 - **The Registry grows by one blob per distinct build.** Builds are small (KBs), and shared intent is stored once.
 - **Contract changes, each a change file:**
   - compiler: `dress.reads` and `dress.plan` take a `build`; a new `build.compile` answers intent and plumbing apart.

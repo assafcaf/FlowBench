@@ -23,9 +23,10 @@ import { PLAN_LIMITS, PlanServer, RunPlanSchema } from './runplan.js';
 // 1.7: a `work` result names the uncommitted files (`files`, at most DRESS_LIMITS.workFiles), so the run page shows what a person would commit. Logs started at 1.0 to 1.6 stay readable.
 // 1.8: a turn's result keeps the end of the agent process's stderr (`stderr`, ADR-0051), shown on a halt after it. Logs started at 1.0 to 1.7 stay readable.
 // 1.9: a person's commit of an ended run's work is a fact, `WorkCommitted`, never an effect that reopens the run; it names its author (`CommitWork.author`); a `work` reading names the commit made and the repository's own author. Logs started at 1.0 to 1.8 stay readable.
-export const ENGINE_CONTRACT = 'engine/1.9';
+// 1.10: FlowBench's run files committed to a branch of the run halt the step that did it (`tracked` on a turn's result, `EffectFailed` and `Halted`); `resumeHalt {action: 'untrack'}` removes them in a forward commit by the person (`HaltResumed.commit`, `author`; the action is must-understand), asked of a worker as a `work` effect's `untrack`, ADR-0049 amendment 2. Logs started at 1.0 to 1.9 stay readable.
+export const ENGINE_CONTRACT = 'engine/1.10';
 /** Every event contract a run's log may name in its RunStarted: a minor only adds. */
-export const ENGINE_CONTRACTS = ['engine/1.0', 'engine/1.1', 'engine/1.2', 'engine/1.3', 'engine/1.4', 'engine/1.5', 'engine/1.6', 'engine/1.7', 'engine/1.8', ENGINE_CONTRACT] as const;
+export const ENGINE_CONTRACTS = ['engine/1.0', 'engine/1.1', 'engine/1.2', 'engine/1.3', 'engine/1.4', 'engine/1.5', 'engine/1.6', 'engine/1.7', 'engine/1.8', 'engine/1.9', ENGINE_CONTRACT] as const;
 
 export type ScopeId = string;
 export type InstanceId = string;
@@ -143,13 +144,40 @@ export const Answer = z.strictObject({ item: z.string().min(1), answer: z.string
 export type Answer = z.infer<typeof Answer>;
 
 /**
+ * Who wrote a person's commit (GitHub's web-commit pattern: the author is the person, the committer
+ * is FlowBench): a name and an address as the person gives them or their repository's own git
+ * settings hold them. Never made up.
+ */
+export const Author = z.strictObject({
+  name: z.string().min(1).max(200).regex(/^[^\r\n<>]+$/, 'a name is one line without < or >'),
+  email: z.string().min(3).max(254).regex(/^[^\s<>@]+@[^\s<>@]+$/, 'an address is name@host'),
+});
+export type Author = z.infer<typeof Author>;
+/** The most run-file paths a halt names; `more` counts the rest. */
+export const RUN_FILES_NAMED = 20;
+/**
+ * ADR-0049 amendment 2: FlowBench's run files (paths under `.work/`) that a branch of the run tracks
+ * and the run's base did not. `branch` is the branch that tracks them (the run's, or a worktree's);
+ * `commit` the first commit since the base that added one; `paths` the first RUN_FILES_NAMED of
+ * them, `more` how many others.
+ */
+export const RunFilesTracked = z.strictObject({
+  branch: z.string().min(1),
+  commit: z.string().regex(/^([0-9a-f]{40}|[0-9a-f]{64})$/),
+  paths: z.array(z.string().min(1)).min(1).max(RUN_FILES_NAMED),
+  more: z.number().int().positive().optional(),
+});
+export type RunFilesTracked = z.infer<typeof RunFilesTracked>;
+
+/**
  * What stopped a step (ADR-0051), each with its own id (`halt<seq>`, the seq of its `Halted`):
  * - `step`: the step fell short of what the workflow asks (an output not written, a script that
  *   failed, a check out of tries, a nested workflow that ended unsuccessfully, …);
  * - `conflict`: its work conflicts with work merged since it began;
  * - `loop`: a loop sent the run back as often as it may;
  * - `crash`: it was working when the engine went down, so it may have done part of its work;
- * - `worker`: the platform could not do what the step needed (its worker failed, an agent not signed in).
+ * - `worker`: the platform could not do what the step needed (its worker failed, an agent not signed in,
+ *   or, 1.10, FlowBench's run files committed to a branch of the run: `tracked`).
  */
 export const HaltKind = z.enum(['step', 'conflict', 'loop', 'crash', 'worker']);
 export type HaltKind = z.infer<typeof HaltKind>;
@@ -157,13 +185,17 @@ export type HaltKind = z.infer<typeof HaltKind>;
 /**
  * How a halted step goes on (ADR-0051): `retry` does its work again (an agent step from its brief,
  * a conflicting item on the run branch as it is now, a loop one more try); `continue` goes on in
- * the agent's own session, telling it the note. Which a halt allows is `haltActions` (@flowbench/engine).
+ * the agent's own session, telling it the note; `untrack` (1.10, a halt with `tracked` only) commits
+ * the removal of FlowBench's run files from that branch (`git rm --cached`: the files stay on disk;
+ * history is never rewritten), its author the person, then goes on where the step stood. Which a
+ * halt allows is `haltActions` (@flowbench/engine).
  */
-export const HaltAction = z.enum(['retry', 'continue']);
+export const HaltAction = mustUnderstand(['retry', 'continue', 'untrack'], (v) => `This run went on from a halt by "${v}", which a newer engine does: update FlowBench.`);
 export type HaltAction = z.infer<typeof HaltAction>;
 
 /** The one way on from a halt (ADR-0051): the halt's id, how, and the person's note for the next turn. */
-export const ResumeHalt = z.strictObject({ halt: z.string().min(1), action: HaltAction, note: z.string().optional(), key });
+/** `author` (1.10): who `untrack`'s commit is by, unless the repository's own git settings name someone. */
+export const ResumeHalt = z.strictObject({ halt: z.string().min(1), action: HaltAction, note: z.string().optional(), author: Author.optional(), key });
 export type ResumeHalt = z.infer<typeof ResumeHalt>;
 /**
  * Deprecated since engine-api/1.9 (ADR-0051): `resumeHalt` with `action: 'retry'` on the
@@ -184,16 +216,6 @@ export type Resume = z.infer<typeof Resume>;
 /** The person gives the run up (F6): it ends `abandoned`, saying why; what is in flight is told to stop. */
 export const Abandon = z.strictObject({ why: z.string().min(1), key });
 export type Abandon = z.infer<typeof Abandon>;
-/**
- * Who wrote a person's commit (GitHub's web-commit pattern: the author is the person, the committer
- * is FlowBench): a name and an address as the person gives them or their repository's own git
- * settings hold them. Never made up.
- */
-export const Author = z.strictObject({
-  name: z.string().min(1).max(200).regex(/^[^\r\n<>]+$/, 'a name is one line without < or >'),
-  email: z.string().min(3).max(254).regex(/^[^\s<>@]+@[^\s<>@]+$/, 'an address is name@host'),
-});
-export type Author = z.infer<typeof Author>;
 /**
  * The person commits what the workflow left uncommitted in the run's checkout when the run ended
  * (ADR-0048 item 6): onto the run's branch, with their message. The engine never does it on the
@@ -285,7 +307,17 @@ export const EffectInput = z.discriminatedUnion('kind', [
   /** Merge what each copy wrote (`tpl` with `{n}`) into the block's output, in copy order, each under its item. */
   z.strictObject({ kind: z.literal('gather'), inst, out: nonEmpty, tpl: nonEmpty, copies: z.array(z.strictObject({ n: z.number().int().positive(), line: str.optional() })).min(1) }),
   /** What the repository holds as the run ends; with `commit`, the person's commit of what was left uncommitted first (`commitWork`: an effect in logs before 1.9; from 1.9 the engine asks a worker for it outside the run's effects and records `WorkCommitted`). */
-  z.strictObject({ kind: z.literal('work'), commit: z.strictObject({ message: nonEmpty, by: nonEmpty.optional(), author: Author.optional() }).optional() }),
+  /**
+   * `untrack` (1.10, ADR-0049 amendment 2): first commit the removal of FlowBench's run files from
+   * `branch` (the run's, or a worktree's), as `resumeHalt {action: 'untrack'}` asks; the reading
+   * names that commit. Never an effect in the log: the engine asks a worker for it directly and
+   * records `HaltResumed` with the commit made.
+   */
+  z.strictObject({
+    kind: z.literal('work'),
+    commit: z.strictObject({ message: nonEmpty, by: nonEmpty.optional(), author: Author.optional() }).optional(),
+    untrack: z.strictObject({ branch: nonEmpty, author: Author.optional() }).optional(),
+  }),
   /**
    * A message connection (ADR-0019): the note at `file`, written by `inst`, into the live session of
    * `to`'s turn now in flight. The worker delivers it as written, or says it could not.
@@ -343,7 +375,7 @@ export const EffectResult = z.union([
    * (absent when it says none: the run page then shows the model the step asked for, marked so).
    * `stderr` (1.5): the last of what the agent process wrote to stderr during the turn, as it wrote it.
    */
-  z.strictObject({ kind: z.literal('turn'), stopReason: nonEmpty, last: str, session: nonEmpty.optional(), error: nonEmpty.optional(), hashes, tokens: tokens.optional(), model: nonEmpty.optional(), stderr: z.string().min(1).max(STDERR_MAX).optional() }),
+  z.strictObject({ kind: z.literal('turn'), stopReason: nonEmpty, last: str, session: nonEmpty.optional(), error: nonEmpty.optional(), hashes, tokens: tokens.optional(), model: nonEmpty.optional(), stderr: z.string().min(1).max(STDERR_MAX).optional(), tracked: RunFilesTracked.optional() }),
   z.strictObject({ kind: z.literal('check'), passed: z.boolean(), output: str }),
   z.strictObject({ kind: z.literal('script'), passed: z.boolean(), output: str, report: str.optional() }),
   z.strictObject({ kind: z.literal('list'), lines: z.array(str).max(PLAN_LIMITS.items + 1).nullable() }),
@@ -451,7 +483,8 @@ export const EngineEventBody = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('EffectRequested'), id: nonEmpty, inst: inst.optional(), input: EffectInput, key: nonEmpty.optional() }),
   z.strictObject({ type: z.literal('EffectDone'), id: nonEmpty, result: EffectResult }),
   /** The worker could not do it (not the step's failure: the platform's). */
-  z.strictObject({ type: z.literal('EffectFailed'), id: nonEmpty, error: nonEmpty }),
+  /** `tracked` (1.10): the effect stopped because a branch of the run tracks FlowBench's run files (ADR-0049 amendment 2). */
+  z.strictObject({ type: z.literal('EffectFailed'), id: nonEmpty, error: nonEmpty, tracked: RunFilesTracked.optional() }),
   /**
    * A turn or a script was handed to its worker (decision D6): from here on it may have done part of
    * its work. One that was started when the engine went down is never redone on its own: its step
@@ -494,11 +527,11 @@ export const EngineEventBody = z.discriminatedUnion('type', [
   }),
   z.strictObject({ type: z.literal('Jumped'), from: inst, to: inst, skipped: z.array(inst) }),
   /** A step stops and the person decides (ADR-0051). Its id is `halt<seq>`; `kind` (1.1; a 1.0 log's is read from `redo` and `loop`). */
-  z.strictObject({ type: z.literal('Halted'), inst, why: nonEmpty, kind: HaltKind.optional(), loop: nonEmpty.optional(), redo: inst.optional() }),
+  z.strictObject({ type: z.literal('Halted'), inst, why: nonEmpty, kind: HaltKind.optional(), loop: nonEmpty.optional(), redo: inst.optional(), tracked: RunFilesTracked.optional() }),
   /** 1.0 only: the Retry a 1.0 log holds. It is read as `HaltResumed`; the engine no longer writes it. */
   z.strictObject({ type: z.literal('RetryPressed'), inst, note: str.optional(), key: nonEmpty.optional() }),
   /** 1.1: the person's way on from halt `halt` of `inst` (the `resumeHalt` command); the note goes to the next turn of the step that works next. */
-  z.strictObject({ type: z.literal('HaltResumed'), halt: nonEmpty, inst, action: HaltAction, note: str.optional(), by: nonEmpty.optional(), key: nonEmpty.optional() }),
+  z.strictObject({ type: z.literal('HaltResumed'), halt: nonEmpty, inst, action: HaltAction, note: str.optional(), by: nonEmpty.optional(), commit: z.string().regex(/^([0-9a-f]{40}|[0-9a-f]{64})$/).optional(), author: Author.optional(), key: nonEmpty.optional() }),
   z.strictObject({ type: z.literal('ScopeEnded'), scope: nonEmpty, result: nonEmpty }),
   z.strictObject({ type: z.literal('Stopped'), key: nonEmpty.optional() }),
   /** `crash`: the engine opened a run that was working when it went down (not a person's Resume after Stop). */

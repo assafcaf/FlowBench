@@ -13,7 +13,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { envValue, runBindings } from '@flowbench/core';
 import { RunFold } from '@flowbench/run-view';
 import type { WorkflowFile } from '@flowbench/schema';
-import { mockScript, MOCK_AGENT } from '@flowbench/testkit';
+import { mockScript, MOCK_AGENT, MOCK_MCP, startMockMcp } from '@flowbench/testkit';
 import { app } from './app-process.js';
 import { ROOT, commit, fb, git, sh, tmp } from './helpers.js';
 
@@ -111,11 +111,12 @@ describe('a dressed harness runs end to end on the engine', { timeout: 180_000 }
     });
 
     const data = tmp('engine-run-data');
-    // the picked plugin's server program, on this machine: the engine admits a run only when it is (ADR-0046); the mock agent never starts it
+    // the picked plugin's server program, on this machine: the engine admits a run only when it is
+    // there (ADR-0046) and lists its tools when the engine connects to it (P7-3); the mock agent never starts it
     const bin = join(data, 'bin');
     mkdirSync(bin, { recursive: true });
     const server = join(bin, process.platform === 'win32' ? 'tickets-b-mcp.cmd' : 'tickets-b-mcp');
-    writeFileSync(server, process.platform === 'win32' ? '@exit /b 0\r\n' : '#!/bin/sh\nexit 0\n');
+    writeFileSync(server, process.platform === 'win32' ? `@"${process.execPath}" "${MOCK_MCP}" %*\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${MOCK_MCP}" "$@"\n`);
     chmodSync(server, 0o755);
     const bash: Record<string, string> = process.platform === 'win32' ? { FLOWBENCH_ENGINE_BASH: process.env['FLOWBENCH_BASH'] ?? 'C:\\Program Files\\Git\\bin\\bash.exe' } : {};
     const running = await app({
@@ -221,10 +222,12 @@ describe('a dressed harness runs end to end on the engine', { timeout: 180_000 }
     expect(log.events.at(-1)).toMatchObject({ type: 'WorkCommitted', message: REQUEST });
   });
 
-  it('a Library plugin\'s server needs no engine configuration: the plan names its missing secret, and once it is set the turn gets the server (ADR-0047, QA P5-6)', async () => {
+  it('a Library plugin\'s server needs no engine configuration: the plan names its missing secret, a wrong token is refused before the run, and once it is right the turn gets the server (ADR-0047, QA P5-6, P7-3)', async () => {
     // the picked tracker is an HTTP server with a token, defined only in the workflow's Library
     const doc = JSON.parse(readFileSync(WF, 'utf8')) as WorkflowFile;
-    const URL_ = 'http://127.0.0.1:9/mcp';
+    const tracker = await startMockMcp({ token: 's3cr3t-token' });
+    stops.push(tracker.stop);
+    const URL_ = tracker.url;
     for (const p of doc.library.plugins ?? []) if (p.name === TRACKER) p.servers = [{ name: 'tickets-b-mcp', transport: 'http', url: URL_, headers: { Authorization: 'Bearer ${TICKETS_TOKEN}' } }];
     const wf = join(tmp('library-server-wf'), 'workflow.json');
     writeFileSync(wf, JSON.stringify(doc));
@@ -276,9 +279,20 @@ describe('a dressed harness runs end to end on the engine', { timeout: 180_000 }
     expect(before.ok).toBe(false);
     expect(before.steps.filter((x) => x.state === 'failed').map((x) => `${x.text}\n${x.output ?? ''}`).join('\n')).toContain('TICKETS_TOKEN');
 
-    // the person sets it in Settings › Runs; the next plan is clear, and the run starts
-    const put = await fetch(`${web}/__flowbench/gateway/v1/engine/setup/secrets/TICKETS_TOKEN`, { method: 'PUT', headers, body: JSON.stringify({ value: 's3cr3t-token' }) });
-    expect(put.status, await put.clone().text()).toBe(200);
+    const setToken = async (value: string): Promise<void> => {
+      const put = await fetch(`${web}/__flowbench/gateway/v1/engine/setup/secrets/TICKETS_TOKEN`, { method: 'PUT', headers, body: JSON.stringify({ value }) });
+      expect(put.status, await put.clone().text()).toBe(200);
+    };
+    // a wrong token: the server answers 401 when the engine connects to it, so the run is refused before it starts (P7-3)
+    await setToken('old-token');
+    const stale = await planOf();
+    const refused = await fetch(`${web}/__flowbench/gateway/v1/launch/launch`, { method: 'POST', headers, body: JSON.stringify({ token: stale.token, inputs: { request: REQUEST } }) });
+    const no = (await refused.json()) as { ok: boolean; error?: string };
+    expect(no.ok).toBe(false);
+    expect(no.error).toContain('The tool server "tickets-b-mcp" (the run\'s tracker) needs a sign-in: it answers HTTP 401');
+
+    // the person sets it right in Settings › Runs; the next plan is clear, and the run starts
+    await setToken('s3cr3t-token');
     const after = await planOf();
     expect(after.steps.filter((x) => x.state === 'failed')).toEqual([]);
     expect(after.ok).toBe(true);

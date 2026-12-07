@@ -89,7 +89,8 @@ export function scriptEnv(machine: NodeJS.ProcessEnv, project: Readonly<Record<s
     const v = machine[k];
     if (v !== undefined) env[k] = v;
   }
-  return workflowEnv([env, project]);
+  // ADR-0048 amendment 3: git never asks for a credential in a run
+  return { ...workflowEnv([env, project]), GIT_TERMINAL_PROMPT: '0' };
 }
 
 const Manifest = z.object({ scripts: z.array(z.object({ name: z.string(), file: z.string() })).default([]) });

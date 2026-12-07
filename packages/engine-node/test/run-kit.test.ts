@@ -188,7 +188,7 @@ describe('the run kit (ADR-0035)', () => {
     const inside = await runScript(ws, { kind: 'script', inst: 'main:p', script: 'probe', args: [], check: false, try: 1 }, never, { env: { ...env, FLOWBENCH_RUN: 'run-1', flowbench_root: '/x' }, tools: TOOLS });
     expect(outside).toBe('outside\n0\n');
     expect(inside).toMatchObject({ kind: 'script', passed: true, output: outside });
-    expect(scriptEnv({ PATH: '/bin', FLOWBENCH_RUN: 'r' }, { FLOWBENCH_ROOT: '/x', KEEP: 'y' })).toEqual({ PATH: '/bin', KEEP: 'y' });
+    expect(scriptEnv({ PATH: '/bin', FLOWBENCH_RUN: 'r' }, { FLOWBENCH_ROOT: '/x', KEEP: 'y' })).toEqual({ PATH: '/bin', KEEP: 'y', GIT_TERMINAL_PROMPT: '0' });
     // an agent command's own declaration may pass the adapter names, and only those; never inherited
     expect(workflowEnv([{ PATH: '/bin', FLOWBENCH_AGENT: 'engine', FLOWBENCH_RUN: 'r' }], { declared: { FLOWBENCH_ROLE: 'role', flowbench_agent: 'x', FLOWBENCH_RUN: 'r', KEEP: 'y' } })).toEqual({ PATH: '/bin', FLOWBENCH_ROLE: 'role', KEEP: 'y' });
     expect([...ADAPTER_ENV]).toEqual(['FLOWBENCH_AGENT', 'FLOWBENCH_ROLE']);

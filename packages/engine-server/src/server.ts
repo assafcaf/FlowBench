@@ -12,8 +12,8 @@ import { createServer, type Server } from 'node:http';
 import { dirname, join } from 'node:path';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { DRESS_BASE_DIRS, DRESS_STATE_PATHS, RUN_LAYOUT, checkEvent, factsOfServer, fail, machineGaps, ok, type Binding, type EngineEventBody, type MachineDemand, type Probe, type RepoRead, type RepoReadAnswer, type Result, type RunLayout, type RunPlace as RunPin, type RunPlanContract, type StartDress, type StartRun, type Build } from '@flowbench/contracts';
-import { factsOf, harnessOf, type ServerDefs } from '@flowbench/agent-acp';
+import { DRESS_BASE_DIRS, DRESS_STATE_PATHS, RUN_LAYOUT, checkEvent, factsOfServer, fail, machineGaps, ok, type Binding, type EngineEventBody, type MachineDemand, type PlanServer, type Probe, type RepoRead, type RepoReadAnswer, type Result, type RunLayout, type RunPlace as RunPin, type RunPlanContract, type StartDress, type StartRun, type Build } from '@flowbench/contracts';
+import { asPlanServer, harnessOf, type ServerDefs } from '@flowbench/agent-acp';
 import { fingerprint, repoFolder, urlOf } from '@flowbench/service-node';
 import type { Workers } from '@flowbench/engine';
 import { SqliteLogStore, cloneIn, commitIn, readAt, dropMirror, makeRunPlace, mirrorBranch, nodeWorkers, removeRunPlace, runFolder, runPlaceIn, syncClone, type DressEffect, type MachineTools, type TurnRunner } from '@flowbench/engine-node';
@@ -117,8 +117,10 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
   const startProblems = async (repo: string, plan: RunPlanContract, bindings: readonly Binding[]): Promise<string[]> => {
     if (repoOf(repo) === undefined) return [`This engine has no clone of the repository "${repo}". ${ADD_IT}`];
     // ADR-0046: the machine checked now for what this run asks, by the one function every screen uses
-    const { demand, undefinedServers } = runDemand(plan, bindings, cfg.servers, harnessOf(cfg.agent));
-    const ready = await machine.readiness({ harnesses: [...demand.harnesses], secrets: demand.servers.flatMap((x) => [...x.secrets]), programs: demand.servers.flatMap((x) => (x.program === undefined ? [] : [x.program])) });
+    const { demand, undefinedServers, defs } = runDemand(plan, bindings, cfg.servers, harnessOf(cfg.agent));
+    // P7-3: each server checked as a step would be given it, unless a check young enough is kept
+    const tools = [...defs].map(([server, def]) => ({ server, def }));
+    const ready = await machine.readiness({ harnesses: [...demand.harnesses], secrets: demand.servers.flatMap((x) => [...x.secrets]), programs: demand.servers.flatMap((x) => (x.program === undefined ? [] : [x.program])), tools: { servers: tools, check: 'due' } });
     return [...undefinedServers, ...machineGaps(demand, ready).filter((g) => g.level === 'error').map((g) => g.message)];
   };
 
@@ -207,7 +209,7 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
         const ours = overlay !== undefined;
         const clone = ours ? cloneIn(cfg.dataDir, pin.repo) : source;
         const place = await makeRunPlace(clone, runDir(runId, layout), runId, { base: pin.base, branch: pin.branch, layout, overlay });
-        const mirror = ours ? () => mirrorBranch(clone, source, pin.branch) : undefined;
+        const mirror = ours ? () => mirrorBranch(clone, source, pin.branch, undefined, pin.base) : undefined;
         return guarded(nodeWorkers({ place, runner, tools: d.tools, ...(mirror !== undefined ? { mirror } : {}) }), { turnDeadlineMs: cfg.turnDeadlineMs, effectDeadlineMs: cfg.effectDeadlineMs, secrets, calls });
       })());
     return {
@@ -336,21 +338,23 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
  * (the default agent's for a step that names none), and each bound server with the harnesses of
  * the steps that need it.
  */
-export function runDemand(plan: RunPlanContract, bindings: ReadonlyArray<{ capability: string; servers: readonly string[] }>, defs: ServerDefs, defaultHarness: string): { demand: MachineDemand; undefinedServers: string[] } {
+export function runDemand(plan: RunPlanContract, bindings: ReadonlyArray<{ capability: string; servers: readonly string[] }>, defs: ServerDefs, defaultHarness: string): { demand: MachineDemand; undefinedServers: string[]; defs: Map<string, PlanServer> } {
   const agents = Object.values(plan.workflows).flatMap((w) => Object.values(w.steps)).flatMap((st) => (st.kind === 'agent' ? [st] : []));
   const harnessOfStep = (st: (typeof agents)[number]): string => st.harness ?? defaultHarness;
   const harnesses = [...new Set(agents.map(harnessOfStep))];
   const servers: Array<MachineDemand['servers'][number]> = [];
   const undefinedServers: string[] = [];
+  const used = new Map<string, PlanServer>();
   // ADR-0047: a server is the plan's pinned definition, unless this machine overrides it by name
   const one = (server: string, usedBy: string, on: readonly string[]) => {
     const own = defs[server];
-    const pinned = plan.servers?.[server];
-    const f = own !== undefined ? factsOf(server, own) : pinned !== undefined ? factsOfServer(server, pinned) : undefined;
-    if (f === undefined) {
+    const def = own !== undefined ? asPlanServer(own) : plan.servers?.[server];
+    if (def === undefined) {
       undefinedServers.push(`${usedBy.charAt(0).toUpperCase()}${usedBy.slice(1)} is the tool server "${server}", and neither the workflow version nor this machine defines it. Publish the version again, or add "${server}" to FLOWBENCH_ENGINE_SERVERS.`);
       return;
     }
+    used.set(server, def);
+    const f = factsOfServer(server, def);
     servers.push({ server, usedBy, transport: f.transport, harnesses: [...on], secrets: f.secrets, ...(f.program !== undefined ? { program: f.program } : {}) });
   };
   for (const b of bindings) {
@@ -361,7 +365,7 @@ export function runDemand(plan: RunPlanContract, bindings: ReadonlyArray<{ capab
   const own = new Map<string, Set<string>>();
   for (const st of agents) for (const server of st.servers ?? []) own.set(server, (own.get(server) ?? new Set()).add(harnessOfStep(st)));
   for (const [server, on] of own) one(server, `a plugin of the run's agents`, [...on]);
-  return { demand: { harnesses, servers }, undefinedServers };
+  return { demand: { harnesses, servers }, undefinedServers, defs: used };
 }
 
 /** What a thrown value says. */

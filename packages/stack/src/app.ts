@@ -187,7 +187,7 @@ export async function startApp(env: Env, deps: AppDeps = {}): Promise<RunningApp
       return Promise.resolve();
     });
     const make = (secretsOf: (call: string) => ReadonlyMap<string, string>) =>
-      acpRunner({ setup: machine, servers: cfg.servers, secretsOf, env: process.env, installed: async (a) => (await findProgram(a.command, process.env, process.platform)) !== undefined });
+      acpRunner({ setup: machine, servers: cfg.servers, secretsOf, env: process.env, toolCheck: (spec) => machine.checkTool(spec), installed: async (a) => (await findProgram(a.command, process.env, process.platform)) !== undefined });
     const every = (ms: number, f: () => void): (() => void) => {
       const t = setInterval(f, ms);
       t.unref();

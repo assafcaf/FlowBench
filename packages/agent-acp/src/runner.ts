@@ -14,9 +14,10 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { client, methods, ndJsonStream, PROTOCOL_VERSION, type ClientApp, type ClientContext, type InitializeResponse, type McpServer, type NewSessionRequest, type Stream } from '@agentclientprotocol/sdk';
-import { STDERR_MAX, stderrEnd, type HarnessReadiness, type Probe, type SignInState, type ToolServers } from '@flowbench/contracts';
+import { STDERR_MAX, stderrEnd, type HarnessReadiness, type PlanServer, type Probe, type SignInState, type ToolServers } from '@flowbench/contracts';
 import { workflowEnv, type TurnCall, type TurnEnd, type TurnRunner } from '@flowbench/engine-node';
 import { agentEnv, envRefsOf, fillEnv, fillJson, fillParams, fillVars, harnessOf, usesRole, type AgentCommand, type MachineSetup, type ServerDefs, type TurnVars } from './config.js';
+import { unusable, type ToolCheck } from './toolcheck.js';
 import { isAuthRequired, openSignedIn, signInHelp, signInMethods, type SignInMethods } from './signin.js';
 import { Story, detailOf, ranOn, selectChoices, tokensOf } from './updates.js';
 
@@ -75,6 +76,8 @@ export interface AcpRunnerOptions {
   connect?: Connect;
   /** Whether an agent's program can be started here (the `runner` readiness check asks it for each one). */
   installed: (a: AgentCommand) => Promise<boolean>;
+  /** Whether a tool server, as the agent would be given it, can serve: a check young enough, else one made now (P7-3). Absent: not checked. */
+  toolCheck?: (spec: McpServer) => Promise<ToolCheck>;
 }
 
 export interface AcpRunner {
@@ -364,6 +367,12 @@ async function turn(o: AcpRunnerOptions, cmd: AgentCommand, connect: Connect, c:
     const mcpServers = serversFor(o.servers, { ...c, agent: cmd }, init, secrets, (n) => o.setup.value(n));
     // ADR-0047: never a silent drop; the compiler (T9) and admit refuse this first, so it shows only on a configuration changed mid-run
     if (mcpServers.length > 0 && toolServersOf(cmd, init) === 'none') throw new Error(`This step's agent is given the tool servers ${mcpServers.map((m) => `"${m.name}"`).join(', ')}, and the ${c.harness ?? 'default'} agent takes none. Run it on another harness.`);
+    // P7-3: a server that cannot serve stops the step before its turn, never a turn without its tools
+    if (o.toolCheck !== undefined) {
+      const check = o.toolCheck;
+      const checked = await Promise.all(mcpServers.map(async (m) => ({ m, c: await check(m) })));
+      for (const { m, c } of checked) if (c.state === 'needs-sign-in' || c.state === 'unreachable') throw unusable(m.name, { ...c, state: c.state });
+    }
     const meta = cmd.meta === undefined ? undefined : Object.fromEntries(Object.entries(cmd.meta).map(([k, v]) => [k, fillJson(v, vars)]));
     const extraDirs = c.readDirs.filter((d) => d !== c.cwd);
     const base: NewSessionRequest = { cwd: c.cwd, mcpServers, ...(extraDirs.length > 0 ? { additionalDirectories: extraDirs } : {}), ...(meta !== undefined ? { _meta: meta } : {}) };
@@ -508,17 +517,22 @@ export function serversFor(defs: ServerDefs, c: Pick<TurnCall, 'bindings' | 'ser
   const folder = c.cwd === undefined ? undefined : { cwd: c.cwd, slots: c.agent?.folderSlots ?? [] };
   const given: NonNullable<TurnCall['servers']> = c.servers ?? (c.bindings ?? []).flatMap((b) => b.servers.map((server, i) => ({ as: i ? `${b.capability}-${String(i + 1)}` : b.capability, server })));
   const fill = (v: string, server: string) => fillParams(fillEnv(v, value, server, folder), secrets, true);
-  const pairs = (r: Readonly<Record<string, string>>, server: string) => Object.entries(r).map(([k, v]) => ({ name: k, value: fill(v, server) }));
   const remote = toolServersOf(c.agent ?? {}, init) === 'http';
   const takes = init.agentCapabilities?.mcpCapabilities;
   return given.map((g): McpServer => {
     const own = defs[g.server];
     const d = own !== undefined ? (own.type === 'http' ? { transport: 'http' as const, url: own.url, headers: own.headers } : { transport: 'stdio' as const, command: own.command, args: own.args, env: own.env }) : g.def;
     if (d === undefined) throw new Error(`The run gives the tool server "${g.server}", and neither its workflow version nor this machine defines it. Publish the version again, or add "${g.server}" to FLOWBENCH_ENGINE_SERVERS.`);
-    if (d.transport === 'stdio') return { name: g.as, command: fill(d.command, g.server), args: d.args.map((a) => fill(a, g.server)), env: pairs(d.env, g.server) };
-    if (!remote || takes?.[d.transport] !== true) throw new Error(`The tool server "${g.server}" is reached over ${d.transport.toUpperCase()}, and this agent takes only local servers.`);
-    return { type: d.transport, name: g.as, url: fill(d.url, g.server), headers: pairs(d.headers, g.server) };
+    if (d.transport !== 'stdio' && (!remote || takes?.[d.transport] !== true)) throw new Error(`The tool server "${g.server}" is reached over ${d.transport.toUpperCase()}, and this agent takes only local servers.`);
+    return specOf(g.as, d, (v) => fill(v, g.server));
   });
+}
+
+/** A server's definition as an agent is given it (ACP `McpServer`), every value through `fill`. */
+export function specOf(as: string, d: PlanServer, fill: (v: string) => string): McpServer {
+  const pairs = (r: Readonly<Record<string, string>>) => Object.entries(r).map(([k, v]) => ({ name: k, value: fill(v) }));
+  if (d.transport === 'stdio') return { name: as, command: fill(d.command), args: d.args.map(fill), env: pairs(d.env) };
+  return { type: d.transport, name: as, url: fill(d.url), headers: pairs(d.headers) };
 }
 
 function capital(s: string): string {

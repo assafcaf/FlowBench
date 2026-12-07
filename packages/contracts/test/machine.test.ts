@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { factsOfServer, MachineReadiness, ReadinessAsk, SetupHarness, machineGaps, type HarnessReadiness, type MachineDemand } from '../src/index.js';
+import { bareUrl, factsOfServer, machineServerFacts, unlistedServers, MachineReadiness, ReadinessAsk, SetupHarness, machineGaps, type HarnessReadiness, type MachineDemand } from '../src/index.js';
 
 const at = '2026-12-06T10:00:00.000Z';
 const harness = (h: string, o: Partial<HarnessReadiness> = {}): HarnessReadiness => ({ harness: h, command: `${h}-acp`, found: true, started: true, transports: { http: true, sse: false }, authMethods: [], signIn: 'signed-in', signInBy: 'agent', from: 'environment', checkedAt: at, ...o });
@@ -82,5 +82,21 @@ describe('a pinned server definition as facts (ADR-0047)', () => {
     expect(machineGaps({ harnesses: ['claude'], servers: [tracker()] }, check('unchecked'))).toEqual([]);
     expect(ReadinessAsk.safeParse({ tools: { servers: [{ server: 'jira-mcp', def: { transport: 'http', url: 'https://j/mcp', headers: {} } }], check: 'due' } }).success).toBe(true);
     expect(ReadinessAsk.safeParse({ tools: { servers: [], check: 'sometimes' } }).success).toBe(false);
+  });
+});
+
+describe('a server only the machine defines (P13-2, ADR-0047)', () => {
+  it('is a warning naming it, when no Library plugin defines it', () => {
+    const r = { servers: [{ name: 'mock-tracker', transport: 'stdio' as const, secrets: [] }, { name: 'jira', transport: 'http' as const, secrets: [] }] };
+    expect(unlistedServers(r, ['jira'])).toEqual([{ level: 'warning', kind: 'server-unlisted', server: 'mock-tracker', message: '"mock-tracker" is set on the engine but no Library plugin defines it, so no step can use it. Define it in the Library (Settings › Runs offers it), and the engine\'s entry replaces that definition when a step runs.' }]);
+    expect(unlistedServers(r, new Set(['jira', 'mock-tracker']))).toEqual([]);
+  });
+
+  it('says its bare address and the names of its variables or headers, never a value', () => {
+    expect(bareUrl('https://me:secret@host:8443/mcp/?token=v#frag')).toBe('https://host:8443/mcp/');
+    expect(bareUrl('not a url')).toBeUndefined();
+    expect(machineServerFacts('t', { transport: 'http', url: 'http://h/mcp?k=v', headers: { 'X-Key': '${K}' } })).toEqual({ name: 't', transport: 'http', secrets: ['K'], url: 'http://h/mcp', keys: ['X-Key'] });
+    expect(machineServerFacts('t', { transport: 'http', url: '${URL}', headers: {} })).toEqual({ name: 't', transport: 'http', secrets: ['URL'], keys: [] });
+    expect(machineServerFacts('s', { transport: 'stdio', command: 'node', args: ['--token', 'v'], env: { A: 'v' } })).toEqual({ name: 's', transport: 'stdio', secrets: [], program: 'node', keys: ['A'] });
   });
 });

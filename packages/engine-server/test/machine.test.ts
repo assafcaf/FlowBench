@@ -133,7 +133,7 @@ describe('the machine (ADR-0046, ES29)', () => {
     try {
       const r = await m.readiness();
       expect(r.harnesses).toMatchObject([{ harness: 'claude', found: false, started: false, signIn: 'unknown' }]);
-      expect(r.servers).toEqual([{ name: 'gh', transport: 'stdio', secrets: ['GH_TOKEN'], program: 'no-such-server-program' }]);
+      expect(r.servers).toEqual([{ name: 'gh', transport: 'stdio', secrets: ['GH_TOKEN'], program: 'no-such-server-program', keys: ['T'] }]);
       expect(r.secrets).toEqual([{ name: 'GH_TOKEN', present: false }]);
       expect(r.programs).toEqual([{ command: 'no-such-server-program', found: false }]);
     } finally {

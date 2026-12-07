@@ -657,3 +657,10 @@ body.is-resizing { cursor: col-resize; user-select: none; }
 .fb-commit .x-why { flex: 1 0 100%; font: var(--text-caption); }
 .fb-commit .x-as { margin: 0; font: var(--text-caption); }
 .fb-committed { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-1); margin: 0 0 var(--sp-4); font: var(--text-caption); color: var(--fg-2); }
+
+/* ADR-0060: the run controls in force, each with its Undo (set in words to the run's orchestrator) */
+.fb-controls { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--sp-2); margin: 0 0 var(--sp-4); font: var(--text-caption); color: var(--fg-2); }
+.fb-controls .x-head { display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--fg-2); }
+.fb-controls ul { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin: 0; padding: 0; list-style: none; }
+.fb-controls li { display: inline-flex; align-items: center; gap: var(--sp-1); padding: 0 0 0 var(--sp-2); border: 1px solid var(--line); border-radius: var(--r-full); color: var(--fg); }
+.fb-controls .x-err { flex-basis: 100%; margin: 0; color: var(--failed-fg); }

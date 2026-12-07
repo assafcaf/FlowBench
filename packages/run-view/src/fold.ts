@@ -8,9 +8,9 @@
  * out twice. What the engine's state does not keep (when things happened, what agents said, the
  * tries a loop has gone back) is kept here, every list bounded (R5).
  */
-import { isImportedStart, isSkipped, readEngineEvent, checkRunPlan, type EffectInput, type EngineEvent, type InstanceId, type PlanStep, type PlanWf, type RunPlanContract, type ScopeId } from '@flowbench/contracts';
-import { EngineFault, runStatus, apply as applyCore, childScope, emptyState, haltActions, haltTarget, inFlight, instId, label, parseInst, planStep, type HaltOption, type InstState, type RunState as CoreState } from '@flowbench/engine';
-import type { AnswerOption, CopyMerge, CopyPass, CopyRow, CopySet, Lane, NeedsItem, PlanEntry, RunState, RunSummary, RunView, StepRef, StepRow, StepStatus, TranscriptLine } from '@flowbench/schema/runs';
+import { isImportedStart, isSkipped, readEngineEvent, checkRunPlan, type ControlChange, type EffectInput, type EngineEvent, type InstanceId, type PlanStep, type PlanWf, type RunPlanContract, type ScopeId } from '@flowbench/contracts';
+import { EngineFault, runStatus, apply as applyCore, childScope, controlSetting, emptyState, haltActions, haltTarget, inFlight, instId, label, openerOf, parseInst, planStep, type ControlSet, type HaltOption, type InstState, type RunState as CoreState } from '@flowbench/engine';
+import type { AnswerOption, CopyMerge, CopyPass, CopyRow, CopySet, Lane, NeedsItem, PlanEntry, RunControlView, RunState, RunSummary, RunView, StepRef, StepRow, StepStatus, TranscriptLine } from '@flowbench/schema/runs';
 import { endState } from './end.js';
 import { SHOWN } from './states.js';
 import { LIMIT_NAMES, RunViewFault, VIEW_LIMITS, need, room, type ViewLimits } from './fault.js';
@@ -125,6 +125,8 @@ export class RunFold {
   private readonly laneOf = new Map<InstanceId, string>();
   /** Which lane each effect works for, and its turn's tokens so far. */
   private readonly effectLane = new Map<string, string>();
+  /** ADR-0061: lanes whose step waits for room on the machine (their `now` says why). */
+  private readonly waitingLane = new Set<string>();
   /** The files each instance has written so far, as its effects answered (a turn's hashes, a script's stdout and report). */
   private readonly made = new Map<InstanceId, Set<string>>();
   /**
@@ -365,6 +367,17 @@ export class RunFold {
       case 'EffectProgress':
         if (live) this.progress(e);
         break;
+      case 'EffectWaiting': {
+        // ADR-0061: no room on the machine yet; the lane says why until the step starts
+        const lane = live ? this.laneOfEffect(e.id) : undefined;
+        if (lane) {
+          lane.now = e.why;
+          lane.lastAt = e.at;
+          this.waitingLane.add(lane.id);
+        }
+        this.push({ at: e.at, kind: 'notice', text: `${e.why}.`, ...(lane ? { lane: lane.id } : {}) });
+        break;
+      }
       case 'Messaged': {
         const lane = this.currentLane(e.inst)?.id;
         this.push({ at: e.at, kind: 'you', text: e.text, ...(lane !== undefined ? { lane } : {}) });
@@ -394,6 +407,13 @@ export class RunFold {
         this.endedAt ??= e.at;
         this.push({ at: e.at, kind: 'notice', text: `The engine stopped the run on a fault: ${e.why}` });
         break;
+      case 'RunControlled': {
+        // ADR-0060: a control is a fact of its own, on the timeline as it was said back
+        const who = e.by !== undefined ? ` · by ${e.by}${e.via === 'orchestrator' ? ' through the orchestrator' : ''}` : e.via === 'orchestrator' ? ' · through the orchestrator' : '';
+        const text = e.undoes !== undefined ? `Undid "${this.controlText(e.prior)}": ${this.controlText(e.change)}${who}` : `${this.controlText(e.change)}${who}`;
+        this.push({ at: e.at, kind: 'milestone', text, verb: 'control', fields: [text], ok: true });
+        break;
+      }
       case 'WorkCommitted': {
         // a person's commit of an ended run's work: a fact about its branch; the run stays as it ended
         const sha = e.work.commit !== undefined ? ` ${e.work.commit.slice(0, 7)}` : '';
@@ -403,7 +423,11 @@ export class RunFold {
         this.committedBy.push({ ...(e.work.commit !== undefined ? { commit: e.work.commit } : {}), ...(e.by !== undefined ? { by: e.by } : {}), message: e.message, at: e.at });
         break;
       }
-      case 'EffectStarted':
+      case 'EffectStarted': {
+        const lane = this.laneOfEffect(e.id);
+        if (lane && this.waitingLane.delete(lane.id)) delete lane.now;
+        break;
+      }
       case 'WaitingForSlot':
       case 'SlotTaken':
       case 'SlotGiven':
@@ -1008,7 +1032,57 @@ export class RunFold {
       ...(copies.length ? { copies } : {}),
       names: this.names(),
     };
+    const controls = this.controlList();
+    if (controls.length) run.controls = controls;
     return { run, lines: this.lines.map((l) => ({ ...l, ...(l.paths ? { paths: [...l.paths] } : {}), ...(l.fields ? { fields: [...l.fields] } : {}) })) };
+  }
+
+  /** A run control in words, as the run page and its timeline say it (ADR-0060). */
+  private controlText(c: ControlChange): string {
+    switch (c.what) {
+      case 'cap': {
+        const where = c.step !== undefined ? ` in ${this.blockName(c.step)}` : '';
+        return c.at === null ? `No cap${where}` : `At most ${String(c.at)} at once${where}`;
+      }
+      case 'pause':
+        return c.paused ? 'New starts paused' : 'New starts resumed';
+      case 'hold':
+        return `${this.copyName(c.copy)} ${c.held ? 'held' : 'released'}`;
+      case 'priority':
+        return `Priority ${c.priority}`;
+    }
+  }
+
+  /** A block by its key, `<wf>.<step>`, as the plan names it. */
+  private blockName(key: string): string {
+    const [wf, id] = key.split('.');
+    return (wf !== undefined && id !== undefined ? this.plan().workflows[wf]?.steps[id]?.name : undefined) ?? key;
+  }
+
+  /** A held copy in words: an item of a step (`main:a#2`), or the scope a copy opened (`main/c#2`), by the copy's own place. */
+  private copyName(copy: string): string {
+    const at = this.core.scopes.has(copy) ? openerOf(copy) : copy;
+    return at !== undefined && this.core.insts.has(at) ? this.stepName(at) : copy;
+  }
+
+  /** The controls in force, each with the control that set it, to undo it by (ADR-0060). */
+  private controlList(): RunControlView[] {
+    const k = this.core.controls;
+    const now: ControlChange[] = [
+      ...(k.cap !== undefined ? [{ what: 'cap' as const, at: k.cap }] : []),
+      ...[...k.stepCaps].map(([step, at]) => ({ what: 'cap' as const, step, at })),
+      ...(k.paused ? [{ what: 'pause' as const, paused: true }] : []),
+      ...[...k.held].map((copy) => ({ what: 'hold' as const, copy, held: true })),
+      ...(k.priority !== 'normal' ? [{ what: 'priority' as const, priority: k.priority }] : []),
+    ];
+    const sets = [...this.core.controlled.values()];
+    return now.map((c) => {
+      const setting = controlSetting(c);
+      // only a RunControlled moves a control off its default, so one in force was set by one
+      const last: ControlSet = need(sets.filter((x) => controlSetting(x.change) === setting).at(-1), `The control that set ${setting}`);
+      const undoable = last.undoes === undefined && last.undoneBy === undefined && last.replacedBy === undefined;
+      return { setting, text: this.controlText(c), at: last.at, ...(last.by !== undefined ? { by: last.by } : {}), ...(last.via !== undefined ? { via: last.via } : {}), ...(undoable ? { undo: last.seq } : {}) };
+    });
   }
 
   /** Every block's name as the plan gave it, `<wf>.<step>`, in every workflow of the plan. */

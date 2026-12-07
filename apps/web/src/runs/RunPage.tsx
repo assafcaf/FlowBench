@@ -28,6 +28,7 @@ import { useVersions, versionOf } from '../store/versions';
 import { BuildNote } from '../versions/VersionsPage';
 import { Workspace } from './Workspace';
 import { CommitWork } from './CommitWork';
+import { RunControls } from './RunControls';
 import { runName } from './history';
 import { TalkPanel } from './TalkPanel';
 import { RunReview } from './RunReview';
@@ -196,6 +197,8 @@ export function RunPage({ rid, item, review }: { rid: string; item?: string; rev
   const [shown, setShown] = useState<string | undefined>();
   /** The talk panel: closed, or open on a talk / about an item / new (`n` re-focuses on each open). */
   const [talk, setTalk] = useState<{ tid?: string; about?: string; n: number } | null>(null);
+  /** Counts the page's asks to open the run's talk inside the workspace. */
+  const [askNow, setAskNow] = useState(0);
   const talkAbout = (item: NeedsItem) => setTalk((t) => ({ about: item.id, n: (t?.n ?? 0) + 1 }));
   const talks = view?.talks ?? [];
   // A stopped run's unfinished steps read "Stopped during this step" everywhere on the page.
@@ -362,6 +365,7 @@ export function RunPage({ rid, item, review }: { rid: string; item?: string; rev
         }
       />
       {run.note && !open.length && !review ? <p className="fb-rnote">{run.note}</p> : null}
+      {!isFinished(run.state) && !run.imported && !review ? <RunControls run={run} onTalk={() => (doc && root ? setAskNow((n) => n + 1) : setTalk((t) => t ?? { ...(talks[0] ? { tid: talks[0].id } : {}), n: 1 }))} /> : null}
       {(run.uncommitted || run.committed) && !run.imported && !review ? <CommitWork key={rid} run={run} /> : null}
       {review ? (
         <RunReview
@@ -386,6 +390,7 @@ export function RunPage({ rid, item, review }: { rid: string; item?: string; rev
           show={shown}
           onFile={setFile}
           onAbandon={(it) => setAbandon({ item: it })}
+          askNow={askNow}
         />
       ) : (
         <>

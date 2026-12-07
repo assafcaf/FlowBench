@@ -245,7 +245,49 @@ export type Abandon = z.infer<typeof Abandon>;
 export const CommitWork = z.object({ message: z.string().min(1).max(DRESS_LIMITS.messageChars).regex(/^[^\r\n]+$/, 'a commit message here is one line'), author: Author.optional(), key });
 export type CommitWork = z.infer<typeof CommitWork>;
 
-export const EngineCommands = { start: StartRun, answer: Answer, resumeHalt: ResumeHalt, retry: Retry, message: Message, stop: Stop, resume: Resume, abandon: Abandon, commitWork: CommitWork } as const;
+/**
+ * ADR-0060: who gets the next free slot of a machine among its runs. Must-understand: a reader that
+ * does not know a priority cannot schedule by it.
+ */
+export const RunPriority = mustUnderstand(['high', 'normal', 'low'], (v) => `This run has the priority "${v}", which a newer engine sets: update FlowBench.`);
+export type RunPriority = z.infer<typeof RunPriority>;
+
+/** ADR-0060's step key: `<workflow>.<step id>`, the step as its workflow names it. */
+export const StepKey = z.string().max(201).regex(/^[A-Za-z0-9_-]{1,100}\.[A-Za-z0-9_-]{1,100}$/, 'a step is named <workflow id>.<step id>');
+
+/**
+ * One run control (ADR-0060): it changes when the run's steps start, never what runs. `cap`: at
+ * most `at` at once, for the whole run or for one fan-out step (`null`: no cap beyond the
+ * workflow's). `pause`: no new start while paused. `hold`: one copy of a fan-out (an instance or a
+ * scope of the run) waits until released. `priority`: who gets a machine's next free slot.
+ */
+export const ControlChange = z.discriminatedUnion('what', [
+  z.strictObject({ what: z.literal('cap'), step: StepKey.optional(), at: z.number().int().min(1).nullable() }),
+  z.strictObject({ what: z.literal('pause'), paused: z.boolean() }),
+  z.strictObject({ what: z.literal('hold'), copy: z.string().min(1).max(500), held: z.boolean() }),
+  z.strictObject({ what: z.literal('priority'), priority: RunPriority }),
+]);
+export type ControlChange = z.infer<typeof ControlChange>;
+
+/**
+ * engine-api 1.x (ADR-0060): set one run control (`change`), or undo one set before (`undo`: the
+ * seq of its `RunControlled`, which puts back what it replaced). A value the run cannot take is
+ * refused with its reason.
+ */
+/**
+ * Through whom a control came (ADR-0060 condition 2): `orchestrator` when the person said it in
+ * words to the run's orchestrator, whose tools sent it with a grant for that one run. Only the
+ * Gateway sets it, from the grant; the actor is still the person who wrote the words.
+ */
+export const ControlVia = z.literal('orchestrator');
+export type ControlVia = z.infer<typeof ControlVia>;
+
+export const Control = z
+  .strictObject({ change: ControlChange.optional(), undo: z.number().int().positive().optional(), via: ControlVia.optional(), key })
+  .refine((c) => (c.change === undefined) !== (c.undo === undefined), 'a control command sets one change or undoes one, never both or neither');
+export type Control = z.infer<typeof Control>;
+
+export const EngineCommands = { start: StartRun, answer: Answer, resumeHalt: ResumeHalt, retry: Retry, message: Message, stop: Stop, resume: Resume, abandon: Abandon, commitWork: CommitWork, control: Control } as const;
 
 /* ─────────── effects: what the engine asks a worker to do ─────────── */
 
@@ -523,6 +565,12 @@ export const EngineEventBody = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('SlotGiven'), inst, group: nonEmpty }),
   /** `key`: only on the effect a person's command asks for (`commitWork`), its idempotency key. */
   z.strictObject({ type: z.literal('EffectRequested'), id: nonEmpty, inst: inst.optional(), input: EffectInput, key: nonEmpty.optional() }),
+  /**
+   * ADR-0061 (engine/1.x): a turn or a script waits for room on this machine before it starts (all
+   * its slots busy, or its memory under the floor); `why` says which, in the person's words. Written
+   * when the wait begins or its reason changes; the effect's `EffectStarted` ends it.
+   */
+  z.strictObject({ type: z.literal('EffectWaiting'), id: nonEmpty, why: nonEmpty }),
   z.strictObject({ type: z.literal('EffectDone'), id: nonEmpty, result: EffectResult }),
   /** The worker could not do it (not the step's failure: the platform's). */
   /** `tracked` (1.10): the effect stopped because a branch of the run tracks FlowBench's run files (ADR-0049 amendment 2). */
@@ -590,6 +638,11 @@ export const EngineEventBody = z.discriminatedUnion('type', [
    * read again after the commit (`commit` names the commit made); `by` the person, the actor.
    */
   z.strictObject({ type: z.literal('WorkCommitted'), message: nonEmpty, by: nonEmpty.optional(), author: Author.optional(), work: WorkReading, key: nonEmpty.optional() }),
+  /**
+   * 1.x (ADR-0060): a person set a run control. `prior` is what it replaced (the same control, as it
+   * stood), so an undo puts it back; `undoes` names the seq of the `RunControlled` an undo reverts.
+   */
+  z.strictObject({ type: z.literal('RunControlled'), change: ControlChange, prior: ControlChange, by: nonEmpty.optional(), via: ControlVia.optional(), undoes: z.number().int().positive().optional(), key: nonEmpty.optional() }),
 ])
   // ADR-0055: a minor version may add an event type; a reader skips one it does not know (readEngineEvent)
   .meta({ open: true });

@@ -11,12 +11,13 @@ import { dirname } from 'node:path';
 import Database from 'better-sqlite3';
 import { z } from 'zod';
 
-const SCHEMA_VERSION = '4';
+const SCHEMA_VERSION = '5';
 
 /** The SHA-256 hex digest a secret is kept and looked up by. */
 export const keep = (secret: string): string => createHash('sha256').update(secret).digest('hex');
 
 const PersonRow = z.object({ person: z.string().min(1) });
+const GrantRow = z.object({ person: z.string().min(1), run: z.string().min(1).nullable() });
 const SessionRow = z.object({ person: z.string().min(1), expires_at: z.number().int() });
 const RunRow = z.object({ n: z.number().int(), run: z.string().min(1), person: z.string().min(1), fingerprint: z.string().min(1), project: z.string().min(1).nullable(), version: z.number().int().nullable(), created_at: z.number().int(), deleted_at: z.number().int().nullable(), refused_at: z.number().int().nullable(), unproven: z.number().int().nullable(), engine_store: z.string().min(1).nullable(), elsewhere: z.string().min(1).nullable() });
 const NRow = z.object({ n: z.number().int() });
@@ -96,9 +97,16 @@ export class GatewayStore {
         CREATE TABLE IF NOT EXISTS grants (
           digest     TEXT    PRIMARY KEY,
           person     TEXT    NOT NULL,
-          expires_at INTEGER NOT NULL
+          expires_at INTEGER NOT NULL,
+          run        TEXT
         ) WITHOUT ROWID;
         CREATE INDEX IF NOT EXISTS grants_expiry ON grants (expires_at);
+        CREATE TABLE IF NOT EXISTS talks (
+          conversation TEXT    PRIMARY KEY,
+          person       TEXT    NOT NULL,
+          run          TEXT    NOT NULL,
+          created_at   INTEGER NOT NULL
+        ) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS runs (
           n           INTEGER PRIMARY KEY AUTOINCREMENT,
           run         TEXT    NOT NULL UNIQUE,
@@ -157,6 +165,17 @@ export class GatewayStore {
         if (v3 !== '3') return;
         this.db.exec(`ALTER TABLE runs ADD COLUMN unproven INTEGER; ALTER TABLE runs ADD COLUMN engine_store TEXT; ALTER TABLE runs ADD COLUMN elsewhere TEXT; UPDATE runs SET unproven = 1 WHERE refused_at IS NULL AND deleted_at IS NULL; UPDATE meta SET v = '4' WHERE k = 'schema';`);
       }).immediate();
+      // schema 4 → 5 (GW21, ADR-0060): a grant may be for one run's controls, and the Gateway keeps
+      // which conversation is a run's talk, recorded when the person opened it (the talks table is
+      // made above, with every other table, on any schema)
+      this.db.transaction(() => {
+        const v4 = proven(z.object({ v: z.string() }), this.db.prepare(`SELECT v FROM meta WHERE k = 'schema'`).get(), 'its schema version').v;
+        if (v4 !== '4') return;
+        // a database from before grants (made above, whole) has the column already
+        const cols = proven(z.array(z.object({ name: z.string() })), this.db.prepare('PRAGMA table_info(grants)').all(), 'the columns of grants');
+        if (!cols.some((c) => c.name === 'run')) this.db.exec('ALTER TABLE grants ADD COLUMN run TEXT');
+        this.db.exec(`UPDATE meta SET v = '5' WHERE k = 'schema';`);
+      }).immediate();
       const v = proven(z.object({ v: z.string() }), this.db.prepare(`SELECT v FROM meta WHERE k = 'schema'`).get(), 'its schema version').v;
       if (v !== SCHEMA_VERSION) throw new Error(`The Gateway database ${path} has schema ${v}; this Gateway reads schema ${SCHEMA_VERSION}.`);
     } catch (e) {
@@ -213,15 +232,30 @@ export class GatewayStore {
 
   /* ─────────── grants (GW13) ─────────── */
 
-  /** Keep a grant for `person` until `expiresAt` (its digest only). */
-  issueGrant(grant: string, person: string, expiresAt: number): void {
-    this.db.prepare('INSERT INTO grants (digest, person, expires_at) VALUES (?, ?, ?)').run(keep(grant), person, expiresAt);
+  /** Keep a grant for `person` until `expiresAt` (its digest only); `run`: a grant for that one run's controls (GW21). */
+  issueGrant(grant: string, person: string, expiresAt: number, run?: string): void {
+    this.db.prepare('INSERT INTO grants (digest, person, expires_at, run) VALUES (?, ?, ?, ?)').run(keep(grant), person, expiresAt, run ?? null);
   }
 
-  /** The person of a grant that has not expired at `now`. */
-  grantee(grant: string, now: number): string | undefined {
-    const row: unknown = this.db.prepare('SELECT person FROM grants WHERE digest = ? AND expires_at > ?').get(keep(grant), now);
-    return row === undefined ? undefined : proven(PersonRow, row, 'a grant').person;
+  /** The person of a grant that has not expired at `now`, and the run it is for when it is a run's. */
+  grantee(grant: string, now: number): { person: string; run?: string } | undefined {
+    const row: unknown = this.db.prepare('SELECT person, run FROM grants WHERE digest = ? AND expires_at > ?').get(keep(grant), now);
+    if (row === undefined) return undefined;
+    const g = proven(GrantRow, row, 'a grant');
+    return { person: g.person, ...(g.run !== null ? { run: g.run } : {}) };
+  }
+
+  /* ─────────── run talks (GW21) ─────────── */
+
+  /** The person opened `conversation` as the talk of their `run`: kept, once (the first record stands). */
+  recordTalk(conversation: string, person: string, run: string, at: number): void {
+    this.db.prepare('INSERT OR IGNORE INTO talks (conversation, person, run, created_at) VALUES (?, ?, ?, ?)').run(conversation, person, run, at);
+  }
+
+  /** The run `conversation` is the talk of, when `person` opened it as one. */
+  talkRun(conversation: string, person: string): string | undefined {
+    const row: unknown = this.db.prepare('SELECT run FROM talks WHERE conversation = ? AND person = ?').get(conversation, person);
+    return row === undefined ? undefined : proven(z.object({ run: z.string().min(1) }), row, 'a run talk').run;
   }
 
   /** Forget grants that expired by `now`. Answers how many. */

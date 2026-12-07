@@ -32,6 +32,7 @@ import {
   SecretName,
   SecretWrite,
   SetupHarness,
+  CapacityWrite,
   StreamFrom,
   type RepoInstallAnswer,
   type RepoReadAnswer,
@@ -192,6 +193,17 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
 
   if (path === '/v1/setup') {
     if (method !== 'GET') return wrongMethod(res, 'GET');
+    return send(res, 200, o.machine.view());
+  }
+
+  // ADR-0061: the steps at once on this machine, as the person sets it (null: the derived number)
+  if (path === '/v1/setup/capacity') {
+    if (method !== 'PUT') return wrongMethod(res, 'PUT');
+    const body = await readBody(req, res, ENGINE_API_LIMITS.bodyBytes);
+    if (body === ANSWERED) return body;
+    const w = check(CapacityWrite, body.json);
+    if (!w.ok) return error(res, w.error);
+    o.machine.setSlots(w.value.slots);
     return send(res, 200, o.machine.view());
   }
 

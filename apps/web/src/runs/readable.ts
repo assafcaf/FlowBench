@@ -132,6 +132,9 @@ export function milestoneOf(words: string[], steps: Steps): Milestone | undefine
       return key ? { text: `Committed: ${key}`, tone: 'done' } : undefined;
     case 'integrate':
       return { text: `Merged ${c.args.join(', ')}`, tone: 'done' };
+    case 'control':
+      // a run control (ADR-0060), in the words the run view gave it: who set it is in them
+      return key ? { text: key, tone: 'start' } : undefined;
     default:
       return undefined;
   }

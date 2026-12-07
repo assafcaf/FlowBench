@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  engineLimits,
+  infoArgs,
   CODE_FILE,
   deploymentIn,
   composeDeployment,
@@ -298,5 +300,24 @@ describe('docker:dev keeps its setup, and npm run update is one command (ADR-005
     expect(readFileSync(join(ROOT, '.gitignore'), 'utf8')).toContain(`/${CODE_FILE}`);
     expect(readFileSync(join(ROOT, '.dockerignore'), 'utf8')).toContain(CODE_FILE);
     expect((JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { scripts: Record<string, string> }).scripts['update']).toBe('node packages/stack/src/docker-images-main.ts update');
+  });
+});
+
+describe("the engine's limits leave room for the control plane (ADR-0061)", () => {
+  const GB = 1024 * 1024 * 1024;
+  it('works out all cores but one and the memory less 15%, at least 1.5 GB', () => {
+    expect(infoArgs()).toEqual(['info', '--format', '{{.NCPU}} {{.MemTotal}}']);
+    expect(engineLimits(`8 ${16 * GB}\n`, undefined, {})).toEqual({ FLOWBENCH_ENGINE_CPUS: '7', FLOWBENCH_ENGINE_MEMORY: `${16 * 1024 - Math.floor(16 * 1024 * 0.15)}m` });
+    expect(engineLimits(`4 ${8 * GB}`, undefined, {})).toEqual({ FLOWBENCH_ENGINE_CPUS: '3', FLOWBENCH_ENGINE_MEMORY: `${8 * 1024 - 1536}m` });
+    // a small machine still gives runs one core and 1 GB
+    expect(engineLimits(`1 ${2 * GB}`, undefined, {})).toEqual({ FLOWBENCH_ENGINE_CPUS: '1', FLOWBENCH_ENGINE_MEMORY: '1024m' });
+  });
+  it('leaves a limit the person set in the shell or .env to them', () => {
+    expect(engineLimits(`8 ${16 * GB}`, 'FLOWBENCH_ENGINE_CPUS=2\n# FLOWBENCH_ENGINE_MEMORY=6g\n', {})).toEqual({ FLOWBENCH_ENGINE_MEMORY: `${16 * 1024 - Math.floor(16 * 1024 * 0.15)}m` });
+    expect(engineLimits(`8 ${16 * GB}`, undefined, { FLOWBENCH_ENGINE_CPUS: '0', FLOWBENCH_ENGINE_MEMORY: '0' })).toEqual({});
+  });
+  it('sets none when docker does not say', () => {
+    expect(engineLimits('', undefined, {})).toEqual({});
+    expect(engineLimits('<no value> 0', undefined, {})).toEqual({});
   });
 });

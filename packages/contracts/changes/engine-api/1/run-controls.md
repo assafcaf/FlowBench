@@ -1,0 +1,1 @@
+A run control (ADR-0060): the `control` command sets one (`change`: `cap` at most N at once for the run or one fan-out step, `pause`, `hold` a copy, `priority`) or undoes one (`undo`: the seq of its `RunControlled`). A value the run cannot take is refused with its reason.

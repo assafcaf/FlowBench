@@ -481,6 +481,10 @@ export function checkRun(input: OracleInput): OracleReport {
         inFlight.clear();
         break;
       }
+      case 'EffectWaiting':
+        // ADR-0061: an effect waits for room on the machine before it starts, never after
+        if (!effects.has(e.id)) bad('exactly-once', seq, `effect ${e.id} waits, but nobody asked for it`);
+        break;
       case 'EffectStarted': {
         const ef = effects.get(e.id);
         if (!ef) {
@@ -538,6 +542,10 @@ export function checkRun(input: OracleInput): OracleReport {
           if (e.type === 'MessageDelivered' && n === 0) bad('honest-status', seq, `${inst}'s note to ${e.to} is reported delivered, but no worker delivered it`);
           if (n > 0) deliveries.set(k, n - 1);
         }
+        break;
+      case 'RunControlled':
+        // ADR-0060: a control paces a live run; an ended run has nothing left to pace
+        if (ended !== undefined) bad('honest-status', seq, 'a run control after the run ended');
         break;
       case 'WorkCommitted':
         // a person's commit of an ended run's work: a fact about its branch, after the end only
@@ -701,6 +709,7 @@ export function outcomeOf(events: readonly unknown[]): { ended?: string; done: s
       case 'InstanceReady':
       case 'WaitingForSlot':
       case 'EffectStarted':
+      case 'EffectWaiting':
       case 'MessageDelivered':
       case 'MessageDropped':
       case 'SlotTaken':
@@ -719,6 +728,7 @@ export function outcomeOf(events: readonly unknown[]): { ended?: string; done: s
       case 'Resumed':
       case 'RunFaulted':
       case 'WorkCommitted':
+      case 'RunControlled':
         break;
     }
   }

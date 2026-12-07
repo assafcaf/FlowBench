@@ -6,3 +6,4 @@ export { decide, CHECK_TRIES, trackedWhy } from './decide.js';
 export * from './runtime.js';
 export * from './fault.js';
 export * from './carry.js';
+export * from './controls.js';

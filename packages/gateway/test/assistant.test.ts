@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startAssistant, type RunningAssistant, type TurnCall, type TurnEnd } from '@flowbench/assistant';
 import { afterEach, describe, expect, it } from 'vitest';
-import { TableRegistry, newKey, reported, world, type World } from './support.js';
+import { TableRegistry, newKey, reported, startOf, world, type World } from './support.js';
 
 const A_TOKEN = 'the-assistant-service-token-0123456789';
 const up: Array<{ close: () => Promise<void> }> = [];
@@ -39,7 +39,7 @@ function runner(calls: TurnCall[], grants: Grants) {
   };
 }
 
-async function both(token = A_TOKEN, registry?: TableRegistry): Promise<{ w: World; a: RunningAssistant; calls: TurnCall[]; grants: Grants }> {
+async function both(token = A_TOKEN, registry?: TableRegistry, hold = false): Promise<{ w: World; a: RunningAssistant; calls: TurnCall[]; grants: Grants }> {
   const calls: TurnCall[] = [];
   const grants = new Grants();
   let n = 0;
@@ -51,7 +51,7 @@ async function both(token = A_TOKEN, registry?: TableRegistry): Promise<{ w: Wor
       tokenFile: '/unused',
       agent: { command: 'agent', args: [], env: {} },
       servers: { tools: { type: 'stdio', command: 'tools', args: ['--grant-file', '{param:grantFile}'], env: {} } },
-      profiles: { ask: { description: 'Ask anything.', via: 'prompt', servers: [], needsRef: false, allow: [] }, edit: { description: 'Edit the draft.', via: 'prompt', servers: ['tools'], needsRef: true, allow: [] } },
+      profiles: { ask: { description: 'Ask anything.', via: 'prompt', servers: [], needsRef: false, allow: [] }, edit: { description: 'Edit the draft.', via: 'prompt', servers: ['tools'], needsRef: true, allow: [] }, 'run-ask': { description: 'Talk with the run.', via: 'prompt', servers: ['tools'], needsRef: true, allow: [] } },
       maxTurns: 4,
       turnDeadlineMs: 60_000,
       questionDeadlineMs: 60_000,
@@ -60,7 +60,7 @@ async function both(token = A_TOKEN, registry?: TableRegistry): Promise<{ w: Wor
     { token: A_TOKEN, runner: runner(calls, grants), check: () => Promise.resolve({ ok: true, name: 'Mock agent', models: null, signIn: [] }), runnerReady: () => Promise.resolve({ name: 'runner', ok: true }), now: () => Date.UTC(2026, 11, 2, 10), id: () => `id${String(++n)}`, after: () => () => undefined, report: (what, error) => reported.push({ what, error }) },
   );
   up.push(a);
-  const w = await world({ gateway: { assistant: { url: a.url, tokenFile: '/unused' } }, assistantToken: token, ...(registry !== undefined ? { registry } : {}) });
+  const w = await world({ gateway: { assistant: { url: a.url, tokenFile: '/unused' } }, assistantToken: token, hold, ...(registry !== undefined ? { registry } : {}) });
   up.push(w);
   return { w, a, calls, grants };
 }
@@ -77,7 +77,7 @@ describe('the Assistant through the Gateway', () => {
     const assaf = await w.signIn('assaf');
     const dana = await w.signIn('dana');
     expect(await w.call('/v1/assistant/profiles')).toMatchObject({ status: 401 });
-    expect(await w.call('/v1/assistant/profiles', { session: assaf })).toMatchObject({ status: 200, body: { profiles: [{ name: 'ask' }, { name: 'edit' }] } });
+    expect(await w.call('/v1/assistant/profiles', { session: assaf })).toMatchObject({ status: 200, body: { profiles: [{ name: 'ask' }, { name: 'edit' }, { name: 'run-ask' }] } });
     const made = await w.call('/v1/assistant/conversations', { method: 'POST', session: assaf, key: newKey(), body: { profile: 'ask' } });
     expect(made).toMatchObject({ status: 200, body: { profile: 'ask', state: 'idle' } });
     const id = idOf(made.body);
@@ -124,6 +124,20 @@ describe('the Assistant through the Gateway', () => {
     await w.call('/v1/registry', { method: 'POST', session: g1, body: { type: 'draft.get', v: 1, body: { project: 'p1' } } });
     expect(registry.requests.at(-1)).toMatchObject({ type: 'draft.get', by: { person: 'assaf' } });
     expect(await w.call('/v1/runs', { session: g1 })).toMatchObject({ status: 403 });
+  });
+
+  it('a run talk the person opens gets, on each turn, a grant for that run\'s controls only (GW21)', async () => {
+    const { w, grants } = await both(A_TOKEN, undefined, true);
+    const assaf = await w.signIn('assaf');
+    const started = await w.call('/v1/runs', { method: 'POST', session: assaf, key: newKey(), body: startOf(w.base) });
+    const runId = (started.body as { runId: string }).runId;
+    const made = await w.call('/v1/assistant/conversations', { method: 'POST', session: assaf, key: newKey(), body: { profile: 'run-ask', ref: runId } });
+    expect(made.status, JSON.stringify(made.body)).toBe(200);
+    expect(await w.call(`/v1/assistant/conversations/${idOf(made.body)}/turns`, { method: 'POST', session: assaf, key: newKey(), body: { text: 'run two at a time' } })).toMatchObject({ status: 200 });
+    const [g] = await grants.count(1);
+    if (g === undefined) throw new Error('no grant');
+    expect(await w.call(`/v1/runs/${runId}/commands`, { method: 'POST', session: g, key: newKey(), body: { type: 'control', body: { change: { what: 'pause', paused: true } } } })).toMatchObject({ status: 200 });
+    expect(await w.call('/v1/registry', { method: 'POST', session: g, body: { type: 'draft.get', v: 1, body: { project: 'p1' } } })).toMatchObject({ status: 403 });
   });
 
   it('proves what it passes on, and names what it cannot reach', async () => {

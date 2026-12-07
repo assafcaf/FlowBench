@@ -26,7 +26,7 @@ import { createServer, type Server } from 'node:http';
 import { HEALTH_PATHS, REASONS, UPDATE_PENDING, buildFields, type Build, type Readiness, type ServiceError } from '@flowbench/contracts';
 
 /** The deployment shape this code expects. Bump it with any change to compose*.yaml or .env*.example. */
-export const DEPLOYMENT_VERSION = 5;
+export const DEPLOYMENT_VERSION = 7;
 
 /** The variable compose sets on every service: the deployment shape it started them with. */
 export const DEPLOYMENT_VAR = 'FLOWBENCH_DEPLOYMENT';

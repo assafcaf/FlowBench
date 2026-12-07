@@ -21,15 +21,24 @@ describe('a version\'s build (ADR-0058)', () => {
   });
 
   it('a version that must be published again to run has the one "won\'t run" note, with the Registry\'s problem; one built at publish says nothing', () => {
-    const v: SavedVersion = { ...V, verdict: { runnable: false, problems: [{ message: 'Agent "x" is gone.' }] }, republish: 'build-missing', rebuilt: { compiler: 'c', at: 0 } };
+    const v: SavedVersion = { ...V, verdict: { runnable: false, problems: [{ message: 'Agent "x" is gone.' }] }, republish: 'does-not-compile', rebuilt: { compiler: 'c', at: 0 } };
     expect(renderToStaticMarkup(<BuildNote v={v} full />)).toBe('');
     expect(decode(renderToStaticMarkup(<VerdictNote v={v} />))).toContain('title="v1 won\'t run yet: Agent "x" is gone."');
     const page = decode(renderToStaticMarkup(<VerdictNote v={v} full />));
     expect(page).toContain('v1 won\'t run yet: Agent "x" is gone.');
-    expect(page).toContain("today's compiler cannot build it.");
+    expect(page).toContain("It cannot run as it is kept, and today's compiler cannot build it.");
     // the act is a fix in a draft: the same document fails the same way, so never "publish again"
     expect(page).toContain('Fix it in a draft and save a new version');
     expect(page).not.toMatch(/publish it again/i);
     expect(renderToStaticMarkup(<BuildNote v={V} />)).toBe('');
+  });
+
+  it('a version whose kept plan this FlowBench cannot read, and that compiles today, offers to publish it again as the next version (P7-2)', () => {
+    const v: SavedVersion = { ...V, verdict: { runnable: false, problems: [{ message: 'Its run plan is in the format flowbench.runplan/v2, which this FlowBench cannot read (it reads flowbench.runplan/v1).' }] }, republish: 'plan-unreadable' };
+    const page = decode(renderToStaticMarkup(<VerdictNote v={v} full />));
+    expect(page).toContain('v1 won\'t run yet: Its run plan is in the format flowbench.runplan/v2');
+    expect(page).toContain('data-republish');
+    expect(page).toContain('Publish again as v2');
+    expect(page).not.toContain('Fix it in a draft');
   });
 });

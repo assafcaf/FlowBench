@@ -104,6 +104,6 @@ describe('the other one-time fixes at start', () => {
     const reported: string[] = [];
     await restoreNames(f, () => undefined, (what) => reported.push(what));
     await recordBuilds(f, () => undefined, (what) => reported.push(what));
-    expect(reported).toEqual(['registry: giving back names an old publish overwrote', 'registry: recording the builds of versions published before builds were kept']);
+    expect(reported).toEqual(['registry: giving back names an old publish overwrote', 'registry: recording the builds of versions published before builds were kept', 'registry: judging versions whose run plan is in a format this FlowBench cannot read']);
   });
 });

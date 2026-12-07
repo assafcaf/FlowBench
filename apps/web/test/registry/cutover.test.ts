@@ -282,6 +282,44 @@ describe('projects', () => {
   });
 });
 
+describe('a version whose kept plan this FlowBench cannot read (P7-2)', () => {
+  it('Save version with no change publishes it again, unchanged, and then has nothing to publish again', async () => {
+    const id = P.projects.getState().current;
+    // the newest version is one that compiles: an earlier one that runs, saved again
+    const runs = versions.getState().list.find((v) => v.verdict.runnable);
+    if (!runs) throw new Error('the project has no version that runs');
+    expect(openAsDraft(runs.n)).toBe(true);
+    update();
+    await P.flushRegistry();
+    await expect.poll(() => versions.getState().list[0]?.verdict.runnable).toBe(true);
+    const newest = versions.getState().list[0];
+    if (!newest) throw new Error('the project has no version');
+    const n = newest.n;
+    r.planUnreadable(id, n);
+    versions.getState().set((await P.readProject(id)).versions);
+    expect(versions.getState().list[0]).toMatchObject({ n, republish: 'plan-unreadable', verdict: { runnable: false } });
+    editor().getState().startDraft();
+    update();
+    await P.flushRegistry();
+    await expect.poll(() => versions.getState().list[0]?.n).toBe(n + 1);
+    const [now, before] = versions.getState().list;
+    expect(now?.hash).toBe(before?.hash);
+    expect(now?.republish).toBeUndefined();
+    expect(now?.verdict.runnable).toBe(true);
+    expect(toast()).toBe(`Saved v${n + 1}: v${n} published again, unchanged, with today's build.`);
+    expect(r.sent.some((x) => x.type === 'version.republish' && x.key)).toBe(true);
+    expect((await other.getProject(id)).draftChanged).toBe(false);
+    // the new one runs as it is: Save version says no changes, and the Registry refuses to publish it again
+    editor().getState().startDraft();
+    update();
+    await P.flushRegistry();
+    expect(toast()).toBe(`No changes: still v${n + 1}.`);
+    await expect(P.republishVersion(n + 1)).rejects.toThrow(/runs as it is kept, so there is nothing to publish again/u);
+    // a refused one does not hold the writes after it
+    await expect(P.republishVersion(n)).resolves.toMatchObject({ n: n + 2 });
+  });
+});
+
 describe('when the Registry can\'t be reached', () => {
   it('boot fails plainly, with nothing taken from this browser', async () => {
     r.down(true);

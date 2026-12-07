@@ -154,3 +154,14 @@ export function commandsOf(
       : [],
   );
 }
+
+/**
+ * QA P16-3: while an update waits (ADR-0055 amendment 2), Check stops with the update's line and
+ * nothing after it runs: what came before Check stays as it was.
+ */
+export function pendingSteps(steps: LaunchStep[], line: string | undefined): LaunchStep[] {
+  if (line === undefined) return steps;
+  const rows = steps.length ? steps : [{ stage: 'check' as const, state: 'todo' as const, text: '' }];
+  const at = rows.findIndex((s) => s.stage === 'check');
+  return rows.map((s, i) => (i < at || at < 0 ? s : i === at ? { stage: 'check', state: 'failed', text: line } : { ...s, state: s.state === 'skip' ? 'skip' : 'todo' }));
+}

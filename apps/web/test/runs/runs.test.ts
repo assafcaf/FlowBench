@@ -12,7 +12,7 @@ import { launchOrder, lastFolder, rowLine, workflowsOf } from '../../src/runs/li
 import { stepTime } from '../../src/runs/graph';
 import { atWork, parseTarget, targetValue } from '../../src/runs/TalkPanel';
 import { agentHint, endWord, runVoiceName } from '../../src/runs/words';
-import { ACT_LABEL, checkingSteps, commandsOf, defaultFolder, folderOrder, folderState, liveSteps, openNote, primaryLabel, repoNameProblem, runBlocker, settingsMissing, runTitle as runButtonTitle } from '../../src/runs/dialogModel';
+import { ACT_LABEL, checkingSteps, commandsOf, defaultFolder, folderOrder, folderState, liveSteps, openNote, pendingSteps, primaryLabel, repoNameProblem, runBlocker, settingsMissing, runTitle as runButtonTitle } from '../../src/runs/dialogModel';
 import type { Subscribe, TopicFrame } from '@flowbench/gateway-client';
 import { followLaunches, launch, parseEvent, readFolders, planLaunch, runPath, type LaunchPlan, type LaunchStep, type NeedsItem, type RunFolder, type RunState, type RunSummary, type RunView, type StepStatus } from '../../src/runs/api';
 import { exampleDoc } from '../../src/store/persist';
@@ -675,5 +675,21 @@ describe('an End block reads the one run state (runs (r))', () => {
     expect(endWord('done', false, true)).toBe('This workflow ended at another end.');
     expect(endWord('failed', false, false)).toBe('The run ended without reaching it: failed.');
     expect(endWord('abandoned', false, true)).toBe('The run ended without reaching it: abandoned.');
+  });
+});
+
+describe('the Run dialog while an update waits (QA P16-3)', () => {
+  const line = 'An update is waiting: run npm run update in FlowBench\'s folder.';
+  it('stops Check with the line; what came before stays, what comes after waits', () => {
+    const plan = [
+      { stage: 'compile' as const, state: 'done' as const, text: 'Compiled' },
+      { stage: 'agents' as const, state: 'skip' as const, text: 'No agents to check' },
+      { stage: 'check' as const, state: 'done' as const, text: 'notes is ready' },
+      { stage: 'start' as const, state: 'todo' as const, text: 'Start' },
+    ];
+    expect(pendingSteps(plan, undefined)).toBe(plan);
+    expect(pendingSteps(plan, line)).toEqual([plan[0], plan[1], { stage: 'check', state: 'failed', text: line }, { ...plan[3], state: 'todo' }]);
+    // before any plan answers, Check alone says it
+    expect(pendingSteps([], line)).toEqual([{ stage: 'check', state: 'failed', text: line }]);
   });
 });

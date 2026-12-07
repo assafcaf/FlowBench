@@ -9,7 +9,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { FileTree, KitFiles } from '@flowbench/schema';
-import { compile, splitBuild, buildKind, freshPlumbing, intentHash } from '../../src/index.js';
+import { compile, splitBuild, buildKind, declaredHooks, freshPlumbing, intentHash } from '../../src/index.js';
 import { COMPILER_VERSION, KIT_STUB } from '../kit-stub.js';
 import { must } from '../../src/fault.js';
 import { hookCommand, SESSION_RECORDER } from '../../src/compile/perms.js';
@@ -166,5 +166,19 @@ describe('build inventory (ADR-0058)', () => {
     expect(intentHash(hook(b))).toBe(intentHash(hook(a)));
     expect(intentHash(hook(b.replace('x.sh', 'y.sh')))).not.toBe(intentHash(hook(a)));
     expect(intentHash(hook('./mine.sh'))).not.toBe(intentHash(hook(a)));
+  });
+
+  it('names the agents whose hooks a build declares, in every form a release wrote them: Claude’s settings, Pi’s guard, Codex’s old hooks file', () => {
+    const doc = must(DOCS.find(([n]) => n === 'pad-like/workflow.targets.json'), 'fixture')[1] as { library: { agents: Array<{ name: string; hooks?: unknown[] }> } };
+    const hooked = doc.library.agents.filter((a) => (a.hooks ?? []).length).map((a) => a.name);
+    expect(hooked.length).toBeGreaterThan(0);
+    const tree = must(build(doc, { targets: ['claude', 'pi'] }), 'tree');
+    const named = declaredHooks(tree.files);
+    for (const a of hooked) expect(named.some((n) => n === a || n.endsWith(a)), a).toBe(true);
+    expect(declaredHooks(tree.files.filter((f) => f.path !== 'payload/settings.json'))).toEqual(named);
+    const old = { path: 'payload/codex-hooks.json', content: JSON.stringify({ hooks: { PreToolUse: [{ hooks: [{ type: 'command', command: `[ "\${FLOWBENCH_AGENT:-}" = 'owner' ] || exit 0; top="$(git rev-parse --show-toplevel)"; bash "$top/x.sh" >&2 || exit 2` }] }] } }), policy: 'managed' } as FileTree['files'][number];
+    expect(declaredHooks([old])).toEqual(['owner']);
+    const junk = ['payload/settings.json', 'payload/codex-hooks.json', 'payload/pi/extensions/flowbench-guard.ts'].map((path) => ({ path, content: 'export const HOOKS: Hook[] = nope;', policy: 'managed' }) as FileTree['files'][number]);
+    expect(declaredHooks(junk)).toEqual([]);
   });
 });

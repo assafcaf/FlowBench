@@ -246,7 +246,7 @@ export type RepoInstallAnswer = z.infer<typeof RepoInstallAnswer>;
  * with `bindings` now: the same function a start's admission runs, so the Run dialog and the start
  * refuse for the same reasons. Each problem says what is wrong and how to fix it.
  */
-export const StartCheck = z.strictObject({ repo: z.string().min(1).max(200), plan: RunPlanSchema, bindings: z.array(Binding).default([]) }).meta({ direction: 'command' });
+export const StartCheck = z.strictObject({ repo: z.string().min(1).max(200), plan: RunPlanSchema, bindings: z.array(Binding).default([]), hooked: z.array(z.string().min(1).max(100)).max(500).exactOptional() }).meta({ direction: 'command' });
 export type StartCheck = z.infer<typeof StartCheck>;
 export type StartCheckInput = z.input<typeof StartCheck>;
 export const StartCheckAnswer = z.strictObject({ problems: z.array(z.string().min(1)).max(100) });

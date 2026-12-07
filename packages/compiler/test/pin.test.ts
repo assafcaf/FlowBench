@@ -4,10 +4,11 @@
  * harness shown (`harness.compile`) and the Check before a run (`dress.reads`, `dress.plan` with the
  * run's settings) compile one way and answer one hash. Nothing a run picks enters it.
  */
+import { createHash } from 'node:crypto';
 import { NODE_MINIMUM, type WorkflowDocument } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
 import { openCompiler } from '../src/index.js';
-import { ask, compiler, doc, kit, req, reversed, snapshotOf, tempDir, treeHashOf } from './support.js';
+import { ask, compiler, doc, kit, pinOf, req, reversed, snapshotOf, tempDir, treeHashOf } from './support.js';
 
 const { compiler: c, errors } = await compiler();
 
@@ -116,5 +117,22 @@ describe('one pinned harness hash per document (QA P13-5)', () => {
     if (agent?.target === undefined) throw new Error('no agent');
     expect(written(agent.target)).toMatchObject({ content: agent.content });
     expect(errors).toEqual([]);
+  });
+
+  it('a build stored with Codex hooks (before they were refused) is still dressed, and names its hooked agents so the engine can refuse their steps (ADR-0058)', async () => {
+    const published = ask(c, 'plan.compile', { doc: doc('mini') });
+    if (!published.runnable) throw new Error('did not compile');
+    const content = JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Edit', hooks: [{ type: 'command', command: `[ "\${FLOWBENCH_AGENT:-}" = 'writer' ] || exit 0; top="$(git rev-parse --show-toplevel)"; export FLOWBENCH_CWD="$PWD"; bash "$top/.flowbench/scripts/check.sh" >&2 || exit 2` }] }] } }, null, 2) + '\n';
+    const old = { path: 'payload/codex-hooks.json', target: '.codex/hooks.json', policy: 'json-merge' as const, executable: false, sha256: createHash('sha256').update(content).digest('hex'), content };
+    const build = { ...published.build, files: [...published.build.files, old] };
+    const harness = await pinOf(build.files);
+    const planned = ask(c, 'dress.plan', { doc: doc('mini'), harness, build, repo: snapshotOf(tempDir(), []), options: {} });
+    if (!planned.runnable) throw new Error('not runnable');
+    expect(planned.hooked).toEqual(['writer']);
+    // laid as the build has it: this release has no Codex wrapper of its own
+    expect(planned.effects.find((e) => e.op === 'write' && e.path === '.codex/hooks.json')).toBeDefined();
+    // a build that declares no hooks names none
+    const none = ask(c, 'dress.plan', { doc: doc('mini'), harness: published.harness, build: published.build, repo: snapshotOf(tempDir(), []), options: {} });
+    expect(none.runnable && none.hooked).toBeFalsy();
   });
 });

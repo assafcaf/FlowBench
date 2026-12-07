@@ -250,6 +250,8 @@ export const DressAnswer = z.strictObject({
   lock: DressLock,
   needs: z.array(z.strictObject({ need: z.string(), key: z.string(), choices: z.array(z.string()), value: z.string(), optional: z.literal(true).exactOptional() })).exactOptional(),
   effects: z.array(Effect),
+  /** The agents whose hooks the harness declares (ADR-0058): the engine admits a step of one only on a harness that runs hooks. */
+  hooked: z.array(z.string().min(1).max(100)).max(500).exactOptional(),
   noop: z.boolean(),
 });
 export type DressAnswer = z.infer<typeof DressAnswer>;

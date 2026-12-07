@@ -139,3 +139,50 @@ export function freshPlumbing(build: FileTree, today: Today): FileTree {
   const files = [...byName.values()].sort(byPath);
   return { files, hash: treeHash(files), sourceHash: build.sourceHash };
 }
+
+/** The agent of a Codex hook command older releases wrapped (the agent shell-quoted). */
+const CODEX_AGENT = /^\[ "\$\{FLOWBENCH_AGENT:-\}" = '([^']+)' \] \|\| exit 0; /;
+const HOOKS_LINE = 'export const HOOKS: Hook[] = ';
+
+/**
+ * The agents whose hooks a build declares, in any form a release wrote them: Claude's settings
+ * (runner calls), Pi's guard (`HOOKS`), Codex's hooks file of older releases. Whether the machine's
+ * harness runs them is the engine's to check at admission (ADR-0046 readiness, T10's words), so a
+ * stored build's hooks never silently go unrun.
+ */
+export function declaredHooks(files: readonly FileEntry[]): string[] {
+  const agents = new Set<string>();
+  const commands = (content: string, each: (command: string) => void): void => {
+    try {
+      JSON.parse(content, (k, x: unknown) => {
+        if (k === 'command' && typeof x === 'string') each(x);
+        return x;
+      });
+    } catch {
+      // not JSON: declares nothing this can read
+    }
+  };
+  for (const f of files) {
+    if (f.path === SETTINGS)
+      commands(f.content, (c) => {
+        const own = hookOf(c);
+        if (own) agents.add(own.agent);
+      });
+    else if (f.path === 'payload/codex-hooks.json')
+      commands(f.content, (c) => {
+        const m = CODEX_AGENT.exec(c);
+        if (m?.[1] !== undefined) agents.add(m[1]);
+      });
+    else if (f.path === PI_GUARD) {
+      const line = f.content.split('\n').find((l) => l.startsWith(HOOKS_LINE));
+      if (line === undefined) continue;
+      try {
+        const hooks: unknown = JSON.parse(line.slice(HOOKS_LINE.length).replace(/;$/, ''));
+        if (Array.isArray(hooks)) for (const h of hooks) if (typeof record(h)?.['agent'] === 'string') agents.add(record(h)?.['agent'] as string);
+      } catch {
+        // a guard line this release cannot read declares nothing it can check
+      }
+    }
+  }
+  return [...agents].sort();
+}

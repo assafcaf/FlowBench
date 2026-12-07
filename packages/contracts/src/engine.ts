@@ -64,6 +64,8 @@ export const DRESS_LIMITS = {
 export const StartDress = z.strictObject({
   effects: z.array(Effect).max(DRESS_LIMITS.effects),
   hash: z.string().regex(/^sha256:[0-9a-f]{64}$/, 'a hash is "sha256:" and 64 lowercase hex digits'),
+  /** The agents whose hooks the harness declares (ADR-0058): a step of one is admitted only on a harness that runs hooks in an engine run. */
+  hooked: z.array(z.string().min(1).max(100)).max(500).exactOptional(),
 });
 export type StartDress = z.infer<typeof StartDress>;
 

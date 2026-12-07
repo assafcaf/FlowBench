@@ -263,13 +263,18 @@ export class Gateway {
     if (!plan.ok) return plan;
     const workflow = req.workflow ?? plan.value.root;
     if (plan.value.plan.workflows[workflow]?.isRoot !== true) return fail('invalid', `${req.project} v${String(req.version)} cannot start "${workflow}" on its own.`);
-    const problems = await this.d.engine.check({ repo: req.repo, plan: plan.value.plan, bindings: req.bindings });
-    if (!problems.ok) return problems;
-    if (this.d.compiler === undefined) return ok({ ok: problems.value.length === 0, problems: problems.value });
+    const check = (hooked?: string[]) => this.d.engine.check({ repo: req.repo, plan: plan.value.plan, bindings: req.bindings, ...(hooked !== undefined ? { hooked } : {}) });
+    if (this.d.compiler === undefined) {
+      const problems = await check();
+      return problems.ok ? ok({ ok: problems.value.length === 0, problems: problems.value }) : problems;
+    }
+    // the dress first: it names whose hooks the harness declares, which the engine's admission checks (ADR-0058)
     const planned = await this.dressOf(req.project, req.version, plan.value.harness, { repo: req.repo, at: req.at, ...(req.dress !== undefined ? { dress: req.dress } : {}) });
+    if (!planned.ok && planned.error.code === 'unavailable') return planned;
+    const problems = await check(planned.ok ? planned.value.hooked : undefined);
+    if (!problems.ok) return problems;
     if (!planned.ok) {
-      // a repository the engine cannot read, a branch it does not have: one more reason, in the same list
-      if (planned.error.code === 'unavailable') return planned;
+      // a branch the engine does not have, a version with no build: one more reason, in the same list
       return ok({ ok: false, problems: [...problems.value, planned.error.message] });
     }
     const d = planned.value;

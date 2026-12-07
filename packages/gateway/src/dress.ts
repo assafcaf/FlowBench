@@ -69,6 +69,8 @@ export interface PlannedDress {
   blockers: string[];
   /** The changes, ready for the engine (absent while there are conflicts or blockers). */
   dress?: StartDress;
+  /** The agents whose hooks the harness declares (ADR-0058): the engine admits their steps only on a harness that runs hooks. */
+  hooked?: string[];
 }
 
 export interface DressDeps {
@@ -171,8 +173,9 @@ export async function planRunDress(d: DressDeps, q: DressAsk): Promise<Result<Pl
     .filter((s) => WRITES.has(s.action))
     .map((s) => ({ path: s.path, action: s.action === 'backup' ? ('update' as const) : (s.action as 'create' | 'update' | 'merge' | 'delete') }));
   const replaced = undress?.harness !== undefined ? { name: undress.harness.name, version: undress.harness.version } : undefined;
-  const out: PlannedDress = { commit, harness: p.harness, ...(replaced !== undefined ? { replaced } : {}), files, conflicts, blockers: p.blockers };
+  const hooked = p.hooked ?? [];
+  const out: PlannedDress = { commit, harness: p.harness, ...(replaced !== undefined ? { replaced } : {}), files, conflicts, blockers: p.blockers, ...(hooked.length ? { hooked } : {}) };
   if (p.blockers.length > 0 || conflicts.length > 0) return ok(out);
   const effects = [...(undress?.effects ?? []), ...p.effects];
-  return ok({ ...out, dress: { effects, hash: fingerprint(effects) } });
+  return ok({ ...out, dress: { effects, hash: fingerprint(effects), ...(hooked.length ? { hooked } : {}) } });
 }

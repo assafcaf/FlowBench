@@ -30,4 +30,13 @@ describe('contract versions from change files (ADR-0055 item 7)', () => {
     expect(ENGINE_CONTRACTS.at(-1)).toBe(ENGINE_CONTRACT);
     expect(ENGINE_CONTRACTS[0]).toBe('engine/1.0');
   });
+
+  it('until it is generated, a stand-in declares the same names and says which command writes it, with no version in it', () => {
+    const stand = readFileSync(fileURLToPath(new URL('../src/versions.gen.d.ts', import.meta.url)), 'utf8');
+    const gen = readFileSync(fileURLToPath(new URL('../src/versions.gen.ts', import.meta.url)), 'utf8');
+    const names = (t: string): string[] => [...t.matchAll(/export (?:declare )?const (\w+)/g)].map((m) => m[1] ?? '').sort();
+    expect(names(stand)).toEqual(names(gen));
+    expect(stand).toContain('npm run contracts:versions');
+    expect(stand).not.toMatch(/\/\d+\.\d+/);
+  });
 });

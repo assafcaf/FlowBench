@@ -82,6 +82,16 @@ It applies now to the services built from first principles: `packages/contracts`
 | TS4 | **The supply chain is checked.** Installs come from the lockfile (`npm ci`). CI fails on a known vulnerability of moderate severity or above, and verifies registry signatures (`npm run audit:deps`). Actions are pinned by commit. **No dependency runs an install script** (`ignore-scripts=true` in `.npmrc`, ADR-0011). Updates come as Dependabot PRs, one at a time. | CI `audit` job, `.github/dependabot.yml`, `check:standard stack` (`.npmrc`) |
 | TS5 | **Only supported versions.** No dependency, tool or runtime is past its end of support. The register's "Supported until" column is reviewed with every update, and at least every three months. | Review of `docs/stack.md`; npm's deprecation warnings |
 
+## How to change a contract
+
+A contract's version is never typed (A8, ADR-0055 item 7). To change one:
+
+1. Change its shapes in `packages/contracts/src/<contract>.ts`, then run `npm run contracts:shapes`.
+2. Add one change file, `packages/contracts/changes/<contract>/<major>/<what-changed>.md`, with one line on what the change adds. The minor is the number of change files of the highest major, so this one file is the bump. A change that breaks a reader opens the next major instead: a new folder with its `major.md`, which says what breaks.
+3. Run `npm run contracts:versions` (every root script runs it too) to write the gitignored `src/versions.gen.ts`. Until it exists, an editor or a bare `tsc` names this command.
+
+Never edit a version, and never remove or rename a change file: the folder is the contract's history, and a version never goes down. When you merge main, keep both sides' change files. Two PRs that each add one make two minors, with no renumbering.
+
 ## What "a second reader" checks
 
 1. Does the code do what the spec says, and only that?
@@ -102,6 +112,7 @@ It applies now to the services built from first principles: `packages/contracts`
 | The architecture policy | `architecture.json` |
 | The checks of the whole tree | `packages/checks` (`npm run check:standard`, first step of `npm run gate`) |
 | The kept shapes of every contract (A8) | `packages/contracts/shapes.json`, written by `npm run contracts:shapes` |
+| Each contract's change files, its version (A8) | `packages/contracts/changes/<contract>/<major>/`; `npm run contracts:versions` writes `packages/contracts/src/versions.gen.ts` |
 | Decisions | `docs/decisions/` |
 | The stack register | `docs/stack.md` |
 | Failure modes | `docs/failure-modes/` |

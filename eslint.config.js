@@ -125,6 +125,8 @@ export default tseslint.config(
       '**/dist/**',
       '**/coverage/**',
       '**/*.generated.ts',
+      // a stand-in TypeScript reads only while the generated versions.gen.ts is missing (ADR-0055 item 7)
+      'packages/contracts/src/versions.gen.d.ts',
       'fixtures/**',
       'packages/kit/files/**',
       'playwright-report/**',

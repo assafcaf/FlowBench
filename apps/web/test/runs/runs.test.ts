@@ -420,7 +420,7 @@ describe('Run dialog', () => {
     expect(primaryLabel(undefined)).toBe('Look again');
   });
   it('every action a fix can name has its button (QA P5-4)', () => {
-    expect(ACT_LABEL).toEqual({ look: 'Look again', replace: "Use the workflow's version", workflow: 'Open the workflow', settings: 'Open Settings › Runs' });
+    expect(ACT_LABEL).toEqual({ look: 'Look again', replace: "Use the workflow's version", workflow: 'Open the workflow', settings: 'Open Settings › Runs', draft: 'Open as draft', republish: 'Publish again' });
   });
   it('a repo row has one state: only a folder that is not a repository cannot be picked (ADR-0048)', () => {
     const f = (o: Partial<RunFolder>): RunFolder => ({ path: '/w/a', name: 'a', dressed: false, commands: [], git: { repo: true, branch: 'main', dirty: 0 }, ...o });

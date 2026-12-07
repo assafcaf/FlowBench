@@ -124,6 +124,14 @@ export const HarnessFile = z.strictObject({
 });
 export type HarnessFile = z.infer<typeof HarnessFile>;
 
+/**
+ * A version's build (ADR-0058): the harness its document compiled to when it was published, kept by
+ * the Registry under its pin (the hash of its intent files) and dressed as it is, never compiled again.
+ * `source` is the document's hash as the compiler read it.
+ */
+export const HarnessBuild = z.strictObject({ source: DocHash, files: z.array(HarnessFile).min(1) });
+export type HarnessBuild = z.infer<typeof HarnessBuild>;
+
 /* ─────────── what a dressed repository holds (the snapshot an applier reads) ─────────── */
 
 /**
@@ -249,6 +257,8 @@ export type DressAnswer = z.infer<typeof DressAnswer>;
 /* ─────────── requests: every one is a query ─────────── */
 
 const Compile = { doc: WorkflowDocument, targets: Targets.exactOptional() };
+/** What a dress checks against: the pin, and the version's build when the caller has it (ADR-0058: then nothing is compiled). */
+const Pinned = { harness: DocHash, build: HarnessBuild.exactOptional() };
 
 export const CompilerQueries = {
   /** The run plan a document compiles to, with the hash of the harness it runs with (what the Registry keeps). */
@@ -259,25 +269,26 @@ export const CompilerQueries = {
    * The paths an applier reads from a repository before `dress.plan`, given the lock files it found
    * there (read every path of `DRESS_STATE_PATHS` first: they are always read).
    */
-  'dress.reads': z.strictObject({ ...Compile, harness: DocHash, locks: RepoSnapshot.shape.locks }),
+  'dress.reads': z.strictObject({ ...Compile, ...Pinned, locks: RepoSnapshot.shape.locks }),
   /**
    * How to dress a repository with the harness of `doc`. `harness` pins the harness the caller
-   * expects (the one its version was published with); another one is refused, never dressed.
+   * expects (the one its version was published with); another one is refused, never dressed. With
+   * `build`, that build is dressed when it hashes to the pin, and `doc` is not compiled (ADR-0058).
    */
-  'dress.plan': z.strictObject({ ...Compile, harness: DocHash, repo: RepoSnapshot, options: DressOptions }),
+  'dress.plan': z.strictObject({ ...Compile, ...Pinned, repo: RepoSnapshot, options: DressOptions }),
   /**
    * The installable harness (compiler-spec §2, part 2b): the harness for Claude Code used directly,
    * its tool servers in `.mcp.json`. Its own artifact with its own hash, never compared with a pin:
    * `harness` pins the version (the document must still compile to the harness it was published
    * with), then the installable form is compiled. `install.reads` is `dress.reads` for it.
    */
-  'install.reads': z.strictObject({ ...Compile, harness: DocHash, locks: RepoSnapshot.shape.locks }),
+  'install.reads': z.strictObject({ ...Compile, ...Pinned, locks: RepoSnapshot.shape.locks }),
   /**
    * How to install the installable harness on a repository: `dress.plan` for it, with `installed`
    * written into the lock. A repository whose lock is another project's installed harness is a
    * blocker, whatever its name.
    */
-  'install.plan': z.strictObject({ ...Compile, harness: DocHash, installed: Installed, repo: RepoSnapshot, options: DressOptions }),
+  'install.plan': z.strictObject({ ...Compile, ...Pinned, installed: Installed, repo: RepoSnapshot, options: DressOptions }),
   /** How to take a harness off a repository: every file it wrote, merge it made and line it added. */
   'undress.plan': z.strictObject({ repo: RepoSnapshot, options: DressOptions }),
 } as const;
@@ -290,10 +301,12 @@ export const PlanCompiled = z.strictObject({
   compiler: CompilerName,
   /** SHA-256 over the document's canonical form, as the compiler reads it (layout left out). */
   source: DocHash,
-  /** The hash of the harness the plan runs with: the same as `harness.compile` answers. */
+  /** The pin: the hash of the harness's intent files (ADR-0058), the same as `harness.compile` answers. */
   harness: DocHash,
   root: z.string().min(1),
   plan: RunPlanSchema,
+  /** The build the plan runs with, for the Registry to keep under the pin (ADR-0058). */
+  build: HarnessBuild,
   warnings: Problems,
 });
 export type PlanCompiled = z.infer<typeof PlanCompiled>;
@@ -302,7 +315,7 @@ export const HarnessCompiled = z.strictObject({
   runnable: z.literal(true),
   compiler: CompilerName,
   source: DocHash,
-  /** SHA-256 over `path\0mode\0sha256\n` of every file, in path order. */
+  /** The pin: SHA-256 over the harness's intent files (ADR-0058). */
   harness: DocHash,
   targets: z.array(TargetName).min(1),
   files: z.array(HarnessFile),

@@ -7,7 +7,7 @@
  * Every answer is proven against the Registry's contract before it is used or passed on (R4): an
  * answer in another shape is the Registry's fault, named, never a person's.
  */
-import { PublishedVersion, RegistryAnswers, VersionPlan, fail, readAnswer, ok, type Probe, type Readiness, type RequestEnvelope, type Result } from '@flowbench/contracts';
+import { PublishedVersion, RegistryAnswers, VersionBuild, VersionPlan, fail, readAnswer, ok, type Probe, type Readiness, type RequestEnvelope, type Result } from '@flowbench/contracts';
 import type { z } from 'zod';
 import type { Plans, RunnableVersion } from './plans.js';
 
@@ -66,6 +66,12 @@ export function registryPlans(registry: RegistryPort, ids: { now: () => number; 
       if (!r.ok) return r;
       const p = proven('version.get', PublishedVersion, r.value);
       return p.ok ? ok(p.value.doc) : p;
+    },
+    async build(project, version) {
+      const r = await registry.handle({ id: ids.requestId(), type: 'version.build', v: 1, at: new Date(ids.now()).toISOString(), by: { client: GATEWAY_CLIENT }, body: { project, version } });
+      if (!r.ok) return r;
+      const p = proven('version.build', VersionBuild, r.value);
+      return p.ok ? ok(p.value.build) : p;
     },
     ready: () => registryProbe(registry),
   };

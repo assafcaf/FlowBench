@@ -30,6 +30,10 @@ export interface SavedVersion {
   /** The Registry's verdict, judged by the compiler when the version was published and never
    *  re-derived here (QA P13-1): the workflows a run may start at, or the problems that stop it. */
   verdict: Verdict;
+  /** Its build was recorded by the one-time upgrade with this compiler, at this time (ms), not at publish (ADR-0058). */
+  rebuilt?: { compiler: string; at: number };
+  /** It cannot run until it is published again: no build was kept and today's compiler cannot make one. */
+  republish?: 'build-missing';
 }
 
 /** Runnable with the workflows the plan starts at (its entries), or not runnable with its problems. */

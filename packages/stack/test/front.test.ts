@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { WorkflowDocument } from '@flowbench/contracts';
 import { openRegistry, type Registry } from '@flowbench/registry';
-import { DERIVED_NAMES_FIX, adoptDerivedDoc, openFront, upgradeDrafts } from '../src/front.js';
+import { DERIVED_NAMES_FIX, adoptDerivedDoc, openFront, recordBuilds, restoreNames, upgradeDrafts } from '../src/front.js';
 
 const TMP = mkdtempSync(join(tmpdir(), 'fb-front-'));
 afterAll(() => {
@@ -89,5 +89,21 @@ describe('the drafts upgrade at start (QA P13-4)', () => {
     const reported: string[] = [];
     await upgradeDrafts(f, () => undefined, (what) => reported.push(what));
     expect(reported).toEqual(['registry: upgrading drafts to the current format']);
+  });
+});
+
+describe('the other one-time fixes at start', () => {
+  it('give back names and record builds with nothing to do on a new store, and a failure is reported while the service starts', async () => {
+    const f = openFront({ FLOWBENCH_REGISTRY_DATA_DIR: join(TMP, 'r7'), FLOWBENCH_LIBRARY_DATA_DIR: join(TMP, 'l7') }, { definitions, ...quiet });
+    const lines: string[] = [];
+    const fail = (what: string, e?: unknown): void => { throw new Error(`${what}: ${String(e)}`); };
+    await restoreNames(f, (l) => lines.push(l), fail);
+    await recordBuilds(f, (l) => lines.push(l), fail);
+    expect(lines).toEqual([]);
+    f.close();
+    const reported: string[] = [];
+    await restoreNames(f, () => undefined, (what) => reported.push(what));
+    await recordBuilds(f, () => undefined, (what) => reported.push(what));
+    expect(reported).toEqual(['registry: giving back names an old publish overwrote', 'registry: recording the builds of versions published before builds were kept']);
   });
 });

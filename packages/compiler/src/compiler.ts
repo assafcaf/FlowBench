@@ -25,11 +25,13 @@ import {
   ok,
   readiness,
   welcome,
+  type HarnessBuild,
   type CompilerAnswer,
   type CompilerQueryType,
   type Effect,
   type Hello,
   type HelloAnswer,
+  type HarnessFile,
   type NotCompiled,
   type PlanCompiled,
   type Readiness,
@@ -38,10 +40,10 @@ import {
   type DressOptions as DressOptionsBody,
   type WorkflowDocument,
 } from '@flowbench/contracts';
-import { COMPILER_VERSION, compile, harnessTargets, planDress, planUndress, runPlan, sha256Hex, splitBuild } from '@flowbench/core';
-import type { DressPlan, FileTree, KitFiles, TargetSnapshot } from '@flowbench/schema';
+import { COMPILER_VERSION, compile, harnessTargets, planDress, planUndress, runPlan, sha256Hex, splitBuild, treeHash } from '@flowbench/core';
+import type { DressPlan, FileEntry, FileTree, KitFiles, TargetSnapshot } from '@flowbench/schema';
 import type { z } from 'zod';
-import { docBeyondBounds, snapshotBeyondBounds } from './bounds.js';
+import { buildBeyondBounds, docBeyondBounds, snapshotBeyondBounds } from './bounds.js';
 import { effectsOf, readsOf, recoverLock, stateOf, targetOf } from './dress.js';
 import { problemsOf } from './problems.js';
 
@@ -135,7 +137,7 @@ export class Compiler {
     if (!planned.ok) throw new CompilerFault(`${doc.root}: the harness compiled but the run plan did not (${String(planned.diagnostics.length)} findings).`);
     const proven = checkRunPlan(planned.plan, doc.root);
     if (!proven.ok) throw new CompilerFault(`the run plan it made does not hold: ${proven.error.message}`);
-    const answer: PlanCompiled = { runnable: true, compiler: this.name, source: sha(built.source), harness: this.pinOf(built.tree), root: doc.root, plan: proven.value, warnings: built.warnings };
+    const answer: PlanCompiled = { runnable: true, compiler: this.name, source: sha(built.source), harness: this.pinOf(built.tree), root: doc.root, plan: proven.value, build: { source: sha(built.source), files: filesOf(built.tree) }, warnings: built.warnings };
     return answer;
   }
 
@@ -148,19 +150,20 @@ export class Compiler {
     const Q = CompilerQueries;
     const doc = (b: { doc: WorkflowDocument }): string | undefined => docBeyondBounds(b.doc);
     const repo = (b: { repo: RepoSnapshot }): string | undefined => snapshotBeyondBounds(b.repo);
+    const pin = (b: { doc: WorkflowDocument; build?: HarnessBuild | undefined }): string | undefined => doc(b) ?? (b.build === undefined ? undefined : buildBeyondBounds(b.build));
     switch (r.type) {
       case 'plan.compile':
         return this.query(r.type, Q[r.type], r.body, doc, (b) => ok(this.plan(b.doc, b.targets)));
       case 'harness.compile':
         return this.query(r.type, Q[r.type], r.body, doc, (b) => ok(this.harness(b)));
       case 'dress.reads':
-        return this.query(r.type, Q[r.type], r.body, doc, (b) => this.reads(b));
+        return this.query(r.type, Q[r.type], r.body, pin, (b) => this.reads(b));
       case 'dress.plan':
-        return this.query(r.type, Q[r.type], r.body, (b) => doc(b) ?? repo(b), (b) => this.dress(b));
+        return this.query(r.type, Q[r.type], r.body, (b) => pin(b) ?? repo(b), (b) => this.dress(b));
       case 'install.reads':
-        return this.query(r.type, Q[r.type], r.body, doc, (b) => this.reads(b, 'installable'));
+        return this.query(r.type, Q[r.type], r.body, pin, (b) => this.reads(b, 'installable'));
       case 'install.plan':
-        return this.query(r.type, Q[r.type], r.body, (b) => doc(b) ?? repo(b), (b) => this.install(b));
+        return this.query(r.type, Q[r.type], r.body, (b) => pin(b) ?? repo(b), (b) => this.install(b));
       case 'undress.plan':
         return this.query(r.type, Q[r.type], r.body, repo, (b) => this.undress(b.repo, b.options));
     }
@@ -215,29 +218,36 @@ export class Compiler {
   private harness(b: Body<'harness.compile'>): CompilerAnswer<'harness.compile'> {
     const built = this.build(b.doc, b.targets);
     if (!built.ok) return built.not;
-    const files = built.tree.files.map((f) => ({ path: f.path, ...(f.target === undefined ? {} : { target: f.target }), policy: f.policy, executable: f.executable, sha256: f.sha256, content: f.content }));
-    return { runnable: true, compiler: this.name, source: sha(built.source), harness: this.pinOf(built.tree), targets: built.targets, files, warnings: built.warnings };
+    return { runnable: true, compiler: this.name, source: sha(built.source), harness: this.pinOf(built.tree), targets: built.targets, files: filesOf(built.tree), warnings: built.warnings };
   }
 
   /**
-   * The harness of `doc` (`tree`); or the answer when it does not compile (`not`); or a refusal when
-   * it is not the harness the caller pinned.
+   * The harness a dress lays (`tree`); or the answer when the document does not compile (`not`); or a
+   * refusal when it is not the harness the caller pinned. With the version's `build` (ADR-0058), that
+   * build is the harness once it hashes to the pin, and nothing is compiled. Without it, the document
+   * is compiled and its intent must hash to the pin.
    */
-  private pinned(b: { doc: WorkflowDocument; targets?: string[] | undefined; harness: string }, form: Form = 'run'): Result<{ tree: FileTree } | { not: NotCompiled }> {
-    const built = this.build(b.doc, b.targets);
-    if (!built.ok) return ok({ not: built.not });
-    // a pin is the intent hash; a version published before ADR-0058 holds the whole tree's hash, read until the Registry re-pins it
-    const made = this.pinOf(built.tree);
-    const pinnedHere = b.harness === made || b.harness === sha(built.tree.hash);
-    if (pinnedHere && form === 'installable') {
-      // the pin proves the version; what is installed is the other form, with its own hash, never compared with the pin
-      const installable = this.build(b.doc, b.targets, 'installable');
-      if (!installable.ok) throw new CompilerFault(`${b.doc.root}: it compiled for a run but not as an installable harness.`);
-      return ok({ tree: installable.tree });
+  private pinned(b: { doc: WorkflowDocument; targets?: string[] | undefined; harness: string; build?: HarnessBuild | undefined }, form: Form = 'run'): Result<{ tree: FileTree } | { not: NotCompiled }> {
+    let tree: FileTree;
+    if (b.build !== undefined) {
+      const kept = treeOf(b.build);
+      if (!kept.ok) return kept;
+      const made = this.pinOf(kept.value);
+      if (made !== b.harness) return fail('refused', `The build given hashes to ${made}, not to the version's pin ${b.harness}: it is not that version's build.`, { expected: b.harness, actual: made, compiler: this.name });
+      tree = kept.value;
+    } else {
+      const built = this.build(b.doc, b.targets);
+      if (!built.ok) return ok({ not: built.not });
+      const made = this.pinOf(built.tree);
+      if (made !== b.harness)
+        return fail('refused', `This compiler makes different workflow files for the document (${made}) than the version was published with (${b.harness}): the compiler changed what the workflow compiles to since then. Publish the version again, or dress with the compiler it was published with.`, { expected: b.harness, actual: made, compiler: this.name });
+      tree = built.tree;
     }
-    if (!pinnedHere)
-      return fail('refused', `This compiler makes different workflow files for the document (${made}) than the version was published with (${b.harness}): the compiler changed what the workflow compiles to since then. Publish the version again, or dress with the compiler it was published with.`, { expected: b.harness, actual: made, compiler: this.name });
-    return ok({ tree: built.tree });
+    if (form === 'run') return ok({ tree });
+    // the pin proves the version; what is installed is the other form, with its own hash, never compared with the pin
+    const installable = this.build(b.doc, b.targets, 'installable');
+    if (!installable.ok) return ok({ not: installable.not });
+    return ok({ tree: installable.tree });
   }
 
   private reads(b: Body<'dress.reads'>, form: Form = 'run'): Result<unknown> {
@@ -324,6 +334,21 @@ export class Compiler {
       noop: plan.blockers.length === 0 && effects.length === 0,
     };
   }
+}
+
+/** A harness's files as the contract carries them: no origins (`origins.json` holds those). */
+function filesOf(tree: FileTree): HarnessFile[] {
+  return tree.files.map((f) => ({ path: f.path, ...(f.target === undefined ? {} : { target: f.target }), policy: f.policy, executable: f.executable, sha256: f.sha256, content: f.content }));
+}
+
+/** A kept build as the tree a dress plans from; a file whose content is not its hash is refused. */
+function treeOf(b: HarnessBuild): Result<FileTree> {
+  const files: FileEntry[] = [];
+  for (const f of [...b.files].sort((x, y) => (x.path < y.path ? -1 : x.path > y.path ? 1 : 0))) {
+    if (sha256Hex(f.content) !== f.sha256) return fail('invalid', `The build's file ${f.path} does not hash to the sha256 it names.`);
+    files.push({ path: f.path, ...(f.target === undefined ? {} : { target: f.target }), content: f.content, executable: f.executable, policy: f.policy, lines: [], sources: [], sha256: f.sha256 });
+  }
+  return ok({ files, hash: treeHash(files), sourceHash: b.source.slice('sha256:'.length) });
 }
 
 function optionsOf(o: DressOptionsBody): { force?: boolean; allowDirty?: boolean; noGit?: boolean; set?: Record<string, string> } {

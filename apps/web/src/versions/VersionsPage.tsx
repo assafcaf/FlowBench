@@ -91,6 +91,7 @@ export function VersionsPage() {
                   {ago(v.at)}
                 </span>
                 {i === 0 && rows.length > 1 ? <span className="x-when">latest</span> : null}
+                <BuildNote v={v} />
               </span>
               {diff ? <ChangeStrip diff={diff} /> : null}
             </a>
@@ -145,6 +146,32 @@ function ChangeStrip({ diff }: { diff: DocDiff }) {
   );
 }
 
+/**
+ * ADR-0058: a version whose build the one-time upgrade recorded says so, and one that must be
+ * published again to run says that. `full`: the sentence on the version's own page.
+ */
+export function BuildNote({ v, full = false }: { v: SavedVersion; full?: boolean }) {
+  if (v.republish === 'build-missing')
+    return full ? (
+      <p className="fb-buildnote is-republish" role="note">
+        This version was published before builds were kept, and today's compiler cannot build it. Publish it again to run it.
+      </p>
+    ) : (
+      <span className="fb-buildnote is-republish">Publish again to run</span>
+    );
+  if (v.rebuilt === undefined) return null;
+  const said = `Build recorded on ${v.rebuilt.compiler} at upgrade, ${when(v.rebuilt.at)}`;
+  return full ? (
+    <p className="fb-buildnote" role="note">
+      {said}. It was published before builds were kept; runs of it dress this build.
+    </p>
+  ) : (
+    <span className="fb-buildnote" title={said}>
+      Build recorded at upgrade
+    </span>
+  );
+}
+
 /* ───────── one version ───────── */
 
 export function VersionPage({ n, vs }: { n: number; vs?: number | undefined }) {
@@ -187,6 +214,7 @@ export function VersionPage({ n, vs }: { n: number; vs?: number | undefined }) {
           </>
         }
       />
+      <BuildNote v={v} full />
       {installing ? <InstallHarness n={v.n} onClose={() => setInstalling(false)} /> : null}
       {diff ? <DiffView diff={diff} doc={v.doc} /> : <Snapshot doc={v.doc} />}
     </div>

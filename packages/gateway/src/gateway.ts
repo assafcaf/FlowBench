@@ -295,6 +295,8 @@ export class Gateway {
     if (!plan.ok) return plan;
     const doc = await this.d.plans.doc(req.project, req.version);
     if (!doc.ok) return doc;
+    const build = await this.d.plans.build(req.project, req.version);
+    if (!build.ok) return build;
     const workflow = plan.value.root;
     const branch = installBranch(req.project, workflow, req.version);
     const there = await this.d.engine.read({ repo: req.repo, at: branch, paths: [] });
@@ -302,7 +304,7 @@ export class Gateway {
     const at = there.ok ? there.value.commit : req.at;
     const planned = await planRunDress(
       { engine: this.d.engine, compiler, requestId: this.d.requestId, now: this.d.now },
-      { repo: req.repo, at, doc: doc.value, harness: plan.value.harness, install: { project: req.project, workflow, version: req.version } },
+      { repo: req.repo, at, doc: doc.value, harness: plan.value.harness, build: build.value, install: { project: req.project, workflow, version: req.version } },
     );
     if (!planned.ok) return planned;
     const p = planned.value;
@@ -326,9 +328,11 @@ export class Gateway {
     if (compiler === undefined) return fail('unavailable', 'This Gateway has no Compiler, so it cannot lay a harness down.');
     const doc = await this.d.plans.doc(project, version);
     if (!doc.ok) return doc;
+    const build = await this.d.plans.build(project, version);
+    if (!build.ok) return build;
     return planRunDress(
       { engine: this.d.engine, compiler, requestId: this.d.requestId, now: this.d.now },
-      { repo: q.repo, at: q.at, doc: doc.value, harness, ...(q.dress?.set !== undefined ? { set: q.dress.set } : {}), ...(q.dress?.replace !== undefined ? { replace: q.dress.replace } : {}) },
+      { repo: q.repo, at: q.at, doc: doc.value, harness, build: build.value, ...(q.dress?.set !== undefined ? { set: q.dress.set } : {}), ...(q.dress?.replace !== undefined ? { replace: q.dress.replace } : {}) },
     );
   }
 

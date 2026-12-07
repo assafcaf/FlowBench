@@ -1,0 +1,22 @@
+{
+  "name": "@flowbench/fleet",
+  "version": "0.1.0",
+  "license": "SEE LICENSE IN LICENSE.md",
+  "private": true,
+  "type": "module",
+  "description": "Fleet's pure logic: enrolment codes, placement, queue and usage windows",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json",
+    "coverage": "vitest run --coverage"
+  },
+  "engines": {
+    "node": ">=24.11.0"
+  }
+}

@@ -13,6 +13,7 @@
 #   default-branch         the repository's default branch: where the work will land
 #   base                   the commit this run started from: where this run's work starts
 #   base --branch          the branch the run started from; empty when it started from a commit
+#                          (a past run's work, or a continued run: it starts from the old run's last commit)
 #   path <run> <relpath>   where a run file is: <checkout>/.work/runs/<run>/<relpath>
 #   put <run> <relpath>    write stdin to that run file → PUT <relpath>
 #

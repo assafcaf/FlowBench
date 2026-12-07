@@ -110,8 +110,8 @@ an agent to run fb.sh (error F26): agents get no run kit. A script body reads a 
 A script gets its arguments exactly as written; a run path (`.work/runs/<run>/…`) names the run's
 file from wherever the step works. Through `bash .flowbench/bin/fb.sh` it may ask `config <name>`,
 `default-branch` (where the work will land), `base` (the commit where this run's work starts;
-`base --branch` the branch it came from, empty when the run started from a commit, such as a past
-run's work), `path <run> <relpath>` (where a run file is) and `put <run> <relpath>` (write
+`base --branch` the branch it came from, empty when the run started from a commit: a past
+run's work, or a run that continues another, which starts from that run's last commit), `path <run> <relpath>` (where a run file is) and `put <run> <relpath>` (write
 stdin there). Diff or rebase a run's own work against `base`, not `default-branch`: a run may
 start from another branch or from a past run. `.work/runs/<run>/run.env` holds the run's `run`,
 `repo`, `branch`, `base`, `base_commit` and `base_branch`. The

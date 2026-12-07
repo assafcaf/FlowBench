@@ -2,7 +2,7 @@
 import { PLAN_LIMITS, type EffectInput, type EffectResult, type EngineEvent } from '@flowbench/contracts';
 import type { PlanWf, RunPlanContract as RunPlan } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
-import { fold, haltActions, runStatus, type Run } from '../src/index.js';
+import { RunFilesOnBranch, fold, haltActions, runStatus, type Run } from '../src/index.js';
 import { MemLog, haltOf, plainResult, present, runWith, PIN } from './support.js';
 import { agent, asking, planOf } from './plans.js';
 
@@ -417,6 +417,77 @@ describe('a person commits what an ended run left (ADR-0048 item 6, QA P11-1)', 
     const halted = await drive(planOf([script('s', { fail: { halt: true } })], [['s']]), (i) => (i.kind === 'script' ? { kind: 'script', passed: false, output: 'no' } : undefined));
     expect(runStatus(halted.run.state)).toBe('halted');
     await expect(halted.run.commitWork({ message: 'Keep it' })).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('has not ended') as string });
+  });
+});
+
+describe("FlowBench's run files on a branch of the run (ADR-0049 amendment 2)", () => {
+  const SHA = 'a'.repeat(40);
+  const REMOVED = 'd'.repeat(40);
+  const dana = { name: 'Dana Q', email: 'dana@example.com' };
+  const tracked = (branch: string) => ({ branch, commit: SHA, paths: ['.work/engine/fb.sh', '.work/runs/r1/plan.md', '.work/run.env', '.work/.gitignore'] });
+
+  it('a turn that left them on its branch halts its own step; the only way on takes them off as the person, and its turn stands', async () => {
+    const asked: EffectInput[] = [];
+    let turns = 0;
+    const d = await drive(planOf([agent('a'), agent('b')], [['a'], ['b']]), (i, files) => {
+      if (i.kind === 'work' && i.untrack) return (asked.push(i), { kind: 'work', dirty: 0, commit: REMOVED });
+      if (i.kind !== 'turn' || i.inst !== 'main:a') return undefined;
+      turns++;
+      files.set('out/a.md', 1);
+      return { kind: 'turn', stopReason: 'end_turn', last: 'Done.', session: 's-a', hashes: { 'out/a.md': '1' }, tracked: tracked('run/1') };
+    });
+    const st = present(d.run.state.insts.get('main:a'), 'step a');
+    const h = present(st.halt, 'its halt');
+    expect(h).toMatchObject({ kind: 'worker', why: "a-a committed FlowBench's run files to the run's branch (commit aaaaaaa: .work/engine/fb.sh, .work/runs/r1/plan.md, .work/run.env, …).", tracked: tracked('run/1') });
+    expect(haltActions(d.run.state, st)).toEqual([{ action: 'untrack', note: 'none' }]);
+    await expect(d.run.resumeHalt({ halt: h.id, action: 'untrack', note: 'go' })).rejects.toMatchObject({ code: 'invalid' });
+    await d.run.resumeHalt({ halt: h.id, action: 'untrack', author: dana, by: 'dana', key: 'u1' });
+    await d.settle();
+    expect(asked).toEqual([{ kind: 'work', untrack: { branch: 'run/1', author: dana } }]);
+    const resumed = d.log.runs.get('r1')?.find((e) => e.type === 'HaltResumed');
+    expect(resumed).toMatchObject({ action: 'untrack', commit: REMOVED, author: dana, by: 'dana' });
+    expect(turns).toBe(1);
+    expect(d.run.state.ended?.result).toBe('success');
+    // the same key again: answered, nothing more
+    const seq = d.run.state.seq;
+    await d.run.resumeHalt({ halt: h.id, action: 'untrack', key: 'u1' });
+    expect(d.run.state.seq).toBe(seq);
+  });
+
+  it('an effect a worker stopped on them (a worktree, an integration, the mirror) halts naming the branch, and is asked again once they are off', async () => {
+    let worktrees = 0;
+    const d = await drive(planOf([agent('a', { worktree: true })], [['a']]), (i) => {
+      if (i.kind === 'worktree' && ++worktrees === 1) throw new RunFilesOnBranch(tracked('run/1'));
+      return i.kind === 'work' && i.untrack ? { kind: 'work', dirty: 0, commit: REMOVED } : undefined;
+    });
+    const h = present(d.run.state.insts.get('main:a')?.halt, 'the halt');
+    expect(h.why).toBe("FlowBench's run files are committed to run/1 (commit aaaaaaa: .work/engine/fb.sh, .work/runs/r1/plan.md, .work/run.env, …), so the run cannot go on there.");
+    expect(h.tracked?.branch).toBe('run/1');
+    await d.run.resumeHalt({ halt: h.id, action: 'untrack' });
+    await d.settle();
+    expect(worktrees).toBe(2);
+    expect(d.run.state.ended?.result).toBe('success');
+    expect(new RunFilesOnBranch({ branch: 'b', commit: SHA, paths: ['.work/x'] }).message).toBe("FlowBench's run files are committed to b (commit aaaaaaa: .work/x).");
+  });
+
+  it('a removal that fails, or an answer that breaks the contract, writes nothing and says why', async () => {
+    const make = (answer: () => EffectResult) =>
+      drive(planOf([agent('a')], [['a']]), (i) => {
+        if (i.kind === 'work' && i.untrack) return answer();
+        return i.kind === 'turn' ? { kind: 'turn', stopReason: 'end_turn', last: 'Done.', hashes: { 'out/a.md': '1' }, tracked: { ...tracked('run/1'), paths: ['.work/x'], more: 3 } } : undefined;
+      });
+    const failing = await make(() => {
+      throw new Error('git said no');
+    });
+    const h = present(failing.run.state.insts.get('main:a')?.halt, 'the halt');
+    expect(h.why).toContain('(commit aaaaaaa: .work/x, …)');
+    const seq = failing.run.state.seq;
+    await expect(failing.run.resumeHalt({ halt: h.id, action: 'untrack' })).rejects.toMatchObject({ code: 'refused', message: 'The run files were not taken off run/1: git said no' });
+    expect(failing.run.state.seq).toBe(seq);
+    const odd = await make(() => ({ kind: 'files' }));
+    await expect(odd.run.resumeHalt({ halt: haltOf(odd.run.state, 'main:a'), action: 'untrack' })).rejects.toMatchObject({ code: 'refused', message: expect.stringContaining('broke its contract') as string });
+    const none = await make(() => ({ kind: 'work', dirty: 0 }));
+    await expect(none.run.resumeHalt({ halt: haltOf(none.run.state, 'main:a'), action: 'untrack' })).rejects.toMatchObject({ code: 'refused', message: expect.stringContaining('named no commit') as string });
   });
 });
 

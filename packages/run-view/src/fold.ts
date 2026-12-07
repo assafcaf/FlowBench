@@ -37,6 +37,8 @@ export interface RunFoldOptions {
  */
 export const HALT_RETRY = 'retry';
 export const HALT_CONTINUE = 'continue';
+/** ADR-0049 amendment 2: take FlowBench's run files off the branch, and go on. */
+export const HALT_UNTRACK = 'untrack';
 export const HALT_ABANDON = 'abandon';
 /** A question's one answer, Answer: the person's words. */
 export const REPLY = 'reply';
@@ -48,7 +50,7 @@ const ABANDONED = 'abandoned';
 /** The engine command a person's answer on the run page becomes (`commandFor`). */
 export type EngineCommandFor =
   | { type: 'answer'; body: { item: string; answer: string; comment?: string } }
-  | { type: 'resumeHalt'; body: { halt: string; action: 'retry' | 'continue'; note?: string } }
+  | { type: 'resumeHalt'; body: { halt: string; action: 'retry' | 'continue' | 'untrack'; note?: string; author?: { name: string; email: string } } }
   | { type: 'abandon'; body: { why: string } };
 
 interface ScopeRec {
@@ -326,7 +328,7 @@ export class RunFold {
         const label = it?.item.answers.find((a) => a.id === action)?.label ?? 'Retry';
         // the person who resumed it reads it as theirs; a 1.0 RetryPressed or a 1.2 HaltResumed names nobody
         if (it && !it.answered) it.answered = { answer: action, label, ...(e.note !== undefined ? { comment: e.note } : {}), at: e.at, by: this.byOf(e.type === 'HaltResumed' ? e.by : undefined) };
-        this.milestone(e.at, action === HALT_CONTINUE ? 'continue' : 'retry', e.inst, e.note !== undefined ? [e.note] : []);
+        this.milestone(e.at, action === HALT_CONTINUE || action === HALT_UNTRACK ? 'continue' : 'retry', e.inst, action === HALT_UNTRACK && e.type === 'HaltResumed' && e.commit !== undefined ? [`Removed FlowBench's run files from the branch in ${e.commit.slice(0, 7)}`] : e.note !== undefined ? [e.note] : []);
         break;
       }
       case 'LoopWentBack': {
@@ -868,6 +870,7 @@ export class RunFold {
   private wayOn(st: InstState, w: HaltOption): AnswerOption {
     const h = need(st.halt, `The halt of ${st.id}`);
     const step = this.stepName(st.id);
+    if (w.action === HALT_UNTRACK) return { id: HALT_UNTRACK, label: 'Remove them from the branch and continue', consequence: `Commits their removal from ${h.tracked?.branch ?? "the run's branch"} as you (the files stay on disk), then ${step} goes on` };
     const note = w.note === 'required' ? { needsComment: true } : w.note === 'optional' ? { takesNote: true as const } : {};
     if (w.action === HALT_CONTINUE) {
       const p = planStep(this.core, st.id);
@@ -956,13 +959,15 @@ export class RunFold {
    * comment as its note), its Abandon is `abandon` (the comment as why). Undefined for an item the
    * run never had, an answer the item does not offer, or an Abandon with no reason.
    */
-  commandFor(itemId: string, answerId: string, comment?: string): EngineCommandFor | undefined {
+  commandFor(itemId: string, answerId: string, comment?: string, author?: { name: string; email: string }): EngineCommandFor | undefined {
     this.check();
     const it = this.items.get(itemId);
     if (!it) return undefined;
     const said = comment !== undefined ? { comment } : {};
     switch (it.item.kind) {
       case 'halt':
+        // the person's commit that takes the run files off the branch: by them, as their repository or they name them
+        if (answerId === HALT_UNTRACK) return this.haltWays.get(itemId)?.some((w) => w.action === HALT_UNTRACK) === true ? { type: 'resumeHalt', body: { halt: itemId, action: HALT_UNTRACK, ...(author !== undefined ? { author } : {}) } } : undefined;
         if (answerId === HALT_RETRY || answerId === HALT_CONTINUE) {
           // the same rule the engine holds: a way that takes no note gets none, one that needs a note has one
           const way = this.haltWays.get(itemId)?.find((w) => w.action === answerId);

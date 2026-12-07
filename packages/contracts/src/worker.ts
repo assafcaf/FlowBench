@@ -10,7 +10,7 @@
  * says nothing the receiver can still use.
  */
 import { z } from 'zod';
-import { EffectInput, EffectResult, Progress, RunLayout, RunPlace } from './engine.js';
+import { EffectInput, EffectResult, Progress, RunFilesTracked, RunLayout, RunPlace } from './engine.js';
 
 // 1.1: `perform.pinned` carries the run folder's layout (ADR-0049)
 // 1.2: a tool call's progress carries its id and status from its start (`call`, `status`; ADR-0051)
@@ -20,8 +20,9 @@ import { EffectInput, EffectResult, Progress, RunLayout, RunPlace } from './engi
 // 1.6: a `work` result names the uncommitted files (`files`).
 // 1.7: a turn's result keeps the end of the agent's stderr (`stderr`, ADR-0051)
 // 1.8: a person's commit names its author; a `work` result names the commit made and the repository's author.
-// 1.9: a turn names the run's repository (`repository`, ADR-0047 amendment 1)
-export const WORKER_CONTRACT = 'worker/1.9';
+// 1.9: a turn's result names FlowBench's run files its branch tracks (`tracked`); a failed effect may say so too; a `work` effect's `untrack` removes them (ADR-0049 amendment 2).
+// 1.10: a turn names the run's repository (`repository`, ADR-0047 amendment 1)
+export const WORKER_CONTRACT = 'worker/1.10';
 export const WORKER_SERVICE = 'worker';
 
 /** A call's id: the engine's effect id. */
@@ -71,6 +72,6 @@ export const FromWorker = z.discriminatedUnion('type', [
   /** The call can take the person's words from now on (`true`), or no longer (`false`). */
   z.strictObject({ type: z.literal('steerable'), call, steerable: z.boolean() }),
   z.strictObject({ type: z.literal('done'), call, result: EffectResult }),
-  z.strictObject({ type: z.literal('failed'), call, error: z.string().min(1) }),
+  z.strictObject({ type: z.literal('failed'), call, error: z.string().min(1), tracked: RunFilesTracked.optional() }),
 ]).meta({ direction: 'command' });
 export type FromWorker = z.infer<typeof FromWorker>;

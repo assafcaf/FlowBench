@@ -216,7 +216,7 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
         const ours = overlay !== undefined;
         const clone = ours ? cloneIn(cfg.dataDir, pin.repo) : source;
         const place = await makeRunPlace(clone, runDir(runId, layout), runId, { base: pin.base, branch: pin.branch, layout, overlay });
-        const mirror = ours ? () => mirrorBranch(clone, source, pin.branch) : undefined;
+        const mirror = ours ? () => mirrorBranch(clone, source, pin.branch, undefined, pin.base) : undefined;
         return guarded(nodeWorkers({ place, runner, tools: d.tools, ...(mirror !== undefined ? { mirror } : {}) }), { turnDeadlineMs: cfg.turnDeadlineMs, effectDeadlineMs: cfg.effectDeadlineMs, secrets, calls });
       })());
     return {

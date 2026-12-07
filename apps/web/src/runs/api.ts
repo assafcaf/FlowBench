@@ -8,7 +8,8 @@ import { GatewayClient, type Subscribe } from '@flowbench/gateway-client';
 import { LAUNCH_TOPIC } from '@flowbench/contracts';
 import { onLive } from '../live';
 import { RunsSource, runPath } from '@flowbench/runs-client';
-import type { RunReview } from '@flowbench/run-view';
+import { HALT_UNTRACK, type RunReview } from '@flowbench/run-view';
+import { givenAuthor } from './author';
 import * as talks from './talks';
 
 /* ───────── the server's shapes: one definition, in @flowbench/schema (runs.ts) ───────── */
@@ -146,7 +147,8 @@ export async function launch(body: { token: string; inputs: Record<string, strin
 }
 
 /** The answer to an item, as the engine command its kind takes. */
-export const answerItem = (rid: string, body: { item: string; answer: string; comment?: string }, _f: Fetch = fetch): Promise<void> => runsSource().answer(rid, body.item, body.answer, body.comment);
+// taking FlowBench's run files off a branch is a commit by the person (ADR-0049 amendment 2): by the author this browser was given, if any
+export const answerItem = (rid: string, body: { item: string; answer: string; comment?: string }, _f: Fetch = fetch): Promise<void> => runsSource().answer(rid, body.item, body.answer, body.comment, body.answer === HALT_UNTRACK ? givenAuthor() : undefined);
 /** Words for a working agent (the lane's, else the first that works now). */
 export const messageRun = async (rid: string, text: string, _now = false, lane?: string, _f: Fetch = fetch): Promise<'sent' | 'delivered' | 'queued' | 'interrupted'> => {
   await runsSource().message(rid, text, lane);

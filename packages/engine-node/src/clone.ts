@@ -25,6 +25,7 @@
 import { existsSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { gitOk, gitSaid, git as machineGit, type Git } from './git.js';
+import { holdRunFiles } from './runfiles.js';
 
 /** ADR-0048 amendment 3: the scheme every push from the clone is rewritten to; git has no helper for it, so the push fails. */
 export const NO_PUSH = 'flowbench-no-push://';
@@ -176,9 +177,12 @@ export async function readAt(clone: string, commit: string, paths: readonly stri
  * run branch's head whatever it held. It is a fetch run in the person's repository from the
  * clone's path (ADR-0048 amendment 3): the clone itself never pushes, and nothing else of the
  * person's repository moves (no tags, no pruning, no FETCH_HEAD, no garbage collection).
+ * Given the run's `base`, a branch that tracks FlowBench's run files is never mirrored: the
+ * effect that moved it stops naming them (ADR-0049 amendment 2).
  */
-export async function mirrorBranch(clone: string, source: string, branch: string, run: Git = machineGit): Promise<void> {
+export async function mirrorBranch(clone: string, source: string, branch: string, run: Git = machineGit, base?: string): Promise<void> {
   if (!branch.startsWith('flowbench/')) throw new Error(`Only a run's own branch is mirrored; ${branch} is not under flowbench/.`);
+  if (base !== undefined) await holdRunFiles(clone, base, `refs/heads/${branch}`, branch, run);
   await gitOk(run, source, ['-c', 'gc.auto=0', 'fetch', '-q', '--no-tags', '--no-prune', '--no-write-fetch-head', '--no-recurse-submodules', '--', clone, `+refs/heads/${branch}:refs/heads/${branch}`], `Could not show the run branch ${branch} in ${source}`);
 }
 

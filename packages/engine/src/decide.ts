@@ -10,7 +10,7 @@
  * The engine runs the workflow as defined: it never retries, redoes or reorders what the workflow
  * did not ask for. When an agent falls short it follows the run plan's policy (defaults below).
  */
-import { PLAN_LIMITS, type EffectInput, type EngineEventBody, type InstanceId, type PlanAgent, type PlanEnd, type PlanGate, type PlanItems, type PlanLoop, type PlanRoute, type PlanScript, type PlanStep, type PlanWf, type PlanWorkflow, type ScopeId } from '@flowbench/contracts';
+import { PLAN_LIMITS, type EffectInput, type EngineEventBody, type InstanceId, type PlanAgent, type PlanEnd, type PlanGate, type PlanItems, type PlanLoop, type PlanRoute, type PlanScript, type PlanStep, type PlanWf, type PlanWorkflow, type RunFilesTracked, type ScopeId } from '@flowbench/contracts';
 import { must } from './fault.js';
 import { childScope, instId, label, parseInst } from './ids.js';
 import { TERMINAL, idleScope, toolCalls, type InstState, type RunState, type ScopeState } from './state.js';
@@ -155,8 +155,18 @@ function startInputs(s: RunState, sc: ScopeState, wf: PlanWf): Ev[] | undefined 
  */
 function broke(st: InstState, otherwise = 'It could not be done.'): Ev[] | undefined {
   if (st.phase === 'crashed') return [{ type: 'Halted', inst: st.id, kind: 'crash', why: st.error ?? otherwise }];
-  if (st.phase === 'failed') return [{ type: 'Halted', inst: st.id, kind: 'worker', why: st.error ?? otherwise }];
+  if (st.phase === 'failed') return [{ type: 'Halted', inst: st.id, kind: 'worker', ...(st.tracked !== undefined ? { why: trackedWhy(st.tracked), tracked: st.tracked } : { why: st.error ?? otherwise }) }];
   return undefined;
+}
+
+/**
+ * ADR-0049 amendment 2: the words of a halt on FlowBench's run files committed to a branch of the
+ * run: who did it (when a step's turn did), the commit, and the files as git names them.
+ */
+export function trackedWhy(t: RunFilesTracked, who?: string): string {
+  const files = `${t.paths.slice(0, 3).join(', ')}${t.paths.length > 3 || t.more !== undefined ? ', …' : ''}`;
+  const at = `(commit ${t.commit.slice(0, 7)}: ${files})`;
+  return who !== undefined ? `${who} committed FlowBench's run files to the run's branch ${at}.` : `FlowBench's run files are committed to ${t.branch} ${at}, so the run cannot go on there.`;
 }
 
 function ready(s: RunState, id: InstanceId, line?: string): Ev {
@@ -433,6 +443,8 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
   }
   if (t.stopReason !== 'end_turn') return [{ type: 'Halted', inst: st.id, kind: 'step', why: `${who} ${STOP_WORDS[t.stopReason] ?? `stopped (${t.stopReason})`}` }];
   if (t.error) return [{ type: 'Halted', inst: st.id, kind: 'step', why: t.error }];
+  // FlowBench's run files on its branch: the step whose turn put them there halts, before anything reads its work
+  if (t.tracked !== undefined && st.untracked !== true) return [{ type: 'Halted', inst: st.id, kind: 'worker', why: trackedWhy(t.tracked, who), tracked: t.tracked }];
   // its messages first (ADR-0019): each note it wrote anew goes to its receiver if that one works now
   const sent = st.sending;
   if (sent && st.last?.kind === 'deliver') {

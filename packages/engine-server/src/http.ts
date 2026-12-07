@@ -20,6 +20,7 @@ import {
   EngineImport, checkImportedLine, RunDeleteQuery, RunFilesQuery,
   RunLookup,
   RunPageQuery,
+  RepoInstall,
   RepoRead,
   StartCheck,
   ReadinessAsk,
@@ -28,6 +29,7 @@ import {
   SecretWrite,
   SetupHarness,
   StreamFrom,
+  type RepoInstallAnswer,
   type RepoReadAnswer,
   type Result,
   check,
@@ -62,6 +64,8 @@ export interface ApiOptions {
   agent: () => Promise<EngineAgent>;
   /** 1.11 (ADR-0056): fetch a repository into the engine's clone and read what a dress plan reads at a commit or branch. */
   read: (r: RepoRead) => Promise<Result<RepoReadAnswer>>;
+  /** Part 2b: the installable harness as one commit on a flowbench/install- branch of the engine's clone, mirrored. */
+  install: (r: RepoInstall) => Promise<Result<RepoInstallAnswer>>;
   /** 1.11 (ADR-0048 item 3): why this engine could not start a run of a plan on a repository with its bindings now; admission runs the same. */
   check: (c: StartCheck) => Promise<string[]>;
   /** ADR-0046: the machine's setup and readiness (`/v1/readiness`, `/v1/setup`). */
@@ -130,6 +134,16 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
     const r = check(RepoRead, body.json);
     if (!r.ok) return error(res, r.error);
     const a = await o.read(r.value);
+    return a.ok ? send(res, 200, a.value) : error(res, a.error);
+  }
+
+  if (path === '/v1/repos/install') {
+    if (method !== 'POST') return wrongMethod(res, 'POST');
+    const body = await readBody(req, res, ENGINE_API_LIMITS.commandBytes);
+    if (body === ANSWERED) return body;
+    const r = check(RepoInstall, body.json);
+    if (!r.ok) return error(res, r.error);
+    const a = await o.install(r.value);
     return a.ok ? send(res, 200, a.value) : error(res, a.error);
   }
 

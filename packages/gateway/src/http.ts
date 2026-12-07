@@ -36,6 +36,7 @@ import {
   RunId,
   SignIn,
   StartRequest,
+  InstallRequest,
   PreflightRequest,
   StreamFrom,
   assistantTopic,
@@ -276,6 +277,16 @@ async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse):
     const q = check(PreflightRequest, body.json);
     if (!q.ok) return error(res, q.error);
     return reply(res, await o.gateway.preflight(q.value));
+  }
+
+  if (path === '/v1/installs') {
+    // part 2b: a version's installable harness, one commit on its own branch, through the engine's clone and mirror
+    if (method !== 'POST') return wrongMethod(res, 'POST');
+    const body = await readBody(req, res, GATEWAY_LIMITS.bodyBytes);
+    if (body === ANSWERED) return body;
+    const q = check(InstallRequest, body.json);
+    if (!q.ok) return error(res, q.error);
+    return reply(res, await o.gateway.install(q.value));
   }
 
   if (path === '/v1/runs/import') {

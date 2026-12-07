@@ -84,6 +84,8 @@ export function ask(c: Compiler, type: 'harness.compile', body: unknown): Compil
 export function ask(c: Compiler, type: 'dress.reads', body: unknown): CompilerAnswer<'dress.reads'>;
 export function ask(c: Compiler, type: 'dress.plan', body: unknown): CompilerAnswer<'dress.plan'>;
 export function ask(c: Compiler, type: 'undress.plan', body: unknown): CompilerAnswer<'undress.plan'>;
+export function ask(c: Compiler, type: 'install.reads', body: unknown): CompilerAnswer<'install.reads'>;
+export function ask(c: Compiler, type: 'install.plan', body: unknown): CompilerAnswer<'install.plan'>;
 export function ask(c: Compiler, type: CompilerQueryType, body: unknown): unknown {
   const r = c.handle(req(type, body));
   if (!r.ok) throw new Error(`${type} refused: ${r.error.code} ${r.error.message}`);

@@ -46,7 +46,9 @@ import {
   type ServiceError,
   type RunCommandType,
   type StartRequestInput,
+  InstallAnswer,
   PreflightAnswer,
+  type InstallRequestInput,
   type PreflightRequestInput,
   type SetupHarness,
 } from '@flowbench/contracts';
@@ -161,6 +163,11 @@ export class GatewayClient {
   /** gateway/1.8 (ADR-0048 item 3): everything a start would check, with nothing written. */
   preflight(request: PreflightRequestInput): Promise<Result<PreflightAnswer>> {
     return this.call('POST', '/v1/runs/preflight', PreflightAnswer, request);
+  }
+
+  /** part 2b: install a published version's installable harness on its own branch. */
+  install(request: InstallRequestInput): Promise<Result<InstallAnswer>> {
+    return this.call('POST', '/v1/installs', InstallAnswer, request);
   }
 
   /** One command to a run (answer, retry, message, stop, resume, abandon, commitWork). */

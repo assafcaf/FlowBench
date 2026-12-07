@@ -98,6 +98,7 @@ export async function startGateway(cfg: GatewayConfig, d: GatewayDeps): Promise<
         gateway,
         live,
         report: d.report,
+        now: d.now,
         ...(assistant !== undefined ? { assistant } : {}),
         ...(launcher !== undefined ? { launcher } : {}),
         ...(d.build !== undefined ? { build: d.build } : {}),

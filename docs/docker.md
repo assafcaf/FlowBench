@@ -165,9 +165,11 @@ start does too unless a check from the last 10 minutes is kept. A server that an
 **needs a sign-in** (its token is missing, wrong or expired) and one that does not answer **can't be
 reached**: either stops a run before it starts, and stops a step before its turn, naming the server.
 A remote server that signs in with OAuth in a browser (Atlassian's own `mcp.atlassian.com`, Linear,
-Sentry) reads no token, so the engine can't sign in to it yet: it shows "Needs sign-in" with that
-said. Use a token-based server for it in engine runs (for Jira, `mcp-atlassian` with
-`JIRA_API_TOKEN`).
+Sentry, Notion) reads no token: it shows **Sign in**. The provider's consent page opens in a new
+tab and returns to `http://127.0.0.1:5180/__flowbench/gateway/v1/engine/oauth/callback` (the
+address you reach the app on); the engine registers FlowBench with the provider for that exact
+address and keeps the token in its `setup.db`, never in a log or a run (ADR-0057). Reach the app
+on the same address each time, or sign in again. A token-based server still works.
 
 - `FLOWBENCH_ENGINE_SERVERS` (optional): the overrides as JSON, each keyed by the plugin's server
   name: `{"atlassian":{"type":"http","url":"https://tracker.example/mcp","headers":{}}}`, or a local
@@ -288,6 +290,25 @@ FlowBench's untagged images that no container uses (ADR-0039):
 Tagged images, other projects' images, any image a container still uses, containers, volumes and
 the build cache are never touched. They need Node (24 or later) and the docker CLI on the machine;
 no `npm ci` is needed. Extra arguments go to compose: `npm run docker:up -- engine`.
+
+## How much runs may use
+
+A workflow's fan-out says how many copies it wants. How many steps this machine runs at once is
+FlowBench's, and you set it (ADR-0061):
+
+- **Steps at once** (Settings › Runs). Unset, it is worked out from the engine container's cores
+  and memory: half the cores, no more than one step per 2 GB, at least 1. Set a number there, or
+  **Use N** to go back. A step beyond it waits, and the run page says why ("Waiting for a slot on
+  this machine (5 of 5 busy)"). Nothing is dropped; waiting steps start in the order they asked.
+- **Memory floor.** A step also waits while less than `FLOWBENCH_ENGINE_MEMORY_FLOOR_MB` (1024) is
+  free. A running step is never stopped for it.
+- **The engine container's limits.** `npm run docker:up`, `docker:dev` and `update` give the engine
+  all cores but one and the memory less 15% (at least 1.5 GB), from `docker info`, and say so.
+  Set `FLOWBENCH_ENGINE_CPUS` and `FLOWBENCH_ENGINE_MEMORY` in `.env` to choose (0: no limit). A
+  plain `docker compose up` sets none. The Gateway, the web app and the Assistant get twice the
+  engine's CPU share and a small memory reservation, so they keep answering while runs are busy.
+- **Out of memory.** The kernel kills a step's process first (each raises its `oom_score_adj` to
+  800), never the engine or the Gateway. The step halts as a crash mid-turn, and you resume it.
 
 ## Notes
 

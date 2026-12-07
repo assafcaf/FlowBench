@@ -1,0 +1,1 @@
+ADR-0061: `EffectWaiting {id, why}`: a turn or a script waits for room on this machine (all its slots busy, or memory under the floor) before its `EffectStarted`. A reader that does not know it shows nothing for it; the step starts later as before.

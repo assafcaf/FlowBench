@@ -51,3 +51,22 @@ export function openAsDraft(n: number): boolean {
   st.toast(`v${n} is open as a draft. Save version makes it v${(list[0]?.n ?? 0) + 1}.`);
   return true;
 }
+
+/**
+ * ADR-0058, P7-2: version `n`, which cannot run as it is kept and does not compile today, opened in
+ * the editor as a draft to fix: an earlier version on top of the latest, the latest as Edit opens
+ * it. A draft already open stays as it is (the person's own work is never replaced); answers
+ * whether a draft is open now.
+ */
+export function draftToFix(n: number): boolean {
+  const st = editor().getState();
+  if (st.draft) {
+    // the person's own draft is never replaced: it opens, and says so
+    st.toast(`Your open draft is shown: change what v${n}'s problem names there, and save a version.`);
+    return true;
+  }
+  if (cannotOpenAsDraft(n) === undefined) return openAsDraft(n);
+  if (versions.getState().list[0]?.n !== n) return false;
+  st.startDraft();
+  return true;
+}

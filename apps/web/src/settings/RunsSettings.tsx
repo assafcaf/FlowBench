@@ -5,7 +5,7 @@
  * sent once and never shown again.
  */
 import { useEffect, useState } from 'react';
-import { harnessName, type MachineReadiness, type SetupView } from '@flowbench/contracts';
+import { harnessName, type Capacity, type MachineReadiness, type SetupView } from '@flowbench/contracts';
 import { libraryServers } from '@flowbench/core';
 import { useEditor } from '../store/editor';
 import { Badge } from '../ui/Chip';
@@ -15,7 +15,7 @@ import { errorText } from '../server/http';
 import { when } from '../home/bits';
 import { runHref } from '../store/route';
 import { defineInLibrary } from '../library/Shared';
-import { elsewhereLine, harnessRow, serverRow, unlistedRows, readElsewhere, readReadiness, readSetup, removeSecret, resetHarness, saveHarness, saveSecret, type ElsewhereRun } from './machine';
+import { capacityLines, elsewhereLine, forgetSignIn, harnessRow, serverRow, startSignIn, unlistedRows, readElsewhere, readReadiness, readServices, readSetup, removeSecret, resetHarness, saveCapacity, saveHarness, saveSecret, type ElsewhereRun, type ServiceRow } from './machine';
 
 const UNREACHABLE = 'The engine does not answer. Check that FlowBench is running, then reload this page.';
 const KNOWN = ['claude', 'codex', 'pi'] as const;
@@ -107,6 +107,52 @@ export function ElsewhereView({ found, open, onToggle }: { found: { count: numbe
  * another engine store (an older volume, another machine). Never silent: one line with their count,
  * and Look lists them. Nothing when there are none.
  */
+/**
+ * ADR-0061: how many agent and script steps run at once on this machine. A workflow's fan-out says
+ * how many copies it wants; past this number they wait their turn, so the machine stays usable.
+ */
+function StepsAtOnce({ capacity, onSaved, onError }: { capacity: Capacity; onSaved: (v: SetupView) => void; onError: (text: string) => void }) {
+  const [draft, setDraft] = useState(String(capacity.slots));
+  const [saving, setSaving] = useState(false);
+  useEffect(() => setDraft(String(capacity.slots)), [capacity.slots]);
+  const lines = capacityLines(capacity);
+  const n = Number(draft);
+  const valid = Number.isInteger(n) && n >= 1 && n <= 256;
+  const save = (slots: number | null) => {
+    setSaving(true);
+    void saveCapacity(slots)
+      .then(onSaved)
+      .catch((e: unknown) => onError(`Not changed: ${errorText(e, UNREACHABLE)}`))
+      .finally(() => setSaving(false));
+  };
+  return (
+    <div className="fb-agent x-cap" aria-label="Steps at once">
+      <div className="x-pick">
+        <span className="x-name">Steps at once</span>
+        <span className="x-vendor" data-load="">
+          {lines.now}
+        </span>
+        <Badge tone="neutral" className="x-state">
+          {lines.steps}
+        </Badge>
+      </div>
+      <p className="x-h">{lines.why}</p>
+      <div className="x-acts">
+        <input className="fb-input x-num" type="number" min={1} max={256} value={draft} onChange={(e) => setDraft(e.target.value)} aria-label="Steps at once on this machine" aria-invalid={!valid} />
+        <Button small disabled={!valid || saving || n === capacity.slots} onClick={() => save(n)}>
+          Set
+        </Button>
+        {capacity.from === 'setup' ? (
+          <Button small disabled={saving} onClick={() => save(null)} title="Back to the number worked out from this machine's cores and memory">
+            Use {capacity.derived.slots}
+          </Button>
+        ) : null}
+      </div>
+      <span className="fb-hint">Copies of a workflow beyond this wait their turn, in order. A running step is never stopped for it.</span>
+    </div>
+  );
+}
+
 function ElsewhereRuns() {
   const [found, setFound] = useState<{ count: number; runs: ElsewhereRun[] } | { error: string } | null>(null);
   const [open, setOpen] = useState(false);
@@ -124,6 +170,7 @@ export function RunsSettings() {
   const [editing, setEditing] = useState<string | null>(null);
   const [secret, setSecret] = useState({ name: '', value: '' });
   const [note, setNote] = useState<string | null>(null);
+  const [services, setServices] = useState<ServiceRow[] | null>(null);
   // the open project's Library plugins: each of their servers, and what it needs of this machine (ADR-0047)
   const doc = useEditor((s) => s.doc);
   const servers = libraryServers(doc);
@@ -131,6 +178,9 @@ export function RunsSettings() {
 
   const load = (fresh: boolean) => {
     setChecking(true);
+    void readServices()
+      .then(setServices)
+      .catch((e: unknown) => setServices([{ name: 'The Gateway', ok: false, reason: errorText(e, UNREACHABLE) }]));
     Promise.all([readReadiness(fresh, servers), readSetup()])
       .then(([ready, setup]) => setLoaded({ state: 'ready', ready, setup }))
       .catch((e: unknown) => setLoaded({ state: 'unreachable', error: errorText(e, UNREACHABLE) }))
@@ -141,6 +191,27 @@ export function RunsSettings() {
   const changed = () => {
     setEditing(null);
     load(true);
+  };
+  /**
+   * ADR-0057: the person consents in a tab of their own; the engine keeps the sign-in. The tab is
+   * opened on the click (a later open is blocked as a pop-up) and sent to the provider once the
+   * engine answers where.
+   */
+  const signIn = (server: string, def: (typeof servers)[number]['def']) => {
+    const tab = window.open('about:blank', '_blank');
+    if (tab !== null) tab.opener = null;
+    startSignIn(server, def, window.location.origin)
+      .then((to) => {
+        if (tab === null) setNote(`Your browser blocked the sign-in tab. Open it yourself: ${to}`);
+        else {
+          tab.location.href = to;
+          setNote('Approve FlowBench in the new tab, then press Check again here.');
+        }
+      })
+      .catch((e: unknown) => {
+        tab?.close();
+        setNote(`Not signed in: ${errorText(e, UNREACHABLE)}`);
+      });
   };
 
   if (loaded.state !== 'ready')
@@ -171,6 +242,7 @@ export function RunsSettings() {
       <h3 id="fb-runs-h">Runs</h3>
       <p className="x-h">The agents that run your workflows' steps, on the machine FlowBench runs them on. A run starts only when the agents it uses are here and signed in.</p>
       <ElsewhereRuns />
+      {setup.capacity !== undefined ? <StepsAtOnce capacity={setup.capacity} onSaved={(v) => setLoaded({ ...loaded, setup: v })} onError={setNote} /> : null}
       {ready.harnesses.map((h) => {
         const row = harnessRow(h);
         const def = defs.get(h.harness);
@@ -219,6 +291,21 @@ export function RunsSettings() {
           </select>
         ) : null}
       </div>
+      <h4>Services</h4>
+      <p className="x-h">The parts of FlowBench a run goes through, and whether each speaks the version the others need. After an update, restart the one named.</p>
+      {services === null ? (
+        <p className="x-h">Asking the Gateway…</p>
+      ) : (
+        <ul className="x-dirs" aria-label="Services">
+          {services.map((s) => (
+            <li key={s.name}>
+              <span>{s.name}</span>
+              <Badge tone={s.ok ? 'done' : 'failed'}>{s.ok ? 'Ready' : 'Not ready'}</Badge>
+              {s.reason !== undefined ? <span className="x-vendor">{s.reason}</span> : null}
+            </li>
+          ))}
+        </ul>
+      )}
       <h4>Tool servers</h4>
       <p className="x-h">The servers this project's plugins define. Every run gets them as the published version pins them; this machine supplies only the secrets and programs they need.</p>
       {servers.length === 0 ? (
@@ -227,6 +314,7 @@ export function RunsSettings() {
         <ul className="x-dirs" aria-label="Tool servers">
           {servers.map((x) => {
             const row = serverRow(x, ready);
+            const signedInAt = row.signIn?.act === 'sign-out' ? row.signIn.url : undefined;
             return (
               <li key={row.server}>
                 <code>{row.server}</code>
@@ -246,6 +334,16 @@ export function RunsSettings() {
                   </span>
                 ) : null}
                 {row.note ? <span className="x-h">{row.note}</span> : null}
+                {row.signIn?.act === 'sign-in' ? (
+                  <Button small onClick={() => signIn(x.name, x.def)}>
+                    Sign in
+                  </Button>
+                ) : null}
+                {signedInAt !== undefined ? (
+                  <Button small onClick={() => void forgetSignIn(signedInAt).then(() => load(true)).catch((e: unknown) => setNote(`Not signed out: ${errorText(e, UNREACHABLE)}`))}>
+                    Sign out
+                  </Button>
+                ) : null}
               </li>
             );
           })}

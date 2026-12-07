@@ -1,6 +1,6 @@
 /** The engine contract's checks: worker results against their effect, and log lines read back. */
 import { describe, expect, it } from 'vitest';
-import { EMPTY_PLAN, STDERR_MAX, checkEvent, checkResult, fail, issuesText, readEngineEvent, stderrEnd, welcome, type EffectInput } from '../src/index.js';
+import { Control, EMPTY_PLAN, RunPriority, STDERR_MAX, checkEvent, checkResult, fail, issuesText, readEngineEvent, stderrEnd, welcome, type EffectInput } from '../src/index.js';
 
 const snapshot: EffectInput = { kind: 'snapshot', inst: 'main:a', paths: ['out.md'] };
 
@@ -100,5 +100,19 @@ describe('stderrEnd (ADR-0051)', () => {
   it('never gives more than the bound, with the cut right after a line break', () => {
     const text = `${'b'.repeat(STDERR_MAX - 3)}\n${'c'.repeat(STDERR_MAX)}\nend\n`;
     for (const cut of [false, true]) expect(stderrEnd(text, cut).length).toBeLessThanOrEqual(STDERR_MAX);
+  });
+});
+
+describe('run controls (ADR-0060)', () => {
+  it('a control command sets one change or undoes one, never both or neither', () => {
+    expect(Control.safeParse({ change: { what: 'pause', paused: true }, key: 'k' }).success).toBe(true);
+    expect(Control.safeParse({ undo: 3, key: 'k' }).success).toBe(true);
+    const both = Control.safeParse({ change: { what: 'pause', paused: true }, undo: 3, key: 'k' });
+    expect(both.success ? '' : issuesText(both.error.issues)).toContain('never both or neither');
+    expect(Control.safeParse({ key: 'k' }).success).toBe(false);
+  });
+  it('a priority from a newer engine is refused with what to do', () => {
+    const r = RunPriority.safeParse('urgent');
+    expect(r.success ? '' : issuesText(r.error.issues)).toContain('This run has the priority "urgent", which a newer engine sets: update FlowBench.');
   });
 });

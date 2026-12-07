@@ -8,7 +8,7 @@
  * are only which `Run` objects are open now.
  */
 import { ContractError, EngineCommands, REASONS, StartRun, checkEvent, check, fail, ok, refuse, type CommandRequest, type EngineStore, type RunFound, type EngineCommandType, type EngineEvent, type Probe, type ImportAnswer, type ImportPart, type Result, type RunDeleted, type RunLayout, type RunSummary, type StartDress, RunImported, checkImported } from '@flowbench/contracts';
-import { EngineFault, Run, inFlight, runStatus, statusOf, type Workers } from '@flowbench/engine';
+import { EngineFault, Run, inFlight, runStatus, statusOf, type Admission, type Workers } from '@flowbench/engine';
 import { LeaseLost, type RunHead, type SqliteLogStore } from '@flowbench/engine-node';
 import type { CommandResult } from './commands.js';
 import type { z } from 'zod';
@@ -33,13 +33,15 @@ export interface HostOptions {
   leaseMs: number;
   /** Every error nobody asked about (a worker's write that failed, a renewal that failed): the process log. Required (R6). */
   report: (what: string, error: unknown) => void;
+  /** ADR-0061: the machine's room every run shares for its turns and scripts. */
+  admission?: Admission;
   /** Each batch a held run appends (the stream). */
   onEvents?: (runId: string, events: readonly EngineEvent[]) => void;
   /**
    * Whether this engine can run a start as asked (its repository is one it knows): a refusal names
    * why. An admitted start answers the run's repository as the engine reads it (ADR-0047 amendment 1).
    */
-  admit: (start: z.infer<typeof StartBody>) => Promise<Result<{ repository?: string }>>;
+  admit: (start: z.infer<typeof StartBody>) => Promise<Result<{ repository?: string; push?: { secret: string; origin: string } }>>;
   /**
    * ADR-0048: make the run's checkout from the engine's clone and lay its harness over it, hidden
    * from git, before the run's log exists. Answers the dress laid (RunStarted records it), or why it
@@ -134,6 +136,7 @@ export class RunHost {
       log: this.o.store,
       workers: { perform: (e, ctx) => (cache ??= this.o.workers(id)).perform(e, ctx) },
       now: () => this.o.clock.iso(),
+      ...(this.o.admission !== undefined ? { admission: this.o.admission } : {}),
       ...(this.o.onEvents !== undefined ? { onEvents: this.o.onEvents } : {}),
       onError: (runId, e) => {
         this.onRunError(runId, run, e);
@@ -219,6 +222,9 @@ export class RunHost {
       // ADR-0047 amendment 1: the run's repository is the engine's own reading, never what a client sent
       if (a.value.repository !== undefined) proven.value.body.repository = a.value.repository;
       else delete proven.value.body.repository;
+      // ADR-0048 amendment 5: the origin a push grant is for is the engine's own reading too
+      if (a.value.push !== undefined) proven.value.body.push = a.value.push;
+      else delete proven.value.body.push;
     }
     // a run that closed itself between two commands (a failed write) is opened again once, here
     for (let attempt = 0; ; attempt++) {

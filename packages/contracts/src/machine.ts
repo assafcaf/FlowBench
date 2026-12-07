@@ -8,7 +8,7 @@
  * engine's admit all call it, so a start is refused for exactly the reasons the screens showed.
  */
 import { z } from 'zod';
-import { SignInState, type RunCredential } from './engine-api.js';
+import { SignInState, type RunCredential, type RunPush } from './engine-api.js';
 import { PlanServer } from './runplan.js';
 
 const name = z.string().min(1).max(200);
@@ -195,6 +195,21 @@ export function machineServerFacts(name: string, def: PlanServer): ServerFacts {
 export const ToolServerState = z.enum(['reachable', 'needs-sign-in', 'unreachable', 'unchecked']);
 export type ToolServerState = z.infer<typeof ToolServerState>;
 
+/**
+ * ADR-0057: where a remote tool server's OAuth sign-in stands on this machine, never a token.
+ * `signed-in`: the engine holds a token for the server's address (`issuer` signed it, valid `until`);
+ * `offered`: the server asks for a sign-in and the engine can sign in to it through the person's
+ * browser; `lapsed`: its token expired or could not be refreshed, so it needs a sign-in again;
+ * `conflict`: the server's definition sets its own Authorization header, which wins (ADR-0041/0042),
+ * so no sign-in is offered.
+ */
+export const ServerSignIn = z.strictObject({
+  state: z.enum(['signed-in', 'offered', 'lapsed', 'conflict']),
+  issuer: z.string().min(1).max(300).optional(),
+  until: z.iso.datetime({ offset: true }).optional(),
+});
+export type ServerSignIn = z.infer<typeof ServerSignIn>;
+
 /** One tool server's last check (`initialize` and `tools/list`, no tool called). */
 export const ToolServerCheck = z.strictObject({
   server: name,
@@ -204,6 +219,8 @@ export const ToolServerCheck = z.strictObject({
   /** Why it cannot serve, or why it was not checked, in people's words. */
   reason: z.string().max(2000).optional(),
   checkedAt: z.iso.datetime({ offset: true }).optional(),
+  /** (ADR-0057) Its OAuth sign-in, for a remote server that has or asks for one. */
+  signIn: ServerSignIn.optional(),
 });
 export type ToolServerCheck = z.infer<typeof ToolServerCheck>;
 
@@ -250,9 +267,33 @@ export const SetupHarness = z.strictObject({
 export type SetupHarness = z.infer<typeof SetupHarness>;
 
 /** `GET /v1/setup`: what the machine is set up with. Secret values are never read back. */
+/**
+ * ADR-0061: how much this machine does at once. A workflow's fan-out is its intent; how many agent
+ * and script steps run at the same time on this machine is the platform's, and the person sets it.
+ * `slots` is the number in force: the person's (`from: 'setup'`), else the one worked out from the
+ * cores and memory the engine sees (`derived`). A step also waits while the memory available is
+ * under `memoryFloorMb`. `busy` and `waiting` are the steps holding and waiting for a slot now.
+ */
+export const Capacity = z.strictObject({
+  slots: z.number().int().min(1).max(256),
+  from: z.enum(['setup', 'derived']),
+  derived: z.strictObject({ slots: z.number().int().min(1).max(256), cores: z.number().int().min(1), memoryMb: z.number().int().nonnegative() }),
+  memoryFloorMb: z.number().int().nonnegative(),
+  availableMb: z.number().int().nonnegative(),
+  busy: z.number().int().nonnegative(),
+  waiting: z.number().int().nonnegative(),
+});
+export type Capacity = z.infer<typeof Capacity>;
+
+/** `PUT /v1/setup/capacity`: the steps at once the person sets, or `null` to go back to the derived number. */
+export const CapacityWrite = z.strictObject({ slots: z.number().int().min(1).max(256).nullable() }).meta({ direction: 'command' });
+export type CapacityWrite = z.infer<typeof CapacityWrite>;
+
 export const SetupView = z.strictObject({
   harnesses: z.array(z.strictObject({ harness: HarnessId, command: name, args: z.array(z.string()), readiness: z.strictObject({ command: name, args: z.array(z.string()) }).optional(), toolServers: ToolServers.optional(), folderSlots: z.array(SecretName).max(20).optional(), from: SetupSource })).max(20),
   secrets: z.array(z.strictObject({ name: SecretName, from: SetupSource })).max(500),
+  /** ADR-0061 (engine-api 1.x): absent from an engine that does not limit steps at once. */
+  capacity: Capacity.optional(),
 });
 export type SetupView = z.infer<typeof SetupView>;
 
@@ -401,6 +442,25 @@ export function credentialWords(c: RunCredential): string {
 }
 
 /**
+ * ADR-0048 amendment 5: where a run can push, in people's words, as the Run dialog says it next to
+ * the credentials: `p` is the check's `push` (absent: the repository has no origin) and `secret`
+ * the one the person granted, if any. A wide token says so (M9); the engine never pretends to
+ * limit a token's reach.
+ */
+export function pushWords(p: RunPush | undefined, secret?: string): string {
+  if (p === undefined) return "Can't push: the repository has no origin, so a push has nowhere to go";
+  if (p.host === undefined) {
+    // a folder on this machine (a path or file://) takes no credential; anything else reached without one is SSH or git://
+    const local = /^file:\/\//i.test(p.origin) || !/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(p.origin) && !/^[^/\\]+:/.test(p.origin.replace(/^[A-Za-z]:[\\/]/, '/'));
+    if (local) return `Can push to ${p.origin}, a folder on this machine: git asks no credential for it`;
+    return `This origin uses SSH; FlowBench pushes only over https with a granted token. Change the origin to https to grant one`;
+  }
+  if (secret === undefined) return `Can't push to ${p.origin}: no credential is granted, so a push there fails in git's own words`;
+  const reach = p.secrets.find((s) => s.name === secret)?.reach;
+  return `Can push to ${p.origin} as the token in ${secret}${reach !== undefined ? `, a token that reaches ${reach}` : ''}`;
+}
+
+/**
  * P13-2 (ADR-0047): a server the machine defines (FLOWBENCH_ENGINE_SERVERS) that no Library plugin
  * defines. The machine's entry only replaces a Library definition of the same name, so no step can
  * be given it: a setup fault, said as one. `library` is every server name the Library's plugins define.
@@ -411,3 +471,52 @@ export function unlistedServers(r: Pick<MachineReadiness, 'servers'>, library: I
     .filter((x) => !known.has(x.name))
     .map((x) => ({ level: 'warning' as const, kind: 'server-unlisted' as const, server: x.name, message: `"${x.name}" is set on the engine but no Library plugin defines it, so no step can use it. Define it in the Library (Settings › Runs offers it), and the engine's entry replaces that definition when a step runs.` }));
 }
+
+/** ADR-0057: where the person's browser returns from a tool server's sign-in, under the Gateway's address (the web app's door to it). */
+export const OAUTH_CALLBACK_PATH = '/v1/engine/oauth/callback';
+
+/**
+ * ADR-0057: start a remote tool server's OAuth sign-in. `def` is the server as the plan pins it
+ * (the machine's own definition by name replaces it, as in a readiness ask); `redirectUri` is the
+ * Gateway's callback as the person's browser reaches it: https, or http on a loopback host only
+ * (OAuth 2.1), and its path ends in `OAUTH_CALLBACK_PATH`.
+ */
+export const OAuthStart = z
+  .strictObject({ server: name, def: PlanServer, redirectUri: z.url().max(2000) })
+  .refine((s) => s.def.transport === 'http', { error: 'Only a server reached over HTTP signs in with OAuth; a local one reads its credentials from its environment.', path: ['def'] })
+  .refine((s) => redirectAllowed(s.redirectUri), { error: `The sign-in returns only to the Gateway's ${OAUTH_CALLBACK_PATH}, over https or over http on this machine (127.0.0.1, localhost or [::1]).`, path: ['redirectUri'] })
+  .meta({ direction: 'command' });
+export type OAuthStart = z.infer<typeof OAuthStart>;
+
+/** Whether a sign-in may return to `uri`: the callback path, over https, or http on a loopback host. */
+export function redirectAllowed(uri: string): boolean {
+  let u: URL;
+  try {
+    u = new URL(uri);
+  } catch {
+    return false;
+  }
+  if (!u.pathname.endsWith(OAUTH_CALLBACK_PATH) || u.search !== '' || u.hash !== '' || u.username !== '' || u.password !== '') return false;
+  return u.protocol === 'https:' || (u.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname));
+}
+
+/** The address to open in the person's browser, where they consent. */
+export const OAuthStarted = z.strictObject({ authorizationUrl: z.url().max(8000) });
+export type OAuthStarted = z.infer<typeof OAuthStarted>;
+
+/** ADR-0057 condition 2: what the browser's return carries, and nothing else. */
+export const OAuthCallback = z
+  .strictObject({ state: z.string().min(1).max(500), code: z.string().min(1).max(4000).optional(), iss: z.string().min(1).max(2000).optional(), error: z.string().min(1).max(200).optional() })
+  .meta({ direction: 'command' });
+export type OAuthCallback = z.infer<typeof OAuthCallback>;
+
+/** A finished sign-in: which server, by name and address. */
+export const OAuthFinished = z.strictObject({ server: name, url: z.url().max(2000) });
+export type OAuthFinished = z.infer<typeof OAuthFinished>;
+
+/** Forget the sign-in kept for a server's address. */
+export const OAuthForget = z.strictObject({ url: z.url().max(2000) }).meta({ direction: 'command' });
+export type OAuthForget = z.infer<typeof OAuthForget>;
+/** A forget's answer: nothing to say (forgetting what is not kept is not an error). */
+export const OAuthForgotten = z.strictObject({});
+export type OAuthForgotten = z.infer<typeof OAuthForgotten>;

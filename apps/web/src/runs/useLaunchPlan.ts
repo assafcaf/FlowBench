@@ -55,7 +55,7 @@ export function useLaunchPlan({ project, workflow, version, path, from, picks = 
   }, [path, picks, project, workflow, version.n, from === undefined ? '' : 'branch' in from ? `b:${from.branch}` : `r:${from.run}`]);
 
   /** Launches the plan; `body` is what the dialog asked for (inputs, command, settings). */
-  const start = async (plan: LaunchPlan, body: { inputs: Record<string, string>; command?: string; settings?: Record<string, string> }) => {
+  const start = async (plan: LaunchPlan, body: { inputs: Record<string, string>; command?: string; settings?: Record<string, string>; push?: string }) => {
     setNote(undefined);
     setPhase('launching');
     try {

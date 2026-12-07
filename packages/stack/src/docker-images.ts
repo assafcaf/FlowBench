@@ -356,3 +356,37 @@ export function updatePlan(running: readonly Running[], devAlive: boolean): 'up'
   if (dev) return 'dev';
   return 'up';
 }
+
+/** What docker has: its cores and memory (`docker info`), read for the engine's limits (ADR-0061). */
+export function infoArgs(): readonly string[] {
+  return ['info', '--format', '{{.NCPU}} {{.MemTotal}}'];
+}
+
+/** The engine's limits a person sets: in the shell or in .env, these win over what is worked out. */
+export const ENGINE_LIMITS = ['FLOWBENCH_ENGINE_CPUS', 'FLOWBENCH_ENGINE_MEMORY'] as const;
+
+/** The memory left for the Gateway, the Registry, the web app and the Assistant: 15%, at least 1.5 GB. */
+const CONTROL_PLANE_MB = 1536;
+
+/**
+ * The engine container's limits worked out from what docker has (ADR-0061): all cores but one, and
+ * the memory less what the control plane keeps. A limit the person set (shell or .env) is left to
+ * them; docker that does not answer gives none, and compose then sets no limit.
+ */
+export function engineLimits(info: string, envFile: string | undefined, shell: Readonly<Record<string, string | undefined>>): Readonly<Record<string, string>> {
+  const m = /^\s*(\d+)\s+(\d+)\s*$/u.exec(info);
+  if (m === null) return {};
+  const cores = Number(m[1]);
+  const mb = Math.floor(Number(m[2]) / 1024 / 1024);
+  if (cores < 1 || mb < 1) return {};
+  const worked: Record<(typeof ENGINE_LIMITS)[number], string> = {
+    FLOWBENCH_ENGINE_CPUS: String(Math.max(1, cores - 1)),
+    FLOWBENCH_ENGINE_MEMORY: `${Math.max(1024, mb - Math.max(CONTROL_PLANE_MB, Math.floor(mb * 0.15)))}m`,
+  };
+  const out: Record<string, string> = {};
+  for (const key of ENGINE_LIMITS) {
+    const inFile = envFile !== undefined && new RegExp(`^\\s*${key}\\s*=`, 'mu').test(envFile);
+    if (shell[key] === undefined && !inFile) out[key] = worked[key];
+  }
+  return out;
+}

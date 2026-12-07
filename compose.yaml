@@ -54,6 +54,15 @@ services:
     image: flowbench/engine:${FLOWBENCH_TAG:-local}
     init: true
     restart: unless-stopped
+    # ADR-0061: the engine and every step it runs share these limits, so a run that does more than
+    # the machine can (a wide fan-out of builds) never starves the Gateway, the Registry or the web
+    # app. npm run docker:up, docker:dev and update work them out from what docker has, leaving room
+    # for the rest; set them in .env to choose (0 = no limit, plain `docker compose up`'s default).
+    cpus: ${FLOWBENCH_ENGINE_CPUS:-0}
+    mem_limit: ${FLOWBENCH_ENGINE_MEMORY:-0}
+    # under memory pressure the kernel kills a step's process (each raises its own score, ADR-0061)
+    # before the engine, and the engine before the control plane
+    oom_score_adj: -200
     stop_grace_period: 30s
     depends_on:
       keys: { condition: service_completed_successfully }
@@ -63,6 +72,8 @@ services:
       FLOWBENCH_ENGINE_REPOS: ${FLOWBENCH_ENGINE_REPOS:-{}}
       # ADR-0044: every git repository in /repos is a repository by its folder's name, found when a run names it
       FLOWBENCH_ENGINE_REPOS_ROOT: /repos
+      # ADR-0061: a step starts only while this much memory (MB) is free; below it, it waits
+      FLOWBENCH_ENGINE_MEMORY_FLOOR_MB: ${FLOWBENCH_ENGINE_MEMORY_FLOOR_MB:-1024}
       FLOWBENCH_ENGINE_AGENT: ${FLOWBENCH_ENGINE_AGENT:-{"command":"claude-agent-acp","args":[],"env":{"ENABLE_CLAUDEAI_MCP_SERVERS":"false"},"meta":{"claudeCode":{"options":{"settingSources":["project"],"agent":"{agent}"}}},"modelAt":["_meta","_claude/model"],"folderSlots":["CLAUDE_PROJECT_DIR"]}}
       # the agents for the other harnesses a workflow's agents may run on (ADR-0043, docs/docker.md
       # "Codex and Pi"): Codex with its own sandbox off (the container is the sandbox: it has no
@@ -101,6 +112,11 @@ services:
     image: flowbench/assistant:${FLOWBENCH_TAG:-local}
     init: true
     restart: unless-stopped
+    # ADR-0061: the control plane stays alive while runs are busy: CPU first when the machine is
+    # loaded, a little memory kept, and the last the kernel picks when memory runs out
+    cpu_shares: 2048
+    mem_reservation: 128m
+    oom_score_adj: -500
     depends_on:
       keys: { condition: service_completed_successfully }
     environment:
@@ -130,6 +146,11 @@ services:
     image: flowbench/gateway:${FLOWBENCH_TAG:-local}
     init: true
     restart: unless-stopped
+    # ADR-0061: the control plane stays alive while runs are busy: CPU first when the machine is
+    # loaded, a little memory kept, and the last the kernel picks when memory runs out
+    cpu_shares: 2048
+    mem_reservation: 256m
+    oom_score_adj: -500
     depends_on:
       engine: { condition: service_healthy }
       assistant: { condition: service_healthy }
@@ -158,6 +179,11 @@ services:
     image: flowbench/web:${FLOWBENCH_TAG:-local}
     init: true
     restart: unless-stopped
+    # ADR-0061: the control plane stays alive while runs are busy: CPU first when the machine is
+    # loaded, a little memory kept, and the last the kernel picks when memory runs out
+    cpu_shares: 2048
+    mem_reservation: 128m
+    oom_score_adj: -500
     depends_on:
       keys: { condition: service_completed_successfully }
       gateway: { condition: service_healthy }

@@ -489,6 +489,7 @@ select.fb-input { padding-right: var(--sp-1); }
 .fb-settings .x-runs .x-acts { display: flex; align-items: center; gap: var(--sp-3); margin: 10px 0; }
 .fb-settings .x-runs .x-add { width: auto; }
 .fb-settings .x-runs .x-secret .fb-input { width: auto; flex: 1; }
+.fb-settings .x-runs .x-cap .x-num { width: 6em; }
 .fb-agent .fb-dl { font-size: var(--fs-md); gap: var(--sp-2) var(--sp-3); }
 .fb-agent .fb-dl dt { color: var(--fg-2); }
 .fb-agent .fb-dl dd { margin: 0; }

@@ -10,6 +10,7 @@
   - ADR-0041 (agents get repository settings from the engine) and ADR-0042 (platform plumbing never touches the user's definitions): the plumbing/intent boundary.
   - compiler-spec §2: one pinned hash, QA P13-5.
 - **Supersedes in part:** ADR-0056 item 2.2 (the dress is planned from a recompiled document, pinned to the published hash).
+- **Status notes:** Done (2026-12-07). The build is frozen and kept by the Registry (#215, #217); the engine lays today's plumbing over the stored build and checks the meaning held (#219, #221); a version that cannot run as it is kept carries its reason (#224, P7-2); and the Run dialog's Check stops on that reason with the way on: "Open as draft" when it does not compile today, "Publish again as vN+1" when only its kept plan is unreadable (the Check stop PR). The two hashes over intent stay as Known debt.
 
 ## Context
 
@@ -73,6 +74,7 @@ Most of the tree, and so most of the hash, is plumbing. Plumbing is exactly what
 - A stored build whose plan this engine cannot read (another major of the plan contract) is refused with reason `plan-format`.
 - A version stored before builds existed, which the upgrade could not rebuild (item 4), is refused with reason `build-missing`.
 - In both cases the person's act is P7-2's **"Publish again as vN+1"**. PR B gives that refusal its reason-coded words and button, replacing today's "Set it up in Settings › Runs".
+- As built (P7-2, #224 and the Check stop PR): the Registry's refusal of `version.plan` names the reason in its details, `{republish, problems}`. `plan-unreadable` (its plan cannot be read and its document compiles today) gets **"Publish again as vN+1"**; `does-not-compile` (an older Registry's `build-missing`) gets **"Open as draft"**, since publishing it again would fail the same way. The Run button opens the dialog for such a version, so the Check says why and offers the act.
 - No other compiler or kit change refuses a published version.
 
 ### 4. Existing versions: a one-time Registry upgrade, recorded

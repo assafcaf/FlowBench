@@ -63,9 +63,12 @@ async function main(): Promise<void> {
     return;
   }
   // ADR-0046: what this machine runs, seeded from the environment; the runner reads it every turn
-  const machine = machineOf(cfg, process.env, process.platform);
+  // ADR-0057 condition 3: a sign-in's log line names the server's address and what happened, never a token
+  const machine = machineOf(cfg, process.env, process.platform, (e) => {
+    log('info', `Tool server sign-in ${e.kind}: ${e.url}${e.why !== undefined ? ` (${e.why})` : ''}`);
+  });
   const make = (secretsOf: (call: string) => ReadonlyMap<string, string>) =>
-    acpRunner({ setup: machine, servers: cfg.servers, secretsOf, env: process.env, toolCheck: (spec) => machine.checkTool(spec), installed: async (a) => (await findProgram(a.command, process.env, process.platform)) !== undefined });
+    acpRunner({ setup: machine, servers: cfg.servers, secretsOf, env: process.env, toolCheck: (spec) => machine.checkTool(spec), signedIn: (spec) => machine.signedIn(spec), installed: async (a) => (await findProgram(a.command, process.env, process.platform)) !== undefined });
   const engine = await startEngine(cfg, {
     build: () => buildOf(process.env),
     pending: () => setup.pending,

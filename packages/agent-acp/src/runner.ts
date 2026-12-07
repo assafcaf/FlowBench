@@ -15,7 +15,7 @@ import { join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { client, methods, ndJsonStream, PROTOCOL_VERSION, type ClientApp, type ClientContext, type InitializeResponse, type McpServer, type NewSessionRequest, type Stream } from '@agentclientprotocol/sdk';
 import { STDERR_MAX, hooksOn, stderrEnd, type HarnessReadiness, type PlanServer, type Probe, type SignInState, type ToolServers } from '@flowbench/contracts';
-import { workflowEnv, type TurnCall, type TurnEnd, type TurnRunner } from '@flowbench/engine-node';
+import { markStepProcess, workflowEnv, type TurnCall, type TurnEnd, type TurnRunner } from '@flowbench/engine-node';
 import { agentEnv, envRefsOf, fillEnv, fillJson, fillParams, fillVars, harnessOf, usesRole, type AgentCommand, type MachineSetup, type ServerDefs, type TurnVars } from './config.js';
 import { unusable, type ToolCheck } from './toolcheck.js';
 import { isAuthRequired, openSignedIn, signInHelp, signInMethods, type SignInMethods } from './signin.js';
@@ -47,7 +47,12 @@ export interface Connection {
   finish(): Promise<string>;
   /** Why a request failed: the process's own end when that is the cause (its stdout closes before it exits), else `e`. */
   explain(e: unknown): Promise<unknown>;
-  close(): void;
+  /**
+   * Ends the agent, and resolves once its process has exited (or after `EXIT_WAIT_MS` when it does
+   * not end): on Windows a process holds its working folder until it exits, so a caller that removes
+   * or reuses that folder waits for this.
+   */
+  close(): Promise<void>;
 }
 
 /** P17: how long a failed request waits for the agent's exit, to name it, before it names the request's own error. */
@@ -78,6 +83,11 @@ export interface AcpRunnerOptions {
   installed: (a: AgentCommand) => Promise<boolean>;
   /** Whether a tool server, as the agent would be given it, can serve: a check young enough, else one made now (P7-3). Absent: not checked. */
   toolCheck?: (spec: McpServer) => Promise<ToolCheck>;
+  /**
+   * ADR-0057: the server with the engine's OAuth token for its address, where it has one and its
+   * definition sets no Authorization header of its own (`SignIns.withToken`). Absent: as defined.
+   */
+  signedIn?: (spec: McpServer) => Promise<McpServer>;
 }
 
 export interface AcpRunner {
@@ -91,6 +101,8 @@ export type Probed = Omit<HarnessReadiness, 'from' | 'checkedAt'>;
 /** Start the agent process and wrap its stdio as an ACP stream; `exited` rejects when it ends, with its last stderr lines. */
 export const spawnAgent: Connect = (app, l) => {
   const proc: ChildProcess = spawn(l.command, l.args, { cwd: l.cwd, env: l.env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+  // ADR-0061: under OOM the kernel ends an agent's process, never the engine
+  markStepProcess(proc.pid);
   const { stdin, stdout, stderr } = proc;
   /* c8 ignore next: a child spawned with three pipes always has them */
   if (stdin === null || stdout === null || stderr === null) throw new Error('The agent process has no standard streams.');
@@ -138,9 +150,13 @@ export const spawnAgent: Connect = (app, l) => {
       }
       return ended ?? e;
     },
-    close: () => {
+    close: async () => {
       conn.close();
+      if (proc.exitCode !== null || proc.signalCode !== null) return;
       proc.kill();
+      let timer: NodeJS.Timeout | undefined;
+      await Promise.race([exited.catch(() => undefined), new Promise<void>((r) => (timer = setTimeout(r, EXIT_WAIT_MS)))]);
+      clearTimeout(timer);
     },
   };
 };
@@ -241,7 +257,7 @@ export async function probeHarness(o: Pick<AcpRunnerOptions, 'env' | 'servers' |
   } finally {
     if (timer !== undefined) clearTimeout(timer);
     if (onAbort !== undefined) signal?.removeEventListener('abort', onAbort);
-    conn?.close();
+    await conn?.close();
   }
 }
 
@@ -339,7 +355,7 @@ async function turn(o: AcpRunnerOptions, cmd: AgentCommand, connect: Connect, c:
     cwd: c.cwd,
     // the machine's, then the configured agent's: one way to make a workflow process's environment (QA P15-5),
     // and no engine variable survives it
-    env: workflowEnv([agentEnv(o.env, envRefsOf(o.servers, (c.servers ?? []).map((x) => x.def))), Object.fromEntries(Object.entries(cmd.env).map(([k, v]) => [k, fillVars(v, vars)]))]),
+    env: workflowEnv([agentEnv(o.env, new Set([...envRefsOf(o.servers, (c.servers ?? []).map((x) => x.def)), ...(c.withheld ?? [])])), Object.fromEntries(Object.entries(cmd.env).map(([k, v]) => [k, fillVars(v, vars)]))]),
   };
   const conn = connect(app, launch);
   const race = <T>(p: Promise<T>): Promise<T> => Promise.race([p, conn.exited]);
@@ -356,7 +372,7 @@ async function turn(o: AcpRunnerOptions, cmd: AgentCommand, connect: Connect, c:
       conn.agent.notify(methods.agent.session.cancel, { sessionId }).catch(() => undefined);
     }
     setTimeout(() => {
-      conn.close();
+      void conn.close(); // never rejects: it waits for the exit, bounded
     }, STOP_GRACE_MS).unref();
   };
   c.ctx.signal.addEventListener('abort', onStop, { once: true });
@@ -366,7 +382,9 @@ async function turn(o: AcpRunnerOptions, cmd: AgentCommand, connect: Connect, c:
     const caps = init.agentCapabilities ?? {};
     const announced = signInMethods(init);
     signIns = announced;
-    const mcpServers = serversFor(o.servers, { ...c, agent: cmd }, init, secrets, (n) => o.setup.value(n));
+    const defined = serversFor(o.servers, { ...c, agent: cmd }, init, secrets, (n) => o.setup.value(n));
+    const signedIn = o.signedIn;
+    const mcpServers = signedIn === undefined ? defined : await Promise.all(defined.map((m) => signedIn(m)));
     // ADR-0047: never a silent drop; the compiler (T9) and admit refuse this first, so it shows only on a configuration changed mid-run
     if (mcpServers.length > 0 && toolServersOf(cmd, init) === 'none') throw new Error(`This step's agent is given the tool servers ${mcpServers.map((m) => `"${m.name}"`).join(', ')}, and the ${c.harness ?? 'default'} agent takes none. Run it on another harness.`);
     // P7-3: a server that cannot serve stops the step before its turn, never a turn without its tools
@@ -468,7 +486,7 @@ async function turn(o: AcpRunnerOptions, cmd: AgentCommand, connect: Connect, c:
   } finally {
     ended = true;
     c.ctx.signal.removeEventListener('abort', onStop);
-    if (!isStopped() && !finished) conn.close();
+    if (!isStopped() && !finished) await conn.close();
   }
 }
 

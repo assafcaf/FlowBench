@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # The run kit: what a dressed harness's `.flowbench/bin/fb.sh` hands its calls to in a run of the
-# FlowBench engine (ADR-0035). The engine puts this file in its run checkout at
-# `.work/engine/fb.sh`, and gives every script and agent of the run FLOWBENCH_ROOT (that checkout)
-# and FLOWBENCH_RUN (the run id). The entry point passes FLOWBENCH_HARNESS (the caller's
-# `.flowbench` folder).
+# FlowBench engine (ADR-0035). The engine puts this file at `.work/engine/fb.sh` of its run
+# checkout and of every worktree the run works in, with `run.env` beside it (`run=<id>`, `root=<run checkout>`). It finds
+# its run by where it sits, never by the environment: no engine variable reaches a process the
+# workflow defines (QA P15-5). The entry point passes FLOWBENCH_HARNESS (the caller's `.flowbench`
+# folder) to this call only.
 #
 # The engine runs the workflow itself, so this kit answers only what a step's own code may ask of
 # its run (docs/fb-sh-contract.md, "In an engine run"):
@@ -21,13 +22,8 @@ die() { printf 'fb.sh: %s\n' "$*" >&2; exit 2; }
 
 slashes() { case "$1" in *\\*) printf '%s' "$1" | tr '\\' '/' ;; *) printf '%s' "$1" ;; esac; }
 
-[ -n "${FLOWBENCH_ROOT:-}" ] || die "FLOWBENCH_ROOT is not set: the FlowBench engine sets it for every step of a run."
-[ -n "${FLOWBENCH_RUN:-}" ] || die "FLOWBENCH_RUN is not set: the FlowBench engine sets it for every step of a run."
-ROOT="$(slashes "$FLOWBENCH_ROOT")"
-RUN="$FLOWBENCH_RUN"
-HARNESS="$(slashes "${FLOWBENCH_HARNESS:-$ROOT/.flowbench}")"
-unset FLOWBENCH_HARNESS # for this call only: what a step starts finds its own harness
-RUNS="$ROOT/.work/runs"
+SELF="$(slashes "${BASH_SOURCE[0]:-$0}")"
+HERE="$(cd "$(dirname "$SELF")" && pwd)" || die "cannot find the folder this file is in ($SELF)."
 
 # env_value <file> <name>: the last `name=value` line (quotes taken off); fails when there is none.
 env_value() {
@@ -42,6 +38,17 @@ env_value() {
       print v
     }' "$1"
 }
+
+# what the engine wrote beside this file: the run, and its run checkout (the one place `path`
+# answers from, so a path a step keeps stays good after its worktree is gone)
+RUN="$(env_value "$HERE/run.env" run)" || die "$HERE/run.env names no run: the FlowBench engine writes it beside this file."
+[ -n "$RUN" ] || die "$HERE/run.env names no run: the FlowBench engine writes it beside this file."
+ROOT="$(env_value "$HERE/run.env" root)" || die "$HERE/run.env names no run checkout (root): the FlowBench engine writes it beside this file."
+[ -n "$ROOT" ] || die "$HERE/run.env names no run checkout (root): the FlowBench engine writes it beside this file."
+ROOT="$(slashes "$ROOT")"
+HARNESS="$(slashes "${FLOWBENCH_HARNESS:-$ROOT/.flowbench}")"
+unset FLOWBENCH_HARNESS # for this call only: what a step starts finds its own harness
+RUNS="$ROOT/.work/runs"
 
 # run_rel <run> <relpath>: the path inside this run's files; dies on another run or an unsafe path.
 run_rel() {

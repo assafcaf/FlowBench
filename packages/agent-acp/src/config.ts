@@ -12,6 +12,7 @@
  */
 import { SLOT, STEP_DIR_SLOT, ToolServers, factsOfServer, type PlanServer, type ServerFacts } from '@flowbench/contracts';
 import { z } from 'zod';
+import { ENGINE_ENV_PREFIX } from '@flowbench/engine-node';
 
 const nonEmpty = z.string().min(1);
 
@@ -165,7 +166,7 @@ export function fillJson(j: Json, v: TurnVars): Json {
 const PARAM = /\{param:([A-Za-z0-9_.-]+)\}/g;
 
 /** The engine's own variables: its configuration (the tool servers' definitions among them). */
-export const ENGINE_ENV_PREFIX = 'FLOWBENCH_';
+export { ENGINE_ENV_PREFIX };
 
 /**
  * Fill a server's `${NAME}` slots (ADR-0040, ADR-0047) from the machine's setup (`value`):

@@ -37,7 +37,9 @@
  *   tool       emits a tool_call with this title (and its completion)
  *   run        shell commands, as the agent's Bash tool runs them: each with `bash -c` in the session's
  *              folder and the agent process's environment, in order; the first that fails ends the
- *              turn there (its words say what failed) without writing its outputs
+ *              turn there (its words say what failed) without writing its outputs. What the agent read
+ *              in its prompt is in FB_MOCK_PROMPT, as a real agent knows its job (a run id, a path)
+ *              only from its prompt
  */
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -169,7 +171,7 @@ async function prompt(id, params) {
   const t = turns[Math.min(s.n - 1, turns.length - 1)] ?? {};
   const ctl = new AbortController();
   s.ctl = ctl;
-  record({ kind: 'prompt', sessionId: params.sessionId, n: s.n, cwd: s.cwd, prompt: body, meta: s.meta ?? null, mcpServers: s.mcpServers ?? [], env: { FLOWBENCH_AGENT: process.env.FLOWBENCH_AGENT ?? null, FLOWBENCH_ROOT: process.env.FLOWBENCH_ROOT ?? null, FLOWBENCH_RUN: process.env.FLOWBENCH_RUN ?? null } });
+  record({ kind: 'prompt', sessionId: params.sessionId, n: s.n, cwd: s.cwd, prompt: body, meta: s.meta ?? null, mcpServers: s.mcpServers ?? [] });
 
   if (t.crash !== undefined) {
     update(params.sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Working…' } });
@@ -207,7 +209,7 @@ async function prompt(id, params) {
   // what the agent runs itself, as a real agent's Bash tool does: a failure is the agent's, said in its words
   let failed;
   for (const cmd of t.run ?? []) {
-    const r = spawnSync(process.env.FB_MOCK_BASH ?? 'bash', ['-c', cmd], { cwd: s.cwd ?? process.cwd(), encoding: 'utf8', env: process.env });
+    const r = spawnSync(process.env.FB_MOCK_BASH ?? 'bash', ['-c', cmd], { cwd: s.cwd ?? process.cwd(), encoding: 'utf8', env: { ...process.env, FB_MOCK_PROMPT: body } });
     record({ kind: 'ran', sessionId: params.sessionId, cmd, code: r.status, stdout: r.stdout, stderr: r.stderr });
     if (r.status !== 0) {
       failed = `\`${cmd}\` failed (exit ${r.status}): ${(r.stderr || r.stdout || '').trim()}`;

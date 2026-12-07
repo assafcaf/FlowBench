@@ -184,7 +184,7 @@ async function frontOf(engineUrl: string, front: EngineFront): Promise<{ url: st
   };
 }
 
-export async function world(o: { hold?: boolean; registry?: TableRegistry; library?: LibraryPort; compiler?: CompilerPort; repo?: { dir: string; base: string }; gateway?: Partial<GatewayConfig>; timers?: Array<() => void>; assistantToken?: string; launcherKey?: string; engineFront?: EngineFront; pending?: () => string | undefined; picks?: Array<{ project: string; repo: string; picks: Array<{ capability: string; plugin: string }> }> } = {}): Promise<World> {
+export async function world(o: { hold?: boolean; registry?: TableRegistry; library?: LibraryPort; compiler?: CompilerPort; repo?: { dir: string; base: string }; gateway?: Partial<GatewayConfig>; timers?: Array<() => void>; assistantToken?: string; launcherKey?: string; engineFront?: EngineFront; pending?: () => string | undefined; picks?: Array<{ project: string; repo: string; picks: Array<{ capability: string; plugin: string }>; values?: Array<{ name: string; value: string }> }> } = {}): Promise<World> {
   const c = o.repo ?? clone();
   const data = tmp();
   const engineCfg: EngineConfig = {
@@ -296,9 +296,12 @@ export async function settled(w: World, runId: string): Promise<void> {
   await run.settled();
 }
 
-/** An engine's setup store holding `picks` (P17-1). */
-function setupWith(picks: ReadonlyArray<{ project: string; repo: string; picks: Array<{ capability: string; plugin: string }> }>): SetupStore {
+/** An engine's setup store holding `picks` and setting values (P17-1). */
+function setupWith(picks: ReadonlyArray<{ project: string; repo: string; picks: Array<{ capability: string; plugin: string }>; values?: Array<{ name: string; value: string }> }>): SetupStore {
   const store = new SetupStore(':memory:', false);
-  for (const p of picks) store.putPicks(p.project, p.repo, p.picks);
+  for (const p of picks) {
+    store.putPicks(p.project, p.repo, p.picks);
+    store.putValues(p.project, p.repo, p.values ?? []);
+  }
   return store;
 }

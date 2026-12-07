@@ -205,7 +205,7 @@ describe('the machine (ADR-0046, ES29)', () => {
   });
 });
 
-describe('the plugin picked for each need, kept per project and repository (P17-1)', () => {
+describe('the plugin picked for each need and each setting\'s value, kept per project and repository (P17-1)', () => {
   it('keeps a pick across a restart, one per need, the newest winning, and only for its own project and repository', () => {
     const file = join(tmp(), 'setup.db');
     const a = machine({ store: new SetupStore(file, false) });
@@ -224,13 +224,31 @@ describe('the plugin picked for each need, kept per project and repository (P17-
     b.close();
   });
 
+  it('keeps each setting\'s value across a restart, the newest winning, never an empty or multi-line one, only for its own project and repository', () => {
+    const file = join(tmp(), 'setup.db');
+    const a = machine({ store: new SetupStore(file, false) });
+    a.keepValues('dogfood', 'flowbench', { test_command: 'npm test', use_tracker: 'atlassian', lint: 'npm run lint' });
+    a.keepValues('dogfood', 'flowbench', { test_command: 'npm run gate', lint: '', notes: 'one\ntwo', long: 'x'.repeat(1001) });
+    a.keepValues('other', 'flowbench', { test_command: 'make test' });
+    a.close();
+    const b = machine({ store: new SetupStore(file, false) });
+    expect(b.values('dogfood', 'flowbench')).toEqual([
+      { name: 'lint', value: 'npm run lint' },
+      { name: 'test_command', value: 'npm run gate' },
+      { name: 'use_tracker', value: 'atlassian' },
+    ]);
+    expect(b.values('other', 'flowbench')).toEqual([{ name: 'test_command', value: 'make test' }]);
+    expect(b.values('dogfood', 'another-repo')).toEqual([]);
+    b.close();
+  });
+
   it('carries the picks of earlier runs forward once, from each run\'s start, the newest winning', async () => {
     const m = machine();
     const start = (project: string, repo: string, bindings: unknown[], params: Record<string, string>) => ({ type: 'RunStarted', project, place: { repo, base: 'b', branch: 'flowbench/run-1' }, bindings, params });
     const starts = [
       start('dogfood', 'flowbench', [{ capability: 'tracker', servers: ['jira'] }], { use_tracker: 'jira' }),
       // the grill run: picked before bindings named their plugin, so read from its use_tracker setting
-      start('dogfood', 'flowbench', [{ capability: 'tracker', servers: ['atlassian'] }], { use_tracker: ' atlassian ' }),
+      start('dogfood', 'flowbench', [{ capability: 'tracker', servers: ['atlassian'] }], { use_tracker: ' atlassian ', test_command: 'npm run gate' }),
       start('other', 'flowbench', [{ capability: 'tracker', servers: ['linear'], plugin: 'linear' }], {}),
       // a need with no setting, and a line that is not a start the engine can read: nothing to carry
       start('quiet', 'flowbench', [{ capability: 'tracker', servers: ['x'] }], {}),
@@ -241,13 +259,14 @@ describe('the plugin picked for each need, kept per project and repository (P17-
       asked++;
       return Promise.resolve(starts);
     };
-    expect(await m.seedPicks(read)).toBe(3);
+    expect(await m.seedPicks(read)).toEqual({ picks: 3, values: 3 });
+    expect(m.values('dogfood', 'flowbench')).toEqual([{ name: 'test_command', value: 'npm run gate' }, { name: 'use_tracker', value: ' atlassian ' }]);
     expect(m.picks('dogfood', 'flowbench')).toEqual([{ capability: 'tracker', plugin: 'atlassian' }]);
     expect(m.picks('other', 'flowbench')).toEqual([{ capability: 'tracker', plugin: 'linear' }]);
     expect(m.picks('quiet', 'flowbench')).toEqual([]);
     // once per store: a pick the person changes later is never put back
     m.keepPicks('dogfood', 'flowbench', [{ capability: 'tracker', plugin: 'jira' }]);
-    expect(await m.seedPicks(read)).toBe(0);
+    expect(await m.seedPicks(read)).toEqual({ picks: 0, values: 0 });
     expect(asked).toBe(1);
     expect(m.picks('dogfood', 'flowbench')).toEqual([{ capability: 'tracker', plugin: 'jira' }]);
     m.close();

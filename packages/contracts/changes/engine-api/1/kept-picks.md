@@ -1,1 +1,1 @@
-`/v1/check` takes the `project` and answers the `picks` kept for it on that repository (`KeptPick {capability, plugin}`, P17-1): the plugin picked for each need at its last start there.
+`/v1/check` takes the `project` and answers what is kept for it on that repository (P17-1): the `picks` (`KeptPick {capability, plugin}`), the plugin picked for each need at its last start there, and the `values` (`KeptValue {name, value}`), each repository setting's value at that start.

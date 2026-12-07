@@ -14,14 +14,14 @@ import { chmodSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import Database from 'better-sqlite3';
 import { z } from 'zod';
-import { KeptPick, needKey, SetupHarness, tokenReach, usesRepository, type HarnessReadiness, type MachineReadiness, type PlanServer, type ProgramReadiness, type ReadinessAsk, type SecretReadiness, type ServerFacts, type SetupView, type ToolServerCheck } from '@flowbench/contracts';
+import { KeptPick, KeptValue, needKey, SetupHarness, tokenReach, usesRepository, type HarnessReadiness, type MachineReadiness, type PlanServer, type ProgramReadiness, type ReadinessAsk, type SecretReadiness, type ServerFacts, type SetupView, type ToolServerCheck } from '@flowbench/contracts';
 import { join } from 'node:path';
 import { AgentCommand, agentEnv, agentsByHarness, asPlanServer, checkServer, envRefsOf, fillEnv, fillParams, findProgram, harnessOf, probeHarness, serverFacts, specOf, spawnAgent, ToolChecks, type AgentCommands, type MachineSetup, type Probed, type ServerDefs, type ToolCheck, type ToolServerSpec } from '@flowbench/agent-acp';
 import type { EngineConfig } from './config.js';
 
 const SCHEMA_VERSION = '1';
 
-/** P17-1's one-time fix: the picks of runs started before the engine kept them. */
+/** P17-1's one-time fix: the picks and setting values of runs started before the engine kept them. */
 export const SEED_PICKS = 'seed-picks';
 
 /** What a run's first line holds that a pick is read from. */
@@ -31,6 +31,14 @@ const Started = z.looseObject({
   bindings: z.array(z.looseObject({ capability: z.string().min(1), plugin: z.string().min(1).optional() })),
   params: z.record(z.string(), z.string()),
 });
+
+/** A start's params the Run dialog could offer again (`KeptValue`): the others are not kept. */
+function keptValues(params: Readonly<Record<string, string>>): KeptValue[] {
+  return Object.entries(params).flatMap(([name, value]) => {
+    const v = KeptValue.safeParse({ name, value });
+    return v.success ? [v.data] : [];
+  });
+}
 
 /** The store of what this machine is set up with: one row per harness, one per secret. */
 export class SetupStore {
@@ -49,6 +57,7 @@ export class SetupStore {
         CREATE TABLE IF NOT EXISTS harnesses (harness TEXT PRIMARY KEY, def TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS secrets (name TEXT PRIMARY KEY, value TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS picks (project TEXT NOT NULL, repo TEXT NOT NULL, capability TEXT NOT NULL, plugin TEXT NOT NULL, PRIMARY KEY (project, repo, capability));
+        CREATE TABLE IF NOT EXISTS kept_values (project TEXT NOT NULL, repo TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (project, repo, name));
       `))();
       const v = (this.db.prepare("SELECT v FROM meta WHERE k = 'schema'").get() as { v: string } | undefined)?.v;
       if (v !== SCHEMA_VERSION) throw new Error(`The setup store ${path} has schema ${String(v)}; this engine reads schema ${SCHEMA_VERSION}.`);
@@ -109,6 +118,19 @@ export class SetupStore {
     const put = this.db.prepare('INSERT INTO picks (project, repo, capability, plugin) VALUES (?, ?, ?, ?) ON CONFLICT(project, repo, capability) DO UPDATE SET plugin = excluded.plugin');
     this.db.transaction(() => {
       for (const p of picks) put.run(project, repo, p.capability, p.plugin);
+    })();
+  }
+
+  /** (P17-1) Each repository setting's value at `project`'s last start on the repository `repo`, by name. */
+  values(project: string, repo: string): KeptValue[] {
+    return z.array(KeptValue).parse(this.db.prepare('SELECT name, value FROM kept_values WHERE project = ? AND repo = ? ORDER BY name').all(project, repo));
+  }
+
+  /** Keeps each value, replacing the one kept under the same name; a setting not given now keeps its earlier value. */
+  putValues(project: string, repo: string, values: readonly KeptValue[]): void {
+    const put = this.db.prepare('INSERT INTO kept_values (project, repo, name, value) VALUES (?, ?, ?, ?) ON CONFLICT(project, repo, name) DO UPDATE SET value = excluded.value');
+    this.db.transaction(() => {
+      for (const v of values) put.run(project, repo, v.name, v.value);
     })();
   }
 
@@ -214,16 +236,29 @@ export class Machine implements MachineSetup {
     this.o.store.putPicks(project, repo, bindings.flatMap((b) => (b.plugin === undefined ? [] : [{ capability: b.capability, plugin: b.plugin }])));
   }
 
+  /** (P17-1) Each repository setting's value at `project`'s last start on `repo`. */
+  values(project: string, repo: string): KeptValue[] {
+    return this.o.store.values(project, repo);
+  }
+
   /**
-   * (P17-1) Once per store: the picks made before the engine kept them, read from the runs that
-   * used them (each run's `RunStarted`, oldest first, so the newest start's pick stays). A binding
-   * names its plugin from now on; an older one is read from the run's `use_<need>` setting. Answers
-   * how many picks it kept.
+   * (P17-1) Keeps each of a start's repository settings (its params) that the Run dialog could
+   * offer again: one line, at most 1000 characters, not empty. An empty one keeps the earlier value.
    */
-  async seedPicks(starts: () => Promise<unknown[]>): Promise<number> {
+  keepValues(project: string, repo: string, params: Readonly<Record<string, string>>): void {
+    this.o.store.putValues(project, repo, keptValues(params));
+  }
+
+  /**
+   * (P17-1) Once per store: the picks and setting values of starts made before the engine kept
+   * them, read from the runs that used them (each run's `RunStarted`, oldest first, so the newest
+   * start's stays). A binding names its plugin from now on; an older one is read from the run's
+   * `use_<need>` setting. Answers how many picks and values it kept.
+   */
+  async seedPicks(starts: () => Promise<unknown[]>): Promise<{ picks: number; values: number }> {
     const s = this.o.store;
-    if (s.fixDone(SEED_PICKS)) return 0;
-    let kept = 0;
+    const kept = { picks: 0, values: 0 };
+    if (s.fixDone(SEED_PICKS)) return kept;
     for (const raw of await starts()) {
       const r = Started.safeParse(raw);
       if (!r.success) continue; // not a start the engine can read a pick from: nothing to carry
@@ -232,10 +267,13 @@ export class Machine implements MachineSetup {
         const plugin = (b.plugin ?? params[needKey(b.capability)] ?? '').trim();
         return plugin === '' ? [] : [{ capability: b.capability, plugin }];
       });
+      const values = keptValues(params);
       s.putPicks(project, place.repo, picks);
-      kept += picks.length;
+      s.putValues(project, place.repo, values);
+      kept.picks += picks.length;
+      kept.values += values.length;
     }
-    s.markFixDone(SEED_PICKS, JSON.stringify({ picks: kept }));
+    s.markFixDone(SEED_PICKS, JSON.stringify(kept));
     return kept;
   }
 

@@ -429,6 +429,42 @@ describe('POST /runs/launch', { timeout: 60_000 }, () => {
     expect(gone.asked).toHaveLength(1);
   });
 
+  it('fills in each setting as given at the project\'s last start here, and preselects nothing the person did not pick: never a guess from the repository (P17-1)', async () => {
+    const doc = structuredClone(MINI) as unknown as { params: unknown[]; harness: { version: string }; library: { plugins?: unknown[] }; workflows: Array<{ steps: Array<{ id: string; needs?: unknown[] }> }> };
+    doc.library.plugins = [
+      { name: 'github', description: 'GitHub issues', servers: [{ name: 'github', transport: 'http', url: 'https://api.githubcopilot.com/mcp/' }], provides: ['tracker'] },
+      { name: 'atlassian', description: 'Jira issues', servers: [{ name: 'atlassian', transport: 'http', url: 'https://mcp.atlassian.com/v2/mcp' }], provides: ['tracker'] },
+    ];
+    doc.params = [{ name: 'test_command', description: 'Runs the tests', scope: 'target' }];
+    doc.harness.version = '0.1.9';
+    const write = doc.workflows[0]?.steps.find((x) => x.id === 'write');
+    if (!write) throw new Error('MINI has no write step');
+    write.needs = ['tracker'];
+    // a repository on github.com that already points at the GitHub server: still not a pick
+    const d = repo();
+    sh(d, 'remote', 'add', 'origin', 'https://github.com/acme/app.git');
+    writeFileSync(join(d, '.mcp.json'), JSON.stringify({ mcpServers: { github: { type: 'http', url: 'https://api.githubcopilot.com/mcp/' } } }));
+    sh(d, 'add', '-A');
+    sh(d, 'commit', '-qm', 'mcp');
+    const fresh = setup([d]);
+    const p = await fresh.launcher.plan(body(d, doc as unknown as WorkflowFile));
+    expect(p.settings?.map((x) => [x.name, x.hint])).toEqual([
+      ['test_command', undefined],
+      ['use_tracker', undefined],
+    ]);
+    // the engine kept atlassian and the test command: both come back as given; a kept value never answers a need
+    const kept = setup([d], { answer: () => ({ picks: [{ capability: 'tracker', plugin: 'atlassian' }], values: [{ name: 'test_command', value: 'npm run gate' }, { name: 'use_tracker', value: 'github' }, { name: 'unasked', value: 'x' }] }) });
+    const q = await kept.launcher.plan(body(d, doc as unknown as WorkflowFile));
+    expect(q.settings?.map((x) => [x.name, x.hint])).toEqual([
+      ['test_command', 'npm run gate'],
+      ['use_tracker', 'atlassian'],
+    ]);
+    expect(kept.asked.at(-1)?.bindings).toEqual([{ capability: 'tracker', servers: ['atlassian'], plugin: 'atlassian' }]);
+    const r = await kept.launcher.launch({ token: q.token, inputs: { request: 'Tea.' }, settings: { test_command: 'npm run gate', use_tracker: 'atlassian' } });
+    expect(r.ok).toBe(true);
+    expect(kept.started[0]).toMatchObject({ params: { test_command: 'npm run gate', use_tracker: 'atlassian' }, bindings: [{ capability: 'tracker', servers: ['atlassian'], plugin: 'atlassian' }] });
+  });
+
   it('starts on the engine from the commit the plan checked, and the repository stays as it was', async () => {
     const d = repo();
     const { runs, launcher, started, cfg, events, calls } = setup([d]);

@@ -249,19 +249,21 @@ describe('the engine over HTTP', () => {
     }
   });
 
-  it('keeps the plugin a start picked for each need, for its project and repository, and a check of that project gives it back (P17-1)', async () => {
+  it('keeps the plugin a start picked for each need and each setting it gave, for its project and repository, and a check of that project gives them back (P17-1)', async () => {
     const c = clone();
     const jira = { transport: 'http' as const, url: 'https://jira.example/mcp', headers: { Authorization: 'Bearer ${JIRA_TOKEN}' } };
     const picked = { capability: 'tracker', servers: ['jira'], plugin: 'atlassian' };
     const body = (): Omit<StartRunInput, 'runId'> => {
-      const b = startBody(c.base, [{ ...agent('write'), needs: [{ capability: 'tracker', optional: false }] }], { bindings: [picked] });
+      const b = startBody(c.base, [{ ...agent('write'), needs: [{ capability: 'tracker', optional: false }] }], { bindings: [picked], params: { test_command: 'npm run gate' } });
       return { ...b, plan: { ...b.plan, servers: { jira } } };
     };
     const without = await engine({ clone: c });
     try {
       // a refused start keeps nothing
       expect((await without.send(command('start', 'r0', body()))).body).toMatchObject({ code: 'refused' });
-      expect(((await without.post('/v1/check', { repo: 'demo', project: 'p1', plan: body().plan, bindings: [] })).body as { picks?: unknown }).picks).toBeUndefined();
+      const none = (await without.post('/v1/check', { repo: 'demo', project: 'p1', plan: body().plan, bindings: [] })).body as { picks?: unknown; values?: unknown };
+      expect(none.picks).toBeUndefined();
+      expect(none.values).toBeUndefined();
     } finally {
       await without.close();
     }
@@ -272,8 +274,11 @@ describe('the engine over HTTP', () => {
       await settled(e, 'r1');
       const mine = await e.post('/v1/check', { repo: 'demo', project: 'p1', plan: body().plan, bindings: [] });
       expect((mine.body as { picks?: unknown }).picks).toEqual([{ capability: 'tracker', plugin: 'atlassian' }]);
+      expect((mine.body as { values?: unknown }).values).toEqual([{ name: 'test_command', value: 'npm run gate' }]);
       // another project, or no project named: none
-      expect(((await e.post('/v1/check', { repo: 'demo', project: 'p2', plan: body().plan, bindings: [] })).body as { picks?: unknown }).picks).toBeUndefined();
+      const p2 = (await e.post('/v1/check', { repo: 'demo', project: 'p2', plan: body().plan, bindings: [] })).body as { picks?: unknown; values?: unknown };
+      expect(p2.picks).toBeUndefined();
+      expect(p2.values).toBeUndefined();
       expect(((await e.post('/v1/check', { repo: 'demo', plan: body().plan, bindings: [] })).body as { picks?: unknown }).picks).toBeUndefined();
     } finally {
       await e.close();

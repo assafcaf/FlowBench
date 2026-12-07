@@ -132,7 +132,8 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
     const credentials = credentialsOf(demand, ready, defs, repository);
     // P17-1: what the person picked for this project's needs on this repository at its last start
     const picks = project === undefined ? [] : machine.picks(project, repo);
-    return { problems, ...(credentials.length > 0 ? { credentials } : {}), ...(repository !== undefined ? { repository } : {}), ...(picks.length > 0 ? { picks } : {}) };
+    const values = project === undefined ? [] : machine.values(project, repo);
+    return { problems, ...(credentials.length > 0 ? { credentials } : {}), ...(repository !== undefined ? { repository } : {}), ...(picks.length > 0 ? { picks } : {}), ...(values.length > 0 ? { values } : {}) };
   };
 
   /** engine-api 1.11 (ADR-0056): what a dress plan reads, at a commit or branch of the repository as the person's folder holds it now. */
@@ -304,15 +305,16 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
       if (c.problems.length > 0) return fail('refused', `${c.problems.join(' ')} Then start the run again.`);
       // P17-1: the person's picks are kept for this project and repository until they pick again
       machine.keepPicks(start.project, start.place.repo, start.bindings);
+      machine.keepValues(start.project, start.place.repo, start.params);
       return ok(c.repository !== undefined ? { repository: c.repository } : {});
     },
   });
   const idempotent = new Idempotent(commands, () => d.clock.ms());
   commands.forget(d.clock.ms() - KEY_DAYS * 24 * HOUR);
   await host.sweep();
-  // P17-1: picks made before the engine kept them, carried forward once from the runs that used them
+  // P17-1: picks and settings given before the engine kept them, carried forward once from the runs that used them
   const seeded = await machine.seedPicks(() => store.starts());
-  if (seeded > 0) d.info?.(`Kept ${String(seeded)} plugin pick${seeded === 1 ? '' : 's'} for step needs from earlier runs, so the Run dialog offers them again.`);
+  if (seeded.picks + seeded.values > 0) d.info?.(`Kept ${String(seeded.picks)} plugin pick${seeded.picks === 1 ? '' : 's'} and ${String(seeded.values)} repository setting${seeded.values === 1 ? '' : 's'} from earlier runs, so the Run dialog offers them again.`);
 
   // ADR-0046 §4: the machine is checked when the engine starts; screens and admit read it from here on
   machine.readiness({ fresh: true }).catch((e: unknown) => {

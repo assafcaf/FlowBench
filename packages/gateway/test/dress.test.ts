@@ -412,14 +412,15 @@ describe("what a run's agents act as, before it starts (ADR-0047 amendment 1)", 
     }
   });
 
-  it('preflight gives back the plugin picked for each need at the project\'s last start on that repository (P17-1)', async () => {
+  it('preflight gives back the plugin picked for each need and each setting given at the project\'s last start on that repository (P17-1)', async () => {
     const repo = clone();
-    const w = await world({ hold: true, repo, compiler, registry: registryOf({ p4: mini }, [published('p4', mini)]), picks: [{ project: 'p4', repo: 'demo', picks: [{ capability: 'tracker', plugin: 'atlassian' }] }, { project: 'p9', repo: 'demo', picks: [{ capability: 'tracker', plugin: 'linear' }] }] });
+    const w = await world({ hold: true, repo, compiler, registry: registryOf({ p4: mini }, [published('p4', mini)]), picks: [{ project: 'p4', repo: 'demo', picks: [{ capability: 'tracker', plugin: 'atlassian' }], values: [{ name: 'test_command', value: 'npm run gate' }] }, { project: 'p9', repo: 'demo', picks: [{ capability: 'tracker', plugin: 'linear' }] }] });
     try {
       const s = await w.signIn('assaf');
       const pre = await w.call('/v1/runs/preflight', { method: 'POST', session: s, body: { project: 'p4', version: 1, repo: 'demo', at: 'main' } });
       expect(pre.status, JSON.stringify(pre.body)).toBe(200);
       expect((pre.body as { picks?: unknown }).picks).toEqual([{ capability: 'tracker', plugin: 'atlassian' }]);
+      expect((pre.body as { values?: unknown }).values).toEqual([{ name: 'test_command', value: 'npm run gate' }]);
     } finally {
       await w.close();
     }

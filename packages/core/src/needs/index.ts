@@ -9,6 +9,7 @@
  * stations that need it, in their own ACP session (`session/new` `mcpServers`): no words of ours
  * reach the agent, and any ACP agent takes them.
  */
+import { needKey } from '@flowbench/contracts';
 import type { McpServerDef, PluginDef, Slug, Step, StepNeed, WorkflowFile } from '@flowbench/schema';
 import { must } from '../fault.js';
 import { stepNames } from '../graph/names.js';
@@ -35,10 +36,8 @@ export function needOf(n: StepNeed): Need {
   return typeof n === 'string' ? { capability: n, optional: false } : { capability: n.capability, optional: !!n.optional };
 }
 
-/** The repo setting that holds a need's pick: `use_tracker`. */
-export function needKey(capability: string): string {
-  return `use_${capability.replace(/[^A-Za-z0-9_]/g, '_')}`;
-}
+/** The repo setting that holds a need's pick: `use_tracker` (one definition, in contracts). */
+export { needKey };
 
 /** The Library plugins that can fill a need, in Library order. */
 export function providersOf(file: Pick<WorkflowFile, 'library'>, capability: string): PluginDef[] {
@@ -98,6 +97,8 @@ export interface NeedBinding {
   capability: Slug;
   /** The picked plugin's server names, in its order; the engine names them `needServerName(capability, i)` in a session. */
   servers: string[];
+  /** The Library plugin picked for it (P17-1): the engine keeps it per project and repository. */
+  plugin?: string;
 }
 
 /** What a repo's picks bind for a run of the file, and the needs that cannot be bound. */
@@ -128,7 +129,7 @@ export function runBindings(file: Pick<WorkflowFile, 'library' | 'workflows'>, s
       out.wrong.push({ need: n.capability, key: n.key, value: v, choices: n.choices });
       continue;
     }
-    out.bindings.push({ capability: n.capability, servers: plugin.servers.map((x) => x.name) });
+    out.bindings.push({ capability: n.capability, servers: plugin.servers.map((x) => x.name), plugin: plugin.name });
   }
   return out;
 }

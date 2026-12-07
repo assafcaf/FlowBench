@@ -1,0 +1,1 @@
+A binding may name the Library plugin the person picked for the need (`Binding.plugin`, P17-1); the engine keeps it per project and repository. `needKey(capability)` names the repository setting that holds a pick (`use_<need>`).

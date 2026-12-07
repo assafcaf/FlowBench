@@ -13,12 +13,24 @@
 import { chmodSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import Database from 'better-sqlite3';
-import { SetupHarness, tokenReach, usesRepository, type HarnessReadiness, type MachineReadiness, type PlanServer, type ProgramReadiness, type ReadinessAsk, type SecretReadiness, type ServerFacts, type SetupView, type ToolServerCheck } from '@flowbench/contracts';
+import { z } from 'zod';
+import { KeptPick, needKey, SetupHarness, tokenReach, usesRepository, type HarnessReadiness, type MachineReadiness, type PlanServer, type ProgramReadiness, type ReadinessAsk, type SecretReadiness, type ServerFacts, type SetupView, type ToolServerCheck } from '@flowbench/contracts';
 import { join } from 'node:path';
 import { AgentCommand, agentEnv, agentsByHarness, asPlanServer, checkServer, envRefsOf, fillEnv, fillParams, findProgram, harnessOf, probeHarness, serverFacts, specOf, spawnAgent, ToolChecks, type AgentCommands, type MachineSetup, type Probed, type ServerDefs, type ToolCheck, type ToolServerSpec } from '@flowbench/agent-acp';
 import type { EngineConfig } from './config.js';
 
 const SCHEMA_VERSION = '1';
+
+/** P17-1's one-time fix: the picks of runs started before the engine kept them. */
+export const SEED_PICKS = 'seed-picks';
+
+/** What a run's first line holds that a pick is read from. */
+const Started = z.looseObject({
+  project: z.string().min(1),
+  place: z.looseObject({ repo: z.string().min(1) }),
+  bindings: z.array(z.looseObject({ capability: z.string().min(1), plugin: z.string().min(1).optional() })),
+  params: z.record(z.string(), z.string()),
+});
 
 /** The store of what this machine is set up with: one row per harness, one per secret. */
 export class SetupStore {
@@ -36,6 +48,7 @@ export class SetupStore {
         INSERT OR IGNORE INTO meta (k, v) VALUES ('schema', '${SCHEMA_VERSION}');
         CREATE TABLE IF NOT EXISTS harnesses (harness TEXT PRIMARY KEY, def TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS secrets (name TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS picks (project TEXT NOT NULL, repo TEXT NOT NULL, capability TEXT NOT NULL, plugin TEXT NOT NULL, PRIMARY KEY (project, repo, capability));
       `))();
       const v = (this.db.prepare("SELECT v FROM meta WHERE k = 'schema'").get() as { v: string } | undefined)?.v;
       if (v !== SCHEMA_VERSION) throw new Error(`The setup store ${path} has schema ${String(v)}; this engine reads schema ${SCHEMA_VERSION}.`);
@@ -74,6 +87,29 @@ export class SetupStore {
 
   removeSecret(name: string): boolean {
     return this.db.prepare('DELETE FROM secrets WHERE name = ?').run(name).changes > 0;
+  }
+
+  /** (P17-1) The plugin picked for each need of `project` on the repository `repo`, by capability. */
+  picks(project: string, repo: string): KeptPick[] {
+    return z.array(KeptPick).parse(this.db.prepare('SELECT capability, plugin FROM picks WHERE project = ? AND repo = ? ORDER BY capability').all(project, repo));
+  }
+
+  /** Whether the one-time fix `fix` was done on this store. */
+  fixDone(fix: string): boolean {
+    return this.db.prepare('SELECT 1 FROM meta WHERE k = ?').get(`fix:${fix}`) !== undefined;
+  }
+
+  /** Records the one-time fix `fix` as done, with what it did. */
+  markFixDone(fix: string, record: string): void {
+    this.db.prepare('INSERT OR IGNORE INTO meta (k, v) VALUES (?, ?)').run(`fix:${fix}`, record);
+  }
+
+  /** Keeps each pick, replacing the one kept for the same need; a need not picked now keeps its earlier pick. */
+  putPicks(project: string, repo: string, picks: readonly KeptPick[]): void {
+    const put = this.db.prepare('INSERT INTO picks (project, repo, capability, plugin) VALUES (?, ?, ?, ?) ON CONFLICT(project, repo, capability) DO UPDATE SET plugin = excluded.plugin');
+    this.db.transaction(() => {
+      for (const p of picks) put.run(project, repo, p.capability, p.plugin);
+    })();
   }
 
   close(): void {
@@ -166,6 +202,41 @@ export class Machine implements MachineSetup {
 
   removeSecret(name: string): boolean {
     return this.o.store.removeSecret(name);
+  }
+
+  /** (P17-1) The plugins the person picked for `project`'s needs on `repo`, at its last start there. */
+  picks(project: string, repo: string): KeptPick[] {
+    return this.o.store.picks(project, repo);
+  }
+
+  /** (P17-1) Keeps the plugin of each binding that names one: the person's pick, offered again at the next start. */
+  keepPicks(project: string, repo: string, bindings: readonly { capability: string; plugin?: string | undefined }[]): void {
+    this.o.store.putPicks(project, repo, bindings.flatMap((b) => (b.plugin === undefined ? [] : [{ capability: b.capability, plugin: b.plugin }])));
+  }
+
+  /**
+   * (P17-1) Once per store: the picks made before the engine kept them, read from the runs that
+   * used them (each run's `RunStarted`, oldest first, so the newest start's pick stays). A binding
+   * names its plugin from now on; an older one is read from the run's `use_<need>` setting. Answers
+   * how many picks it kept.
+   */
+  async seedPicks(starts: () => Promise<unknown[]>): Promise<number> {
+    const s = this.o.store;
+    if (s.fixDone(SEED_PICKS)) return 0;
+    let kept = 0;
+    for (const raw of await starts()) {
+      const r = Started.safeParse(raw);
+      if (!r.success) continue; // not a start the engine can read a pick from: nothing to carry
+      const { project, place, bindings, params } = r.data;
+      const picks = bindings.flatMap((b) => {
+        const plugin = (b.plugin ?? params[needKey(b.capability)] ?? '').trim();
+        return plugin === '' ? [] : [{ capability: b.capability, plugin }];
+      });
+      s.putPicks(project, place.repo, picks);
+      kept += picks.length;
+    }
+    s.markFixDone(SEED_PICKS, JSON.stringify({ picks: kept }));
+    return kept;
   }
 
   /**

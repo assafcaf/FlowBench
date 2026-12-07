@@ -393,6 +393,7 @@ export class ReviewFold {
       case 'RunEnded':
       case 'RunFaulted':
       case 'WorkCommitted':
+      case 'RunControlled':
         break;
     }
   }
@@ -547,6 +548,9 @@ export class ReviewFold {
       case 'RunEnded':
         this.end = { kind: e.result === 'abandoned' ? 'abandoned' : endState(e.result), at: e.at, result: e.result, ...(e.why !== undefined ? { why: e.why } : {}) };
         this.closeAll(e.at);
+        break;
+      case 'RunControlled':
+        // ADR-0060: a control changes when steps start, never what runs: nothing to hold the run to
         break;
       case 'WorkCommitted':
         // a person committed what the run left: what is uncommitted now is what this reading says

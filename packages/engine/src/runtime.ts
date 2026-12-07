@@ -9,11 +9,12 @@
  * Nothing is kept beside the log: after a crash, `open` folds it again and appends `Resumed`,
  * which gives up what was in flight; the scheduler asks for it again.
  */
-import { Abandon, Answer, CommitWork, ContractError, RUN_LAYOUT, Resume, ResumeHalt, Retry, Stop, ENGINE_CONTRACT, Message, Progress, StartRun, check, checkResult, checkRunPlan, checkEvent, type RunLayout, type StartRunInput, type RunPlace, type RunPlanContract, type EffectInput, type EffectResult, type PlanStep, type EngineEvent, type EngineEventBody, type InstanceId, type ServiceError, type Author } from '@flowbench/contracts';
+import { Abandon, Answer, CommitWork, ContractError, Control, RUN_LAYOUT, Resume, ResumeHalt, Retry, Stop, ENGINE_CONTRACT, Message, Progress, StartRun, check, checkResult, checkRunPlan, checkEvent, type RunLayout, type StartRunInput, type RunPlace, type RunPlanContract, type EffectInput, type EffectResult, type PlanStep, type EngineEvent, type EngineEventBody, type InstanceId, type ServiceError, type Author } from '@flowbench/contracts';
 import { decide, wentBack } from './decide.js';
 import { EngineFault, RunFilesOnBranch, must } from './fault.js';
+import { controlOf, undoOf } from './controls.js';
 import { parseInst } from './ids.js';
-import { STARTED_KINDS, apply, emptyState, haltActions, inFlight, loopOf, type RunState } from './state.js';
+import { STARTED_KINDS, apply, emptyState, haltActions, inFlight, loopOf, standing, type RunState } from './state.js';
 
 /** Where a run's events are kept: append-only, in order. */
 export interface LogStore {
@@ -363,6 +364,22 @@ export class Run {
         await this.commit([{ type: 'MessageNotTaken', inst: c.inst, why: 'Its turn ended as they arrived.' }]);
         refuse('conflict', notNow);
       }
+    });
+  }
+
+  /**
+   * A run control (ADR-0060): when the run's steps start, never what runs. The change is proven
+   * against the run (`controlOf`, `undoOf`) and recorded as `RunControlled` with what it replaces,
+   * so an Undo is a fact of its own. The scheduler reads the controls on its next start.
+   */
+  control(cmd: Control & { by?: string }): Promise<void> {
+    return this.serial(async () => {
+      const c = proven(check(Control, { ...(cmd.change !== undefined ? { change: cmd.change } : {}), ...(cmd.undo !== undefined ? { undo: cmd.undo } : {}), ...(cmd.key !== undefined ? { key: cmd.key } : {}) }));
+      if (this.repeat(c.key, 'RunControlled')) return;
+      const v = c.undo !== undefined ? undoOf(this.state, c.undo) : controlOf(this.state, must(c.change, this.runId, 'the change of a control that undoes nothing'));
+      if (!v.ok) return refuse(v.code, v.why);
+      await this.commit([{ type: 'RunControlled', change: v.change, prior: standing(this.state.controls, v.change), ...(cmd.by ? { by: cmd.by } : {}), ...(v.undoes !== undefined ? { undoes: v.undoes } : {}), ...(c.key !== undefined ? { key: c.key } : {}) }]);
+      await this.pumpNow();
     });
   }
 

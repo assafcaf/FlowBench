@@ -490,6 +490,7 @@ type Proven =
   | { type: 'message'; body: z.infer<typeof EngineCommands.message> }
   | { type: 'abandon'; body: z.infer<typeof EngineCommands.abandon> }
   | { type: 'commitWork'; body: z.infer<typeof EngineCommands.commitWork> }
+  | { type: 'control'; body: z.infer<typeof EngineCommands.control> }
   | { type: 'stop' }
   | { type: 'resume' };
 
@@ -534,6 +535,10 @@ function prove(type: EngineCommandType, req: CommandRequest): Result<Proven> {
       const r = check(EngineCommands.commitWork, req.body);
       return r.ok ? ok({ type, body: r.value }) : r;
     }
+    case 'control': {
+      const r = check(EngineCommands.control, req.body);
+      return r.ok ? ok({ type, body: r.value }) : r;
+    }
     case 'stop': {
       const r = check(EngineCommands.stop, req.body);
       return r.ok ? ok({ type }) : r;
@@ -562,6 +567,8 @@ function apply(run: Run, c: Proven, by: string, key: string): Promise<void> {
       return run.abandon({ ...c.body, by, key });
     case 'commitWork':
       return run.commitWork({ ...c.body, by, key });
+    case 'control':
+      return run.control({ ...c.body, by, key });
     case 'stop':
       return run.stop({ key });
     case 'resume':

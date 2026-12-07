@@ -78,6 +78,8 @@ export interface WorkspaceProps {
   item?: string | undefined;
   /** A step of the run's own workflow picked elsewhere (the Review's Show): selected first. */
   show?: string | undefined;
+  /** Each new value opens the run's talk in the middle (the page's "Tell the orchestrator to change the pace", ADR-0060). */
+  askNow?: number;
 }
 
 const isOpen = (i: NeedsItem) => !i.answered && !i.expired;
@@ -146,6 +148,13 @@ export function Workspace(p: WorkspaceProps) {
     const tid = o.tid ?? had?.id;
     setPicked({ talk: tid ?? null, ...(o.item && !tid ? { about: o.item.id } : {}), ...(back ? { back } : {}) });
   };
+  const asked = useRef(p.askNow);
+  useEffect(() => {
+    if (p.askNow === undefined || p.askNow === asked.current) return;
+    asked.current = p.askNow;
+    ask(p.talks[0] ? { tid: p.talks[0].id } : {});
+    // only a new ask moves the page
+  }, [p.askNow]);
   return (
     <div className="fb-rws">
       <RunBand doc={doc} scope={scope} selected={stepId} onPick={(id) => pickAt(scope.path, id)} onPath={up} now={now} />

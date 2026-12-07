@@ -46,6 +46,8 @@ describe('commands as the host proves and does them (ES5, ES8)', () => {
       [command('message', 'r1', { inst: 'x' }), ''],
       [command('stop', 'r1', 7), ''],
       [command('resume', 'r1', 7), ''],
+      [command('control', 'r1', {}), 'the request: a control command sets one change or undoes one, never both or neither.'],
+      [command('control', 'r1', { change: { what: 'cap', at: 0 } }), ''],
     ];
     for (const [req, words] of bad) {
       const r = await h.command(req);
@@ -65,6 +67,9 @@ describe('commands as the host proves and does them (ES5, ES8)', () => {
     expect(await h.command(command('resume', 'r1', {}))).toMatchObject({ ok: false, error: { code: 'conflict', message: 'The run is not stopped.' } });
     expect(await h.command(command('stop', 'r1', {}))).toMatchObject({ ok: true });
     expect(await h.command(command('resume', 'r1', {}))).toMatchObject({ ok: true });
+    // ADR-0060: a control is the run's to prove; one it cannot take comes back with its reason
+    expect(await h.command(command('control', 'r1', { change: { what: 'pause', paused: true } }))).toMatchObject({ ok: true });
+    expect(await h.command(command('control', 'r1', { change: { what: 'cap', at: 2 } }))).toMatchObject({ ok: false, error: { code: 'invalid', message: expect.stringContaining('no fan-out step') as unknown } });
     await h.close();
   });
 

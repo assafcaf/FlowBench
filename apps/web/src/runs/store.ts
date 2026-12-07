@@ -456,9 +456,22 @@ export function followView(rid: string): void {
  * The person commits what an ended run left (ADR-0048 item 6). The engine records it as one fact,
  * which the page draws as it comes over the run's stream, as any event: no second read of the page.
  */
-export async function commitRunWork(rid: string, body: { message: string; author?: { name: string; email: string } }): Promise<void> {
+export function commitRunWork(rid: string, body: { message: string; author?: { name: string; email: string } }): Promise<void> {
+  return commandAndDraw(rid, 'commitWork', body);
+}
+
+/**
+ * The person undoes a run control (ADR-0060): the engine records the undo as a fact of its own,
+ * which the page draws when it comes over the run's stream, as any event.
+ */
+export function undoRunControl(rid: string, seq: number): Promise<void> {
+  return commandAndDraw(rid, 'control', { undo: seq });
+}
+
+/** A person's command, then the page drawn from the run's stream once its event has come. */
+async function commandAndDraw(rid: string, type: 'commitWork' | 'control', body: Record<string, unknown>): Promise<void> {
   const src = runsSource();
-  const seq = await src.commandAt(rid, 'commitWork', body);
+  const seq = await src.commandAt(rid, type, body);
   const st = runsStore();
   await src.followTo(rid, seq, () => {
     const fold = src.foldOf(rid);

@@ -161,6 +161,39 @@ describe('RV31 where the page commands go', () => {
     expect(f.commandFor(h.id, 'other')).toBeUndefined();
   });
 
+  it("RV31: run files a turn committed to the run's branch halt with one way on, Remove them from the branch and continue, as the person; the milestone names the removal (ADR-0049 amendment 2)", async () => {
+    const tracked = { branch: 'flowbench/r1', commit: 'a'.repeat(40), paths: ['.work/engine/fb.sh'] };
+    const d = await drive(planOf([agent('a')], [['a']]), {
+      answer: (i, _ctx, files) => {
+        if (i.kind === 'work' && i.untrack) return { kind: 'work', dirty: 0, commit: 'd'.repeat(40) };
+        if (i.kind !== 'turn') return undefined;
+        for (const o of i.outputs) files.set(o, 1);
+        return { kind: 'turn', stopReason: 'end_turn', last: 'Done.', session: 's-a', hashes: Object.fromEntries(i.outputs.map((o) => [o, '1'])), tracked };
+      },
+    });
+    const f = fold(d);
+    const h = open(f.view().run, 'halt');
+    expect(h.answers.map((a) => [a.id, a.label])).toEqual([
+      ['untrack', 'Remove them from the branch and continue'],
+      ['abandon', 'Abandon…'],
+    ]);
+    expect(h.answers[0]?.consequence).toContain('flowbench/r1');
+    const dana = { name: 'Dana Q', email: 'dana@example.com' };
+    expect(f.commandFor(h.id, 'untrack', undefined, dana)).toEqual({ type: 'resumeHalt', body: { halt: h.id, action: 'untrack', author: dana } });
+    expect(f.commandFor(h.id, 'untrack')).toEqual({ type: 'resumeHalt', body: { halt: h.id, action: 'untrack' } });
+    expect(f.commandFor(h.id, 'retry')).toBeUndefined();
+    await d.run.resumeHalt({ halt: h.id, action: 'untrack', author: dana, by: 'ana' });
+    await d.settle();
+    const v = fold(d, 'ana').view();
+    expect(v.run.items.find((i) => i.id === h.id)?.answered).toMatchObject({ answer: 'untrack', label: 'Remove them from the branch and continue', by: 'you' });
+    expect(v.lines.some((l) => l.fields?.includes("Removed FlowBench's run files from the branch in ddddddd"))).toBe(true);
+    // a halt with no run files offers no removal
+    const g = await drive(reviewPlan);
+    await g.run.answer({ item: open(run(g), 'gate').id, answer: 'stop' });
+    await g.settle();
+    expect(fold(g).commandFor(open(run(g), 'halt').id, 'untrack')).toBeUndefined();
+  });
+
   it('RV31: a lane names its instance; working() lists the instances whose turn is in flight, in order', async () => {
     const d = await drive(planOf([agent('a'), agent('b')], [['a', 'b']]), {
       answer: waitsForLeave(['main:a', 'main:b']),

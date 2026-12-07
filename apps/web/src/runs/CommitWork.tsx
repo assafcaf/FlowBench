@@ -12,16 +12,16 @@ import { DRESS_LIMITS } from '@flowbench/contracts';
 import { Button } from '../ui';
 import { Icon } from '../ui/Icon';
 import { useServerAction } from '../server/useServerAction';
-import { KEYS, readText, writeText } from '../storage';
+import { KEYS, writeText } from '../storage';
 import type { RunView } from './api';
 import { commitRunWork } from './store';
+import { authorProblem, savedAuthor, type Author } from './author';
 
 const plural = (n: number, w: string) => `${String(n)} ${w}${n === 1 ? '' : 's'}`;
 
 /** Files shown before "and n more". */
 const SHOWN_FILES = 8;
 
-type Author = { name: string; email: string };
 
 /** The message the field starts with: the run's own title (what the person asked, or the ticket). */
 export const commitMessageOf = (run: Pick<RunView, 'title' | 'workflow'>): string => {
@@ -36,23 +36,6 @@ export function messageProblem(text: string): string | undefined {
   if (/[\r\n]/.test(t)) return 'Keep the message to one line.';
   if (t.length > DRESS_LIMITS.messageChars) return `Keep the message under ${String(DRESS_LIMITS.messageChars)} characters.`;
   return undefined;
-}
-
-/** A name and an address as git takes them (the engine proves them again): why not, or nothing. */
-export function authorProblem(a: Author): string | undefined {
-  if (!a.name.trim() || /[\r\n<>]/.test(a.name)) return 'Give your name for the commit.';
-  if (!/^[^\s<>@]+@[^\s<>@]+$/.test(a.email.trim())) return 'Give the email address your commits use.';
-  return undefined;
-}
-
-/** What this browser was given last time, if anything. */
-function savedAuthor(): Author {
-  try {
-    const v = JSON.parse(readText(KEYS.commitAuthor) ?? '{}') as Partial<Author>;
-    return { name: typeof v.name === 'string' ? v.name : '', email: typeof v.email === 'string' ? v.email : '' };
-  } catch {
-    return { name: '', email: '' };
-  }
 }
 
 export function CommitWork({ run }: { run: Pick<RunView, 'rid' | 'branch' | 'title' | 'workflow' | 'uncommitted' | 'committed'> }) {

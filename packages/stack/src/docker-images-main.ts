@@ -17,7 +17,9 @@ import { mkdir, readFile, readdir, rm, stat, watch, writeFile } from 'node:fs/pr
 import { dirname, join } from 'node:path';
 import { planSetup, reposOf } from './docker-setup.ts';
 import {
+  CHANGES_DIR,
   CODE_FILE,
+  VERSIONS_SCRIPT,
   DEV_PID_FILE,
   SETUP_DIRS,
   composeDeployment,
@@ -128,6 +130,20 @@ async function readSetup(dir: string): Promise<Readonly<Record<string, string>>>
   return setupOf(files);
 }
 
+/** Works out the contracts' versions from their change files (packages/contracts/versions.mjs, ADR-0055 item 7). */
+function writeVersions(dir: string): Promise<void> {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [join(dir, VERSIONS_SCRIPT)], { stdio: 'inherit', windowsHide: true });
+    child.on('error', (e) => {
+      say(`the contracts' versions could not be worked out: ${e.message}`);
+      resolve();
+    });
+    child.on('close', () => {
+      resolve();
+    });
+  });
+}
+
 /** Writes this checkout's commit where the dev containers read it as the code they run (`code` on /readyz). */
 async function writeCode(dir: string): Promise<void> {
   const commit = await commitOf(dir);
@@ -138,11 +154,11 @@ async function writeCode(dir: string): Promise<void> {
 }
 
 /** Watches each folder until `stop` aborts; `on` hears the path (relative to `dir`) of what changed. A folder that cannot be watched is said. */
-function watchAll(dir: string, folders: readonly string[], stop: AbortSignal, on: (rel: string) => void): void {
+function watchAll(dir: string, folders: readonly string[], stop: AbortSignal, on: (rel: string) => void, recursive = false): void {
   for (const d of folders) {
     void (async () => {
       try {
-        for await (const e of watch(join(dir, d), { signal: stop })) if (e.filename !== null) on(d === '.' ? e.filename : `${d}/${e.filename}`);
+        for await (const e of watch(join(dir, d), { signal: stop, recursive })) if (e.filename !== null) on(d === '.' ? e.filename : `${d}/${e.filename}`);
       } catch (e) {
         if (!stop.aborted) say(`cannot watch ${d} (${e instanceof Error ? e.message : String(e)}): start docker:dev again after changing its setup`);
       }
@@ -181,6 +197,7 @@ async function dev(compose: readonly string[]): Promise<number> {
   await mkdir(dirname(join(dir, DEV_PID_FILE)), { recursive: true });
   await writeFile(join(dir, DEV_PID_FILE), `${String(process.pid)}\n`);
   await writeCode(dir);
+  await writeVersions(dir);
 
   let kept = await readSetup(dir);
   let stack: ChildProcess | undefined;
@@ -192,6 +209,7 @@ async function dev(compose: readonly string[]): Promise<number> {
       pruner.stop();
       changes.stop();
       code_.stop();
+      versions_.stop();
       watching.abort();
       events.kill();
       void rm(join(dir, DEV_PID_FILE), { force: true }).then(() => {
@@ -273,6 +291,11 @@ async function dev(compose: readonly string[]): Promise<number> {
     watchAll(dir, ['.git'], watching.signal, () => {
       code_.poke();
     });
+    // a change file came (a pull): the contracts' versions are worked out again, and the sync takes them in
+    const versions_ = createPruner(() => writeVersions(dir), { set: (run, ms) => setTimeout(run, ms), clear: (h) => { clearTimeout(h); } }, SETUP_SETTLE_MS);
+    watchAll(dir, [CHANGES_DIR], watching.signal, () => {
+      versions_.poke();
+    }, true);
     const forward = (signal: NodeJS.Signals): void => {
       life.stopping = true;
       stack?.kill(signal);

@@ -9,14 +9,14 @@ import { checkCycles, checkPackage, workspaceGraph } from './architecture.js';
 import { checkDecisions, waitingFor, type Waiting } from './decisions.js';
 import type { Finding } from './findings.js';
 import { checkJoined } from './joined.js';
-import { checkContracts, REQUEST_DOORS, SHAPES_FILE, writeShapes } from './contracts.js';
+import { CHANGES_DIR, checkContracts, REQUEST_DOORS, SHAPES_FILE, writeShapes } from './contracts.js';
 import { checkDeployment, DEPLOYMENT_FILE, DEPLOYMENT_SHAPE } from './deployment.js';
 import { checkOverlays } from './overlays.js';
 import { checkReasons, type CodeFile } from './reasons.js';
 import type { StandardPackage } from './policy.js';
 import { checkNpmrc, checkPins, checkRegister, checkRuntimeFacts, ciNodeMatrix, parseRegister } from './stack.js';
 import { checkTrace } from './trace.js';
-import { asManifest, decisionFiles, fileOnMain, readManifest, readPolicy, readText, sourceFiles, tsFiles, uiFiles, workspaceDirs } from './tree.js';
+import { asManifest, decisionFiles, fileOnMain, filesOnMain, filesUnder, readManifest, readPolicy, readText, sourceFiles, tsFiles, uiFiles, workspaceDirs } from './tree.js';
 
 export const CHECKS = ['architecture', 'contracts', 'decisions', 'deployment', 'stack', 'overlays', 'reasons'] as const;
 
@@ -136,6 +136,7 @@ export function contracts(root: string, base: string = DEFAULT_BASE): Finding[] 
     kept: readText(root, SHAPES_FILE),
     base: fileOnMain(root, SHAPES_FILE, base),
     doors: requestDoors(root),
+    changes: { now: filesUnder(root, CHANGES_DIR), base: filesOnMain(root, CHANGES_DIR, base) },
   });
 }
 

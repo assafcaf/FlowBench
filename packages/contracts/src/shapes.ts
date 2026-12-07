@@ -54,7 +54,7 @@ export const CONTRACT_FILES: readonly ContractFile[] = [
 ];
 
 /** The files of this package that define no shapes: the index, the tools that read shapes, plain rules. */
-export const NOT_CONTRACT_FILES: readonly string[] = ['index.ts', 'readers.ts', 'repo-name.ts', 'shapes.ts', 'sse.ts'];
+export const NOT_CONTRACT_FILES: readonly string[] = ['index.ts', 'readers.ts', 'repo-name.ts', 'shapes.ts', 'sse.ts', 'versions.gen.d.ts', 'versions.gen.ts'];
 
 /** A JSON value: what a shape is written as. */
 export type Json = null | boolean | number | string | Json[] | { [k: string]: Json };

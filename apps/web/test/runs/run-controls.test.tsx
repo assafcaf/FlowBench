@@ -1,6 +1,6 @@
 /**
  * ADR-0060: the run page shows the run controls in force, each in words with who set it and an
- * Undo; a control an undo put back has no Undo of its own; with none, nothing is drawn.
+ * Undo; a control an undo put back has no Undo of its own; it never has inputs to set one.
  */
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
@@ -10,6 +10,7 @@ describe('the run controls in force (ADR-0060)', () => {
   it('names each control and who set it, with an Undo where one can be undone', () => {
     const html = renderToStaticMarkup(
       <RunControls
+        onTalk={() => undefined}
         run={{
           rid: 'r1',
           controls: [
@@ -26,8 +27,11 @@ describe('the run controls in force (ADR-0060)', () => {
     expect(html.match(/>Undo</g)).toHaveLength(1);
   });
 
-  it('draws nothing when no control is in force', () => {
-    expect(renderToStaticMarkup(<RunControls run={{ rid: 'r1' }} />)).toBe('');
-    expect(renderToStaticMarkup(<RunControls run={{ rid: 'r1', controls: [] }} />)).toBe('');
+  it('with none in force, has no inputs: one quiet line that opens the run\'s talk', () => {
+    for (const run of [{ rid: 'r1' }, { rid: 'r1', controls: [] }]) {
+      const html = renderToStaticMarkup(<RunControls run={run} onTalk={() => undefined} />);
+      expect(html).toContain('Tell the orchestrator to change the pace');
+      expect(html).not.toMatch(/<input|<select|<textarea|>Undo</);
+    }
   });
 });

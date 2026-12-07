@@ -3,9 +3,10 @@ import { ClientKey, GATEWAY_CONTRACT, GATEWAY_LIMITS, LAUNCH_ROUTES, Person, Reg
 
 const place = { repo: 'demo', base: 'a'.repeat(40), branch: 'b' };
 
-describe('gateway/1.11', () => {
+describe('gateway/1', () => {
   it('names itself as a service contract', () => {
-    expect(parseVersion(GATEWAY_CONTRACT)).toEqual({ service: 'gateway', major: 1, minor: 11 });
+    // the minor is worked out from the change files (ADR-0055 item 7), never typed here
+    expect(parseVersion(GATEWAY_CONTRACT)).toMatchObject({ service: 'gateway', major: 1 });
   });
 
   it('passes no Run dialog route that writes in a repository (ADR-0048 item 4)', () => {

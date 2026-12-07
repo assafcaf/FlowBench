@@ -32,6 +32,8 @@ const ADD_IT = 'Add it from the Run dialog, put it in the repositories folder (F
 export interface EngineDeps {
   /** The commit this process's image was built from (`FLOWBENCH_COMMIT`), named in `/readyz`. */
   build?: () => Build;
+  /** Set while an update waits to be applied (ADR-0055 item 5, QA P16-1): reads are answered, new work is refused. */
+  pending?: () => string | undefined;
   /** Runs agent turns. It reads the secret values of its call from `calls`. */
   runner: (calls: CallSecrets) => TurnRunner;
   /** Whether the runner can start an agent now (the `runner` readiness check). */
@@ -286,7 +288,7 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
   const server: Server = createServer(engineApi({ host, hub, idempotent, read: readRepo, check: (c) => startProblems(c.repo, c.plan, c.bindings), filesOf: async (runId) => {
       const layout = await layoutOf(runId);
       return runPlaceIn(runDir(runId, layout), runId, '', layout).files;
-    }, agent, machine, token: d.token, probes: async () => [await d.runnerReady()], report: d.report, ...(d.build !== undefined ? { build: d.build } : {}) }));
+    }, agent, machine, token: d.token, probes: async () => [await d.runnerReady()], report: d.report, ...(d.build !== undefined ? { build: d.build } : {}), ...(d.pending !== undefined ? { pending: d.pending } : {}) }));
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(cfg.port, cfg.host, () => {

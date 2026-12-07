@@ -163,14 +163,23 @@ export const retryable = (code: ErrorCode): boolean => code === 'unavailable';
  * from the HTTP status. Open: a client that meets a reason it does not know shows `message`.
  */
 export const REASONS = {
-  /** The service runs under another deployment setup than its code's: the stack needs a restart. */
+  /** The service runs under another deployment setup than its code's and cannot start: the stack needs a restart. */
   deployment: 'deployment',
+  /**
+   * The code was updated past the setup it runs under (ADR-0055 item 5, QA P16-1): the service
+   * answers every read and lets work in flight finish, but starts no new work until the update is
+   * applied (`npm run update`). Its message is `UPDATE_PENDING`.
+   */
+  deploymentPending: 'deployment-pending',
   /** A token was not accepted: the person's access token, or the service token between services. */
   token: 'token',
   /** The credential a request carried (a person's session, or a conversation's grant) is unknown or has ended. */
   session: 'session',
 } as const;
 export type Reason = (typeof REASONS)[keyof typeof REASONS];
+
+/** The one line FlowBench shows while an update waits to be applied (REASONS.deploymentPending). */
+export const UPDATE_PENDING = 'An update is waiting: run npm run update in FlowBench\'s folder. Until then FlowBench shows everything but starts no new work.';
 
 /** One shape everywhere. `message` is plain words and says how to fix it; `reason` names the cause. */
 export interface ServiceError {

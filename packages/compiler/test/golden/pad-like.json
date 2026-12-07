@@ -1,6 +1,6 @@
 {
   "compiler": "@flowbench/core 0.1.0 · kit 0.7.0",
-  "harness": "sha256:0312606aaf060ebd7da9c58aa547cec732668fe4670a53d18f66f8909f249105",
+  "harness": "sha256:7df509731c18674b36e866ba07a918376ab0787709807e2126a641cd1c598241",
   "source": "sha256:b482670f473ce0c4a43d550f07dd1ce07f33c0548d330beee46ac2086108fd93",
   "targets": [
     "claude"
@@ -40,7 +40,7 @@
       "path": "harness.lock.json",
       "policy": "harness-only",
       "mode": "644",
-      "sha256": "c5087ebed6bf772ec2ba053ad6730cc3e5b8af701b41cdb490acd88b1cddc23c"
+      "sha256": "46560513c387b412c237cf9690a188ab073b96970037f4b63ce5fcf6361ca493"
     },
     {
       "path": "install.sh",
@@ -121,7 +121,7 @@
       "target": ".flowbench/bin/fb.sh",
       "policy": "managed",
       "mode": "755",
-      "sha256": "d1dba037ddf4b7a95e0e6f1d96d7b7133691d6abc1708c403f5c0836ff010f07"
+      "sha256": "3d686e34288c7f2556fec38430a8ec83ce46a95e0c1e51d591104b7942d1971d"
     },
     {
       "path": "payload/flowbench/manifest.json",

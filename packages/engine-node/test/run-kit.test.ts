@@ -7,11 +7,11 @@
 import { RUN_LAYOUT } from '@flowbench/contracts';
 import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { WorkerCtx } from '@flowbench/engine';
 import { describe, expect, it } from 'vitest';
-import { RUN_KIT_PATH, RUN_KIT_SH, Workspace, makeRunPlace, readDirsOf, nodeWorkers, runFolder, runScript, runTurn, scriptEnv, type RunPlace, type TurnCall } from '../src/index.js';
+import { RUN_KIT_PATH, RUN_KIT_SH, Workspace, makeRunPlace, readDirsOf, nodeWorkers, runFolder, runScript, runTurn, scriptEnv, workflowEnv, ADAPTER_ENV, type RunPlace, type TurnCall } from '../src/index.js';
 import { BASH, TOOLS, dress, present, sh, tmp } from './support.js';
 
 /** The entry point every dressed harness holds (packages/kit), which hands its calls to the run kit. */
@@ -19,7 +19,7 @@ const ENTRY = readFileSync(fileURLToPath(new URL('../../kit/files/payload/flowbe
 const KIT = readFileSync(RUN_KIT_SH, 'utf8');
 const never = new AbortController().signal;
 const env = scriptEnv(process.env);
-/** A path as the kit gives it to bash: `/` separators on Windows too (FLOWBENCH_ROOT). */
+/** A path as the kit gives it: `/` separators on Windows too. */
 const bashPath = (p: string): string => p.replaceAll('\\', '/');
 
 /**
@@ -38,6 +38,9 @@ const BUILD = [
   '',
 ].join('\n');
 
+/** A repository's own test that reads FlowBench's names, as FlowBench's own tests do (QA P15-5). */
+const PROBE = ['if [ -n "${FLOWBENCH_RUN:-}" ]; then echo "inside $FLOWBENCH_RUN"; else echo outside; fi', 'env | grep -c "^FLOWBENCH_" || true', ''].join('\n');
+
 /** The shipped reference workflow's merge script (tests/scenarios/workflows/ship-v2.json), as a repo runs it. */
 const MERGE = ((JSON.parse(readFileSync(fileURLToPath(new URL('../../../tests/scenarios/workflows/ship-v2.json', import.meta.url)), 'utf8')) as { library: { scripts: Array<{ name: string; body: string }> } }).library.scripts.find((s) => s.name === 'merge-to-main')?.body ?? '');
 
@@ -47,7 +50,7 @@ function clone(): { dir: string; base: string } {
   sh(dir, 'init', '-q', '-b', 'main');
   sh(dir, 'config', 'user.email', 't@t');
   sh(dir, 'config', 'user.name', 't');
-  dress(dir, { build: { file: '.flowbench/scripts/build.sh', body: BUILD }, merge: { file: '.flowbench/scripts/merge.sh', body: MERGE } });
+  dress(dir, { build: { file: '.flowbench/scripts/build.sh', body: BUILD }, merge: { file: '.flowbench/scripts/merge.sh', body: MERGE }, probe: { file: '.flowbench/scripts/probe.sh', body: PROBE } });
   mkdirSync(join(dir, '.flowbench', 'bin'), { recursive: true });
   writeFileSync(join(dir, '.flowbench', 'bin', 'fb.sh'), ENTRY);
   writeFileSync(join(dir, '.flowbench', 'config.env'), 'test_command=npm test\n# a comment\nquoted="a b"\n');
@@ -78,9 +81,10 @@ async function run(from?: (c: { dir: string; base: string }) => { base: string; 
 }
 
 /** The harness's own fb.sh, called as a step calls it, from `cwd`. */
-function fb(ws: Workspace, cwd: string, args: string[], input = ''): { code: number; out: string; err: string } {
+function fb(_ws: Workspace, cwd: string, args: string[], input = ''): { code: number; out: string; err: string } {
   try {
-    const out = execFileSync(BASH, ['.flowbench/bin/fb.sh', ...args], { cwd, input, encoding: 'utf8', env: { ...env, ...ws.kitEnv }, stdio: ['pipe', 'pipe', 'pipe'] });
+    // what a step's process has: no engine variable (QA P15-5); the kit finds its run by where it sits
+    const out = execFileSync(BASH, ['.flowbench/bin/fb.sh', ...args], { cwd, input, encoding: 'utf8', env, stdio: ['pipe', 'pipe', 'pipe'] });
     return { code: 0, out, err: '' };
   } catch (e) {
     const x = e as { status: number | null; stdout: string; stderr: string };
@@ -177,7 +181,20 @@ describe('the run kit (ADR-0035)', () => {
     expect(fb(ws, co, ['step', 'run-1', 'main.a', 'done'])).toMatchObject({ code: 2, err: expect.stringContaining('the engine itself starts steps') as string });
   });
 
-  it('says why when the engine did not set the run', () => {
+  it('a repository test that reads FLOWBENCH_RUN behaves the same inside a run as outside: no engine variable reaches a script (QA P15-5)', async () => {
+    const { c, ws } = await run();
+    const outside = execFileSync(BASH, ['.flowbench/scripts/probe.sh'], { cwd: c.dir, encoding: 'utf8', env: scriptEnv(process.env) });
+    // even when the engine's own process and the project's values name them
+    const inside = await runScript(ws, { kind: 'script', inst: 'main:p', script: 'probe', args: [], check: false, try: 1 }, never, { env: { ...env, FLOWBENCH_RUN: 'run-1', flowbench_root: '/x' }, tools: TOOLS });
+    expect(outside).toBe('outside\n0\n');
+    expect(inside).toMatchObject({ kind: 'script', passed: true, output: outside });
+    expect(scriptEnv({ PATH: '/bin', FLOWBENCH_RUN: 'r' }, { FLOWBENCH_ROOT: '/x', KEEP: 'y' })).toEqual({ PATH: '/bin', KEEP: 'y', GIT_TERMINAL_PROMPT: '0' });
+    // an agent command's own declaration may pass the adapter names, and only those; never inherited
+    expect(workflowEnv([{ PATH: '/bin', FLOWBENCH_AGENT: 'engine', FLOWBENCH_RUN: 'r' }], { declared: { FLOWBENCH_ROLE: 'role', flowbench_agent: 'x', FLOWBENCH_RUN: 'r', KEEP: 'y' } })).toEqual({ PATH: '/bin', FLOWBENCH_ROLE: 'role', KEEP: 'y' });
+    expect([...ADAPTER_ENV]).toEqual(['FLOWBENCH_AGENT', 'FLOWBENCH_ROLE']);
+  });
+
+  it('says why when the engine did not put its run beside it', () => {
     const r = (() => {
       try {
         execFileSync(BASH, [RUN_KIT_SH, 'config', 'x'], { encoding: 'utf8', env, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -187,7 +204,34 @@ describe('the run kit (ADR-0035)', () => {
         return { code: x.status ?? -1, err: x.stderr };
       }
     })();
-    expect(r).toEqual({ code: 2, err: 'fb.sh: FLOWBENCH_ROOT is not set: the FlowBench engine sets it for every step of a run.\n' });
+    expect(r.code).toBe(2);
+    expect(r.err).toMatch(/^fb\.sh: .*run\.env names no run: the FlowBench engine writes it beside this file\.\n$/);
+  });
+
+  it('a worktree of the run has the kit and its run beside it, so fb.sh answers there with no engine variable (QA P15-5)', async () => {
+    const { place, ws } = await run();
+    const wt = await ws.worktree('main:a', 1);
+    if (wt.kind !== 'worktree') throw new Error('no worktree');
+    expect(readFileSync(join(wt.dir, '.work', 'engine', 'run.env'), 'utf8')).toBe(`run=run-1\nroot=${resolve(place.checkout)}\n`);
+    // the run checkout's path, the same from every folder: it stays good after the worktree is gone
+    expect(fb(ws, wt.dir, ['path', 'run-1', 'spec.md'])).toMatchObject({ code: 0, out: `${bashPath(place.checkout)}/.work/runs/run-1/spec.md\n` });
+  });
+
+  it('says why when run.env beside it names no run checkout', async () => {
+    const { place } = await run();
+    const kit = join(place.checkout, ...RUN_KIT_PATH.split('/'));
+    writeFileSync(join(kit, '..', 'run.env'), 'run=run-1\n');
+    const r = (() => {
+      try {
+        execFileSync(BASH, [kit, 'config', 'x'], { encoding: 'utf8', env, stdio: ['pipe', 'pipe', 'pipe'] });
+        return { code: 0, err: '' };
+      } catch (e) {
+        const x = e as { status: number | null; stderr: string };
+        return { code: x.status ?? -1, err: x.stderr };
+      }
+    })();
+    expect(r.code).toBe(2);
+    expect(r.err).toMatch(/^fb\.sh: .*run\.env names no run checkout \(root\): the FlowBench engine writes it beside this file\.\n$/);
   });
 
   it('a commit never takes .work/, even in a repository that does not ignore it', async () => {
@@ -221,7 +265,7 @@ describe('the run kit (ADR-0035)', () => {
     });
     await w.perform({ kind: 'turn', inst: 'main:a', agent: 'a', step: 'a', fresh: true, prompt: 'Go.', outputs: [] }, ctxOf(place, 'flowbench/run-1'));
     expect(existsSync(join(place.checkout, ...RUN_KIT_PATH.split('/')))).toBe(true);
-    expect(present(calls[0], 'a turn').env).toEqual({ FLOWBENCH_ROOT: bashPath(place.checkout), FLOWBENCH_RUN: 'run-1' });
+    expect(present(calls[0], 'a turn')).not.toHaveProperty('env');
     // an agent's own call to fb.sh, with what its process gets, reaches the run
     expect(fb(w.workspace, place.checkout, ['path', 'run-1', 'a.md']).out).toBe(`${bashPath(place.checkout)}/.work/runs/run-1/a.md\n`);
     // the brief and the person's words reach the agent exactly as written: no path of the platform's own (ADR-0035, W16)

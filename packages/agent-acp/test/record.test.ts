@@ -67,7 +67,6 @@ describe.skipIf(harness === undefined || command === undefined)('record a real a
       text: PROMPT,
       brief: PROMPT,
       readDirs: [dir],
-      env: {},
       ctx: c,
     });
     expect(end.stopReason).toBe('end_turn');

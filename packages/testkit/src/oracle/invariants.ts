@@ -481,6 +481,10 @@ export function checkRun(input: OracleInput): OracleReport {
         inFlight.clear();
         break;
       }
+      case 'EffectWaiting':
+        // ADR-0061: an effect waits for room on the machine before it starts, never after
+        if (!effects.has(e.id)) bad('exactly-once', seq, `effect ${e.id} waits, but nobody asked for it`);
+        break;
       case 'EffectStarted': {
         const ef = effects.get(e.id);
         if (!ef) {
@@ -705,6 +709,7 @@ export function outcomeOf(events: readonly unknown[]): { ended?: string; done: s
       case 'InstanceReady':
       case 'WaitingForSlot':
       case 'EffectStarted':
+      case 'EffectWaiting':
       case 'MessageDelivered':
       case 'MessageDropped':
       case 'SlotTaken':

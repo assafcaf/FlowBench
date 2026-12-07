@@ -8,7 +8,7 @@
  * are only which `Run` objects are open now.
  */
 import { ContractError, EngineCommands, REASONS, StartRun, checkEvent, check, fail, ok, refuse, type CommandRequest, type EngineStore, type RunFound, type EngineCommandType, type EngineEvent, type Probe, type ImportAnswer, type ImportPart, type Result, type RunDeleted, type RunLayout, type RunSummary, type StartDress, RunImported, checkImported } from '@flowbench/contracts';
-import { EngineFault, Run, inFlight, runStatus, statusOf, type Workers } from '@flowbench/engine';
+import { EngineFault, Run, inFlight, runStatus, statusOf, type Admission, type Workers } from '@flowbench/engine';
 import { LeaseLost, type RunHead, type SqliteLogStore } from '@flowbench/engine-node';
 import type { CommandResult } from './commands.js';
 import type { z } from 'zod';
@@ -33,6 +33,8 @@ export interface HostOptions {
   leaseMs: number;
   /** Every error nobody asked about (a worker's write that failed, a renewal that failed): the process log. Required (R6). */
   report: (what: string, error: unknown) => void;
+  /** ADR-0061: the machine's room every run shares for its turns and scripts. */
+  admission?: Admission;
   /** Each batch a held run appends (the stream). */
   onEvents?: (runId: string, events: readonly EngineEvent[]) => void;
   /**
@@ -134,6 +136,7 @@ export class RunHost {
       log: this.o.store,
       workers: { perform: (e, ctx) => (cache ??= this.o.workers(id)).perform(e, ctx) },
       now: () => this.o.clock.iso(),
+      ...(this.o.admission !== undefined ? { admission: this.o.admission } : {}),
       ...(this.o.onEvents !== undefined ? { onEvents: this.o.onEvents } : {}),
       onError: (runId, e) => {
         this.onRunError(runId, run, e);

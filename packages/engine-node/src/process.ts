@@ -3,6 +3,7 @@
  * a test's stand-in (ProcessControl), so every path is proven without killing anything real.
  */
 import { spawn } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 import { asError } from './fail.js';
 
 /** How long a stopped process has to end before it is killed (W18). */
@@ -59,3 +60,23 @@ export function killTree(pid: number | undefined, onError: (e: Error) => void, c
   });
 }
 
+
+/**
+ * ADR-0061: how willing the kernel is to end a step's process when memory runs out (Linux
+ * `oom_score_adj`, -1000 to 1000). A step's agent or script is the first choice, well before the
+ * engine that records what happened (the crash-mid-turn halt reports it); raising it needs no privilege.
+ */
+export const STEP_OOM_SCORE = 800;
+
+/**
+ * Marks `pid`, an agent's or a script's process just started, as the kernel's first choice under
+ * OOM. Only Linux has the setting; a process already gone, or a system without it, is no news.
+ */
+export function markStepProcess(pid: number | undefined, platform: NodeJS.Platform = process.platform, write: (path: string, text: string) => void = writeFileSync): void {
+  if (pid === undefined || platform !== 'linux') return;
+  try {
+    write(`/proc/${String(pid)}/oom_score_adj`, String(STEP_OOM_SCORE));
+  } catch {
+    // gone already, or no /proc here: nothing to mark
+  }
+}

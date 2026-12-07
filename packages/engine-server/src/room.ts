@@ -10,13 +10,14 @@
  *   oom_score_adj, `STEP_OOM_SCORE`), and the crash-mid-turn halt reports it.
  * - Waiting steps are served in the order they first asked: nothing is dropped or reordered.
  *
- * Per-run controls (ADR-0060, proposed: a run's own "at most N at once", priority between runs)
- * plug in through `RunPolicy` and nowhere else: a step starts when its run is under its cap and a
- * slot is free for it, after every waiting step of a higher priority (then by first ask). With no
- * policy every run is uncapped and of one priority, so the order is first come, first served.
+ * A run's own controls (ADR-0060: its cap, a step's cap, paused, a held copy, its priority) come
+ * with each ask (`StepAsk.controls`, from the run's fold) and are decided here and nowhere else:
+ * effective = min(fan-out, cap, step cap, free slots). A held copy or a paused run waits and holds
+ * nobody else back; waiting asks go by priority (higher first), then by first ask. With no controls
+ * every run is uncapped and of one priority: first come, first served.
  */
 import { availableParallelism, freemem, totalmem } from 'node:os';
-import type { Admission } from '@flowbench/engine';
+import type { Admission, StepAsk } from '@flowbench/engine';
 
 const MB = 1024 * 1024;
 /** Memory one step takes, roughly (an agent and the build it runs), for the derived number. */
@@ -50,25 +51,7 @@ export function derivedSlots(m: MachineSize): number {
   return Math.max(1, Math.min(Math.floor(m.cores / 2), Math.floor(m.memoryMb / STEP_MEMORY_MB)));
 }
 
-/** A run's own limits on this machine (ADR-0060's live run controls plug in here; none today). */
-export interface RunPolicy {
-  /** At most this many of the run's steps at once; undefined: no cap of its own. */
-  capOf(run: string): number | undefined;
-  /** Higher goes first among waiting steps; equal ones keep their order. */
-  priorityOf(run: string): number;
-}
-
-const NO_POLICY: RunPolicy = { capOf: () => undefined, priorityOf: () => 0 };
-
-/** The run a ticket is for (tickets are `<run>/<effect>`). */
-function runOf(ticket: string): string {
-  const i = ticket.indexOf('/');
-  return i < 0 ? ticket : ticket.slice(0, i);
-}
-
 export interface RoomOptions {
-  /** Per-run caps and priorities; defaults to none. */
-  runs?: RunPolicy;
   /** The steps at once in force now (read on every ask, so a change in Settings takes effect at once). */
   slots: () => number;
   floorMb: number;
@@ -85,31 +68,30 @@ const everyMs = (f: () => void, ms: number): (() => void) => {
 };
 
 export class MachineRoom implements Admission {
-  private readonly busy = new Set<string>();
-  private queue: string[] = [];
+  /** Asks holding a slot, and asks waiting, by ticket (the latest controls each came with). */
+  private readonly busy = new Map<string, StepAsk>();
+  private queue: StepAsk[] = [];
   private listeners = new Set<() => void>();
   private stopPoll: (() => void) | undefined;
 
   constructor(private readonly o: RoomOptions) {}
 
-  take(ticket: string): { release(): void } | { wait: string } {
-    if (!this.queue.includes(ticket)) this.queue.push(ticket);
+  take(ask: StepAsk): { release(): void } | { wait: string } {
+    const ticket = ask.ticket;
+    const at = this.queue.findIndex((q) => q.ticket === ticket);
+    if (at < 0) this.queue.push(ask);
+    else this.queue[at] = ask;
     const n = this.o.slots();
-    const policy = this.o.runs ?? NO_POLICY;
-    const under = (t: string): boolean => {
-      const cap = policy.capOf(runOf(t));
-      return cap === undefined || [...this.busy].filter((b) => runOf(b) === runOf(t)).length < cap;
-    };
-    const run = runOf(ticket);
-    const cap = policy.capOf(run);
-    if (!under(ticket)) return { wait: `Waiting: this run runs at most ${String(cap)} at once` };
-    // effective = min(fan-out, the run's cap, free slots): a ticket starts only when every waiting
-    // ticket ahead of it (higher priority, then first ask) that its run lets start can start too
-    const mine = policy.priorityOf(run);
-    const ahead = this.queue.filter((t, i) => {
-      if (t === ticket || !under(t)) return false;
-      const p = policy.priorityOf(runOf(t));
-      return p > mine || (p === mine && i < this.queue.indexOf(ticket));
+    const why = this.held(ask);
+    if (why !== undefined) return { wait: why };
+    // a ticket starts only when every waiting ask ahead of it (higher priority, then first ask)
+    // that could start itself can start too
+    const mine = ask.controls.priority ?? 0;
+    const order = (q: StepAsk): number => this.queue.findIndex((x) => x.ticket === q.ticket);
+    const ahead = this.queue.filter((q) => {
+      if (q.ticket === ticket || this.held(q) !== undefined) return false;
+      const p = q.controls.priority ?? 0;
+      return p > mine || (p === mine && order(q) < order(ask));
     }).length;
     if (ahead >= n - this.busy.size) return { wait: `Waiting for a slot on this machine (${String(this.busy.size)} of ${String(n)} busy)` };
     const free = this.o.available();
@@ -117,8 +99,8 @@ export class MachineRoom implements Admission {
       this.pollMemory();
       return { wait: `Waiting for memory on this machine (${String(free)} MB available; a step starts above ${String(this.o.floorMb)} MB)` };
     }
-    this.queue = this.queue.filter((t) => t !== ticket);
-    this.busy.add(ticket);
+    this.queue = this.queue.filter((q) => q.ticket !== ticket);
+    this.busy.set(ticket, ask);
     let given = false;
     return {
       release: () => {
@@ -132,7 +114,7 @@ export class MachineRoom implements Admission {
 
   drop(ticket: string): void {
     const before = this.queue.length;
-    this.queue = this.queue.filter((t) => t !== ticket);
+    this.queue = this.queue.filter((q) => q.ticket !== ticket);
     if (this.queue.length !== before) this.room();
   }
 
@@ -141,7 +123,7 @@ export class MachineRoom implements Admission {
     return () => this.listeners.delete(f);
   }
 
-  /** The person changed the steps at once: whoever waits looks again. */
+  /** The person changed the steps at once, or a run its priority: whoever waits looks again. */
   changed(): void {
     this.room();
   }
@@ -155,6 +137,17 @@ export class MachineRoom implements Admission {
     this.stopPoll?.();
     this.stopPoll = undefined;
     this.listeners.clear();
+  }
+
+  /** Why the run's own controls hold this ask, whatever the machine has free. */
+  private held(ask: StepAsk): string | undefined {
+    const c = ask.controls;
+    if (c.held === true) return 'Waiting: this copy is held';
+    if (c.paused === true) return 'Waiting: the run is paused';
+    const mine = [...this.busy.values()].filter((b) => b.run === ask.run);
+    if (c.cap !== undefined && mine.length >= c.cap) return `Waiting: this run runs at most ${String(c.cap)} at once`;
+    if (c.stepCap !== undefined && mine.filter((b) => b.step === ask.step).length >= c.stepCap) return `Waiting: this step runs at most ${String(c.stepCap)} at once`;
+    return undefined;
   }
 
   /** Room may have come back: each listener is told once. */

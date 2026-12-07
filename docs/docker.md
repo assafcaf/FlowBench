@@ -289,6 +289,25 @@ Tagged images, other projects' images, any image a container still uses, contain
 the build cache are never touched. They need Node (24 or later) and the docker CLI on the machine;
 no `npm ci` is needed. Extra arguments go to compose: `npm run docker:up -- engine`.
 
+## How much runs may use
+
+A workflow's fan-out says how many copies it wants. How many steps this machine runs at once is
+FlowBench's, and you set it (ADR-0061):
+
+- **Steps at once** (Settings › Runs). Unset, it is worked out from the engine container's cores
+  and memory: half the cores, no more than one step per 2 GB, at least 1. Set a number there, or
+  **Use N** to go back. A step beyond it waits, and the run page says why ("Waiting for a slot on
+  this machine (5 of 5 busy)"). Nothing is dropped; waiting steps start in the order they asked.
+- **Memory floor.** A step also waits while less than `FLOWBENCH_ENGINE_MEMORY_FLOOR_MB` (1024) is
+  free. A running step is never stopped for it.
+- **The engine container's limits.** `npm run docker:up`, `docker:dev` and `update` give the engine
+  all cores but one and the memory less 15% (at least 1.5 GB), from `docker info`, and say so.
+  Set `FLOWBENCH_ENGINE_CPUS` and `FLOWBENCH_ENGINE_MEMORY` in `.env` to choose (0: no limit). A
+  plain `docker compose up` sets none. The Gateway, the web app and the Assistant get twice the
+  engine's CPU share and a small memory reservation, so they keep answering while runs are busy.
+- **Out of memory.** The kernel kills a step's process first (each raises its `oom_score_adj` to
+  800), never the engine or the Gateway. The step halts as a crash mid-turn, and you resume it.
+
 ## Notes
 
 - **Ports.** 5180 and 7430 by default (`FLOWBENCH_WEB_PUBLISH`, `FLOWBENCH_GATEWAY_PUBLISH`), so the

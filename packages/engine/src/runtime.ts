@@ -49,13 +49,41 @@ export interface Workers {
  * many steps run at once on the machine is the platform's. The engine asks before it starts one and
  * records why it waits (`EffectWaiting`); nothing is dropped or reordered.
  */
+/**
+ * A run's own controls on a step (ADR-0060, read from the run's fold; empty until they are built).
+ * The machine's room is the one place that decides starts: effective = min(fan-out, cap, stepCap,
+ * free slots), a held copy and a paused run wait, and priority (higher first) orders the waiting.
+ */
+export interface StepControls {
+  /** At most this many of the run's turns and scripts at once. */
+  cap?: number;
+  /** At most this many of this step's copies at once. */
+  stepCap?: number;
+  /** The run starts nothing new. */
+  paused?: boolean;
+  /** This copy starts nothing new. */
+  held?: boolean;
+  /** Higher goes first among waiting steps on the machine; equal ones keep their first-ask order. */
+  priority?: number;
+}
+
+/** One turn or script asking for room: its ticket (`<run>/<effect>`), its run and step, the run's controls on it. */
+export interface StepAsk {
+  ticket: string;
+  run: string;
+  step: string;
+  controls: StepControls;
+}
+
 export interface Admission {
-  /** A slot for `ticket`, or why it waits. Tickets are served in the order they first asked. */
-  take(ticket: string): { release(): void } | { wait: string };
+  /** A slot for the ask, or why it waits. Waiting asks are served by priority, then in the order they first asked. */
+  take(ask: StepAsk): { release(): void } | { wait: string };
   /** A ticket still waiting whose effect is gone (given up, or the run let go): it asks no more. */
   drop(ticket: string): void;
   /** `f` is called once when room may have come back; returns how to stop listening. */
   onRoom(f: () => void): () => void;
+  /** Something every waiting ask depends on changed (a run's priority): each looks again. */
+  changed(): void;
 }
 
 export interface EngineOptions {
@@ -564,7 +592,7 @@ export class Run {
         ready.push(ef);
         continue;
       }
-      const t = adm.take(this.ticket(ef.id));
+      const t = adm.take({ ticket: this.ticket(ef.id), run: this.runId, step: ef.inst === undefined ? ef.id : parseInst(ef.inst).step, controls: this.controlsOf(ef) });
       if ('wait' in t) {
         waits.push({ id: ef.id, why: t.wait });
         continue;
@@ -591,6 +619,14 @@ export class Run {
       this.unRoom();
       this.unRoom = undefined;
     }
+  }
+
+  /**
+   * ADR-0060: the run's controls on this effect, from the run's fold (`controls`: cap, stepCaps,
+   * paused, held, priority). The one place the engine reads them for starts; none yet.
+   */
+  private controlsOf(_ef: ReturnType<typeof inFlight>[number]): StepControls {
+    return {};
   }
 
   private ticket(id: string): string {

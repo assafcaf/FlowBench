@@ -1,7 +1,7 @@
 /** ADR-0061: room on the machine. A fan-out larger than the machine's slots waits, in order, and completes. */
 import type { EffectInput, EffectResult, EngineEvent } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
-import { Run, type Admission } from '../src/index.js';
+import { Run, type Admission, type StepAsk } from '../src/index.js';
 import { MemLog, PIN, clock, plainResult, reported } from './support.js';
 import { agent, planOf } from './plans.js';
 
@@ -11,13 +11,16 @@ function room(n: number) {
   let queue: string[] = [];
   let listeners = new Set<() => void>();
   const o = { lowMemory: false, dropped: [] as string[] };
+  const asks: StepAsk[] = [];
   const tell = () => {
     const ls = [...listeners];
     listeners = new Set();
     for (const f of ls) f();
   };
   const adm: Admission = {
-    take(t) {
+    take(ask) {
+      const t = ask.ticket;
+      asks.push(ask);
       if (!queue.includes(t)) queue.push(t);
       if (queue.indexOf(t) >= n - busy.size) return { wait: `Waiting for a slot on this machine (${String(busy.size)} of ${String(n)} busy)` };
       if (o.lowMemory) return { wait: 'Waiting for memory on this machine' };
@@ -38,8 +41,9 @@ function room(n: number) {
       listeners.add(f);
       return () => listeners.delete(f);
     },
+    changed: () => tell(),
   };
-  return Object.assign(o, { adm, busy, tell, queue: () => queue });
+  return Object.assign(o, { adm, asks, busy, tell, queue: () => queue });
 }
 
 /** A run whose turns each wait for the test to let them end; at most how many worked at once. */
@@ -95,6 +99,9 @@ describe('room on the machine (ADR-0061)', () => {
     expect(waits(h.run.events)).toHaveLength(2);
     expect([...h.run.state.effects.values()].every((e) => e.waiting === undefined)).toBe(true);
     expect(r.busy.size).toBe(0);
+    // each ask names its run and step, and carries the run's own controls (ADR-0060: none yet)
+    expect(r.asks[0]).toEqual({ ticket: expect.stringMatching(/^r1\//u), run: 'r1', step: 'a', controls: {} });
+    expect(new Set(r.asks.map((x) => x.step))).toEqual(new Set(['a', 'b', 'c']));
   });
 
   it('a step waits while memory is low, with a new reason, and starts when memory comes back', async () => {

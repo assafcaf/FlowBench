@@ -376,6 +376,7 @@ export class ReviewFold {
       case 'EffectDone':
       case 'EffectFailed':
       case 'EffectStarted':
+      case 'EffectWaiting':
       case 'EffectProgress':
       case 'Messaged':
       case 'MessageNotTaken':

@@ -125,6 +125,8 @@ export class RunFold {
   private readonly laneOf = new Map<InstanceId, string>();
   /** Which lane each effect works for, and its turn's tokens so far. */
   private readonly effectLane = new Map<string, string>();
+  /** ADR-0060: lanes whose step waits for room on the machine (their `now` says why). */
+  private readonly waitingLane = new Set<string>();
   /** The files each instance has written so far, as its effects answered (a turn's hashes, a script's stdout and report). */
   private readonly made = new Map<InstanceId, Set<string>>();
   /**
@@ -365,6 +367,17 @@ export class RunFold {
       case 'EffectProgress':
         if (live) this.progress(e);
         break;
+      case 'EffectWaiting': {
+        // ADR-0060: no room on the machine yet; the lane says why until the step starts
+        const lane = live ? this.laneOfEffect(e.id) : undefined;
+        if (lane) {
+          lane.now = e.why;
+          lane.lastAt = e.at;
+          this.waitingLane.add(lane.id);
+        }
+        this.push({ at: e.at, kind: 'notice', text: `${e.why}.`, ...(lane ? { lane: lane.id } : {}) });
+        break;
+      }
       case 'Messaged': {
         const lane = this.currentLane(e.inst)?.id;
         this.push({ at: e.at, kind: 'you', text: e.text, ...(lane !== undefined ? { lane } : {}) });
@@ -403,7 +416,11 @@ export class RunFold {
         this.committedBy.push({ ...(e.work.commit !== undefined ? { commit: e.work.commit } : {}), ...(e.by !== undefined ? { by: e.by } : {}), message: e.message, at: e.at });
         break;
       }
-      case 'EffectStarted':
+      case 'EffectStarted': {
+        const lane = this.laneOfEffect(e.id);
+        if (lane && this.waitingLane.delete(lane.id)) delete lane.now;
+        break;
+      }
       case 'WaitingForSlot':
       case 'SlotTaken':
       case 'SlotGiven':

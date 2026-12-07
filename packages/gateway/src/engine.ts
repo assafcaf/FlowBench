@@ -37,6 +37,7 @@ import {
   type RunSummary,
   type ReadinessAsk,
   type SecretWrite,
+  type CapacityWrite,
   type SetupHarness,
   REASONS,
   refusedFor,
@@ -136,6 +137,11 @@ export class EngineClient {
   async setupWrite(kind: 'harnesses' | 'secrets', name: string, body: SetupHarness | SecretWrite | undefined): Promise<Result<SetupView>> {
     const path = `/v1/setup/${kind}/${encodeURIComponent(name)}`;
     return this.setupAnswer(await this.call(path, body === undefined ? { method: 'DELETE' } : { method: 'PUT', body: JSON.stringify(body) }));
+  }
+
+  /** ADR-0060: the steps at once on the machine set (or back to derived with null); the setup after it. */
+  async setCapacity(w: CapacityWrite): Promise<Result<SetupView>> {
+    return this.setupAnswer(await this.call('/v1/setup/capacity', { method: 'PUT', body: JSON.stringify(w) }));
   }
 
   private setupAnswer(r: Result<unknown>): Result<SetupView> {

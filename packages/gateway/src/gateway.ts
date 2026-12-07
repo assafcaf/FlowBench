@@ -17,6 +17,7 @@ import {
   type MachineReadiness,
   type ReadinessAsk,
   type SecretWrite,
+  type CapacityWrite,
   type SetupHarness,
   type SetupView,
   type EventPage,
@@ -157,6 +158,11 @@ export class Gateway {
   /** GW18: one harness's agent or one secret written or removed, as the person. */
   engineSetupWrite(kind: 'harnesses' | 'secrets', name: string, body: SetupHarness | SecretWrite | undefined): Promise<Result<SetupView>> {
     return this.d.engine.setupWrite(kind, name, body);
+  }
+
+  /** ADR-0060: the steps at once on the machine, as the person sets it (null: the derived number). */
+  engineCapacity(w: CapacityWrite): Promise<Result<SetupView>> {
+    return this.d.engine.setCapacity(w);
   }
 
   /* ─────────── runs (GW4, GW5, GW6) ─────────── */

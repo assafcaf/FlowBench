@@ -4,14 +4,14 @@
  * secrets tool servers read as `${NAME}`. The engine keeps all of it; a secret's value is sent
  * once and never read back. `harnessRow` is the pure part the page draws.
  */
-import { harnessName, type HarnessReadiness, type MachineReadiness, type PlanServer, type ServerFacts, type SetupHarness, type SetupView } from '@flowbench/contracts';
+import { harnessName, type Capacity, type HarnessReadiness, type MachineReadiness, type PlanServer, type ServerFacts, type SetupHarness, type SetupView } from '@flowbench/contracts';
 import { GatewayClient } from '@flowbench/gateway-client';
 import { DOOR } from '../runs/api';
 import { value } from '../runs/talks';
 import type { BadgeTone } from '../ui/Chip';
 
 /** What the page calls (the app's Gateway client; tests hand in a fake). */
-export type MachinePort = Pick<GatewayClient, 'engineReadiness' | 'engineSetup' | 'putHarness' | 'removeHarness' | 'putSecret' | 'removeSecret' | 'runsElsewhere'>;
+export type MachinePort = Pick<GatewayClient, 'engineReadiness' | 'engineSetup' | 'putHarness' | 'removeHarness' | 'putSecret' | 'removeSecret' | 'putCapacity' | 'runsElsewhere'>;
 
 let client: GatewayClient | undefined;
 const gateway = (): MachinePort => (client ??= new GatewayClient({ url: DOOR, client: 'web' }));
@@ -30,6 +30,22 @@ export const saveHarness = (harness: string, def: SetupHarness, port: MachinePor
 export const resetHarness = (harness: string, port: MachinePort = gateway()): Promise<SetupView> => value(port.removeHarness(harness));
 export const saveSecret = (name: string, secret: string, port: MachinePort = gateway()): Promise<SetupView> => value(port.putSecret(name, secret));
 export const removeSecret = (name: string, port: MachinePort = gateway()): Promise<SetupView> => value(port.removeSecret(name));
+export const saveCapacity = (slots: number | null, port: MachinePort = gateway()): Promise<SetupView> => value(port.putCapacity(slots));
+
+/**
+ * ADR-0060: the steps at once as the page says it: the number in force and where it comes from,
+ * what the machine is (the derived number's reason), and the load now.
+ */
+export function capacityLines(c: Capacity): { steps: string; why: string; now: string } {
+  const gb = (mb: number) => `${(mb / 1024).toFixed(mb < 10 * 1024 ? 1 : 0)} GB`;
+  const plural = (n: number, w: string) => `${String(n)} ${w}${n === 1 ? '' : 's'}`;
+  const derived = `${plural(c.derived.slots, 'step')} from ${plural(c.derived.cores, 'core')} and ${gb(c.derived.memoryMb)}`;
+  return {
+    steps: plural(c.slots, 'step'),
+    why: c.from === 'setup' ? `Set by you (this machine would take ${derived}).` : `Worked out for this machine: ${derived}. A step also waits while less than ${gb(c.memoryFloorMb)} of memory is free.`,
+    now: `${String(c.busy)} of ${String(c.slots)} busy${c.waiting > 0 ? ` · ${String(c.waiting)} waiting` : ''} · ${gb(c.availableMb)} free`,
+  };
+}
 
 /** A run of the person's that the engine's store does not have: it was written to another engine store (QA P6-4). */
 export interface ElsewhereRun {

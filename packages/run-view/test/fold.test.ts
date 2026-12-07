@@ -157,3 +157,27 @@ describe('RV40 one table of states (ADR-0051, runs (r))', () => {
     expect(statuses.filter((st) => SHOWN[st].needsYou)).toEqual(['waiting-person', 'halted']);
   });
 });
+
+describe('ADR-0060: a step waiting for room on the machine', () => {
+  it('says why on its lane and in the transcript until it starts', async () => {
+    const d = await drive(planOf([agent('design')], [['design']]));
+    const i = d.log.findIndex((e) => e.type === 'EffectRequested' && e.input.kind === 'turn');
+    const req = d.log[i];
+    if (req?.type !== 'EffectRequested') throw new Error('no turn asked for');
+    const why = 'Waiting for a slot on this machine (2 of 2 busy)';
+    const waiting: EngineEvent = { type: 'EffectWaiting', id: req.id, why, seq: 0, at: req.at };
+    const evs = [...d.log.slice(0, i + 1), waiting, ...d.log.slice(i + 1)].map((e, k) => ({ ...e, seq: k + 1 }));
+    const f = new RunFold();
+    let then: ReturnType<RunFold['view']> | undefined;
+    for (const e of evs) {
+      f.apply(e);
+      if (e.type === 'EffectWaiting') then = f.view();
+    }
+    const lane = then?.run.lanes.find((l) => l.key === 'main.design');
+    expect(lane?.now).toBe(why);
+    expect(then?.lines.at(-1)).toMatchObject({ kind: 'notice', text: `${why}.`, lane: lane?.id });
+    // started: the reason is gone from the lane, the transcript keeps it
+    expect(f.view().run.lanes.find((l) => l.key === 'main.design')?.now).not.toBe(why);
+    expect(f.view().lines.some((l) => l.text === `${why}.`)).toBe(true);
+  });
+});

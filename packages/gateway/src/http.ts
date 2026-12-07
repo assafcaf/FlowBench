@@ -28,6 +28,7 @@ import {
   RegistryCall,
   SecretName,
   SecretWrite,
+  CapacityWrite,
   SetupHarness,
   RunCommand,
   RunDeleteQuery,
@@ -171,6 +172,16 @@ async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse):
   if (path === '/v1/engine/setup') {
     if (method !== 'GET') return wrongMethod(res, 'GET');
     return reply(res, await o.gateway.engineSetup());
+  }
+
+  // ADR-0060: how many steps run at once on the machine, as the person sets it
+  if (path === '/v1/engine/setup/capacity') {
+    if (method !== 'PUT') return wrongMethod(res, 'PUT');
+    const body = await readBody(req, res, GATEWAY_LIMITS.bodyBytes);
+    if (body === ANSWERED) return body;
+    const w = check(CapacityWrite, body.json);
+    if (!w.ok) return error(res, w.error);
+    return reply(res, await o.gateway.engineCapacity(w.value));
   }
 
   const setup = /^\/v1\/engine\/setup\/(?<kind>harnesses|secrets)\/(?<name>[^/]+)$/.exec(path)?.groups;

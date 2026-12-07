@@ -3,11 +3,11 @@
  * readers of an end (git's, a process's, a thrown value) take crafted inputs, so the ends a real
  * machine shows rarely (a signal, a timeout, a value that is not an Error) are proven, not hoped for.
  */
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { absent, asError, settle, unlessAbsent } from '../src/fail.js';
-import { GIT_OUTPUT_LIMIT, GIT_TIMEOUT_MS, KILL_GRACE_MS, SIGNALLED_CODE, Workspace, commitAll, endOf, git, gitOk, gitResult, gitSaid, runGit, killTree, run, runScript, scriptEnv, type Git, type GitEnd, type GitResult, type ProcessControl } from '../src/index.js';
+import { GIT_OUTPUT_LIMIT, GIT_TIMEOUT_MS, KILL_GRACE_MS, SIGNALLED_CODE, Workspace, commitAll, endOf, git, gitOk, gitResult, gitSaid, runGit, killTree, markStepProcess, run, runScript, STEP_OOM_SCORE, scriptEnv, type Git, type GitEnd, type GitResult, type ProcessControl } from '../src/index.js';
 import { BASH, dress, repo, sh, tmp } from './support.js';
 
 const coded = (code: string): Error => Object.assign(new Error(`failed with ${code}`), { code });
@@ -327,5 +327,26 @@ describe('a command whose platform fails it', () => {
     const p = run(['/no/such/program'], tmp(), { signal: stop.signal, env });
     stop.abort();
     await expect(p).rejects.toThrow(/\/no\/such\/program could not start/);
+  });
+});
+
+describe('a step under memory pressure (ADR-0060)', () => {
+  it.skipIf(process.platform !== 'linux')("a script's process is the kernel's first choice under OOM, never the engine", async () => {
+    const r = await run([BASH, '-c', 'sleep 0.3; cat /proc/$$/oom_score_adj'], tmp(), { signal: new AbortController().signal, env: { PATH: process.env['PATH'] ?? '' } });
+    expect(r.output.trim()).toBe(String(STEP_OOM_SCORE));
+    expect(readFileSync('/proc/self/oom_score_adj', 'utf8').trim()).not.toBe(String(STEP_OOM_SCORE));
+  });
+
+  it('marks only on Linux, and a process already gone is no news', () => {
+    const wrote: Array<[string, string]> = [];
+    markStepProcess(42, 'linux', (p, t) => wrote.push([p, t]));
+    markStepProcess(42, 'darwin', (p, t) => wrote.push([p, t]));
+    markStepProcess(undefined, 'linux', (p, t) => wrote.push([p, t]));
+    expect(wrote).toEqual([['/proc/42/oom_score_adj', String(STEP_OOM_SCORE)]]);
+    expect(() =>
+      markStepProcess(42, 'linux', () => {
+        throw Object.assign(new Error('gone'), { code: 'ESRCH' });
+      }),
+    ).not.toThrow();
   });
 });

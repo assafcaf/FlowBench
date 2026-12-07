@@ -15,7 +15,7 @@ import { join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { client, methods, ndJsonStream, PROTOCOL_VERSION, type ClientApp, type ClientContext, type InitializeResponse, type McpServer, type NewSessionRequest, type Stream } from '@agentclientprotocol/sdk';
 import { STDERR_MAX, hooksOn, stderrEnd, type HarnessReadiness, type PlanServer, type Probe, type SignInState, type ToolServers } from '@flowbench/contracts';
-import { workflowEnv, type TurnCall, type TurnEnd, type TurnRunner } from '@flowbench/engine-node';
+import { markStepProcess, workflowEnv, type TurnCall, type TurnEnd, type TurnRunner } from '@flowbench/engine-node';
 import { agentEnv, envRefsOf, fillEnv, fillJson, fillParams, fillVars, harnessOf, usesRole, type AgentCommand, type MachineSetup, type ServerDefs, type TurnVars } from './config.js';
 import { unusable, type ToolCheck } from './toolcheck.js';
 import { isAuthRequired, openSignedIn, signInHelp, signInMethods, type SignInMethods } from './signin.js';
@@ -91,6 +91,8 @@ export type Probed = Omit<HarnessReadiness, 'from' | 'checkedAt'>;
 /** Start the agent process and wrap its stdio as an ACP stream; `exited` rejects when it ends, with its last stderr lines. */
 export const spawnAgent: Connect = (app, l) => {
   const proc: ChildProcess = spawn(l.command, l.args, { cwd: l.cwd, env: l.env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+  // ADR-0060: under OOM the kernel ends an agent's process, never the engine
+  markStepProcess(proc.pid);
   const { stdin, stdout, stderr } = proc;
   /* c8 ignore next: a child spawned with three pipes always has them */
   if (stdin === null || stdout === null || stderr === null) throw new Error('The agent process has no standard streams.');

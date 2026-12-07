@@ -44,8 +44,24 @@ export interface Workers {
   perform(effect: EffectInput, ctx: WorkerCtx): Promise<EffectResult>;
 }
 
+/**
+ * ADR-0060: room on this machine for a turn or a script. A workflow's fan-out is its intent; how
+ * many steps run at once on the machine is the platform's. The engine asks before it starts one and
+ * records why it waits (`EffectWaiting`); nothing is dropped or reordered.
+ */
+export interface Admission {
+  /** A slot for `ticket`, or why it waits. Tickets are served in the order they first asked. */
+  take(ticket: string): { release(): void } | { wait: string };
+  /** A ticket still waiting whose effect is gone (given up, or the run let go): it asks no more. */
+  drop(ticket: string): void;
+  /** `f` is called once when room may have come back; returns how to stop listening. */
+  onRoom(f: () => void): () => void;
+}
+
 export interface EngineOptions {
   log: LogStore;
+  /** ADR-0060: the machine's room for turns and scripts; none: every one starts at once. */
+  admission?: Admission;
   workers: Workers;
   /** The clock (ISO 8601). The engine reads no clock of its own (engineering standard R7). */
   now: () => string;
@@ -104,6 +120,11 @@ export class Run {
   private blocked = new Set<string>();
   /** Who waits for the workers to be done (`settled`): told each time one finishes or blocks. */
   private waiters: Array<() => void> = [];
+  /** ADR-0060: the machine slot each working effect holds, by effect. */
+  private slots = new Map<string, () => void>();
+  /** ADR-0060: effects waiting for room on the machine, and how to stop listening for it. */
+  private queued = new Set<string>();
+  private unRoom: (() => void) | undefined;
 
   constructor(
     readonly runId: string,
@@ -466,6 +487,9 @@ export class Run {
   /** This engine lets go of the run (shutdown, or another engine takes it): it writes nothing more and its workers are told to stop. */
   close(): void {
     this.closed = true;
+    this.letGoOfRoom(new Set());
+    // a slot taken for an effect that was never handed to its worker goes back now
+    for (const [id, give] of this.slots) if (!this.running.has(id)) give();
     for (const c of this.running.values()) c.abort();
     for (const back of this.asks.values()) back(undefined);
     this.asks.clear();
@@ -515,12 +539,62 @@ export class Run {
     for (const [id, c] of this.running) if (this.state.effects.get(id)?.abandoned) c.abort();
     this.dropAsks();
     if (this.state.stopped) return;
-    const go = inFlight(this.state).filter((ef) => !this.running.has(ef.id));
+    const go = this.admitted(inFlight(this.state).filter((ef) => !this.running.has(ef.id)));
+    const waits = go.waits.filter((w) => this.state.effects.get(w.id)?.waiting !== w.why);
+    if (waits.length) await this.commit(waits.map((w) => ({ type: 'EffectWaiting', id: w.id, why: w.why })));
     // a turn or a script is recorded as started before its worker gets it (decision D6): after a
     // crash, the log says whether it may have done part of its work
-    const starting = go.filter((ef) => STARTED_KINDS.has(ef.input.kind) && !ef.started);
+    const starting = go.ready.filter((ef) => STARTED_KINDS.has(ef.input.kind) && !ef.started);
     if (starting.length) await this.commit(starting.map((ef) => ({ type: 'EffectStarted', id: ef.id })));
-    for (const ef of go) this.dispatch(ef.id, ef.input);
+    for (const ef of go.ready) this.dispatch(ef.id, ef.input);
+  }
+
+  /**
+   * ADR-0060: of the effects to hand out, the ones there is room for on the machine now (a turn or a
+   * script takes a slot; anything else goes at once), and why each of the others waits. A waiting
+   * effect is asked for again when room comes back; one no longer in flight gives up its ticket.
+   */
+  private admitted(go: ReturnType<typeof inFlight>): { ready: ReturnType<typeof inFlight>; waits: Array<{ id: string; why: string }> } {
+    const adm = this.o.admission;
+    if (adm === undefined) return { ready: go, waits: [] };
+    const ready: ReturnType<typeof inFlight> = [];
+    const waits: Array<{ id: string; why: string }> = [];
+    for (const ef of go) {
+      if (!STARTED_KINDS.has(ef.input.kind)) {
+        ready.push(ef);
+        continue;
+      }
+      const t = adm.take(this.ticket(ef.id));
+      if ('wait' in t) {
+        waits.push({ id: ef.id, why: t.wait });
+        continue;
+      }
+      this.slots.set(ef.id, () => t.release());
+      ready.push(ef);
+    }
+    const still = new Set(waits.map((w) => w.id));
+    this.letGoOfRoom(still);
+    for (const id of still) this.queued.add(id);
+    if (still.size > 0 && this.unRoom === undefined)
+      this.unRoom = adm.onRoom(() => {
+        this.unRoom = undefined;
+        if (!this.closed) this.pump().catch((e: unknown) => this.o.onError(this.runId, e));
+      });
+    return { ready, waits };
+  }
+
+  /** Tickets of effects no longer waiting (not in `still`) are given up. */
+  private letGoOfRoom(still: ReadonlySet<string>): void {
+    for (const id of this.queued) if (!still.has(id)) this.o.admission?.drop(this.ticket(id));
+    this.queued = new Set([...this.queued].filter((id) => still.has(id)));
+    if (this.queued.size === 0 && this.unRoom !== undefined) {
+      this.unRoom();
+      this.unRoom = undefined;
+    }
+  }
+
+  private ticket(id: string): string {
+    return `${this.runId}/${id}`;
   }
 
   private dispatch(id: string, input: EffectInput): void {
@@ -598,6 +672,9 @@ export class Run {
       .then(answered)
       .catch(fault)
       .finally(() => {
+        // the machine's slot goes back the moment the work ends, answered or not
+        this.slots.get(id)?.();
+        this.slots.delete(id);
         this.wake();
       });
   }

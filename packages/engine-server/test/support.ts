@@ -145,6 +145,7 @@ export function config(dataDir: string, repos: Record<string, string>, extra: Pa
     agent: { command: 'my-agent', args: [], env: {} },
     agents: {},
     servers: {},
+    memoryFloorMb: 1024,
     ...extra,
   };
 }
@@ -158,7 +159,8 @@ export function testTools(check: CheckServer = () => Promise.resolve({ state: 'r
 }
 
 /** A machine for tests: an in-memory store, the probe given (every agent ready by default), programs found unless named missing. */
-export function testMachine(cfg: EngineConfig, o: { env?: Record<string, string>; probe?: MachineOptions['probe']; missing?: readonly string[]; tools?: ToolChecks } = {}): Machine {
+/** A machine for tests is a big one with plenty of memory free, unless `size` and `available` say otherwise (ADR-0060). */
+export function testMachine(cfg: EngineConfig, o: { env?: Record<string, string>; probe?: MachineOptions['probe']; missing?: readonly string[]; tools?: ToolChecks; size?: MachineOptions['size']; available?: MachineOptions['available'] } = {}): Machine {
   return new Machine({
     agent: cfg.agent,
     agents: cfg.agents,
@@ -171,10 +173,13 @@ export function testMachine(cfg: EngineConfig, o: { env?: Record<string, string>
     programFound: (command) => Promise.resolve(!(o.missing ?? []).includes(command)),
     cwd: join(cfg.dataDir, 'readiness'),
     now: () => '2026-12-06T10:00:00.000Z',
+    size: o.size ?? (() => ({ cores: 64, memoryMb: 256 * 1024 })),
+    available: o.available ?? (() => 128 * 1024),
+    memoryFloorMb: cfg.memoryFloorMb,
   });
 }
 
-export async function engine(o: { env?: Record<string, string>; runner?: TurnRunner; dataDir?: string; clone?: { dir: string; base: string }; cfg?: Partial<EngineConfig>; ready?: Probe; clock?: TestClock; probe?: MachineOptions['probe']; missing?: readonly string[]; tools?: ToolChecks; build?: Build; pending?: () => string | undefined } = {}): Promise<TestEngine> {
+export async function engine(o: { env?: Record<string, string>; runner?: TurnRunner; dataDir?: string; clone?: { dir: string; base: string }; cfg?: Partial<EngineConfig>; ready?: Probe; clock?: TestClock; probe?: MachineOptions['probe']; missing?: readonly string[]; tools?: ToolChecks; build?: Build; pending?: () => string | undefined; size?: MachineOptions['size']; available?: MachineOptions['available'] } = {}): Promise<TestEngine> {
   const c = o.clone ?? clone();
   const cfg = config(o.dataDir ?? tmp('fb-data-'), { demo: c.dir }, o.cfg);
   const clock = o.clock ?? new TestClock();
@@ -186,7 +191,7 @@ export async function engine(o: { env?: Record<string, string>; runner?: TurnRun
       return o.runner ?? writingRunner();
     },
     runnerReady: () => Promise.resolve(o.ready ?? { name: 'runner', ok: true }),
-    machine: testMachine(cfg, { ...(o.env ? { env: o.env } : {}), ...(o.probe ? { probe: o.probe } : {}), ...(o.missing ? { missing: o.missing } : {}), ...(o.tools ? { tools: o.tools } : {}) }),
+    machine: testMachine(cfg, { ...(o.env ? { env: o.env } : {}), ...(o.probe ? { probe: o.probe } : {}), ...(o.missing ? { missing: o.missing } : {}), ...(o.tools ? { tools: o.tools } : {}), ...(o.size ? { size: o.size } : {}), ...(o.available ? { available: o.available } : {}) }),
     token: TOKEN,
     tools: { platform: process.platform, bash: cfg.bash, python: null },
     clock,

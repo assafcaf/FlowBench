@@ -9,6 +9,8 @@ records gate decisions. The compiler is deterministic
 (same workflow, same bytes, same hash). It **dresses** a repository with the harness safely: your
 own files are merged, never silently overwritten, and `undress` puts the repo back as it was.
 
+**Contributing:** [docs/guide/README.md](docs/guide/README.md) takes you from a ticket (Jira project FLOW) to the code, the decisions behind it and how to ship.
+
 **How the platform is built:** [docs/services.md](docs/services.md) is a one-page map of the services, what each owns, how they talk, and the principles they follow.
 
 ![The workflow editor: the PAD-like example with a block selected](apps/web/screenshots/canvas-selected-light.png)

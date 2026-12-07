@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { enginePreflight, engineStart, readRepos, sessionPerson } from '../src/start.js';
+import { GatewayRefusal, enginePreflight, engineStart, readRepos, sessionPerson } from '../src/start.js';
 import { sessionKeeper } from '../src/door.js';
 
 const AT = '2026-12-02T10:00:00.000Z';
@@ -116,6 +116,18 @@ describe('starting a run through the Gateway (engineStart)', () => {
       ['Bearer s1', 'k2'],
       ['Bearer s2', 'k2'],
     ]);
+  });
+
+  it('a preflight refusal carries its reason and details, which the Check acts on (ADR-0058, P7-2)', async () => {
+    const { dir, head } = repo('kept');
+    const details = { republish: 'plan-unreadable', problems: [{ message: 'v3 keeps a run plan in the format flowbench.runplan/v9.' }] };
+    const g = gateway([{ status: 409, json: { code: 'refused', message: 'v3 of p1 keeps a run plan in a format this FlowBench cannot read.', retryable: false, details } }]);
+    const keeper = sessionKeeper({ gateway: 'http://gw', token: () => Promise.resolve('t'), fetch: g.fetch });
+    const pre = enginePreflight({ gateway: 'http://gw', keeper, repos: { kept: dir }, fetch: g.fetch });
+    const e: unknown = await pre({ dir, project: 'p1', version: 3, at: head, bindings: [] }).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(GatewayRefusal);
+    expect((e as GatewayRefusal).message).toBe('v3 of p1 keeps a run plan in a format this FlowBench cannot read.');
+    expect((e as GatewayRefusal).service).toMatchObject({ code: 'refused', details });
   });
 
   it('a refusal is thrown in the Gateway’s words; a folder the engine does not know, or without a commit, says so', async () => {

@@ -292,7 +292,8 @@ export type StageState = 'todo' | 'running' | 'done' | 'skip' | 'failed';
  * plans again, `replace` plans again running on the workflow's version of the conflicting files,
  * `workflow` opens the workflow's editor, `settings` opens Settings › Runs.
  */
-export type LaunchAct = 'look' | 'replace' | 'workflow' | 'settings';
+/** What a stage's fix does (QA P5-4): `draft` opens the version as a draft, `republish` publishes it again as the next version (ADR-0058, P7-2). */
+export type LaunchAct = 'look' | 'replace' | 'workflow' | 'settings' | 'draft' | 'republish';
 export interface LaunchStep {
   stage: LaunchStage; state: StageState; text: string; output?: string;
   /** What the person does about a failed stage, and the action that does it. */

@@ -16,7 +16,7 @@ export function Said({ text }: { text: string }): ReactNode {
  * `onAct` does it, `busy` while it runs. Without `onAct` (a stage replayed after the dialog moved
  * on) the words stay and the button is not drawn.
  */
-export function StageRow({ s, onAct, busy }: { s: LaunchStep; onAct?: (act: LaunchAct) => void; busy?: boolean }) {
+export function StageRow({ s, onAct, busy, labels }: { s: LaunchStep; onAct?: (act: LaunchAct) => void; busy?: boolean; labels?: Partial<Record<LaunchAct, string>> }) {
   const show = STATE_SHOW[s.state];
   const fix = s.state === 'failed' ? s.fix : undefined;
   return (
@@ -40,7 +40,7 @@ export function StageRow({ s, onAct, busy }: { s: LaunchStep; onAct?: (act: Laun
         {fix && onAct ? (
           <span className="x-sfix">
             <Button size="md" disabled={!!busy} data-act={fix.act} onClick={() => onAct(fix.act)}>
-              {busy ? 'Working…' : ACT_LABEL[fix.act]}
+              {busy ? 'Working…' : (labels?.[fix.act] ?? ACT_LABEL[fix.act])}
             </Button>
           </span>
         ) : null}

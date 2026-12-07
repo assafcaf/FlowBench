@@ -16,13 +16,14 @@ import { wontRun } from '../store/versions';
  * version runs, and at which workflows, is the Registry's verdict (the compiler judged it when it
  * was published, QA P13-1): it is quoted, never worked out again from the document here.
  */
-export function runBlocker(o: { offline?: boolean; version?: { n: number; doc: WorkflowFile; verdict: Verdict }; workflow: Slug }): string | undefined {
+export function runBlocker(o: { offline?: boolean; version?: { n: number; doc: WorkflowFile; verdict: Verdict; republish?: 'does-not-compile' | 'plan-unreadable' }; workflow: Slug }): string | undefined {
   if (o.offline) return 'The runs service does not answer. Check that FlowBench is running';
   const wf = o.version ? wfOf(o.version.doc, o.workflow) : undefined;
   if (!o.version || !wf) return 'Save a version to run it';
   if (!isStarted(o.version.doc, o.workflow)) return 'Add a Trigger to run it';
   const { n, verdict } = o.version;
-  if (!verdict.runnable) return wontRun(n, verdict);
+  // ADR-0058, P7-2: a version that cannot run as it is kept opens the dialog, whose Check says why and offers the way on
+  if (!verdict.runnable) return o.version.republish === undefined ? wontRun(n, verdict) : undefined;
   // Runnable, but not at this workflow (F34: an empty started workflow is left out of the entries).
   if (!verdict.entries.includes(o.workflow)) return `v${String(n)} doesn't start at "${wf.name}": it has no step between its Trigger and its End`;
   return undefined;
@@ -94,6 +95,8 @@ export const ACT_LABEL: Record<LaunchAct, string> = {
   replace: "Use the workflow's version",
   workflow: 'Open the workflow',
   settings: 'Open Settings › Runs',
+  draft: 'Open as draft',
+  republish: 'Publish again',
 };
 
 export const STATE_SHOW: Record<StageState, { icon: IconName; word: string }> = {

@@ -237,6 +237,51 @@ function deepDoc(): string {
   return JSON.stringify(d);
 }
 
+describe.skipIf(!pw)('a saved version that cannot run', () => {
+  it("says why on its page, in the Registry's words, beside Open as draft, and its row says Won't run", async () => {
+    const browser = await pw!.chromium.launch();
+    const errors: string[] = [];
+    try {
+      const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 }, colorScheme: 'light', deviceScaleFactor: 1 });
+      await registryDoor(ctx);
+      // v1: only an empty Start → Done (not runnable, F31); v2: the example (runnable)
+      const empty = readFileSync(join(ROOT, 'fixtures/invalid/f31-workflow-with-no-step.json'), 'utf8');
+      const example = readFileSync(FIXTURE, 'utf8');
+      await ctx.addInitScript(([v1, v2]: string[]) => {
+        localStorage.clear();
+        localStorage.setItem('flowbench.projects.v1', JSON.stringify({ current: 'q1', items: [{ id: 'q1', name: 'Kept', updatedAt: 5 }] }));
+        localStorage.setItem('flowbench.doc.v1', v2 ?? '');
+        localStorage.setItem('flowbench.history.q1.v1', JSON.stringify([
+          { id: 'b', n: 2, at: 2000, note: 'two', doc: JSON.parse(v2 ?? '') },
+          { id: 'a', n: 1, at: 1000, note: 'one', doc: JSON.parse(v1 ?? '') },
+        ]));
+      }, [empty, example]);
+      const p = await ctx.newPage();
+      p.on('pageerror', (e: Error) => errors.push(String(e)));
+      await p.goto(base + '#/versions/1');
+      const note = p.locator('.fb-ver [data-verdict="not-runnable"]');
+      await note.waitFor();
+      // the Registry's first problem, in the sentence the Run button says
+      expect((await note.textContent())?.trim()).toMatch(/^v1 won't run yet: "Hotfix" has no step between its Trigger and its End/);
+      expect(await p.locator('.fb-ver .fb-phead button:has-text("Open as draft")').count()).toBe(1);
+      // the runnable version shows none
+      await p.goto(base + '#/versions/2');
+      await p.waitForSelector('.fb-ver');
+      expect(await p.locator('.fb-ver [data-verdict]').count()).toBe(0);
+      // the list marks only v1, with the reason as its tooltip
+      await p.goto(base + '#/versions');
+      await p.waitForSelector('.fb-vlist');
+      const marks = p.locator('.fb-vlist [data-verdict="not-runnable"]');
+      expect(await marks.count()).toBe(1);
+      expect(await marks.getAttribute('title')).toMatch(/^v1 won't run yet: /);
+      await ctx.close();
+    } finally {
+      await browser.close();
+    }
+    expect(errors).toEqual([]);
+  });
+});
+
 describe.skipIf(!pw)('sidebar workflow tree', () => {
   it('open on the canvas, folded on Collapse: one Workflows button whose flyout names every workflow once; the breadcrumb is the full path', async () => {
     const browser = await pw!.chromium.launch();

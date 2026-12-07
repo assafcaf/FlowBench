@@ -374,11 +374,11 @@ export class Run {
    */
   control(cmd: Control & { by?: string }): Promise<void> {
     return this.serial(async () => {
-      const c = proven(check(Control, { ...(cmd.change !== undefined ? { change: cmd.change } : {}), ...(cmd.undo !== undefined ? { undo: cmd.undo } : {}), ...(cmd.key !== undefined ? { key: cmd.key } : {}) }));
+      const c = proven(check(Control, { ...(cmd.change !== undefined ? { change: cmd.change } : {}), ...(cmd.undo !== undefined ? { undo: cmd.undo } : {}), ...(cmd.via !== undefined ? { via: cmd.via } : {}), ...(cmd.key !== undefined ? { key: cmd.key } : {}) }));
       if (this.repeat(c.key, 'RunControlled')) return;
       const v = c.undo !== undefined ? undoOf(this.state, c.undo) : controlOf(this.state, must(c.change, this.runId, 'the change of a control that undoes nothing'));
       if (!v.ok) return refuse(v.code, v.why);
-      await this.commit([{ type: 'RunControlled', change: v.change, prior: standing(this.state.controls, v.change), ...(cmd.by ? { by: cmd.by } : {}), ...(v.undoes !== undefined ? { undoes: v.undoes } : {}), ...(c.key !== undefined ? { key: c.key } : {}) }]);
+      await this.commit([{ type: 'RunControlled', change: v.change, prior: standing(this.state.controls, v.change), ...(cmd.by ? { by: cmd.by } : {}), ...(c.via !== undefined ? { via: c.via } : {}), ...(v.undoes !== undefined ? { undoes: v.undoes } : {}), ...(c.key !== undefined ? { key: c.key } : {}) }]);
       await this.pumpNow();
     });
   }

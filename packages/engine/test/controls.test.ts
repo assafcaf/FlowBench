@@ -70,11 +70,12 @@ describe('run controls', () => {
 
   it('caps the run and one step, at most the workflow fan-out; refuses more with the way that exists', async () => {
     const { run, log, release } = await started();
-    await run.control({ change: { what: 'cap', at: 2 }, by: 'assaf' });
+    await run.control({ change: { what: 'cap', at: 2 }, by: 'assaf', via: 'orchestrator' });
     await run.control({ change: { what: 'cap', step: 'main.a', at: 1 } });
     expect(run.state.controls.cap).toBe(2);
     expect(run.state.controls.stepCaps.get('main.a')).toBe(1);
-    expect(run.events.filter((e) => e.type === 'RunControlled')).toMatchObject([{ change: { what: 'cap', at: 2 }, prior: { what: 'cap', at: null }, by: 'assaf' }, { prior: { what: 'cap', step: 'main.a', at: null } }]);
+    expect([...run.state.controlled.values()][0]).toMatchObject({ by: 'assaf', via: 'orchestrator' });
+    expect(run.events.filter((e) => e.type === 'RunControlled')).toMatchObject([{ change: { what: 'cap', at: 2 }, prior: { what: 'cap', at: null }, by: 'assaf', via: 'orchestrator' }, { prior: { what: 'cap', step: 'main.a', at: null } }]);
     await expect(run.control({ change: { what: 'cap', at: 4 } })).rejects.toThrow(/at most 3 at once.*new version.*Continue/);
     await expect(run.control({ change: { what: 'cap', step: 'main.a', at: 4 } })).rejects.toThrow(/a runs at most 3 at once/);
     await expect(run.control({ change: { what: 'cap', step: 'main.b', at: 1 } })).rejects.toThrow(/b runs once.*only a fan-out step/);

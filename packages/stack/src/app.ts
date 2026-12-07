@@ -27,6 +27,7 @@ import type { Definitions } from '@flowbench/registry';
 import { openFront, recordBuilds, restoreNames, upgradeDrafts, type Env } from './front.js';
 import { secret, secretFile } from './keys.js';
 import { editorInstructions, editorProfile, editorServers } from './editor.js';
+import { runTalkProfile, runTalkServers } from './run-talk.js';
 import { readRepos } from './start.js';
 
 export { registryCatalog } from './front.js';
@@ -54,14 +55,15 @@ export const REQUIRED = ['FLOWBENCH_ENGINE_DATA_DIR', 'FLOWBENCH_GATEWAY_DATA_DI
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', '..', '..');
 /**
  * The kinds of conversation the web app opens when the configuration names none (configuration,
- * never code: `FLOWBENCH_ASSISTANT_PROFILES` replaces it whole). Ask on a run is about the run. A
+ * never code: `FLOWBENCH_ASSISTANT_PROFILES` replaces it whole). Ask on a run is about the run, and
+ * sets its pace in the person's words through the run tools (`profiles/run-ask.md`, ADR-0060). A
  * run's review is told to read only and to leave the workflow's design to the person
  * (`profiles/run-review.md`); it is the Assistant's own agent, never one of the run's. Find's
  * "Ask the assistant" is one tool-less turn over the workflows it sends (`profiles/find.md`). The
  * `editor` profile (editor.ts) is added beside them, with the workflow tools on the project's draft.
  */
 export const DEFAULT_PROFILES = {
-  'run-ask': { description: 'Questions about a run, beside it', needsRef: true },
+  'run-ask': runTalkProfile(ROOT),
   'run-review': { description: 'A look back at a run, with the person', needsRef: true, instructions: join(ROOT, 'packages', 'stack', 'profiles', 'run-review.md') },
   find: { description: 'Picks the workflows that fit a use case, from the ones Find sends', needsRef: false, instructions: join(ROOT, 'packages', 'stack', 'profiles', 'find.md') },
 } as const;
@@ -229,7 +231,7 @@ export async function startApp(env: Env, deps: AppDeps = {}): Promise<RunningApp
       FLOWBENCH_ASSISTANT_PORT: env['FLOWBENCH_ASSISTANT_PORT'] ?? '0',
       FLOWBENCH_ASSISTANT_TOKEN_FILE: assistantTokenFile,
       FLOWBENCH_ASSISTANT_AGENT: env['FLOWBENCH_ASSISTANT_AGENT'] ?? env['FLOWBENCH_ENGINE_AGENT'],
-      FLOWBENCH_ASSISTANT_SERVERS: env['FLOWBENCH_ASSISTANT_SERVERS'] ?? JSON.stringify(editorServers(editor)),
+      FLOWBENCH_ASSISTANT_SERVERS: env['FLOWBENCH_ASSISTANT_SERVERS'] ?? JSON.stringify({ ...editorServers(editor), ...runTalkServers(editor) }),
       FLOWBENCH_ASSISTANT_PROFILES: env['FLOWBENCH_ASSISTANT_PROFILES'] ?? JSON.stringify({ ...DEFAULT_PROFILES, editor: editorProfile(editor, editorFile) }),
     });
     if (!ac.ok) throw new Error(ac.error.message);

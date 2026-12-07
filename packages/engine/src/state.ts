@@ -3,7 +3,7 @@
  * it is pure: the same events always give the same state. Every reader (the scheduler, the run
  * page, the terminal, MCP) reads this, so none can disagree (docs/engine-spec.md §State).
  */
-import { EMPTY_PLAN, type Binding, type ControlChange, type RunPriority, type RunLayout, type RunPlace, type EffectInput, type EffectResult, type EngineEvent, type EngineEventBody, type HaltAction, type HaltKind, type InstanceId, type PlanLoop, type PlanRoute, type PlanStep, type RunPlanContract, type RunFilesTracked, type RunStatus, type ScopeId, type WorkReading } from '@flowbench/contracts';
+import { EMPTY_PLAN, type Binding, type ControlChange, type ControlVia, type RunPriority, type RunLayout, type RunPlace, type EffectInput, type EffectResult, type EngineEvent, type EngineEventBody, type HaltAction, type HaltKind, type InstanceId, type PlanLoop, type PlanRoute, type PlanStep, type RunPlanContract, type RunFilesTracked, type RunStatus, type ScopeId, type WorkReading } from '@flowbench/contracts';
 import { EngineFault, must } from './fault.js';
 import { childScope, instId, opened, openerOf, parseInst, scopeChain, within } from './ids.js';
 
@@ -174,6 +174,8 @@ export interface ControlSet {
   change: ControlChange;
   prior: ControlChange;
   by?: string;
+  /** `orchestrator`: the person said it in words to the run's orchestrator (ADR-0060). */
+  via?: ControlVia;
   /** The seq of the control this one undid. */
   undoes?: number;
   /** Undone by the control set at this seq. */
@@ -911,7 +913,7 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       const setting = controlSetting(b.change);
       for (const c of s.controlled.values()) if (c.seq !== b.undoes && c.undoneBy === undefined && c.replacedBy === undefined && controlSetting(c.change) === setting) c.replacedBy = e.seq;
       putControl(s.controls, b.change);
-      s.controlled.set(e.seq, { seq: e.seq, at: e.at, change: b.change, prior: b.prior, ...(b.by !== undefined ? { by: b.by } : {}), ...(b.undoes !== undefined ? { undoes: b.undoes } : {}) });
+      s.controlled.set(e.seq, { seq: e.seq, at: e.at, change: b.change, prior: b.prior, ...(b.by !== undefined ? { by: b.by } : {}), ...(b.via !== undefined ? { via: b.via } : {}), ...(b.undoes !== undefined ? { undoes: b.undoes } : {}) });
       break;
     }
     case 'WorkCommitted':

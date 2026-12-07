@@ -181,6 +181,11 @@ export const REASONS = {
    * record was made: the refusal names the store (`details.store`, `EngineStore`).
    */
   noRun: 'no-such-run',
+  /**
+   * gateway/1 (GW21): a conversation's grant does not reach this request. A draft grant reaches only
+   * the project draft; a run talk's grant only that run's controls and reads.
+   */
+  grantScope: 'grant-scope',
 } as const;
 export type Reason = (typeof REASONS)[keyof typeof REASONS];
 

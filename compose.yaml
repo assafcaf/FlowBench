@@ -26,7 +26,7 @@ x-image: &build
 # DEPLOYMENT_VERSION in packages/service-node/src/deployment.ts: change this file or .env*.example
 # and bump both (npm run check:standard says so). A service whose code expects another refuses to
 # serve and says to run npm run docker:dev (or docker:up) again.
-x-deployment: &deployment "6"
+x-deployment: &deployment "7"
 
 # The ACP agent the engine and the Assistant start (ADR-0026) is Claude Code's ACP adapter unless
 # .env names another; it is installed in the images from the lockfile. It signs in with
@@ -123,9 +123,9 @@ services:
       FLOWBENCH_DEPLOYMENT: *deployment
       FLOWBENCH_ASSISTANT_TOKEN_FILE: /data/keys/assistant.token
       FLOWBENCH_ASSISTANT_AGENT: ${FLOWBENCH_ASSISTANT_AGENT:-{"command":"claude-agent-acp","args":[],"env":{"ENABLE_CLAUDEAI_MCP_SERVERS":"false"},"meta":{"claudeCode":{"options":{"settingSources":["project"],"agent":"{agent}"}}}}}
-      FLOWBENCH_ASSISTANT_PROFILES: ${FLOWBENCH_ASSISTANT_PROFILES:-{"run-ask":{"description":"Questions about a run, beside it","needsRef":true},"run-review":{"description":"A look back at a run, with the person","needsRef":true,"instructions":"/app/packages/stack/profiles/run-review.md"},"find":{"description":"Picks the workflows that fit a use case, from the ones Find sends","needsRef":false,"instructions":"/app/packages/stack/profiles/find.md"},"editor":{"description":"The editor's Assistant, about a project","needsRef":true,"instructions":"/data/assistant/editor.md","servers":["flowbench"],"allow":["flowbench"],"gate":{"server":"flowbench","reads":["compile_preview","describe","explain_rule","get_example","get_schema","list_examples","list_library","validate"]},"reads":{"folders":["/repos"],"ask":true}}}}
+      FLOWBENCH_ASSISTANT_PROFILES: ${FLOWBENCH_ASSISTANT_PROFILES:-{"run-ask":{"description":"Questions about a run, beside it","needsRef":true,"instructions":"/app/packages/stack/profiles/run-ask.md","servers":["run"],"allow":["run"]},"run-review":{"description":"A look back at a run, with the person","needsRef":true,"instructions":"/app/packages/stack/profiles/run-review.md"},"find":{"description":"Picks the workflows that fit a use case, from the ones Find sends","needsRef":false,"instructions":"/app/packages/stack/profiles/find.md"},"editor":{"description":"The editor's Assistant, about a project","needsRef":true,"instructions":"/data/assistant/editor.md","servers":["flowbench"],"allow":["flowbench"],"gate":{"server":"flowbench","reads":["compile_preview","describe","explain_rule","get_example","get_schema","list_examples","list_library","validate"]},"reads":{"folders":["/repos"],"ask":true}}}}
       # the workflow tools on the conversation's project, as the person, through the Gateway (docs/workflow-tools-spec.md)
-      FLOWBENCH_ASSISTANT_SERVERS: ${FLOWBENCH_ASSISTANT_SERVERS:-{"flowbench":{"type":"stdio","command":"/usr/local/bin/node","args":["/app/packages/stack/dist/draft.mjs","--project","{param:ref}","--grant-file","{param:grantFile}","--mode-file","{param:modeFile}"],"env":{"FLOWBENCH_TOOLS_GATEWAY_URL":"http://gateway:7430"}}}}
+      FLOWBENCH_ASSISTANT_SERVERS: ${FLOWBENCH_ASSISTANT_SERVERS:-{"flowbench":{"type":"stdio","command":"/usr/local/bin/node","args":["/app/packages/stack/dist/draft.mjs","--project","{param:ref}","--grant-file","{param:grantFile}","--mode-file","{param:modeFile}"],"env":{"FLOWBENCH_TOOLS_GATEWAY_URL":"http://gateway:7430"}},"run":{"type":"stdio","command":"/usr/local/bin/node","args":["/app/packages/stack/dist/runtools.mjs","--run","{param:ref}","--grant-file","{param:grantFile}"],"env":{"FLOWBENCH_TOOLS_GATEWAY_URL":"http://gateway:7430"}}}}
       ANTHROPIC_API_KEY:
       CLAUDE_CODE_OAUTH_TOKEN:
     # the editor's instructions (from the authoring skill) are written before the Assistant starts

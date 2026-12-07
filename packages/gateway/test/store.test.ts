@@ -36,7 +36,7 @@ describe('the Gateway\'s database', () => {
     const raw = new Database(path);
     raw.prepare("UPDATE meta SET v = '9' WHERE k = 'schema'").run();
     raw.close();
-    expect(() => new GatewayStore(path)).toThrow('has schema 9; this Gateway reads schema 4');
+    expect(() => new GatewayStore(path)).toThrow('has schema 9; this Gateway reads schema 5');
     const mem = new GatewayStore(':memory:');
     mem.close();
     const bad = join(dir, 'bad.db');
@@ -49,7 +49,31 @@ describe('the Gateway\'s database', () => {
     s.close();
   });
 
-  it('reads a schema 1 database as schema 4, keeping its runs, and keeps a deleted run out of the list (ES26)', () => {
+  it('reads a schema 4 database as schema 5: its grants still act for their person, as draft grants; a run talk is kept once (GW21)', () => {
+    const path = join(tmp(), 'gateway.db');
+    const raw = new Database(path);
+    raw.exec(`
+      CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+      INSERT INTO meta (k, v) VALUES ('schema', '4');
+      CREATE TABLE grants (digest TEXT PRIMARY KEY, person TEXT NOT NULL, expires_at INTEGER NOT NULL) WITHOUT ROWID;
+    `);
+    raw.close();
+    const s = new GatewayStore(path);
+    s.issueGrant('g-old', 'assaf', 100);
+    expect(s.grantee('g-old', 1)).toEqual({ person: 'assaf' });
+    s.recordTalk('c1', 'assaf', 'run-1', 5);
+    s.recordTalk('c1', 'assaf', 'run-2', 6);
+    expect(s.talkRun('c1', 'assaf')).toBe('run-1');
+    expect(s.talkRun('c1', 'dana')).toBeUndefined();
+    s.issueGrant('g-run', 'assaf', 100, 'run-1');
+    expect(s.grantee('g-run', 1)).toEqual({ person: 'assaf', run: 'run-1' });
+    s.close();
+    const again = new GatewayStore(path);
+    expect(again.talkRun('c1', 'assaf')).toBe('run-1');
+    again.close();
+  });
+
+  it('reads a schema 1 database as schema 5, keeping its runs, and keeps a deleted run out of the list (ES26)', () => {
     const path = join(tmp(), 'gateway.db');
     const raw = new Database(path);
     raw.exec(`
@@ -67,13 +91,13 @@ describe('the Gateway\'s database', () => {
     expect(s.run('old')).toMatchObject({ run: 'old', deletedAt: 7 });
     expect(s.runsOf('assaf', undefined, 10).map((r) => r.run)).toEqual(['new']);
     s.close();
-    // opened again: already schema 4, nothing more to do
+    // opened again: already schema 5, nothing more to do
     const again = new GatewayStore(path);
     expect(again.run('old')?.deletedAt).toBe(7);
     again.close();
   });
 
-  it('reads a schema 2 database as schema 4; a refused start keeps its key but names no run (QA P6-4)', () => {
+  it('reads a schema 2 database as schema 5; a refused start keeps its key but names no run (QA P6-4)', () => {
     const path = join(tmp(), 'gateway.db');
     const raw = new Database(path);
     raw.exec(`
@@ -94,7 +118,7 @@ describe('the Gateway\'s database', () => {
     s.close();
   });
 
-  it('reads a schema 3 database as schema 4: each record from before is unproven once; the engine\'s answer proves it or marks it refused (QA P6-4)', () => {
+  it('reads a schema 3 database as schema 5: each record from before is unproven once; the engine\'s answer proves it or marks it refused (QA P6-4)', () => {
     const path = join(tmp(), 'gateway.db');
     const raw = new Database(path);
     raw.exec(`

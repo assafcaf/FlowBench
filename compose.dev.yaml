@@ -45,7 +45,7 @@ services:
     environment:
       <<: *dev-env
       # the workflow tools from their sources, so an edit reaches them (the image runs the built ones)
-      FLOWBENCH_ASSISTANT_SERVERS: ${FLOWBENCH_ASSISTANT_SERVERS:-{"flowbench":{"type":"stdio","command":"/usr/local/bin/node","args":["/app/node_modules/tsx/dist/cli.mjs","/app/packages/mcp/src/draft-main.ts","--project","{param:ref}","--grant-file","{param:grantFile}","--mode-file","{param:modeFile}"],"env":{"FLOWBENCH_TOOLS_GATEWAY_URL":"http://gateway:7430"}}}}
+      FLOWBENCH_ASSISTANT_SERVERS: ${FLOWBENCH_ASSISTANT_SERVERS:-{"flowbench":{"type":"stdio","command":"/usr/local/bin/node","args":["/app/node_modules/tsx/dist/cli.mjs","/app/packages/mcp/src/draft-main.ts","--project","{param:ref}","--grant-file","{param:grantFile}","--mode-file","{param:modeFile}"],"env":{"FLOWBENCH_TOOLS_GATEWAY_URL":"http://gateway:7430"}},"run":{"type":"stdio","command":"/usr/local/bin/node","args":["/app/node_modules/tsx/dist/cli.mjs","/app/packages/run-tools/src/main.ts","--run","{param:ref}","--grant-file","{param:grantFile}"],"env":{"FLOWBENCH_TOOLS_GATEWAY_URL":"http://gateway:7430"}}}}
     # the editor's instructions first, as compose.yaml does
     command: ["sh", "-c", "node --import tsx packages/stack/src/editor-main.ts /data/assistant/editor.md /repos && exec node docker/dev-run.mjs packages/assistant/src/main.ts"]
     develop: { watch: *dev-watch }

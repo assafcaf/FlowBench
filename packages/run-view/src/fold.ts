@@ -409,7 +409,7 @@ export class RunFold {
         break;
       case 'RunControlled': {
         // ADR-0060: a control is a fact of its own, on the timeline as it was said back
-        const who = e.by !== undefined ? ` · by ${e.by}` : '';
+        const who = e.by !== undefined ? ` · by ${e.by}${e.via === 'orchestrator' ? ' through the orchestrator' : ''}` : e.via === 'orchestrator' ? ' · through the orchestrator' : '';
         const text = e.undoes !== undefined ? `Undid "${this.controlText(e.prior)}": ${this.controlText(e.change)}${who}` : `${this.controlText(e.change)}${who}`;
         this.push({ at: e.at, kind: 'milestone', text, verb: 'control', fields: [text], ok: true });
         break;
@@ -1081,7 +1081,7 @@ export class RunFold {
       // only a RunControlled moves a control off its default, so one in force was set by one
       const last: ControlSet = need(sets.filter((x) => controlSetting(x.change) === setting).at(-1), `The control that set ${setting}`);
       const undoable = last.undoes === undefined && last.undoneBy === undefined && last.replacedBy === undefined;
-      return { setting, text: this.controlText(c), at: last.at, ...(last.by !== undefined ? { by: last.by } : {}), ...(undoable ? { undo: last.seq } : {}) };
+      return { setting, text: this.controlText(c), at: last.at, ...(last.by !== undefined ? { by: last.by } : {}), ...(last.via !== undefined ? { via: last.via } : {}), ...(undoable ? { undo: last.seq } : {}) };
     });
   }
 

@@ -205,6 +205,9 @@ export interface MachineOptions {
 export class Machine implements MachineSetup {
   private readonly checked = new Map<string, HarnessReadiness>();
   private readonly checking = new Map<string, Promise<HarnessReadiness>>();
+  private storeClosed = false;
+  /** Readiness answers in flight, each settled either way: `stop` waits for them. */
+  private readonly answering = new Set<Promise<void>>();
   /** Aborted by `close`: ends the checks in flight. */
   private readonly stopping = new AbortController();
 
@@ -311,18 +314,30 @@ export class Machine implements MachineSetup {
     return kept;
   }
 
-  /**
-   * Ends every check in flight (its agent process with it), then closes the store. A stopping engine
-   * never waits on a check's deadline: an agent that does not answer would keep it alive for as long.
-   */
-  /** Whether `close` ran. */
+  /** Whether `close` (or `stop`) ran. */
   closed(): boolean {
     return this.stopping.signal.aborted;
   }
 
-  close(): void {
-    if (this.stopping.signal.aborted) return;
+  /**
+   * Ends every check in flight and waits until their agent processes have exited and every
+   * readiness answer that asked them is done (each bounded by
+   * the connection's own exit wait, never a check's deadline), then closes the store. On Windows a
+   * process holds its working folder (`readiness/`) until it exits, so the engine's data folder can
+   * be removed or reused only after this.
+   */
+  async stop(): Promise<void> {
+    const inFlight = [...this.checking.values(), ...this.answering];
     this.stopping.abort();
+    await Promise.allSettled(inFlight);
+    this.close();
+  }
+
+  /** Ends every check in flight (its agent process with it) without waiting, then closes the store. */
+  close(): void {
+    this.stopping.abort();
+    if (this.storeClosed) return;
+    this.storeClosed = true;
     this.o.store.close();
   }
 
@@ -344,9 +359,22 @@ export class Machine implements MachineSetup {
   /**
    * The machine's readiness. Every harness is answered from its last check, unless `fresh` or
    * named in `harnesses` (checked now) or never checked; the secrets and programs asked, those of
-   * the machine's own servers, and the secrets the store holds, are answered now.
+   * the machine's own servers, and the secrets the store holds, are answered now. `stop` waits for
+   * every readiness answer in flight.
    */
-  async readiness(ask: Partial<ReadinessAsk> = {}): Promise<MachineReadiness> {
+  readiness(ask: Partial<ReadinessAsk> = {}): Promise<MachineReadiness> {
+    if (this.stopping.signal.aborted) return Promise.reject(new Error('The engine is stopping.'));
+    const p = this.readinessNow(ask);
+    const tracked = p.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.answering.add(tracked);
+    void tracked.then(() => this.answering.delete(tracked));
+    return p;
+  }
+
+  private async readinessNow(ask: Partial<ReadinessAsk>): Promise<MachineReadiness> {
     mkdirSync(this.o.cwd, { recursive: true });
     const harnesses = await Promise.all(
       [...this.agents()].map(([h, a]) => {

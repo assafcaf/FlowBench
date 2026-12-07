@@ -386,7 +386,7 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
         await stopped;
         await host.close();
         // its checks in flight end with it: an agent that does not answer must not keep the engine alive
-        machine.close();
+        await machine.stop();
         await push.close();
         commands.close();
         store.close();

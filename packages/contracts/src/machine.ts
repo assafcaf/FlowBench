@@ -106,6 +106,10 @@ export const ServerFacts = z.strictObject({
   transport: z.enum(['stdio', 'http', 'sse']),
   secrets: z.array(SecretName).max(100),
   program: name.optional(),
+  /** (1.15) A machine's own remote server: its address with no sign-in, query or fragment, so a Library plugin can be made from it (P13-2). */
+  url: z.string().max(4000).optional(),
+  /** (1.15) A machine's own server: the names of its environment variables (local) or headers (remote), never their values (P13-2). */
+  keys: z.array(z.string().min(1).max(200)).max(100).optional(),
 });
 export type ServerFacts = z.infer<typeof ServerFacts>;
 
@@ -167,6 +171,24 @@ export function factsOfServer(name: string, def: PlanServer): ServerFacts {
   const secrets: string[] = [];
   for (const v of values) for (const m of v.matchAll(SLOT)) if (m[1] !== undefined && m[2] === undefined && !PLATFORM_SLOTS.has(m[1]) && !secrets.includes(m[1])) secrets.push(m[1]);
   return { name, transport: def.transport, secrets, ...(def.transport === 'stdio' ? { program: def.command } : {}) };
+}
+
+/** An address with no sign-in (`user:pass@`), query or fragment: the parts that may hold a value; a text that is not a URL gives none. */
+export function bareUrl(url: string): string | undefined {
+  if (!URL.canParse(url)) return undefined;
+  const u = new URL(url);
+  return `${u.protocol}//${u.host}${u.pathname}`;
+}
+
+/**
+ * A machine's own server as facts (`MachineReadiness.servers`, P13-2): `factsOfServer`, plus the
+ * address with no part that may hold a value and the names (never the values) of its variables or
+ * headers, enough to define it in the Library, where the machine's entry then replaces it by name.
+ */
+export function machineServerFacts(name: string, def: PlanServer): ServerFacts {
+  const f = factsOfServer(name, def);
+  const url = def.transport === 'stdio' ? undefined : bareUrl(def.url);
+  return { ...f, ...(url !== undefined ? { url } : {}), keys: Object.keys(def.transport === 'stdio' ? def.env : def.headers) };
 }
 
 /** Whether a tool server can serve, as an MCP client found it (P7-3, AC23): it lists its tools, it needs a sign-in (HTTP 401/403), it cannot be reached, or nobody checked it yet. */
@@ -258,7 +280,7 @@ export interface MachineDemand {
   }>;
 }
 
-export type GapKind = 'harness' | 'program' | 'sign-in' | 'transport' | 'secret' | 'server-program' | 'server-check' | 'secret-reach';
+export type GapKind = 'harness' | 'program' | 'sign-in' | 'transport' | 'secret' | 'server-program' | 'server-check' | 'secret-reach' | 'server-unlisted';
 
 /** One reason a version cannot run on this machine as it stands, with its fix. */
 export interface MachineGap {
@@ -395,4 +417,16 @@ export function pushWords(p: RunPush | undefined, secret?: string): string {
   if (secret === undefined) return `Can't push to ${p.origin}: no credential is granted, so a push there fails in git's own words`;
   const reach = p.secrets.find((s) => s.name === secret)?.reach;
   return `Can push to ${p.origin} as the token in ${secret}${reach !== undefined ? `, a token that reaches ${reach}` : ''}`;
+}
+
+/**
+ * P13-2 (ADR-0047): a server the machine defines (FLOWBENCH_ENGINE_SERVERS) that no Library plugin
+ * defines. The machine's entry only replaces a Library definition of the same name, so no step can
+ * be given it: a setup fault, said as one. `library` is every server name the Library's plugins define.
+ */
+export function unlistedServers(r: Pick<MachineReadiness, 'servers'>, library: Iterable<string>): MachineGap[] {
+  const known = new Set(library);
+  return r.servers
+    .filter((x) => !known.has(x.name))
+    .map((x) => ({ level: 'warning' as const, kind: 'server-unlisted' as const, server: x.name, message: `"${x.name}" is set on the engine but no Library plugin defines it, so no step can use it. Define it in the Library (Settings › Runs offers it), and the engine's entry replaces that definition when a step runs.` }));
 }

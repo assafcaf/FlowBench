@@ -5,7 +5,7 @@
  * working tree, and no other branch moves. The author is the person (as given, else as the
  * repository's own git settings hold them); the committer is FlowBench.
  */
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Author, Effect } from '@flowbench/contracts';
@@ -75,9 +75,11 @@ export async function installHarness(clone: string, source: string, q: InstallAs
     // a fresh checkout: only the effects are changes; -f, because a harness file may be one the repository ignores
     await gitOk(run, dir, ['add', '-A', '-f', '--', '.'], `Could not stage the harness in ${dir}`);
     // the effects say each file's mode; git takes it from the disk only where the file system keeps one
-    // (core.filemode is false on Windows), so the index gets it from the effects
+    // (core.filemode is false on Windows), so the index gets it from the effects; a file is named by the
+    // last effect on it, which a later remove may have taken away
+    const last = new Map(q.effects.map((e) => [e.path, e] as const));
     for (const [flag, mode] of [['+x', 'exec'], ['-x', 'plain']] as const) {
-      const paths = q.effects.flatMap((e) => (e.op === 'write' && e.mode === mode ? [e.path] : []));
+      const paths = [...last.values()].flatMap((e) => (e.op === 'write' && e.mode === mode && existsSync(join(dir, e.path)) ? [e.path] : []));
       if (paths.length) await gitOk(run, dir, ['update-index', `--chmod=${flag}`, '--', ...paths], `Could not set the harness's file modes in ${dir}`);
     }
     const staged = await run(dir, ['diff', '--cached', '--quiet']);

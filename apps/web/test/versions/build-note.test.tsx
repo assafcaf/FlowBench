@@ -26,7 +26,10 @@ describe('a version\'s build (ADR-0058)', () => {
     expect(decode(renderToStaticMarkup(<VerdictNote v={v} />))).toContain('title="v1 won\'t run yet: Agent "x" is gone."');
     const page = decode(renderToStaticMarkup(<VerdictNote v={v} full />));
     expect(page).toContain('v1 won\'t run yet: Agent "x" is gone.');
-    expect(page).toContain("today's compiler cannot build it. Publish it again to run it.");
+    expect(page).toContain("today's compiler cannot build it.");
+    // the act is a fix in a draft: the same document fails the same way, so never "publish again"
+    expect(page).toContain('Fix it in a draft and save a new version');
+    expect(page).not.toMatch(/publish it again/i);
     expect(renderToStaticMarkup(<BuildNote v={V} />)).toBe('');
   });
 });

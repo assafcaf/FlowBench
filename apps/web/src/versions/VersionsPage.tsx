@@ -187,7 +187,7 @@ export function VerdictNote({ v, full = false }: { v: SavedVersion; full?: boole
       <p>
         <Icon name="error" size={14} /> {why}
       </p>
-      {v.republish === 'build-missing' ? <p>It was published before builds were kept, and today's compiler cannot build it. Publish it again to run it.</p> : null}
+      {v.republish === 'build-missing' ? <p>It was published before builds were kept, and today's compiler cannot build it.</p> : null}
       {rest.length ? (
         <ul>
           {rest.map((p, i) => (
@@ -195,6 +195,7 @@ export function VerdictNote({ v, full = false }: { v: SavedVersion; full?: boole
           ))}
         </ul>
       ) : null}
+      <p>Fix it in a draft and save a new version: the same document fails the same way.</p>
     </div>
   );
 }

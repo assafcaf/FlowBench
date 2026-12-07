@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { methods, RequestError } from '@agentclientprotocol/sdk';
+import { methods, RequestError, type McpServer } from '@agentclientprotocol/sdk';
 import type { TurnCall } from '@flowbench/engine-node';
 import { describe, expect, it, vi } from 'vitest';
 import { signInMethods, signInHelp, usableSignIn, AUTH_REQUIRED_CODE, AgentCommand, AgentCommands, ServerDefs, acpRunner, agentEnv, envSetup, toolServersOf, agentsByHarness, harnessClash, canSteer, envRefsOf, fillVars, harnessOf, pickChoice, execExit, probeHarness, serverFacts, serversFor, turnError, type Exec, usesRole, type AcpRunnerOptions } from '../src/index.js';
@@ -558,12 +558,26 @@ describe('one harness\'s agent checked now (ADR-0046)', () => {
     const asked: unknown[] = [];
     const f = fake({ caps: { http: true } });
     const run = (state: 'reachable' | 'needs-sign-in') => acpRunner(options(f, { toolCheck: (spec) => (asked.push(spec), Promise.resolve({ state, ...(state === 'reachable' ? { tools: 1 } : { reason: 'it answers HTTP 401' }), at: 0 })) })).run(call(ctx(), { bindings: [{ capability: 'tracker', servers: ['web'] }] }));
-    await expect(run('needs-sign-in')).rejects.toThrow('The tool server "tracker" isn\'t usable: it needs a sign-in (it answers HTTP 401). Set its token in Settings › Runs (a server that signs in another way, such as OAuth, can\'t be used by runs yet), then Retry.');
+    await expect(run('needs-sign-in')).rejects.toThrow('The tool server "tracker" isn\'t usable: it needs a sign-in (it answers HTTP 401). Sign in to it, or set its token, in Settings › Runs, then Retry.');
     expect(f.log.news).toEqual([]);
     // the server checked is the one the agent would be given, values filled
     expect(asked).toEqual([{ type: 'http', name: 'tracker', url: 'https://tools.example/mcp', headers: [{ name: 'authorization', value: 'Bearer s3cr3t' }] }]);
     await expect(run('reachable')).resolves.toMatchObject({ stopReason: 'end_turn' });
     expect(f.log.news).toHaveLength(1);
+  });
+
+  it('a server is checked and given as signed in: the engine\'s token for its address, never one the check has not seen (ADR-0057)', async () => {
+    const asked: unknown[] = [];
+    const f = fake({ caps: { http: true } });
+    const signedIn = (spec: McpServer): Promise<McpServer> => Promise.resolve('type' in spec && spec.type === 'http' ? { ...spec, headers: [...spec.headers, { name: 'x-signed-in', value: 'yes' }] } : spec);
+    const run = (state: 'reachable' | 'needs-sign-in') => acpRunner(options(f, { signedIn, toolCheck: (spec) => (asked.push(spec), Promise.resolve({ state, ...(state === 'reachable' ? { tools: 1 } : { reason: 'it answers HTTP 401' }), at: 0 })) })).run(call(ctx(), { bindings: [{ capability: 'tracker', servers: ['web'] }] }));
+    // a sign-in that lapsed (or never finished) is a refused check: the step stops before its turn
+    await expect(run('needs-sign-in')).rejects.toThrow(/needs a sign-in/u);
+    expect(f.log.news).toEqual([]);
+    await expect(run('reachable')).resolves.toMatchObject({ stopReason: 'end_turn' });
+    const given = { type: 'http', name: 'tracker', url: 'https://tools.example/mcp', headers: [{ name: 'authorization', value: 'Bearer s3cr3t' }, { name: 'x-signed-in', value: 'yes' }] };
+    expect(asked).toEqual([given, given]);
+    expect(JSON.stringify(f.log.news)).toContain('x-signed-in');
   });
 
   it('a turn the agent refuses for want of a sign-in says so, and where to give it', async () => {

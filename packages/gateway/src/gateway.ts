@@ -19,6 +19,11 @@ import {
   type SecretWrite,
   type SetupHarness,
   type SetupView,
+  type OAuthCallback,
+  type OAuthFinished,
+  type OAuthForgotten,
+  type OAuthStart,
+  type OAuthStarted,
   type EventPage,
   type Me,
   type MyRun,
@@ -157,6 +162,21 @@ export class Gateway {
   /** GW18: one harness's agent or one secret written or removed, as the person. */
   engineSetupWrite(kind: 'harnesses' | 'secrets', name: string, body: SetupHarness | SecretWrite | undefined): Promise<Result<SetupView>> {
     return this.d.engine.setupWrite(kind, name, body);
+  }
+
+  /** ADR-0057: a person starts a tool server's sign-in; the engine answers the address they open. */
+  engineSignInStart(s: OAuthStart): Promise<Result<OAuthStarted>> {
+    return this.d.engine.oauthStart(s);
+  }
+
+  /** ADR-0057: the browser's return from a sign-in, which carries no session: the engine refuses a `state` it did not make. */
+  engineSignInFinish(c: OAuthCallback): Promise<Result<OAuthFinished>> {
+    return this.d.engine.oauthCallback(c);
+  }
+
+  /** ADR-0057: a person forgets a server's sign-in. */
+  engineSignInForget(url: string): Promise<Result<OAuthForgotten>> {
+    return this.d.engine.oauthForget(url);
   }
 
   /* ─────────── runs (GW4, GW5, GW6) ─────────── */

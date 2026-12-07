@@ -3,6 +3,7 @@ export * from './process.js';
 export * from './git.js';
 export * from './workspace.js';
 export * from './clone.js';
+export * from './push.js';
 export { runFilesOn, holdRunFiles } from './runfiles.js';
 export * from './install.js';
 export * from './script.js';

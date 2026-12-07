@@ -141,7 +141,7 @@ export const planLaunch = async (body: { project: string; workflow: string; vers
 /** What `POST /runs/launch` answered: started, stopped at a stage, or the repo changed (409, a new plan). */
 export type LaunchAnswer = { ok: true; rid: string } | { ok: false; error: string; steps?: LaunchStep[]; plan?: LaunchPlan };
 
-export async function launch(body: { token: string; inputs: Record<string, string>; command?: string; settings?: Record<string, string> }, f: Fetch = fetch): Promise<LaunchAnswer> {
+export async function launch(body: { token: string; inputs: Record<string, string>; command?: string; settings?: Record<string, string>; push?: string }, f: Fetch = fetch): Promise<LaunchAnswer> {
   const r = await reach(`${LAUNCH}/launch`, viaDoor(post(body)), f, NO_ANSWER);
   let j: { ok?: boolean; rid?: string; error?: string; message?: string; steps?: LaunchStep[]; plan?: LaunchPlan } | undefined;
   try {

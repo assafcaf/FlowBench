@@ -184,7 +184,7 @@ async function frontOf(engineUrl: string, front: EngineFront): Promise<{ url: st
   };
 }
 
-export async function world(o: { hold?: boolean; registry?: TableRegistry; library?: LibraryPort; compiler?: CompilerPort; repo?: { dir: string; base: string }; gateway?: Partial<GatewayConfig>; timers?: Array<() => void>; assistantToken?: string; launcherKey?: string; engineFront?: EngineFront; pending?: () => string | undefined; picks?: Array<{ project: string; repo: string; picks: Array<{ capability: string; plugin: string }>; values?: Array<{ name: string; value: string }> }> } = {}): Promise<World> {
+export async function world(o: { hold?: boolean; registry?: TableRegistry; library?: LibraryPort; compiler?: CompilerPort; repo?: { dir: string; base: string }; gateway?: Partial<GatewayConfig>; timers?: Array<() => void>; assistantToken?: string; launcherKey?: string; engineFront?: EngineFront; pending?: () => string | undefined; picks?: Array<{ project: string; repo: string; picks: Array<{ capability: string; plugin: string }>; values?: Array<{ name: string; value: string }> }>; signInFetch?: SignInFetch } = {}): Promise<World> {
   const c = o.repo ?? clone();
   const data = tmp();
   const engineCfg: EngineConfig = {
@@ -228,6 +228,8 @@ export async function world(o: { hold?: boolean; registry?: TableRegistry; libra
         programFound: () => Promise.resolve(true),
         cwd: join(data, 'engine', 'readiness'),
         now: () => new Date(Date.UTC(2026, 11, 2, 10)).toISOString(),
+        // ADR-0057: a sign-in reaches no real provider from a test
+        fetchFn: o.signInFetch ?? (() => Promise.reject(new Error('no network in tests'))),
       }),
     },
   );
@@ -283,6 +285,28 @@ export async function world(o: { hold?: boolean; registry?: TableRegistry; libra
       await front?.close();
       await engine.close();
     },
+  };
+}
+
+export type SignInFetch = (url: string | URL, init?: RequestInit) => Promise<Response>;
+
+/**
+ * A provider for a remote server's sign-in (ADR-0057), answered in memory: its authorization server
+ * sits at the server's own origin (no resource metadata), lets a client register, and gives
+ * `access-1` for the code `good-code`.
+ */
+export function oauthProvider(origin = 'https://mcp.tracker.example'): SignInFetch {
+  const json = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  return (input, init) => {
+    const u = new URL(String(input));
+    if (u.origin !== origin) return Promise.resolve(new Response('not here', { status: 404 }));
+    if (u.pathname.startsWith('/.well-known/oauth-authorization-server'))
+      return Promise.resolve(json({ issuer: origin, authorization_endpoint: `${origin}/authorize`, token_endpoint: `${origin}/token`, registration_endpoint: `${origin}/register`, response_types_supported: ['code'], code_challenge_methods_supported: ['S256'] }));
+    const sent = init?.body;
+    const body = sent instanceof URLSearchParams ? sent.toString() : typeof sent === 'string' ? sent : '';
+    if (u.pathname === '/register') return Promise.resolve(json({ ...(JSON.parse(body) as object), client_id: 'client-1', token_endpoint_auth_method: 'none' }, 201));
+    if (u.pathname === '/token') return Promise.resolve(new URLSearchParams(body).get('code') === 'good-code' ? json({ access_token: 'access-1', token_type: 'Bearer', expires_in: 3600 }) : json({ error: 'invalid_grant' }, 400));
+    return Promise.resolve(new Response('not here', { status: 404 }));
   };
 }
 

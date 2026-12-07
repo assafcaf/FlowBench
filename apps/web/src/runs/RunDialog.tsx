@@ -15,8 +15,8 @@ import type { Slug, WorkflowFile } from '@flowbench/schema';
 import { Button, Segmented } from '../ui/controls';
 import { Icon } from '../ui/Icon';
 import { currentWorkflow, useEditor } from '../store/editor';
-import { useProjects } from '../store/projects';
-import { useVersions } from '../store/versions';
+import { republishVersion, useProjects } from '../store/projects';
+import { draftToFix, useVersions } from '../store/versions';
 import { href, runHref } from '../store/route';
 import { useDraftChanges } from '../claude/draft';
 import { compileDoc, KIT, shortHash } from '../preview/compile';
@@ -25,7 +25,7 @@ import { Dialog } from './FileViewer';
 import { ACT_LABEL, commandsOf, pendingSteps, primaryLabel, repoNameProblem, runBlocker, runTitle, settingsMissing, startFromOf, startRunsOf, startsFromText } from './dialogModel';
 import { rowTitle } from './history';
 import { usePending } from '../shell/pending';
-import { CredentialList, DialogNote, Said, StageRow } from './LaunchRows';
+import { CredentialList, DialogNote, PushRow, Said, StageRow } from './LaunchRows';
 import type { LaunchAct } from './api';
 import { useFolders } from './useFolders';
 import { AddInFolder } from './AddInFolder';
@@ -74,6 +74,8 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [cmd, setCmd] = useState(commands[0]?.command);
   const [inputs, setInputs] = useState<Record<string, string>>({});
+  // ADR-0048 amendment 5: the push credential the person grants; none until they pick one
+  const [pushAs, setPushAs] = useState<string | undefined>(undefined);
   const { lookAgain, picks, folders, canAdd, addHow, place, creating, setCreating, adding, addNote, loadErr, path, setPath, fixing, fixNote, stateOf, fix, addExisting, changePlace, create, into, clones, adder, setAdder, addIn, dismiss } = useFolders({ project, ...(folder ? { folder } : {}) });
   // the server's name rule for a new repository, checked as you type
   const taken = useMemo(() => (folders ?? []).map((f) => f.name), [folders]);
@@ -105,8 +107,26 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
   const act = (a: LaunchAct) => {
     if (a === 'look') return void look();
     if (a === 'replace') return void replaceFiles();
+    if (a === 'republish') return void again();
+    // ADR-0058, P7-2: the version opens as a draft to fix (a draft already open stays as it is)
+    if (a === 'draft') draftToFix(version.n);
     onClose();
     location.hash = a === 'settings' ? href({ screen: 'settings' }) : href({ screen: 'workflow', workflow }, project);
+  };
+
+  // ADR-0058, P7-2: the version published again as the next one; the dialog then runs that one, so Check plans again
+  const latest = useVersions()[0]?.n ?? version.n;
+  const [publishing, setPublishing] = useState(false);
+  const again = async () => {
+    setPublishing(true);
+    try {
+      const v = await republishVersion(version.n);
+      setNote({ text: `Published again as v${String(v.n)}, the same workflow built by today's compiler.` });
+    } catch (e) {
+      setNote({ text: e instanceof Error ? e.message : `v${String(version.n)} was not published again.`, act: 'look' });
+    } finally {
+      setPublishing(false);
+    }
   };
 
   const steps = phase === 'launching' ? planned : pendingSteps(planned, waiting);
@@ -122,7 +142,8 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
     if (missing.length) return setNote({ text: `Write ${missing.map((m) => m.label).join(', ')} first.` });
     if (unset.length) return setNote({ text: `Fill in ${unset.join(', ')} first.` });
     const given = Object.fromEntries((plan.settings ?? []).map((x) => [x.name, settingValue(x, settings)]));
-    await start(plan, { inputs, ...(command ? { command: command.command } : {}), ...(plan.settings?.length ? { settings: given } : {}) });
+    const grant = pushAs !== undefined && plan.push?.secrets.some((x) => x.name === pushAs) ? pushAs : undefined;
+    await start(plan, { inputs, ...(command ? { command: command.command } : {}), ...(plan.settings?.length ? { settings: given } : {}), ...(grant !== undefined ? { push: grant } : {}) });
   };
 
   const label = phase === 'failed' || !plan ? 'Look again' : primaryLabel(plan);
@@ -350,11 +371,12 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
           ) : (
             <ol className="x-stages">
               {steps.map((s) => (
-                <StageRow key={s.stage} s={s} {...(phase !== 'launching' ? { onAct: act, busy: planning } : {})} />
+                <StageRow key={s.stage} s={s} labels={{ republish: `Publish again as v${String(latest + 1)}` }} {...(phase !== 'launching' ? { onAct: act, busy: planning || publishing } : {})} />
               ))}
             </ol>
           )}
           {plan?.credentials ? <CredentialList credentials={plan.credentials} /> : null}
+          {plan ? <PushRow push={plan.push} secret={pushAs !== undefined && plan.push?.secrets.some((x) => x.name === pushAs) ? pushAs : undefined} onPick={setPushAs} disabled={phase === 'launching'} /> : null}
         </section>
       ) : null}
       {note ? <DialogNote note={note} onAct={act} busy={planning} /> : null}

@@ -19,6 +19,11 @@ import {
   type SecretWrite,
   type SetupHarness,
   type SetupView,
+  type OAuthCallback,
+  type OAuthFinished,
+  type OAuthForgotten,
+  type OAuthStart,
+  type OAuthStarted,
   type EventPage,
   type Me,
   type MyRun,
@@ -157,6 +162,21 @@ export class Gateway {
   /** GW18: one harness's agent or one secret written or removed, as the person. */
   engineSetupWrite(kind: 'harnesses' | 'secrets', name: string, body: SetupHarness | SecretWrite | undefined): Promise<Result<SetupView>> {
     return this.d.engine.setupWrite(kind, name, body);
+  }
+
+  /** ADR-0057: a person starts a tool server's sign-in; the engine answers the address they open. */
+  engineSignInStart(s: OAuthStart): Promise<Result<OAuthStarted>> {
+    return this.d.engine.oauthStart(s);
+  }
+
+  /** ADR-0057: the browser's return from a sign-in, which carries no session: the engine refuses a `state` it did not make. */
+  engineSignInFinish(c: OAuthCallback): Promise<Result<OAuthFinished>> {
+    return this.d.engine.oauthCallback(c);
+  }
+
+  /** ADR-0057: a person forgets a server's sign-in. */
+  engineSignInForget(url: string): Promise<Result<OAuthForgotten>> {
+    return this.d.engine.oauthForget(url);
   }
 
   /* ─────────── runs (GW4, GW5, GW6) ─────────── */
@@ -321,6 +341,8 @@ export class Gateway {
         ...(req.restartOf !== undefined ? { restartOf: req.restartOf } : {}),
         ...(req.continues !== undefined ? { continues: req.continues } : {}),
         ...(dress !== undefined ? { dress } : {}),
+        // ADR-0048 amendment 5: the grant by its secret's name; the engine reads the origin itself
+        ...(req.push !== undefined ? { push: { secret: req.push.secret } } : {}),
       },
     });
   }
@@ -336,7 +358,7 @@ export class Gateway {
     if (plan.value.plan.workflows[workflow]?.isRoot !== true) return fail('invalid', `${req.project} v${String(req.version)} cannot start "${workflow}" on its own.`);
     const check = (hooked?: string[]) => this.d.engine.check({ repo: req.repo, project: req.project, plan: plan.value.plan, bindings: req.bindings, ...(hooked !== undefined ? { hooked } : {}), ...(req.continues !== undefined ? { continues: req.continues } : {}) });
     // ADR-0047 amendment 1: what the person consents to by starting, as the engine reads it; P17-1: the picks and setting values kept for this project and repository
-    const consent = (a: StartCheckAnswer) => ({ ...(a.credentials !== undefined ? { credentials: a.credentials } : {}), ...(a.repository !== undefined ? { repository: a.repository } : {}), ...(a.picks !== undefined ? { picks: a.picks } : {}), ...(a.values !== undefined ? { values: a.values } : {}) });
+    const consent = (a: StartCheckAnswer) => ({ ...(a.credentials !== undefined ? { credentials: a.credentials } : {}), ...(a.repository !== undefined ? { repository: a.repository } : {}), ...(a.push !== undefined ? { push: a.push } : {}), ...(a.picks !== undefined ? { picks: a.picks } : {}), ...(a.values !== undefined ? { values: a.values } : {}) });
     if (this.d.compiler === undefined) {
       const checked = await check();
       return checked.ok ? ok({ ok: checked.value.problems.length === 0, problems: checked.value.problems, ...consent(checked.value) }) : checked;

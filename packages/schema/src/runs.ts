@@ -292,7 +292,8 @@ export type StageState = 'todo' | 'running' | 'done' | 'skip' | 'failed';
  * plans again, `replace` plans again running on the workflow's version of the conflicting files,
  * `workflow` opens the workflow's editor, `settings` opens Settings › Runs.
  */
-export type LaunchAct = 'look' | 'replace' | 'workflow' | 'settings';
+/** What a stage's fix does (QA P5-4): `draft` opens the version as a draft, `republish` publishes it again as the next version (ADR-0058, P7-2). */
+export type LaunchAct = 'look' | 'replace' | 'workflow' | 'settings' | 'draft' | 'republish';
 export interface LaunchStep {
   stage: LaunchStage; state: StageState; text: string; output?: string;
   /** What the person does about a failed stage, and the action that does it. */
@@ -338,6 +339,12 @@ export interface LaunchPlan {
   credentials?: Array<{ server: string; usedBy: string; secrets: Array<{ name: string; reach?: string }>; limitedTo?: string }>;
   /** The run's repository as its host names it (`owner/name`), from the origin of the repository its branch is made in. */
   repository?: string;
+  /**
+   * ADR-0048 amendment 5: where the run can push (its repository's origin) and the machine secrets
+   * the person can grant for it (`host`: the host a credential is asked for; absent where git asks
+   * none). Absent: the repository has no origin. The start carries the one picked, by name.
+   */
+  push?: { origin: string; host?: string; secrets: Array<{ name: string; reach?: string }> };
   steps: LaunchStep[];     // the three, in order; one 'failed' = cannot run
   ok: boolean;             // no failed step
   /** Continue a run on this version (docs/runs-update.md): what carries over. */

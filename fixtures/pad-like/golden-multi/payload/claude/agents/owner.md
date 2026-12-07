@@ -6,12 +6,6 @@ model: sonnet
 maxTurns: 60
 memory: project
 isolation: worktree
-hooks:
-  PreToolUse:
-    - matcher: Edit|Write
-      hooks:
-        - type: command
-          command: cwd="$(tr -d '\n' | grep -o '"cwd"[[:space:]]*:[[:space:]]*"[^"]*"' | head -n 1 | sed 's/^"cwd"[[:space:]]*:[[:space:]]*"//; s/"$//')"; [ -d "$cwd" ] || cwd="$PWD"; export FLOWBENCH_CWD="$cwd"; cd "$cwd"; bash "$CLAUDE_PROJECT_DIR/.flowbench/scripts/no-main-branch.sh" >&2 || exit 2
 ---
 You own one task. Change only the files your task owns; if you need another file, report BLOCKED and say which.
 

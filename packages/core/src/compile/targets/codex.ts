@@ -1,19 +1,18 @@
 /**
  * Codex CLI (docs/research/harness-targets.md §2): `agents/openai.yaml` beside each manual
  * library skill (no implicit invocation),
- * `.codex/rules/flowbench.rules` from the Bash permissions, and `.codex/hooks.json` for agent
- * hooks, scoped to the agent by FLOWBENCH_AGENT. Roles, skills and AGENTS.md are the shared
- * exec layer (shared.ts).
+ * `.codex/rules/flowbench.rules` from the Bash permissions. No hooks: Codex runs none in an
+ * engine run (they wait for a review in its own app), so an agent with hooks does not compile for
+ * it (T10, QA P15-5). Roles, skills and AGENTS.md are the shared exec layer (shared.ts).
  */
 import type { FileEntry } from '@flowbench/schema';
 import { LineWriter } from '../../text/index.js';
-import { entryOf, tag, writeJson } from '../files.js';
+import { entryOf } from '../files.js';
 import type { Perms } from '../perms.js';
 import { O, type Model } from '../model.js';
 import { HARNESS_DENY } from '../fbsh.js';
-import { scriptFile } from '../paths.js';
-import { CODEX_BUILTIN_SKILLS, CODEX_HOOK_EVENTS } from './caps.js';
-import { bashPrefix, shq } from './exec.js';
+import { CODEX_BUILTIN_SKILLS } from './caps.js';
+import { bashPrefix } from './exec.js';
 import { AGENTS_SKILLS } from './shared.js';
 import type { TargetAdapter } from './types.js';
 
@@ -40,24 +39,6 @@ export function codexRules(m: Model, p: Perms): FileEntry {
   return entryOf('payload/codex/rules/flowbench.rules', w);
 }
 
-/** The platform's launch wrapper around an agent's hook script (`agent` already shell-quoted): runs it only while that agent's step runs. */
-export const codexHookCommand = (agent: string, runtime: string, script: string): string =>
-  `[ "\${FLOWBENCH_AGENT:-}" = ${agent} ] || exit 0; ` + `top="$(git rev-parse --show-toplevel)"; export FLOWBENCH_CWD="$PWD"; ${runtime} "$top/${script}" >&2 || exit 2`;
-
-/** `.codex/hooks.json` (json-merge): each agent hook, run only while that agent's step runs. */
-export function codexHooks(m: Model): FileEntry | undefined {
-  const out: Record<string, unknown[]> = {};
-  for (const a of m.usedAgents)
-    for (const h of a.hooks ?? []) {
-      const s = m.scripts.get(h.script);
-      if (!s || !CODEX_HOOK_EVENTS.includes(h.event)) continue;
-      const command = codexHookCommand(shq(m.agentName(a.name)), s.runtime, scriptFile(s));
-      (out[h.event] ??= []).push(tag({ ...(h.matcher ? { matcher: h.matcher } : {}), hooks: [{ type: 'command', command }] }, O.ent('agent', a.name, 'hooks')));
-    }
-  if (!Object.keys(out).length) return undefined;
-  return entryOf('payload/codex-hooks.json', writeJson(new LineWriter(), { hooks: out }, O.compiler('codex-hooks')));
-}
-
 /** `agents/openai.yaml` beside a skill: Codex starts it only when it is named (`$name`). */
 const explicitOnly = (skill: string, o = O.compiler('codex-skill')) =>
   entryOf(`${AGENTS_SKILLS}/${skill}/agents/openai.yaml`, new LineWriter().add('policy:', o).add('  allow_implicit_invocation: false', o));
@@ -69,11 +50,9 @@ export const codex: TargetAdapter = {
     const files: FileEntry[] = [];
     for (const k of m.usedSkills) if (k.invocation === 'manual') files.push(explicitOnly(m.ns + k.name, O.ent('skill', k.name, 'invocation')));
     files.push(codexRules(m, ctx.perms));
-    const hooks = codexHooks(m);
-    if (hooks) files.push(hooks);
     return files;
   },
   check: () => [],
-  readme: 'Codex CLI: the agents\' roles (`.flowbench/agents/`), `.agents/skills/`, `.codex/rules/flowbench.rules` and `.codex/hooks.json`.',
+  readme: 'Codex CLI: the agents\' roles (`.flowbench/agents/`), `.agents/skills/` and `.codex/rules/flowbench.rules`.',
   builtins: { agents: [], commands: CODEX_BUILTIN_SKILLS },
 };

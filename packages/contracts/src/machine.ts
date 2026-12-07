@@ -37,6 +37,25 @@ export type SetupSource = z.infer<typeof SetupSource>;
 export const ToolServers = z.enum(['none', 'stdio', 'http']);
 export type ToolServers = z.infer<typeof ToolServers>;
 
+/**
+ * Whether a harness's agent runs the harness's own hooks in an engine run, where nobody sits at it
+ * (QA P15-5): `enforced`, or `none` (it skips them, so a rule kept by a hook does not hold there).
+ */
+export const HookEnforcement = z.enum(['enforced', 'none']);
+export type HookEnforcement = z.infer<typeof HookEnforcement>;
+
+/**
+ * What each harness FlowBench compiles for does with its hooks in an engine run, as
+ * tests/docker/harnesses.ts proves in the shipped image with a real tool call per harness: a
+ * compiled deny hook blocks it on Claude Code and Pi, and codex-acp 0.16.0 runs no hook at all
+ * (Codex runs a hook only after a person reviewed it in its own app). A change here goes with that
+ * test, never before it.
+ */
+export const HOOKS_HEADLESS: Readonly<Record<string, HookEnforcement>> = { claude: 'enforced', pi: 'enforced', codex: 'none' };
+
+/** What `harness` does with its hooks in an engine run; undefined for a harness not proven either way. */
+export const hooksOn = (harness: string): HookEnforcement | undefined => (Object.hasOwn(HOOKS_HEADLESS, harness) ? HOOKS_HEADLESS[harness] : undefined);
+
 /** One harness's agent on this machine, as last checked. */
 export const HarnessReadiness = z.strictObject({
   harness: HarnessId,
@@ -54,6 +73,8 @@ export const HarnessReadiness = z.strictObject({
   toolServers: ToolServers.optional(),
   /** The slots its configuration maps to the step's folder besides `${FLOWBENCH_STEP_DIR}` (Claude Code: `CLAUDE_PROJECT_DIR`), so a plugin written for that harness works. */
   folderSlots: z.array(SecretName).max(20).optional(),
+  /** Whether it runs the harness's hooks in an engine run (`HOOKS_HEADLESS`); absent for a harness not proven either way. */
+  hooks: HookEnforcement.optional(),
   /** The sign-in methods it names (ACP `authMethods`), by id. */
   authMethods: z.array(z.string().max(200)).max(20),
   signIn: SignInState,

@@ -14,7 +14,7 @@ import type {
   WorkflowFile,
 } from '@flowbench/schema';
 import { filePorts, fileGraph, withStepNames, type FileGraph, type StepPorts, type WorkflowGraph } from '../graph/index.js';
-import type { ToolServers } from '@flowbench/contracts';
+import type { HookEnforcement, ToolServers } from '@flowbench/contracts';
 import { RULES } from './rules.js';
 
 const firstBy = <T extends { name: string }>(xs: T[]) => {
@@ -53,10 +53,14 @@ export class Ctx {
   /** ADR-0047: what tool servers each harness takes on the machine checked against, when there is one (its readiness). */
   readonly machineToolServers: ReadonlyMap<string, ToolServers>;
 
-  constructor(input: WorkflowFile, opts: { targets?: readonly string[]; machine?: { readiness: { harnesses: ReadonlyArray<{ harness: string; toolServers?: ToolServers | undefined }> } } } = {}) {
+  /** QA P15-5: whether each harness runs its hooks in an engine run on the machine checked against, when there is one (its readiness). */
+  readonly machineHooks: ReadonlyMap<string, HookEnforcement>;
+
+  constructor(input: WorkflowFile, opts: { targets?: readonly string[]; machine?: { readiness: { harnesses: ReadonlyArray<{ harness: string; toolServers?: ToolServers | undefined; hooks?: HookEnforcement | undefined }> } } } = {}) {
     const file = withStepNames(input);
     this.file = file;
     this.machineToolServers = new Map((opts.machine?.readiness.harnesses ?? []).flatMap((h) => (h.toolServers === undefined ? [] : [[h.harness, h.toolServers] as const])));
+    this.machineHooks = new Map((opts.machine?.readiness.harnesses ?? []).flatMap((h) => (h.hooks === undefined ? [] : [[h.harness, h.hooks] as const])));
     this.targetIds = targetConfigs(file, opts.targets).map((t) => t.id);
     this.listedTargets = opts.targets?.length ? opts.targets.length : Math.max(1, file.harness.targets?.length ?? 0);
     const lib = file.library;

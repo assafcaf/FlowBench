@@ -8,12 +8,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compile } from '../../src/index.js';
 import { bashPrefix, modelFor } from '../../src/compile/targets/exec.js';
-import { COMPILER_VERSION, KIT_STUB } from '../kit-stub.js';
+import { COMPILER_VERSION, KIT_STUB, forTargets } from '../kit-stub.js';
 import { must } from '../../src/fault.js';
 
 const SRC = JSON.parse(readFileSync(fileURLToPath(new URL('../../../../fixtures/pad-like/workflow.targets.json', import.meta.url)), 'utf8')) as unknown;
 const tree = (targets: string[]) => {
-  const r = compile(SRC, { kit: KIT_STUB, compilerVersion: COMPILER_VERSION, targets });
+  const r = compile(forTargets(SRC, targets), { kit: KIT_STUB, compilerVersion: COMPILER_VERSION, targets });
   if (!r.ok) throw new Error(JSON.stringify(r.diagnostics));
   return must(r.tree, 'r.tree');
 };

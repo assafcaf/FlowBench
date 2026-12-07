@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { RUN_PLAN_FORMAT, compile, runPlan, type PlanStep, type RunPlan } from '../../src/index.js';
-import { COMPILER_VERSION, KIT_STUB } from '../kit-stub.js';
+import { COMPILER_VERSION, KIT_STUB, forTargets } from '../kit-stub.js';
 import { checkRunPlan, type RunPlanContract } from '@flowbench/contracts';
 import { must } from '../../src/fault.js';
 
@@ -54,7 +54,7 @@ describe('no words of our own (docs/engine.md)', () => {
 
   it('every agent file carries its definition only: no platform protocol, whichever target', () => {
     for (const targets of [['claude'], ['codex'], ['pi']] as const) {
-      const r = compile(SRC, { kit: KIT_STUB, compilerVersion: COMPILER_VERSION, targets: [...targets] });
+      const r = compile(forTargets(SRC, targets), { kit: KIT_STUB, compilerVersion: COMPILER_VERSION, targets: [...targets] });
       if (!r.ok) throw new Error(JSON.stringify(r.diagnostics));
       const agents = must(r.tree, 'r.tree').files.filter((f) => /^payload\/(claude\/agents|flowbench\/agents)\//.test(f.path));
       expect(agents.length).toBeGreaterThan(2);
@@ -70,7 +70,7 @@ describe('no words of our own (docs/engine.md)', () => {
     must(src.library.rules.find((r) => r.name === 'tests-first'), 'tests-first').text += ' Run {{test_command}} first.';
     const files = new Map<string, string>();
     for (const targets of [['claude'], ['codex'], ['pi']] as const) {
-      const r = compile(src, { kit: KIT_STUB, compilerVersion: COMPILER_VERSION, targets: [...targets] });
+      const r = compile(forTargets(src, targets), { kit: KIT_STUB, compilerVersion: COMPILER_VERSION, targets: [...targets] });
       if (!r.ok) throw new Error(JSON.stringify(r.diagnostics));
       for (const f of must(r.tree, 'r.tree').files) if (f.target) files.set(f.target, f.content);
       const defs = must(r.tree, 'r.tree').files.filter((f) => /^payload\/(claude\/agents|claude\/skills|agents\/skills|flowbench\/agents|flowbench\/rules)\//.test(f.path));

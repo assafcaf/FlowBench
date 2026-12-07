@@ -1,6 +1,6 @@
 {
   "compiler": "@flowbench/core 0.1.0 · kit 0.7.0",
-  "harness": "sha256:85388aae124355043be2c8b3a05dc4f36f1211068e2acd1a4ef74152286bbbd2",
+  "harness": "sha256:6eb6443e91bf2e69fe330832ef0cfc4ceac69799b3aeedf5be35ce0259945711",
   "source": "sha256:b482670f473ce0c4a43d550f07dd1ce07f33c0548d330beee46ac2086108fd93",
   "targets": [
     "claude"
@@ -40,7 +40,7 @@
       "path": "harness.lock.json",
       "policy": "harness-only",
       "mode": "644",
-      "sha256": "46560513c387b412c237cf9690a188ab073b96970037f4b63ce5fcf6361ca493"
+      "sha256": "a69866b4a13219d890246431d1edfbb72ea1e8d77a5a203d0f719adf101cedf8"
     },
     {
       "path": "install.sh",
@@ -58,14 +58,14 @@
       "path": "origins.json",
       "policy": "harness-only",
       "mode": "644",
-      "sha256": "60bbf031c1c267a3901394809380006a61df04581007f85b5a294c35d1b9ec86"
+      "sha256": "6eb02f6c99ca6f0b61f6dac78872c612766826660849f9b1ff11a5de1330531d"
     },
     {
       "path": "payload/claude/agents/owner.md",
       "target": ".claude/agents/owner.md",
       "policy": "managed",
       "mode": "644",
-      "sha256": "8b61fd1e1c6b27c531fad2a1f33992f3bb194ac1188a88f57549102e3a4b0729"
+      "sha256": "2aceded729a7d2f5f0bacd797337b2968da889c8a8624992beae55c7140e65d1"
     },
     {
       "path": "payload/claude/agents/planner.md",
@@ -115,6 +115,13 @@
       "policy": "managed",
       "mode": "644",
       "sha256": "ccfa9e50247a8e20c89f91373b54894d1db7dec6c3694e315bb1da63016b842b"
+    },
+    {
+      "path": "payload/flowbench/bin/claude-hook.mjs",
+      "target": ".flowbench/bin/claude-hook.mjs",
+      "policy": "managed",
+      "mode": "644",
+      "sha256": "1fe0f88099b38de5a10d78112ef3f1448a527cede8d0d65f3885f4f65e71a1ad"
     },
     {
       "path": "payload/flowbench/bin/fb.sh",
@@ -198,7 +205,7 @@
       "target": ".claude/settings.json",
       "policy": "json-merge",
       "mode": "644",
-      "sha256": "dc6c693c841b00d9197475c2c08fecd32fd60d6a029a15e8126fe78a117de942"
+      "sha256": "4b3f05171c2596c9f8c959aaa51f9da2b5a923b86a7588fda6af630ab7517b19"
     },
     {
       "path": "uninstall.sh",

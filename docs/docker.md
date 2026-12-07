@@ -138,6 +138,9 @@ The agent's model for that harness comes from its `models` (e.g. `{"codex": "gpt
 step and lists what it offers. Codex runs with its own sandbox off (`mode: full-access`): the
 container is the sandbox, and Codex's sandbox needs bubblewrap, which the image does not carry.
 Pi cannot be given tool servers yet, so a step with needs cannot run on Pi (compile error T9).
+Codex runs no hooks in a run (it runs one only after a person reviewed it in its own app), so an
+agent with hooks cannot run on Codex (compile error T10): keep such a rule as a permission, which
+Codex's `.codex/rules` enforce, or run that agent on Claude Code or Pi.
 
 A run whose agents need a harness the engine does not run is refused in the Run dialog and at
 start, naming the setting. To change the commands, set `FLOWBENCH_ENGINE_AGENTS` in `.env` (a JSON

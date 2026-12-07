@@ -7,8 +7,10 @@
  * Compiler checks it again).
  *
  * What is replaced, by author (build.ts): the kit's files; the line files; the compiler and kit
- * names in the manifests and the lock; the platform's own deny rules in Claude's settings; the Pi
- * guard's code around its `export const` lines; Codex's launch wrapper around each agent hook.
+ * names in the manifests and the lock; the platform's own deny rules in Claude's settings and its
+ * hook runner (`claude-hook.mjs`) with the calls of it there; the Pi guard's code around its
+ * `export const` lines. Codex's hooks file of older releases is left as the build has it: this
+ * release emits none (Codex hooks are refused) and has no wrapper of its own to put around them.
  */
 import type { FileEntry, FileTree, KitFiles } from '@flowbench/schema';
 import { LineWriter } from '../text/index.js';
@@ -16,19 +18,20 @@ import { byPath, entryOf, treeHash } from './files.js';
 import { HARNESS_DENY } from './fbsh.js';
 import { emitGitattributes, emitGitignore } from './meta.js';
 import { O } from './model.js';
-import { codexHookCommand } from './targets/codex.js';
+import { HOOK_RUNNER, HOOK_RUNNER_PATH } from './hookrunner.js';
+import { SESSION_RECORDER, hookCommand, hookOf } from './perms.js';
 import { GUARD_HEAD } from './targets/pi.js';
 import { GUARD_BODY } from './targets/pi-guard.generated.js';
 
 const MANIFESTS = ['manifest.json', 'payload/flowbench/manifest.json'];
 const SETTINGS = 'payload/settings.json';
 const PI_GUARD = 'payload/pi/extensions/flowbench-guard.ts';
-const CODEX_HOOKS = 'payload/codex-hooks.json';
+const RUNNER = `payload/${HOOK_RUNNER_PATH.slice(1)}`;
 const LOCK = 'harness.lock.json';
 const GITIGNORE = 'payload/gitignore.lines';
 const GITATTRIBUTES = 'payload/gitattributes.lines';
-/** The wrapper's shape, any release: the agent (shell-quoted), the runtime and the script it runs. */
-const CODEX_WRAPPED = /^\[ "\$\{FLOWBENCH_AGENT:-\}" = (.+?) \] \|\| exit 0; .*; (\S+) "\$top\/([^"]+)" >&2 \|\| exit 2$/;
+/** A session recorder of any release: the runner's `session` call. */
+const RECORDER = /claude-hook\.mjs" session$/;
 
 export interface Today {
   kit: KitFiles;
@@ -55,15 +58,34 @@ function manifest(f: FileEntry, today: Today): FileEntry {
   return text(f.path, json({ ...o, harness: { ...h, compilerVersion: today.compilerVersion, kitVersion: today.kit.version } }));
 }
 
-/** Claude's settings with today's platform deny rules: today's first, as the compiler writes them, then the workflow's own in their order. */
+/** Claude's hooks with today's runner calls: each agent hook a release wrote as a runner call, and the
+ *  runner's session recorder, as today writes them; any other hook (the repo's own) as it is. */
+function hooks(v: unknown): unknown {
+  const o = record(v);
+  if (o === undefined) return v;
+  const call = (h: unknown): unknown => {
+    const r = record(h);
+    if (r === undefined || typeof r['command'] !== 'string') return h;
+    const own = hookOf(r['command']);
+    if (own) return { ...r, command: hookCommand(own.agent, own.runtime, own.script) };
+    return RECORDER.test(r['command']) ? { ...r, command: SESSION_RECORDER } : h;
+  };
+  return Object.fromEntries(Object.entries(o).map(([event, entries]) => [event, Array.isArray(entries) ? entries.map((e: unknown) => { const r = record(e); return r && Array.isArray(r['hooks']) ? { ...r, hooks: r['hooks'].map(call) } : e; }) : entries]));
+}
+
+/** Claude's settings with today's platform part: its deny rules first, as the compiler writes them,
+ *  then the workflow's own in their order; its hook runner calls as today writes them. */
 function settings(f: FileEntry): FileEntry {
   const o = parsed(f.content);
-  const p = record(o?.['permissions']);
-  if (o === undefined || p === undefined || !Array.isArray(p['deny'])) return f;
-  const deny: unknown[] = p['deny'];
-  if (HARNESS_DENY.every((r) => deny.includes(r))) return f;
-  const own = deny.filter((r) => !(typeof r === 'string' && HARNESS_DENY.includes(r)));
-  return text(f.path, json({ ...o, permissions: { ...p, deny: [...HARNESS_DENY, ...own] } }));
+  if (o === undefined) return f;
+  const p = record(o['permissions']);
+  const deny: unknown[] | undefined = p && Array.isArray(p['deny']) ? p['deny'] : undefined;
+  const next = {
+    ...o,
+    ...(p && deny && !HARNESS_DENY.every((r) => deny.includes(r)) ? { permissions: { ...p, deny: [...HARNESS_DENY, ...deny.filter((r) => !(typeof r === 'string' && HARNESS_DENY.includes(r)))] } } : {}),
+    ...(o['hooks'] === undefined ? {} : { hooks: hooks(o['hooks']) }),
+  };
+  return JSON.stringify(next) === JSON.stringify(o) ? f : text(f.path, json(next));
 }
 
 /** The Pi guard: its name line and its `export const` lines (the workflow's rules, hooks, tools) inside today's code. */
@@ -78,17 +100,6 @@ function guard(f: FileEntry): FileEntry {
   for (const l of own) w.add(l, c);
   w.add(GUARD_BODY.trim(), c);
   return entryOf(f.path, w, f.executable);
-}
-
-/** Codex's hooks: each agent's hook inside today's launch wrapper. */
-function codexHooks(f: FileEntry): FileEntry {
-  if (parsed(f.content) === undefined) return f;
-  const rewrapped = JSON.parse(f.content, (k, x: unknown) => {
-    if (k !== 'command' || typeof x !== 'string') return x;
-    const m = CODEX_WRAPPED.exec(x);
-    return m ? codexHookCommand(m[1] ?? '', m[2] ?? '', m[3] ?? '') : x;
-  }) as unknown;
-  return text(f.path, json(rewrapped));
 }
 
 /** The lock naming today's compiler and kit, and the tree it now sits in. */
@@ -115,8 +126,7 @@ export function freshPlumbing(build: FileTree, today: Today): FileTree {
   if (s) byName.set(SETTINGS, settings(s));
   const g = byName.get(PI_GUARD);
   if (g) byName.set(PI_GUARD, guard(g));
-  const h = byName.get(CODEX_HOOKS);
-  if (h) byName.set(CODEX_HOOKS, codexHooks(h));
+  if (byName.has(RUNNER)) byName.set(RUNNER, entryOf(RUNNER, new LineWriter().add(HOOK_RUNNER, O.compiler('hooks'))));
   if (byName.has(GITATTRIBUTES)) {
     byName.delete(GITATTRIBUTES);
     byName.set(GITATTRIBUTES, emitGitattributes([...byName.values()]));

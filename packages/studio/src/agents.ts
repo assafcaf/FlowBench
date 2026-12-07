@@ -169,15 +169,14 @@ export const AGENTS: AgentSpec[] = [
       return p ? { command: 'codex-acp', args: [], shell: win } : null;
     },
     // A step: the agent's definition is Codex's own developer instructions (`-c developer_instructions`,
-    // Codex config), its folder is trusted so the harness's `.codex/` rules and hooks load, and
-    // FLOWBENCH_AGENT scopes those hooks to it. Started through node, never a shell, so the text
-    // reaches Codex as one argument.
+    // Codex config) and its folder is trusted so the harness's `.codex/` rules load. Started through
+    // node, never a shell, so the text reaches Codex as one argument.
     step: (a) => {
       const entry = npmBin('codex-acp', '@zed-industries/codex-acp', 'bin/codex-acp.js');
       if (!entry) return { launch: null };
       const args = [entry, '-c', `developer_instructions=${tomlString(a.role?.text ?? '')}`];
       args.push('-c', `projects={ ${tomlString(a.cwd)} = { trust_level = "trusted" } }`);
-      return { launch: { command: process.execPath, args }, env: { FLOWBENCH_AGENT: a.name } };
+      return { launch: { command: process.execPath, args } };
     },
     roleFile: true,
     target: 'codex',

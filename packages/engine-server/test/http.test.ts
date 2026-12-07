@@ -249,6 +249,37 @@ describe('the engine over HTTP', () => {
     }
   });
 
+  it('keeps the plugin a start picked for each need, for its project and repository, and a check of that project gives it back (P17-1)', async () => {
+    const c = clone();
+    const jira = { transport: 'http' as const, url: 'https://jira.example/mcp', headers: { Authorization: 'Bearer ${JIRA_TOKEN}' } };
+    const picked = { capability: 'tracker', servers: ['jira'], plugin: 'atlassian' };
+    const body = (): Omit<StartRunInput, 'runId'> => {
+      const b = startBody(c.base, [{ ...agent('write'), needs: [{ capability: 'tracker', optional: false }] }], { bindings: [picked] });
+      return { ...b, plan: { ...b.plan, servers: { jira } } };
+    };
+    const without = await engine({ clone: c });
+    try {
+      // a refused start keeps nothing
+      expect((await without.send(command('start', 'r0', body()))).body).toMatchObject({ code: 'refused' });
+      expect(((await without.post('/v1/check', { repo: 'demo', project: 'p1', plan: body().plan, bindings: [] })).body as { picks?: unknown }).picks).toBeUndefined();
+    } finally {
+      await without.close();
+    }
+    const e = await engine({ clone: c, env: { JIRA_TOKEN: 't' }, runner: writingRunner([]) });
+    try {
+      const started = await e.send(command('start', 'r1', body()));
+      expect(started.body).toMatchObject({ runId: 'r1' });
+      await settled(e, 'r1');
+      const mine = await e.post('/v1/check', { repo: 'demo', project: 'p1', plan: body().plan, bindings: [] });
+      expect((mine.body as { picks?: unknown }).picks).toEqual([{ capability: 'tracker', plugin: 'atlassian' }]);
+      // another project, or no project named: none
+      expect(((await e.post('/v1/check', { repo: 'demo', project: 'p2', plan: body().plan, bindings: [] })).body as { picks?: unknown }).picks).toBeUndefined();
+      expect(((await e.post('/v1/check', { repo: 'demo', plan: body().plan, bindings: [] })).body as { picks?: unknown }).picks).toBeUndefined();
+    } finally {
+      await e.close();
+    }
+  });
+
   it('says which harness its agent reads, and every harness it runs an agent for, from its configuration (ES28)', async () => {
     const claude = await engine({ cfg: { agents: { codex: { command: 'codex-acp', args: [], env: {} }, pi: { command: 'pi-acp', args: [], env: {} } } } });
     try {

@@ -104,8 +104,8 @@ describe('needs', () => {
 
   it("binds a run's needs to the repo's picks: the picked plugin's servers, nothing for an optional need left open, and says what is missing or wrong", () => {
     const pick = (f: WorkflowFile, v: string | undefined) => runBindings(f, (k) => (k === needKey('tracker') ? v : undefined));
-    expect(pick(withNeed(), 'jira')).toEqual({ bindings: [{ capability: 'tracker', servers: ['atlassian'] }], missing: [], wrong: [] });
-    expect(pick(withNeed(), ' linear ').bindings).toEqual([{ capability: 'tracker', servers: ['linear'] }]);
+    expect(pick(withNeed(), 'jira')).toEqual({ bindings: [{ capability: 'tracker', servers: ['atlassian'], plugin: 'jira' }], missing: [], wrong: [] });
+    expect(pick(withNeed(), ' linear ').bindings).toEqual([{ capability: 'tracker', servers: ['linear'], plugin: 'linear' }]);
     expect(pick(withNeed(), '').missing.map((x) => x.key)).toEqual(['use_tracker']);
     expect(pick(withNeed([JIRA, LINEAR], true), undefined)).toEqual({ bindings: [], missing: [], wrong: [] });
     expect(pick(withNeed(), 'trello').wrong).toEqual([{ need: 'tracker', key: 'use_tracker', value: 'trello', choices: ['jira', 'linear'] }]);

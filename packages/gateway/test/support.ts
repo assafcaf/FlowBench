@@ -184,7 +184,7 @@ async function frontOf(engineUrl: string, front: EngineFront): Promise<{ url: st
   };
 }
 
-export async function world(o: { hold?: boolean; registry?: TableRegistry; library?: LibraryPort; compiler?: CompilerPort; repo?: { dir: string; base: string }; gateway?: Partial<GatewayConfig>; timers?: Array<() => void>; assistantToken?: string; launcherKey?: string; engineFront?: EngineFront; pending?: () => string | undefined } = {}): Promise<World> {
+export async function world(o: { hold?: boolean; registry?: TableRegistry; library?: LibraryPort; compiler?: CompilerPort; repo?: { dir: string; base: string }; gateway?: Partial<GatewayConfig>; timers?: Array<() => void>; assistantToken?: string; launcherKey?: string; engineFront?: EngineFront; pending?: () => string | undefined; picks?: Array<{ project: string; repo: string; picks: Array<{ capability: string; plugin: string }> }> } = {}): Promise<World> {
   const c = o.repo ?? clone();
   const data = tmp();
   const engineCfg: EngineConfig = {
@@ -221,7 +221,7 @@ export async function world(o: { hold?: boolean; registry?: TableRegistry; libra
         agent: engineCfg.agent,
         agents: engineCfg.agents,
         env: {},
-        store: new SetupStore(':memory:', false),
+        store: setupWith(o.picks ?? []),
         servers: [],
         tools: new ToolChecks({ check: () => Promise.resolve({ state: 'reachable', tools: 1 }), now: () => 0, cwd: join(data, 'engine', 'readiness'), env: {} }),
         probe: (harness, cmd) => Promise.resolve({ harness, command: cmd.command, found: true, started: true, transports: { http: true, sse: true }, authMethods: [], signIn: 'signed-in', signInBy: 'agent' }),
@@ -294,4 +294,11 @@ export async function settled(w: World, runId: string): Promise<void> {
   const run = w.engine.host.get(runId);
   if (run === undefined) throw new Error(`run ${runId} is not open in the engine`);
   await run.settled();
+}
+
+/** An engine's setup store holding `picks` (P17-1). */
+function setupWith(picks: ReadonlyArray<{ project: string; repo: string; picks: Array<{ capability: string; plugin: string }> }>): SetupStore {
+  const store = new SetupStore(':memory:', false);
+  for (const p of picks) store.putPicks(p.project, p.repo, p.picks);
+  return store;
 }

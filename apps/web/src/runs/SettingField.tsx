@@ -12,7 +12,7 @@ export function SettingField({ x, value, onChange }: { x: Setting; value: Record
     return (
       <label className="x-set">
         <span className="x-k">{word.charAt(0).toUpperCase() + word.slice(1)}</span>
-        <span className="x-quiet x-cap">A step needs a {word}. Pick the one this repo uses; it is remembered.</span>
+        <span className="x-quiet x-cap">A step needs a {word}. Pick the one this repo uses; it is remembered for this project and repository.</span>
         <select className="fb-input" value={value[x.name] ?? x.hint ?? ''} onChange={(e) => onChange(e.target.value)}>
           <option value="" disabled>
             Pick one

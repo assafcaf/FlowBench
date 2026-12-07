@@ -204,3 +204,52 @@ describe('the machine (ADR-0046, ES29)', () => {
     expect(JSON.stringify(r)).not.toContain(classic);
   });
 });
+
+describe('the plugin picked for each need, kept per project and repository (P17-1)', () => {
+  it('keeps a pick across a restart, one per need, the newest winning, and only for its own project and repository', () => {
+    const file = join(tmp(), 'setup.db');
+    const a = machine({ store: new SetupStore(file, false) });
+    a.keepPicks('dogfood', 'flowbench', [{ capability: 'tracker', plugin: 'jira' }, { capability: 'chat' }]);
+    a.keepPicks('dogfood', 'flowbench', [{ capability: 'tracker', plugin: 'atlassian' }, { capability: 'docs', plugin: 'notion' }]);
+    a.keepPicks('other', 'flowbench', [{ capability: 'tracker', plugin: 'linear' }]);
+    a.close();
+    const b = machine({ store: new SetupStore(file, false) });
+    // a binding with no plugin keeps nothing, and a need not picked now keeps its earlier pick
+    expect(b.picks('dogfood', 'flowbench')).toEqual([
+      { capability: 'docs', plugin: 'notion' },
+      { capability: 'tracker', plugin: 'atlassian' },
+    ]);
+    expect(b.picks('other', 'flowbench')).toEqual([{ capability: 'tracker', plugin: 'linear' }]);
+    expect(b.picks('dogfood', 'another-repo')).toEqual([]);
+    b.close();
+  });
+
+  it('carries the picks of earlier runs forward once, from each run\'s start, the newest winning', async () => {
+    const m = machine();
+    const start = (project: string, repo: string, bindings: unknown[], params: Record<string, string>) => ({ type: 'RunStarted', project, place: { repo, base: 'b', branch: 'flowbench/run-1' }, bindings, params });
+    const starts = [
+      start('dogfood', 'flowbench', [{ capability: 'tracker', servers: ['jira'] }], { use_tracker: 'jira' }),
+      // the grill run: picked before bindings named their plugin, so read from its use_tracker setting
+      start('dogfood', 'flowbench', [{ capability: 'tracker', servers: ['atlassian'] }], { use_tracker: ' atlassian ' }),
+      start('other', 'flowbench', [{ capability: 'tracker', servers: ['linear'], plugin: 'linear' }], {}),
+      // a need with no setting, and a line that is not a start the engine can read: nothing to carry
+      start('quiet', 'flowbench', [{ capability: 'tracker', servers: ['x'] }], {}),
+      { type: 'RunStarted', project: 'broken' },
+    ];
+    let asked = 0;
+    const read = () => {
+      asked++;
+      return Promise.resolve(starts);
+    };
+    expect(await m.seedPicks(read)).toBe(3);
+    expect(m.picks('dogfood', 'flowbench')).toEqual([{ capability: 'tracker', plugin: 'atlassian' }]);
+    expect(m.picks('other', 'flowbench')).toEqual([{ capability: 'tracker', plugin: 'linear' }]);
+    expect(m.picks('quiet', 'flowbench')).toEqual([]);
+    // once per store: a pick the person changes later is never put back
+    m.keepPicks('dogfood', 'flowbench', [{ capability: 'tracker', plugin: 'jira' }]);
+    expect(await m.seedPicks(read)).toBe(0);
+    expect(asked).toBe(1);
+    expect(m.picks('dogfood', 'flowbench')).toEqual([{ capability: 'tracker', plugin: 'jira' }]);
+    m.close();
+  });
+});

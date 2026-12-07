@@ -47,7 +47,7 @@ export interface StartSpec {
   inputs: Record<string, string>;
   params: Record<string, string>;
   /** START6: the capabilities the run's steps need, bound to the servers of the plugins the repo picked. */
-  bindings: Array<{ capability: string; servers: string[] }>;
+  bindings: Array<{ capability: string; servers: string[]; plugin?: string }>;
   /** START5: the workflow to start (a root one); the version's root when none is named. */
   workflow?: string;
   /** The commit the run starts from (the one the plan checked); the folder's HEAD when absent. */
@@ -157,7 +157,7 @@ export interface PreflightSpec {
   version: number;
   workflow?: string;
   at: string;
-  bindings: Array<{ capability: string; servers: string[] }>;
+  bindings: Array<{ capability: string; servers: string[]; plugin?: string }>;
   dress?: { set?: Record<string, string>; replace?: boolean };
 }
 

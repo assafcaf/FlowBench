@@ -397,10 +397,36 @@ describe('POST /runs/launch', { timeout: 60_000 }, () => {
     const r = await launcher.launch({ token: p.token, inputs: { request: 'Tea.' }, settings: { use_tracker: 'linear' } });
     expect(r).toEqual({ ok: true, rid: 'run-10000000' });
     // the optional need the repo did not pick is left out; the picked plugin's servers, in its order
-    expect(started[0]?.bindings).toEqual([{ capability: 'tracker', servers: ['linear-mcp', 'linear-docs'] }]);
+    expect(started[0]?.bindings).toEqual([{ capability: 'tracker', servers: ['linear-mcp', 'linear-docs'], plugin: 'linear' }]);
     // the pick travels with the run: a config.env the dress makes holds it; the repository is not written
     expect(started[0]?.dress).toEqual({ set: { use_tracker: 'linear' } });
     expect(status(d)).toBe('');
+  });
+
+  it('offers again the plugin picked at the project\'s last start on this repository, and checks the run with it (P17-1)', async () => {
+    const doc = structuredClone(MINI) as unknown as { library: { plugins?: unknown[] }; workflows: Array<{ steps: Array<{ id: string; needs?: unknown[] }> }> };
+    doc.library.plugins = [
+      { name: 'jira', description: 'Jira issues', servers: [{ name: 'atlassian', transport: 'http', url: 'https://mcp.atlassian.com/v2/mcp' }], provides: ['tracker'] },
+      { name: 'linear', description: 'Linear issues', servers: [{ name: 'linear-mcp', transport: 'http', url: 'https://mcp.linear.app/mcp' }], provides: ['tracker'] },
+    ];
+    const write = doc.workflows[0]?.steps.find((x) => x.id === 'write');
+    if (!write) throw new Error('MINI has no write step');
+    write.needs = ['tracker'];
+    const d = repo();
+    // the engine keeps linear for p1 on this repository; and a plugin no longer in the Library is not offered
+    const { launcher, asked, started } = setup([d], { answer: () => ({ picks: [{ capability: 'tracker', plugin: 'linear' }, { capability: 'chat', plugin: 'slack' }] }) });
+    const p = await launcher.plan(body(d, doc as unknown as WorkflowFile));
+    expect(p.settings).toEqual([expect.objectContaining({ name: 'use_tracker', need: 'tracker', hint: 'linear' })]);
+    // asked once with what the repository picks (nothing), then again with the kept pick bound
+    expect(asked.map((a) => a.bindings)).toEqual([[], [{ capability: 'tracker', servers: ['linear-mcp'], plugin: 'linear' }]]);
+    const r = await launcher.launch({ token: p.token, inputs: { request: 'Tea.' }, settings: { use_tracker: 'linear' } });
+    expect(r.ok).toBe(true);
+    expect(started[0]?.bindings).toEqual([{ capability: 'tracker', servers: ['linear-mcp'], plugin: 'linear' }]);
+    // a kept pick that is no longer one of the choices is not offered, and the plan asks once
+    const gone = setup([d], { answer: () => ({ picks: [{ capability: 'tracker', plugin: 'asana' }] }) });
+    const q = await gone.launcher.plan(body(d, doc as unknown as WorkflowFile));
+    expect(q.settings?.[0]?.hint).toBeUndefined();
+    expect(gone.asked).toHaveLength(1);
   });
 
   it('starts on the engine from the commit the plan checked, and the repository stays as it was', async () => {

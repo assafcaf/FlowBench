@@ -84,8 +84,8 @@ describe('install.plan: the installable harness', () => {
   it('is refused when the document no longer compiles to the pinned harness', () => {
     const target = tempDir();
     const other = `sha256:${'0'.repeat(64)}`;
-    expect(refused(c.handle(req('install.plan', { doc: doc('mini'), harness: other, installed: MINE, repo: snapshotOf(target, []), options: {} })), 'refused')).toMatch(/not the one pinned/);
-    expect(refused(c.handle(req('install.reads', { doc: doc('mini'), harness: other, locks: [] })), 'refused')).toMatch(/not the one pinned/);
+    expect(refused(c.handle(req('install.plan', { doc: doc('mini'), harness: other, installed: MINE, repo: snapshotOf(target, []), options: {} })), 'refused')).toMatch(/than the version was published with/);
+    expect(refused(c.handle(req('install.reads', { doc: doc('mini'), harness: other, locks: [] })), 'refused')).toMatch(/than the version was published with/);
   });
 
   it('a run dress never writes `installed`', () => {

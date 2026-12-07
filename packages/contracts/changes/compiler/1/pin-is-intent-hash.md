@@ -1,0 +1,1 @@
+The pin a document compiles to (`harness` in `plan.compile` and `harness.compile`, the one `dress.*` and `install.*` check) is the hash of its intent tree, plumbing left out (ADR-0058); a pin made before is still read. A dress lock names the whole tree.

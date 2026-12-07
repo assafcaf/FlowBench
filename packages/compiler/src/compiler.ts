@@ -38,7 +38,7 @@ import {
   type DressOptions as DressOptionsBody,
   type WorkflowDocument,
 } from '@flowbench/contracts';
-import { COMPILER_VERSION, compile, harnessTargets, planDress, planUndress, runPlan, sha256Hex } from '@flowbench/core';
+import { COMPILER_VERSION, compile, harnessTargets, planDress, planUndress, runPlan, sha256Hex, splitBuild } from '@flowbench/core';
 import type { DressPlan, FileTree, KitFiles, TargetSnapshot } from '@flowbench/schema';
 import type { z } from 'zod';
 import { docBeyondBounds, snapshotBeyondBounds } from './bounds.js';
@@ -95,10 +95,12 @@ export class Compiler {
   readonly name: string;
 
   private readonly core: Core;
+  private readonly kitPaths: ReadonlySet<string>;
 
   constructor(private readonly o: CompilerOptions) {
     this.core = o.core ?? CORE;
     this.name = `@flowbench/core ${COMPILER_VERSION} · kit ${o.kit.version}`;
+    this.kitPaths = new Set(Object.keys(o.kit.files));
   }
 
   /** The hello every client sends first: the same major is accepted (ADR-0003). */
@@ -133,7 +135,7 @@ export class Compiler {
     if (!planned.ok) throw new CompilerFault(`${doc.root}: the harness compiled but the run plan did not (${String(planned.diagnostics.length)} findings).`);
     const proven = checkRunPlan(planned.plan, doc.root);
     if (!proven.ok) throw new CompilerFault(`the run plan it made does not hold: ${proven.error.message}`);
-    const answer: PlanCompiled = { runnable: true, compiler: this.name, source: sha(built.source), harness: sha(built.tree.hash), root: doc.root, plan: proven.value, warnings: built.warnings };
+    const answer: PlanCompiled = { runnable: true, compiler: this.name, source: sha(built.source), harness: this.pinOf(built.tree), root: doc.root, plan: proven.value, warnings: built.warnings };
     return answer;
   }
 
@@ -201,11 +203,20 @@ export class Compiler {
     return { ok: true, tree: r.tree, source: r.tree.sourceHash, targets: harnessTargets(r.tree), warnings: problems };
   }
 
+  /**
+   * A version's pin (ADR-0058 item 2): the hash of the harness's intent tree, what the workflow
+   * itself compiles to. Plumbing (the kit, version stamps, the lock) is left out, so a compiler or kit
+   * release that changes only plumbing keeps every pin.
+   */
+  private pinOf(tree: FileTree): string {
+    return sha(splitBuild(tree, this.kitPaths).intent.hash);
+  }
+
   private harness(b: Body<'harness.compile'>): CompilerAnswer<'harness.compile'> {
     const built = this.build(b.doc, b.targets);
     if (!built.ok) return built.not;
     const files = built.tree.files.map((f) => ({ path: f.path, ...(f.target === undefined ? {} : { target: f.target }), policy: f.policy, executable: f.executable, sha256: f.sha256, content: f.content }));
-    return { runnable: true, compiler: this.name, source: sha(built.source), harness: sha(built.tree.hash), targets: built.targets, files, warnings: built.warnings };
+    return { runnable: true, compiler: this.name, source: sha(built.source), harness: this.pinOf(built.tree), targets: built.targets, files, warnings: built.warnings };
   }
 
   /**
@@ -215,15 +226,17 @@ export class Compiler {
   private pinned(b: { doc: WorkflowDocument; targets?: string[] | undefined; harness: string }, form: Form = 'run'): Result<{ tree: FileTree } | { not: NotCompiled }> {
     const built = this.build(b.doc, b.targets);
     if (!built.ok) return ok({ not: built.not });
-    const made = sha(built.tree.hash);
-    if (made === b.harness && form === 'installable') {
+    // a pin is the intent hash; a version published before ADR-0058 holds the whole tree's hash, read until the Registry re-pins it
+    const made = this.pinOf(built.tree);
+    const pinnedHere = b.harness === made || b.harness === sha(built.tree.hash);
+    if (pinnedHere && form === 'installable') {
       // the pin proves the version; what is installed is the other form, with its own hash, never compared with the pin
       const installable = this.build(b.doc, b.targets, 'installable');
       if (!installable.ok) throw new CompilerFault(`${b.doc.root}: it compiled for a run but not as an installable harness.`);
       return ok({ tree: installable.tree });
     }
-    if (made !== b.harness)
-      return fail('refused', `The harness this compiler makes for the document (${made}) is not the one pinned (${b.harness}): the compiler or its kit changed since that version was published. Publish the version again, or dress with the compiler it was published with.`, { expected: b.harness, actual: made, compiler: this.name });
+    if (!pinnedHere)
+      return fail('refused', `This compiler makes different workflow files for the document (${made}) than the version was published with (${b.harness}): the compiler changed what the workflow compiles to since then. Publish the version again, or dress with the compiler it was published with.`, { expected: b.harness, actual: made, compiler: this.name });
     return ok({ tree: built.tree });
   }
 

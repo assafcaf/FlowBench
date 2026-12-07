@@ -6,7 +6,9 @@
  */
 import type { WorkflowDocument } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
-import { ask, compiler, doc, reversed, snapshotOf, tempDir } from './support.js';
+import { NODE_MINIMUM } from '@flowbench/contracts';
+import { openCompiler } from '../src/index.js';
+import { ask, compiler, doc, kit, reversed, snapshotOf, tempDir, treeHashOf } from './support.js';
 
 const { compiler: c, errors } = await compiler();
 
@@ -40,8 +42,8 @@ describe('one pinned harness hash per document (QA P13-5)', () => {
     for (const options of [{}, { set: { test_command: 'npm run gate', use_tracker: 'mock-tracker' } }, { force: true }]) {
       const planned = ask(c, 'dress.plan', { doc: d, harness: published.harness, repo, options });
       expect(planned.runnable).toBe(true);
-      // the lock names it by its bare hex
-      if (planned.runnable) expect(`sha256:${planned.harness.hash}`).toBe(published.harness);
+      // the lock names the whole tree by its bare hex; the pin is that tree's intent (ADR-0058)
+      if (planned.runnable) expect(`sha256:${planned.harness.hash}`).toBe(treeHashOf(shown.files));
     }
     expect(errors).toEqual([]);
   });
@@ -56,5 +58,25 @@ describe('one pinned harness hash per document (QA P13-5)', () => {
     const a = ask(c, 'plan.compile', { doc: withPlugin() });
     const b = ask(c, 'plan.compile', { doc: reversed(withPlugin()) });
     expect(a.runnable && b.runnable && a.harness === b.harness).toBe(true);
+  });
+
+  it('a pin is the intent hash: a compiler on another kit (other fb.sh, other version) answers the same pin and dresses a version published before it (ADR-0058)', async () => {
+    const k = (await kit()) as { version: string; files: Record<string, { content: string; executable: boolean }> };
+    const other = { ...k, version: '99.0.0', files: { ...k.files, 'payload/flowbench/bin/fb.sh': { content: '#!/usr/bin/env bash\necho other\n', executable: true } } };
+    const opened = openCompiler({ nodeVersion: NODE_MINIMUM, env: {}, kit: other, onError: (e) => errors.push(e), version: '0.1.0' });
+    if (!opened.ok) throw new Error(opened.error.message);
+    const published = ask(c, 'plan.compile', { doc: doc('mini') });
+    const later = ask(opened.value, 'plan.compile', { doc: doc('mini') });
+    if (!published.runnable || !later.runnable) throw new Error('did not compile');
+    expect(later.harness).toBe(published.harness);
+    const reads = ask(opened.value, 'dress.reads', { doc: doc('mini'), harness: published.harness, locks: [] });
+    expect(reads.runnable).toBe(true);
+  });
+
+  it('reads a pin made before ADR-0058 (the whole tree\'s hash) until the Registry re-pins it', () => {
+    const shown = ask(c, 'harness.compile', { doc: doc('mini') });
+    if (!shown.runnable) throw new Error('did not compile');
+    const reads = ask(c, 'dress.reads', { doc: doc('mini'), harness: treeHashOf(shown.files), locks: [] });
+    expect(reads.runnable).toBe(true);
   });
 });

@@ -4,7 +4,7 @@ import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { checkRunPlan } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
-import { ROOT, ask, compiler, doc, docAt, goldenPlan, NAMES, rawAt, req, reversed } from './support.js';
+import { ROOT, ask, compiler, doc, docAt, goldenPlan, NAMES, pinOf, rawAt, req, reversed, treeHashOf } from './support.js';
 
 const { compiler: c, errors } = await compiler();
 
@@ -45,15 +45,15 @@ describe('plan.compile', () => {
 });
 
 describe('harness.compile', () => {
-  it.each(NAMES)('gives %s as files in path order, each with its hash, and the harness hash over them (CMP3)', (name) => {
+  it.each(NAMES)('gives %s as files in path order, each with its hash, and the pin: the hash of its intent files (CMP3, ADR-0058)', async (name) => {
     const h = ask(c, 'harness.compile', { doc: doc(name) });
     if (!h.runnable) throw new Error('harness did not compile');
     const paths = h.files.map((f) => f.path);
     expect(paths).toEqual([...paths].sort((a, b) => (Buffer.from(a) < Buffer.from(b) ? -1 : 1)));
     expect(new Set(paths).size).toBe(paths.length);
     for (const f of h.files) expect(f.sha256).toBe(createHash('sha256').update(f.content, 'utf8').digest('hex'));
-    const over = h.files.map((f) => `${f.path}\0${f.executable ? '755' : '644'}\0${f.sha256}\n`).join('');
-    expect(h.harness).toBe(`sha256:${createHash('sha256').update(over, 'utf8').digest('hex')}`);
+    expect(h.harness).toBe(await pinOf(h.files));
+    expect(h.harness).not.toBe(treeHashOf(h.files));
     for (const f of h.files) expect(f.policy === 'harness-only' ? f.target === undefined : typeof f.target === 'string').toBe(true);
     expect(h.targets.length).toBeGreaterThan(0);
   });

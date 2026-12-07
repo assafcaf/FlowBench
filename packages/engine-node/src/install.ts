@@ -74,6 +74,12 @@ export async function installHarness(clone: string, source: string, q: InstallAs
     applyEffects(dir, q.effects);
     // a fresh checkout: only the effects are changes; -f, because a harness file may be one the repository ignores
     await gitOk(run, dir, ['add', '-A', '-f', '--', '.'], `Could not stage the harness in ${dir}`);
+    // the effects say each file's mode; git takes it from the disk only where the file system keeps one
+    // (core.filemode is false on Windows), so the index gets it from the effects
+    for (const [flag, mode] of [['+x', 'exec'], ['-x', 'plain']] as const) {
+      const paths = q.effects.flatMap((e) => (e.op === 'write' && e.mode === mode ? [e.path] : []));
+      if (paths.length) await gitOk(run, dir, ['update-index', `--chmod=${flag}`, '--', ...paths], `Could not set the harness's file modes in ${dir}`);
+    }
     const staged = await run(dir, ['diff', '--cached', '--quiet']);
     if (staged.code !== 0 && staged.code !== 1) throw new Error(`Could not read what is staged in ${dir}: ${gitSaid(staged)}`);
     if (staged.code === 1) {

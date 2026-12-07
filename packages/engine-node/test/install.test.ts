@@ -22,6 +22,7 @@ function person(identity = true): string {
   writeFileSync(join(dir, 'bin', 'go.sh'), 'echo go\n');
   chmodSync(join(dir, 'bin', 'go.sh'), 0o755);
   sh(dir, 'add', '-A');
+  sh(dir, 'update-index', '--chmod=+x', '--', 'bin/go.sh'); // Windows keeps no mode on disk
   sh(dir, '-c', 'user.name=Me', '-c', 'user.email=me@example.invalid', 'commit', '-qm', 'base');
   writeFileSync(join(dir, 'README.md'), '# app, being edited\n');
   return dir;
@@ -38,6 +39,7 @@ const HARNESS: DressEffect[] = [
   { op: 'write', path: '.claude/agents/planner.md', content: '# planner\n', mode: 'plain' },
   { op: 'write', path: '.mcp.json', content: '{"mcpServers":{}}\n', mode: 'plain' },
   { op: 'write', path: 'bin/go.sh', content: 'echo go, installed\n', mode: 'keep' },
+  { op: 'write', path: 'bin/fb.sh', content: 'echo fb\n', mode: 'exec' },
   { op: 'write', path: '.flowbench/lock.json', content: '{"installed":{}}\n', mode: 'plain' },
 ];
 const BRANCH = 'flowbench/install-p-1-mini-v3';
@@ -50,6 +52,14 @@ async function setUp(identity = true) {
 }
 
 describe('installHarness (part 2b)', () => {
+  it('commits an exec file as executable where the file system keeps no mode (Windows)', async () => {
+    const { src, clone, main } = await setUp();
+    sh(clone, 'config', 'core.filemode', 'false');
+    await installHarness(clone, src, { branch: BRANCH, at: main, effects: HARNESS, message: 'Install mini v3' });
+    expect(sh(src, 'ls-tree', BRANCH, 'bin/fb.sh').split(' ')[0]).toBe('100755');
+    expect(sh(src, 'ls-tree', BRANCH, '.mcp.json').split(' ')[0]).toBe('100644');
+  });
+
   it('commits the harness on its own branch, authored by the person, committed by FlowBench, and leaves the person\'s repository as it was but for that branch', async () => {
     const { src, clone, main } = await setUp();
     const before = state(src);
@@ -59,8 +69,9 @@ describe('installHarness (part 2b)', () => {
     expect(sh(src, 'rev-parse', BRANCH).trim()).toBe(r.commit);
     expect(sh(src, 'log', '-1', '--format=%an <%ae>|%cn <%ce>|%s|%P', BRANCH).trim()).toBe(`Me <me@example.invalid>|FlowBench <noreply@flowbench.invalid>|Install mini v3|${main}`);
     // every file the harness writes, ignored or not, is in the commit; the mode kept
-    expect(sh(src, 'ls-tree', '-r', '--name-only', BRANCH).split('\n').filter(Boolean).sort()).toEqual(['.claude/agents/planner.md', '.flowbench/lock.json', '.gitignore', '.mcp.json', 'README.md', 'bin/go.sh']);
+    expect(sh(src, 'ls-tree', '-r', '--name-only', BRANCH).split('\n').filter(Boolean).sort()).toEqual(['.claude/agents/planner.md', '.flowbench/lock.json', '.gitignore', '.mcp.json', 'README.md', 'bin/fb.sh', 'bin/go.sh']);
     expect(sh(src, 'ls-tree', BRANCH, 'bin/go.sh').split(' ')[0]).toBe('100755');
+    expect(sh(src, 'ls-tree', BRANCH, 'bin/fb.sh').split(' ')[0]).toBe('100755');
     expect(sh(src, 'show', `${BRANCH}:bin/go.sh`)).toBe('echo go, installed\n');
     // no worktree is left behind in the clone
     expect(sh(clone, 'worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree ')).length).toBe(1);

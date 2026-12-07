@@ -50,11 +50,13 @@ let ask = '';
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', (d) => { ask += d; });
 process.stdin.on('end', () => {
-  const c = connect(socket, () => { c.end(JSON.stringify({ cwd: process.cwd(), ask })); });
+  // one line asks, and the engine closes when it has answered: a named pipe on Windows does not keep a half-closed connection open
+  const c = connect(socket, () => { c.write(JSON.stringify({ cwd: process.cwd(), ask }) + '\\n'); });
   let out = '';
+  let said = false;
   c.setEncoding('utf8');
   c.on('data', (d) => { out += d; });
-  c.on('end', () => { process.stdout.write(out); });
+  c.on('close', () => { if (!said) { said = true; process.stdout.write(out); } });
   c.on('error', (e) => { process.stderr.write('FlowBench could not be asked for a credential: ' + e.message + '\\n'); process.exit(0); });
 });
 `;
@@ -149,19 +151,25 @@ export async function pushKeeper(o: { dataDir: string; value: (secret: string) =
     let text = '';
     c.setEncoding('utf8');
     c.setTimeout(ASK_MS, () => c.destroy());
-    c.on('data', (d: string) => {
-      text += d;
-      if (text.length > ASK_MAX) c.destroy();
-    });
-    c.on('end', () => {
+    let done = false;
+    // the question is one line: the answer goes as soon as it is whole, never waiting for the helper to half-close
+    const reply = (): void => {
+      if (done) return;
+      done = true;
       let out = '';
       try {
-        out = answer(text);
+        out = answer(text.split('\n')[0] ?? '');
       } catch (e) {
         o.report?.('a credential question', e);
       }
       c.end(out);
+    };
+    c.on('data', (d: string) => {
+      text += d;
+      if (text.length > ASK_MAX) c.destroy();
+      else if (text.includes('\n')) reply();
     });
+    c.on('end', reply);
     c.on('error', () => undefined);
   };
   if (platform !== 'win32' && existsSync(socket)) rmSync(socket);

@@ -89,7 +89,7 @@ async function call(o: GatewayDraftsOptions, request: RegistryCall, headers: Rec
   } catch (e) {
     return fail('unavailable', `The Gateway at ${o.url} does not answer: ${message(e)}. Try again.`);
   }
-  const text = await bounded(res);
+  const text = await readBounded(res);
   if (!text.ok) return broken(o.url, `HTTP ${String(res.status)}`, text.error.message);
   let json: unknown;
   try {
@@ -100,8 +100,8 @@ async function call(o: GatewayDraftsOptions, request: RegistryCall, headers: Rec
   return res.ok ? ok(json) : refusal(o.url, res.status, json);
 }
 
-/** The answer's text, read up to ANSWER_MAX_BYTES (R5): a longer one is refused, never cut. */
-async function bounded(res: Response): Promise<Result<string>> {
+/** The answer's text, read up to ANSWER_MAX_BYTES (R5): a longer one is refused, never cut. Shared with the run tools. */
+export async function readBounded(res: Response): Promise<Result<string>> {
   const declared = Number(res.headers.get('content-length') ?? '0');
   if (declared > ANSWER_MAX_BYTES) {
     await res.body?.cancel();

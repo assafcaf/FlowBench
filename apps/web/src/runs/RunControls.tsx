@@ -35,7 +35,8 @@ export function RunControls({ run, onTalk }: { run: Pick<RunView, 'rid' | 'contr
           <li key={c.setting}>
             <strong>{c.text}</strong>
             <span className="x-quiet" title={c.at}>
-              {c.by !== undefined ? ` · ${c.by}` : ''} · {clock(c.at)}
+              {c.by !== undefined ? ` · ${c.by}` : ''}
+              {c.via === 'orchestrator' ? ' through the orchestrator' : ''} · {clock(c.at)}
             </span>
             {c.undo !== undefined ? (
               <Button

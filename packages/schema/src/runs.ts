@@ -224,6 +224,7 @@ export interface RunControlView {
   text: string;                // "At most 2 at once", "At most 1 at once in Slices", "New starts paused", "Slices · 2 held", "Priority high"
   at: string;                  // when it was set
   by?: string;                 // who set it
+  via?: 'orchestrator';        // said in words to the run's orchestrator, which set it for them
   undo?: number;               // the seq of the control that set it: `control {undo}` puts back what it replaced. Absent when an undo put it back.
 }
 

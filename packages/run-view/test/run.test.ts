@@ -118,7 +118,7 @@ describe('RV6 the run state is worked out from its events', () => {
     const p = planOf([agent('slice', { name: 'Slices', items: { list: 'l.md', max: 5, first: false } })], [['slice']]);
     const log = logOf([
       started(p),
-      { type: 'RunControlled', change: { what: 'cap', at: 2 }, prior: { what: 'cap', at: null }, by: 'assaf' },
+      { type: 'RunControlled', change: { what: 'cap', at: 2 }, prior: { what: 'cap', at: null }, by: 'assaf', via: 'orchestrator' },
       { type: 'RunControlled', change: { what: 'cap', step: 'main.slice', at: 1 }, prior: { what: 'cap', step: 'main.slice', at: null }, by: 'assaf' },
       { type: 'RunControlled', change: { what: 'pause', paused: true }, prior: { what: 'pause', paused: false } },
       { type: 'RunControlled', change: { what: 'pause', paused: false }, prior: { what: 'pause', paused: true }, undoes: 4, by: 'assaf' },
@@ -126,11 +126,11 @@ describe('RV6 the run state is worked out from its events', () => {
     ]);
     const v = foldAll(log).view();
     expect(v.run.controls).toEqual([
-      { setting: 'cap|', text: 'At most 2 at once', at: log[1]?.at, by: 'assaf', undo: 2 },
+      { setting: 'cap|', text: 'At most 2 at once', at: log[1]?.at, by: 'assaf', via: 'orchestrator', undo: 2 },
       { setting: 'cap|main.slice', text: 'At most 1 at once in Slices', at: log[2]?.at, by: 'assaf', undo: 3 },
       { setting: 'priority', text: 'Priority high', at: log[5]?.at, undo: 6 },
     ]);
-    expect(v.lines.filter((l) => l.verb === 'control').map((l) => l.text)).toEqual(['At most 2 at once · by assaf', 'At most 1 at once in Slices · by assaf', 'New starts paused', 'Undid "New starts paused": New starts resumed · by assaf', 'Priority high']);
+    expect(v.lines.filter((l) => l.verb === 'control').map((l) => l.text)).toEqual(['At most 2 at once · by assaf through the orchestrator', 'At most 1 at once in Slices · by assaf', 'New starts paused', 'Undid "New starts paused": New starts resumed · by assaf', 'Priority high']);
     expect(foldAll(log.slice(0, 1)).view().run.controls).toBeUndefined();
   });
 

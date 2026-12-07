@@ -44,6 +44,8 @@ import {
   check,
   fail,
   ok,
+  REASONS,
+  refuse,
   readiness,
   welcome,
   type Probe,
@@ -142,7 +144,10 @@ async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse):
     const granted = o.gateway.grantee(session);
     if (!granted.ok) return send(res, 401, me.error);
     if (!client.ok) return error(res, client.error);
-    return asGranted(o, req, res, path, method, { person: granted.value, client: client.value });
+    const acting = { person: granted.value.person, client: client.value };
+    // GW21: a run talk's grant reaches that one run's controls and reads, and nothing else
+    if (granted.value.run !== undefined) return asRunGranted(o, req, res, url, path, method, acting, granted.value.run);
+    return asGranted(o, req, res, path, method, acting);
   }
   const person = me.value.person;
   if (!client.ok) return error(res, client.error);
@@ -360,15 +365,43 @@ function optionalKey(req: IncomingMessage): Result<string | undefined> {
 /** A request made with a grant (GW13): only `POST /v1/registry` for a call in `GRANT_CALLS`. */
 async function asGranted(o: ApiOptions, req: IncomingMessage, res: ServerResponse, path: string, method: string, by: Acting): Promise<Answered> {
   const only = `A grant reaches only the project draft: POST /v1/registry with ${[...GRANT_CALLS].join(' or ')}.`;
-  if (path !== '/v1/registry' || method !== 'POST') return send(res, 403, fail('refused', only).error);
+  if (path !== '/v1/registry' || method !== 'POST') return send(res, 403, refuse(REASONS.grantScope, 'refused', only).error);
   const key = optionalKey(req);
   if (!key.ok) return error(res, key.error);
   const body = await readBody(req, res, GATEWAY_LIMITS.bodyBytes);
   if (body === ANSWERED) return body;
   const call = check(RegistryCall, body.json);
   if (!call.ok) return error(res, call.error);
-  if (!GRANT_CALLS.has(call.value.type)) return send(res, 403, fail('refused', only).error);
+  if (!GRANT_CALLS.has(call.value.type)) return send(res, 403, refuse(REASONS.grantScope, 'refused', only).error);
   return reply(res, await o.gateway.registry(by, key.value, call.value));
+}
+
+/**
+ * A request made with a run talk's grant (GW21, ADR-0060): `POST /v1/runs/<run>/commands` of type
+ * `control` only, sent as the person through the orchestrator, and `GET /v1/runs/<run>` and its
+ * events. The grant reaches no draft, no other run and no other command.
+ */
+async function asRunGranted(o: ApiOptions, req: IncomingMessage, res: ServerResponse, url: URL, path: string, method: string, by: Acting, run: string): Promise<Answered> {
+  const at = `/v1/runs/${encodeURIComponent(run)}`;
+  const only = `The run talk's grant reaches only run ${run}: POST ${at}/commands with type control, GET ${at} and GET ${at}/events.`;
+  if (path === `${at}/commands`) {
+    if (method !== 'POST') return wrongMethod(res, 'POST');
+    const key = idempotencyKey(req);
+    if (!key.ok) return error(res, key.error);
+    const body = await readBody(req, res, GATEWAY_LIMITS.bodyBytes);
+    if (body === ANSWERED) return body;
+    const c = check(RunCommand, body.json);
+    if (!c.ok) return error(res, c.error);
+    if (c.value.type !== 'control') return send(res, 403, refuse(REASONS.grantScope, 'refused', only).error);
+    return reply(res, await o.gateway.command(by, key.value, run, c.value, 'orchestrator'));
+  }
+  if (method === 'GET' && path === at) return reply(res, await o.gateway.run(by.person, run));
+  if (method === 'GET' && path === `${at}/events`) {
+    const q = check(EventPageQuery, query(url));
+    if (!q.ok) return error(res, q.error);
+    return reply(res, await o.gateway.events(by.person, run, q.value.after, q.value.limit));
+  }
+  return send(res, 403, refuse(REASONS.grantScope, 'refused', only).error);
 }
 
 function idempotencyKey(req: IncomingMessage): Result<string> {

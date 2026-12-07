@@ -17,6 +17,8 @@ export const ENTRIES = {
   web: 'apps/web/server/main.ts',
   // the workflow tools the Assistant's editor profile starts (FLOWBENCH_ASSISTANT_SERVERS)
   draft: 'packages/mcp/src/draft-main.ts',
+  // the run tools the Assistant's run-ask profile starts (ADR-0060)
+  runtools: 'packages/run-tools/src/main.ts',
 };
 
 /** Bundle @flowbench/* and relative imports; leave every other package to node_modules. */

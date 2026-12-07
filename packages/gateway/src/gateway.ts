@@ -6,6 +6,10 @@
  * the Gateway passes its answers on.
  */
 import {
+  RUN_TALK_PROFILE,
+  RunId,
+  check,
+  type Conversation,
   ENGINE_API_LIMITS,
   GATEWAY_LIMITS,
   fail,
@@ -83,6 +87,12 @@ export const GRANT_MS = 60 * 60 * 1000;
 /** GW13: the only requests a grant may make: the Registry's draft of a project, read and saved. */
 export const GRANT_CALLS: ReadonlySet<string> = new Set(['draft.get', 'draft.save']);
 
+/** Who a grant acts for (GW13), and the one run it may control when it is a run talk's (GW21). */
+export interface Granted {
+  person: string;
+  run?: string;
+}
+
 /** Who acts: the signed-in person, and the client they act through. */
 export interface Acting {
   person: string;
@@ -122,16 +132,32 @@ export class Gateway {
    * A grant for one Assistant turn, as `person`: a new 256-bit secret, kept only as its digest,
    * that lasts `GRANT_MS`. It reaches only the Registry's draft of a project (`GRANT_CALLS`).
    */
-  mintGrant(person: string): string {
+  mintGrant(person: string, conversation?: string): string {
+    // GW21: a turn of a run's talk, which the person opened as one (recorded here, never asked of the Assistant), acts on that run's controls only
+    const run = conversation !== undefined ? this.d.store.talkRun(conversation, person) : undefined;
     const grant = this.d.secret();
-    this.d.store.issueGrant(grant, person, this.d.now() + GRANT_MS);
+    this.d.store.issueGrant(grant, person, this.d.now() + GRANT_MS, run);
     return grant;
   }
 
-  /** Who a grant acts for, while it lasts. */
-  grantee(grant: string): Result<string> {
+  /** Who a grant acts for, while it lasts, and the run it is for when it is a run talk's (GW21). */
+  grantee(grant: string): Result<Granted> {
     const p = grant === '' ? undefined : this.d.store.grantee(grant, this.d.now());
     return p === undefined ? refuse(REASONS.session, 'refused', 'Sign in: this request has no session, or its session has ended.') : ok(p);
+  }
+
+  /**
+   * GW21: the person's session opened a conversation. When it is a run's talk (`RUN_TALK_PROFILE`,
+   * its ref `<run>` or `<run>:<card>`) about a run of theirs, the Gateway keeps that, so the talk's
+   * turns get a grant for that run's controls. A talk about a run that is not theirs is kept as no
+   * run talk: its grants reach the draft only, as every other conversation's.
+   */
+  openedConversation(person: string, c: Conversation): void {
+    if (c.profile !== RUN_TALK_PROFILE || c.ref === undefined) return;
+    const id = c.ref.split(':')[0] ?? '';
+    const run = check(RunId, id);
+    if (!run.ok || !this.own(person, run.value).ok) return;
+    this.d.store.recordTalk(c.id, person, run.value, this.d.now());
   }
 
   /** Forget sessions and grants that have ended (a timer calls it). */
@@ -416,11 +442,21 @@ export class Gateway {
     );
   }
 
-  /** A command to one of the person's runs, as them (GW3). */
-  async command(by: Acting, key: string, runId: string, c: RunCommand): Promise<Result<CommandAnswer>> {
+  /**
+   * A command to one of the person's runs, as them (GW3). `through`: the run talk's grant sent it
+   * (GW21): a control, recorded as the person through the orchestrator. Only the Gateway says so:
+   * a person's own control naming `via` is refused.
+   */
+  async command(by: Acting, key: string, runId: string, c: RunCommand, through?: 'orchestrator'): Promise<Result<CommandAnswer>> {
     const r = this.own(by.person, runId);
     if (!r.ok) return r;
-    return this.d.engine.command({ id: this.d.requestId(), type: c.type, v: 1, at: iso(this.d.now()), by, idempotencyKey: scope(by.person, key), runId, body: c.body });
+    let body = c.body;
+    if (c.type === 'control') {
+      if (typeof body !== 'object' || body === null || Array.isArray(body)) return fail('invalid', 'A control command body is an object.');
+      if ('via' in body && through === undefined) return fail('invalid', 'A control names "via" only when the run\'s orchestrator sends it; send the control without it.');
+      if (through !== undefined) body = { ...body, via: through };
+    } else if (through !== undefined) return fail('refused', 'The run talk\'s grant sends only run controls.');
+    return this.d.engine.command({ id: this.d.requestId(), type: c.type, v: 1, at: iso(this.d.now()), by, idempotencyKey: scope(by.person, key), runId, body });
   }
 
   async events(person: string, runId: string, after: number, limit: number): Promise<Result<EventPage>> {

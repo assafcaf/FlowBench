@@ -1,0 +1,30 @@
+{
+  "name": "@flowbench/run-tools",
+  "version": "0.1.0",
+  "license": "SEE LICENSE IN LICENSE.md",
+  "private": true,
+  "type": "module",
+  "description": "The run talk's tools (ADR-0060): the run's orchestrator reads a run's pace and sets or undoes its controls, through the Gateway as the person, with a grant for that one run",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json",
+    "coverage": "vitest run --coverage"
+  },
+  "dependencies": {
+    "@flowbench/contracts": "0.1.0",
+    "@flowbench/engine": "0.1.0",
+    "@flowbench/service-node": "0.1.0",
+    "@flowbench/workflow-tools": "0.1.0",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "zod": "4.6.7"
+  },
+  "engines": {
+    "node": ">=24.11.0"
+  }
+}

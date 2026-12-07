@@ -263,8 +263,16 @@ export type ControlChange = z.infer<typeof ControlChange>;
  * seq of its `RunControlled`, which puts back what it replaced). A value the run cannot take is
  * refused with its reason.
  */
+/**
+ * Through whom a control came (ADR-0060 condition 2): `orchestrator` when the person said it in
+ * words to the run's orchestrator, whose tools sent it with a grant for that one run. Only the
+ * Gateway sets it, from the grant; the actor is still the person who wrote the words.
+ */
+export const ControlVia = z.literal('orchestrator');
+export type ControlVia = z.infer<typeof ControlVia>;
+
 export const Control = z
-  .strictObject({ change: ControlChange.optional(), undo: z.number().int().positive().optional(), key })
+  .strictObject({ change: ControlChange.optional(), undo: z.number().int().positive().optional(), via: ControlVia.optional(), key })
   .refine((c) => (c.change === undefined) !== (c.undo === undefined), 'a control command sets one change or undoes one, never both or neither');
 export type Control = z.infer<typeof Control>;
 
@@ -598,7 +606,7 @@ export const EngineEventBody = z.discriminatedUnion('type', [
    * 1.x (ADR-0060): a person set a run control. `prior` is what it replaced (the same control, as it
    * stood), so an undo puts it back; `undoes` names the seq of the `RunControlled` an undo reverts.
    */
-  z.strictObject({ type: z.literal('RunControlled'), change: ControlChange, prior: ControlChange, by: nonEmpty.optional(), undoes: z.number().int().positive().optional(), key: nonEmpty.optional() }),
+  z.strictObject({ type: z.literal('RunControlled'), change: ControlChange, prior: ControlChange, by: nonEmpty.optional(), via: ControlVia.optional(), undoes: z.number().int().positive().optional(), key: nonEmpty.optional() }),
 ])
   // ADR-0055: a minor version may add an event type; a reader skips one it does not know (readEngineEvent)
   .meta({ open: true });

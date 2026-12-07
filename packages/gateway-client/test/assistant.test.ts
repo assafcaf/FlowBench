@@ -1,4 +1,4 @@
-import { GATEWAY_CONTRACT } from '@flowbench/contracts';
+import { ASSISTANT_CONTRACT, GATEWAY_CONTRACT } from '@flowbench/contracts';
 import { describe, expect, it, vi } from 'vitest';
 import { AssistantClient } from '../src/assistant.js';
 import type { Fetch } from '../src/client.js';
@@ -36,7 +36,7 @@ const sse = (frames: string[]): Response =>
   );
 const frame = (e: unknown, type = 'assistant') => `${type === 'assistant' ? `id: ${String((e as { seq: number }).seq)}\n` : ''}event: ${type}\ndata: ${JSON.stringify(e)}\n\n`;
 
-describe('AssistantClient (assistant-api/1.3 through the Gateway)', () => {
+describe('AssistantClient (assistant-api/1 through the Gateway)', () => {
   it('names the Gateway contract and its client, sends the key, and proves each answer', async () => {
     const { f, seen } = fake((s) => {
       if (s.url.endsWith('/profiles')) return json(200, { profiles: [{ name: 'run-ask', description: 'Ask' }] });
@@ -115,7 +115,7 @@ describe('AssistantClient (assistant-api/1.3 through the Gateway)', () => {
     expect(await c.profiles()).toMatchObject({ ok: false, error: { code: 'unavailable' } });
     expect(await c.profiles()).toMatchObject({ ok: false, error: { code: 'invalid' } });
     expect(await c.profiles()).toMatchObject({ ok: false, error: { code: 'unavailable', message: expect.stringContaining('not JSON') as string } });
-    expect(await c.profiles()).toMatchObject({ ok: false, error: { code: 'unavailable', message: expect.stringContaining('broke assistant-api/1.3') as string } });
+    expect(await c.profiles()).toMatchObject({ ok: false, error: { code: 'unavailable', message: expect.stringContaining(`broke ${ASSISTANT_CONTRACT}`) as string } });
     const down = new AssistantClient({ url: '/door', client: 'web', fetch: () => Promise.reject(new Error('refused')) });
     expect(await down.profiles()).toMatchObject({ ok: false, error: { code: 'unavailable', message: expect.stringContaining('refused') as string } });
   });

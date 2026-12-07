@@ -37,7 +37,7 @@ import {
   welcome,
   type Probe,
   REASONS, type Build } from '@flowbench/contracts';
-import { ANSWERED, bearer, digest, error, header, query, readBody, sameSecret, send, wrongMethod, type Answered } from '@flowbench/service-node';
+import { ANSWERED, bearer, digest, error, header, pendingField, pendingRefusal, query, readBody, sameSecret, send, wrongMethod, type Answered } from '@flowbench/service-node';
 import type { CommandResult, Idempotent } from './commands.js';
 import { runFiles } from './files.js';
 import type { RunHost } from './host.js';
@@ -45,6 +45,8 @@ import type { Machine } from './machine.js';
 import type { StreamHub } from './stream.js';
 
 export const ENGINE_VERSION = '0.1.0';
+/** The commands that only stop work: still taken while an update waits (QA P16-1). */
+export const STOPS_WORK: ReadonlySet<string> = new Set(['stop', 'abandon']);
 /** What the engine speaks, named on /readyz (ADR-0055): its API and the log its events are read as. */
 export const ENGINE_SPEAKS = [ENGINE_API_CONTRACT, ENGINE_CONTRACT] as const;
 
@@ -68,6 +70,8 @@ export interface ApiOptions {
   probes: () => Promise<Probe[]>;
   /** The commit this service's image was built from, named in `/readyz` (ADR-0055). */
   build?: () => Build;
+  /** Set while an update waits to be applied (ADR-0055 item 5, QA P16-1): reads are answered, new work is refused. */
+  pending?: () => string | undefined;
   report: (what: string, error: unknown) => void;
 }
 
@@ -97,7 +101,7 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
     // two checks with one name is this process's own bug: a 500, reported, never an answer about the caller
     if (!r.ok) throw new Error(r.error.message);
     // what a restart would cut off: docker:dev waits for 0 before it starts the stack again
-    return send(res, r.value.ready ? 200 : 503, { ...r.value, working: o.host.working() });
+    return send(res, r.value.ready ? 200 : 503, { ...r.value, working: o.host.working(), ...pendingField(o.pending?.()) });
   }
 
   // the token: compared in constant time over its digest, so neither its value nor its length leaks
@@ -144,6 +148,8 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
     if (body === ANSWERED) return body;
     const c = check(CommandRequest, body.json);
     if (!c.ok) return error(res, c.error);
+    // QA P16-1: while an update waits, nothing new starts; stopping work stays possible
+    if (o.pending?.() !== undefined && !STOPS_WORK.has(c.value.type)) return error(res, pendingRefusal());
     const answer: CommandResult = await o.idempotent.run(c.value, () => o.host.command(c.value));
     return answer.ok ? send(res, 200, answer.value) : error(res, answer.error);
   }

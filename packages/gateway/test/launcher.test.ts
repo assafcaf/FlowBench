@@ -73,7 +73,7 @@ async function launcher(seen: Seen[]): Promise<string> {
         res.end('{"ok":false,"error":"The repo changed since you looked."}');
         return;
       }
-      if (req.url?.startsWith('/fb/runs/folders/fix') === true) {
+      if (req.url?.startsWith('/fb/runs/folders/clone/dismiss') === true) {
         res.writeHead(200, { 'content-type': 'text/plain' });
         res.end('not json');
         return;
@@ -135,10 +135,12 @@ describe('the Run dialog through the Gateway (GW14)', () => {
     const seen: Seen[] = [];
     const { w, s } = await gw(await launcher(seen));
     expect(await w.call('/v1/launch/folders/add', { method: 'POST', session: s, body: {} })).toMatchObject({ status: 404, body: { code: 'not_found' } });
+    // ADR-0048 item 4: the dialog changes nothing in a repository, so the old fix route no longer passes.
+    expect(await w.call('/v1/launch/folders/fix', { method: 'POST', session: s, body: {} })).toMatchObject({ status: 404, body: { code: 'not_found' } });
     expect(await w.call('/v1/launch/launch', { session: s })).toMatchObject({ status: 405 });
     expect(await w.call('/v1/launch/folders')).toMatchObject({ status: 401 });
-    expect(await w.call('/v1/launch/folders/fix', { method: 'POST', session: s, body: {} })).toMatchObject({ status: 503, body: { code: 'unavailable', message: expect.stringContaining('no JSON') as unknown } });
-    expect(seen.map((x) => x.url)).toEqual(['/fb/runs/folders/fix']);
+    expect(await w.call('/v1/launch/folders/clone/dismiss', { method: 'POST', session: s, body: {} })).toMatchObject({ status: 503, body: { code: 'unavailable', message: expect.stringContaining('no JSON') as unknown } });
+    expect(seen.map((x) => x.url)).toEqual(['/fb/runs/folders/clone/dismiss']);
   });
 
   it('refuses an answer over its bound, a method it does not pass, and an answer that breaks', async () => {

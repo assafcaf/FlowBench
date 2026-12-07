@@ -1,11 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { ClientKey, GATEWAY_CONTRACT, GATEWAY_LIMITS, Person, RegistryCall, RunCommand, ServiceErrorSchema, StartRequest, isRunCommand, parseVersion } from '../src/index.js';
+import { ClientKey, GATEWAY_CONTRACT, GATEWAY_LIMITS, LAUNCH_ROUTES, Person, RegistryCall, RunCommand, ServiceErrorSchema, StartRequest, isRunCommand, parseVersion } from '../src/index.js';
 
 const place = { repo: 'demo', base: 'a'.repeat(40), branch: 'b' };
 
-describe('gateway/1.10', () => {
+describe('gateway/1', () => {
   it('names itself as a service contract', () => {
-    expect(parseVersion(GATEWAY_CONTRACT)).toEqual({ service: 'gateway', major: 1, minor: 10 });
+    // the minor is worked out from the change files (ADR-0055 item 7), never typed here
+    expect(parseVersion(GATEWAY_CONTRACT)).toMatchObject({ service: 'gateway', major: 1 });
+  });
+
+  it('passes no Run dialog route that writes in a repository (ADR-0048 item 4)', () => {
+    expect(LAUNCH_ROUTES.POST).not.toContain('/folders/fix');
   });
 
   it('a Registry call names only its type, revision and body; the Gateway fills the rest', () => {

@@ -28,6 +28,8 @@ export const SWEEP_MS = 60 * 60 * 1000;
 export interface GatewayDeps {
   /** The commit this process's image was built from (`FLOWBENCH_COMMIT`), named in `/readyz`. */
   build?: () => Build;
+  /** Set while an update waits to be applied (ADR-0055 item 5, QA P16-1): reads are answered, new work is refused. */
+  pending?: () => string | undefined;
   /** The engine's service token (read from its file by the composition root). */
   engineToken: string;
   /** The Assistant's service token, when the configuration names an Assistant. */
@@ -97,6 +99,7 @@ export async function startGateway(cfg: GatewayConfig, d: GatewayDeps): Promise<
         ...(assistant !== undefined ? { assistant } : {}),
         ...(launcher !== undefined ? { launcher } : {}),
         ...(d.build !== undefined ? { build: d.build } : {}),
+        ...(d.pending !== undefined ? { pending: d.pending } : {}),
         probes: async () => [storeProbe(), await engine.ready(d.build?.()), await plans.ready(), ...(d.library ? [await libraryProbe(d.library)] : []), ...(assistant !== undefined ? [await assistant.ready(d.build?.())] : [])],
       }),
     );

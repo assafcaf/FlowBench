@@ -47,7 +47,7 @@ import {
   welcome,
   type Probe,
   type Result, type Build } from '@flowbench/contracts';
-import { ANSWERED, bearer, error, header, query, readBody, send, wrongMethod, type Answered } from '@flowbench/service-node';
+import { ANSWERED, bearer, error, header, pendingField, query, readBody, send, wrongMethod, type Answered } from '@flowbench/service-node';
 import { ASSISTANT_PREFIX, type AssistantLink } from './assistant.js';
 import { GRANT_CALLS, type Acting, type Gateway } from './gateway.js';
 import type { LauncherLink } from './launcher.js';
@@ -66,6 +66,8 @@ export interface ApiOptions {
   probes: () => Promise<Probe[]>;
   /** The commit this service's image was built from, named in `/readyz` (ADR-0055). */
   build?: () => Build;
+  /** Set while an update waits to be applied (ADR-0055 item 5, QA P16-1): reads are answered, new work is refused. */
+  pending?: () => string | undefined;
   report: (what: string, error: unknown) => void;
   /** The Assistant, when this Gateway has one (docs/assistant-spec.md §6). */
   assistant?: AssistantLink;
@@ -98,7 +100,8 @@ async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse):
   if (path === HEALTH_PATHS.ready && method === 'GET') {
     const r = readiness(GATEWAY_SERVICE, GATEWAY_VERSION, await o.probes(), GATEWAY_SPEAKS, o.build?.());
     if (!r.ok) throw new Error(r.error.message);
-    return send(res, r.value.ready ? 200 : 503, r.value);
+    // QA P16-1: the web app's banner reads `pending` here
+    return send(res, r.value.ready ? 200 : 503, { ...r.value, ...pendingField(o.pending?.()) });
   }
 
   // the contract: the same major, at the same or an older minor

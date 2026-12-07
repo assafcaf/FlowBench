@@ -84,7 +84,17 @@ export const RunLayout = mustUnderstand([2, RUN_LAYOUT], (v) => `This run was st
 export type RunLayout = z.infer<typeof RunLayout>;
 
 /** A capability the plan's steps need, bound to the servers that provide it for this run (resolved before the start, frozen). */
-export const Binding = z.strictObject({ capability: z.string().min(1), servers: z.array(z.string().min(1)).min(1) });
+/** The repository setting that holds a need's pick, `use_<capability>` (core needs): `use_tracker`. */
+export function needKey(capability: string): string {
+  return `use_${capability.replace(/[^A-Za-z0-9_]/g, '_')}`;
+}
+
+/**
+ * A step need bound for a run: the capability, the servers that serve it, and (P17-1) the Library
+ * plugin the person picked for it, which the engine keeps per project and repository so the next
+ * start offers it again.
+ */
+export const Binding = z.strictObject({ capability: z.string().min(1), servers: z.array(z.string().min(1)).min(1), plugin: z.string().min(1).max(200).optional() });
 export type Binding = z.infer<typeof Binding>;
 
 /** ADR-0055: every command is read strictly (z.strictObject): a field the engine does not know is refused, never dropped. */

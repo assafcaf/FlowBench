@@ -90,7 +90,8 @@ describe('the workspace', () => {
     // layout 3: the run's folder names neither runs/ nor the run, so no path an agent sees shares a segment with a plan path
     const opaque = runFolder(join(p.dir, 'data'), 'r1', RUN_LAYOUT);
     expect(opaque).toMatch(/[/\\]places[/\\][0-9a-f]{12}$/);
-    expect(opaque).not.toMatch(/r1|[/\\]runs[/\\]/);
+    // only the part the engine names is checked: the temporary folder above it is random and may hold 'r1'
+    expect(opaque.slice(join(p.dir, 'data').length)).not.toMatch(/r1|[/\\]runs[/\\]/);
     expect(runFolder(join(p.dir, 'data'), 'r1', RUN_LAYOUT)).toBe(opaque);
     expect(runFolder(join(p.dir, 'data'), 'r1', 2)).toBe(join(p.dir, 'data', 'runs', 'r1'));
     expect(runFolder(join(p.dir, 'data'), 'r1', undefined)).toBe(join(p.dir, 'data', 'runs', 'r1'));

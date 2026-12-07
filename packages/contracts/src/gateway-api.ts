@@ -13,7 +13,7 @@
  */
 import { z } from 'zod';
 import { Author, Binding, EngineCommands, RunPlace, StartRun } from './engine.js';
-import { CheckContinues, RepoAt, RunCredential, RunId, RunSummary, type EngineCommandType } from './engine-api.js';
+import { CheckContinues, KeptPick, KeptValue, RepoAt, RunCredential, RunId, RunSummary, type EngineCommandType } from './engine-api.js';
 import { DressOptions } from './compiler.js';
 import { VERSIONS } from './versions.gen.js';
 
@@ -130,6 +130,10 @@ export const PreflightAnswer = z.strictObject({
   credentials: z.array(RunCredential).max(100).optional(),
   /** The run's repository as its host names it: what a server limited to it is limited to. */
   repository: z.string().min(1).max(300).optional(),
+  /** (P17-1) The plugin picked for each need at this project's last start on this repository: the Run dialog preselects it. */
+  picks: z.array(KeptPick).max(100).optional(),
+  /** (P17-1) Each repository setting's value at this project's last start on this repository: the Run dialog fills it in. */
+  values: z.array(KeptValue).max(500).optional(),
   /** The harness laid down on the run branch, and what it changes there. */
   dress: z
     .strictObject({

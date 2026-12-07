@@ -142,7 +142,7 @@ describe('a dressed harness runs end to end on the engine', { timeout: 180_000 }
     // the start binds each need to the plugin the repository picks, as the Run dialog reads it from config.env
     const config = readFileSync(join(repo, '.flowbench/config.env'), 'utf8');
     const picks = runBindings(JSON.parse(readFileSync(WF, 'utf8')) as WorkflowFile, (k) => envValue(config, k));
-    expect(picks).toEqual({ bindings: [{ capability: 'tracker', servers: ['tickets-b-mcp'] }], missing: [], wrong: [] });
+    expect(picks).toEqual({ bindings: [{ capability: 'tracker', servers: ['tickets-b-mcp'], plugin: 'tickets-b' }], missing: [], wrong: [] });
     const started = await fetch(`${web}/__flowbench/gateway/v1/runs`, {
       method: 'POST',
       headers: { ...headers, 'idempotency-key': 'k-start' },

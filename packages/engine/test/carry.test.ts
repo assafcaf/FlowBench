@@ -5,9 +5,9 @@ import { carriedFiles } from '../src/index.js';
 import { agent, planOf } from './plans.js';
 
 const OWN = '.work/runs/old';
-const plan = planOf([agent('a'), agent('b'), { id: 'w', key: 'main.w', name: 'Block', kind: 'workflow', workflow: 'inner' }], [['a'], ['b'], ['w']], {
-  inner: { id: 'inner', name: 'Inner', stages: [['start'], ['g'], ['end']], steps: { start: { id: 'start', key: 'inner.start', name: 'Start', kind: 'trigger' }, g: { id: 'g', key: 'inner.g', name: 'Grill', kind: 'agent' }, end: { id: 'end', key: 'inner.end', name: 'End', kind: 'end', result: 'success' } } },
-} as never);
+const plan = planOf([agent('a'), agent('b'), { id: 'w', key: 'main.w', name: 'Block', kind: 'workflow', workflow: 'inner', copyIn: [] }], [['a'], ['b'], ['w']], {
+  inner: { id: 'inner', name: 'Inner', isRoot: false, stages: [['start'], ['g'], ['end']], steps: { start: { id: 'start', key: 'inner.start', name: 'Start', kind: 'trigger' }, g: { ...agent('g'), key: 'inner.g', name: 'Grill' }, end: { id: 'end', key: 'inner.end', name: 'End', kind: 'end', result: 'success' } } },
+});
 
 /** An effect asked of `inst` and done with `result`. */
 let id = 0;

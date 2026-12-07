@@ -22,7 +22,8 @@ afterEach(async () => {
 /** What git would be given for a push to `url` from `cwd`, asked as git asks: no prompt, only helpers. Asked from another process, as an agent's git is: the engine answers meanwhile. */
 function fill(cwd: string, url: string): Promise<{ ok: boolean; out: string; err: string }> {
   return new Promise((resolve, reject) => {
-    const c = spawn('git', ['credential', 'fill'], { cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', SSH_ASKPASS: '' } });
+    // GIT_TRACE: a failure shows how git ran the helper, on every platform
+    const c = spawn('git', ['credential', 'fill'], { cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', SSH_ASKPASS: '', GIT_TRACE: '1' } });
     let out = '';
     let err = '';
     c.stdout.setEncoding('utf8').on('data', (d: string) => (out += d));
@@ -71,7 +72,7 @@ describe("a run's push credential (ADR-0048 amendment 5)", () => {
     const { keeper, a, runA } = await twoRuns();
     keeper.grant(runA, { origin: ORIGIN, secret: 'GH_PUSH' });
     const got = await fill(a.checkout, ORIGIN);
-    expect(got.ok, got.err).toBe(true);
+    expect(got.ok, `${got.err}\nhelper: ${keeper.helper}\ncheckout: ${a.checkout}`).toBe(true);
     expect(got.out).toContain(`password=${TOKEN}`);
     expect(got.out).toContain('username=x-access-token');
     const wt = await new Workspace(a).perform({ kind: 'worktree', inst: 'main:w', attempt: 1 });

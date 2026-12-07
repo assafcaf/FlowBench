@@ -55,7 +55,7 @@ process.stdin.on('end', () => {
   c.setEncoding('utf8');
   c.on('data', (d) => { out += d; });
   c.on('end', () => { process.stdout.write(out); });
-  c.on('error', () => { process.exit(0); });
+  c.on('error', (e) => { process.stderr.write('FlowBench could not be asked for a credential: ' + e.message + '\\n'); process.exit(0); });
 });
 `;
 }

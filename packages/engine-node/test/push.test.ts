@@ -102,6 +102,17 @@ describe("a run's push credential (ADR-0048 amendment 5)", () => {
     expect((await fill(a.checkout, ORIGIN)).ok).toBe(false);
   });
 
+  it('an engine started again on the same data folder answers through the clone\'s helper setting as it is', async () => {
+    const { data, keeper, a, runA } = await twoRuns();
+    const helper = keeper.helper;
+    await keeper.close();
+    const again = await pushKeeper({ dataDir: data, value: () => TOKEN });
+    open.push(again);
+    expect(again.helper).toBe(helper);
+    again.grant(runA, { origin: ORIGIN, secret: 'GH_PUSH' });
+    expect((await fill(a.checkout, ORIGIN)).out).toContain(TOKEN);
+  });
+
   it('the user the origin names is the one git is given', async () => {
     const { keeper, a, runA } = await twoRuns();
     keeper.grant(runA, { origin: 'https://me@example.invalid/me/app.git', secret: 'GH_PUSH' });
@@ -119,9 +130,9 @@ describe("a run's push credential (ADR-0048 amendment 5)", () => {
     expect(keeper.helper).not.toContain(TOKEN);
   });
 
-  it('listens where only the engine\'s user can ask, and on Windows on a named pipe', () => {
-    expect(pushSocketIn('/data/engine', 'linux')).toBe(join('/data/engine', 'push', 'engine.sock'));
-    expect(pushSocketIn(`/${'x'.repeat(120)}`, 'linux')).toMatch(/flowbench-push-[0-9a-f]{16}\.sock$/);
-    expect(pushSocketIn('C:\\data', 'win32')).toMatch(/^\\\\\.\\pipe\\flowbench-push-[0-9a-f]{16}$/);
+  it('listens where only the engine\'s user can ask, and on Windows on a named pipe; two engines on one data folder never share one', () => {
+    expect(pushSocketIn('/data/engine', 'a1b2', 'linux')).toBe(join('/data/engine', 'push', 'a1b2.sock'));
+    expect(pushSocketIn(`/${'x'.repeat(120)}`, 'a1b2', 'linux')).toMatch(/flowbench-push-[0-9a-f]{12}-a1b2\.sock$/);
+    expect(pushSocketIn('C:\\data', 'a1b2', 'win32')).toMatch(/^\\\\\.\\pipe\\flowbench-push-[0-9a-f]{12}-a1b2$/);
   });
 });

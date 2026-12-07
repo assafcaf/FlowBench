@@ -14,7 +14,7 @@
  * The engine is not a sandbox: an agent of the run can ask git for the credential as git can, and
  * the token reaches what it reaches. The Run dialog says so (ADR-0047 amendment 1, M9).
  */
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -37,11 +37,14 @@ const ASK_MS = 10_000;
 /**
  * The helper git runs (`credential.helper`): it passes git's question and the folder it runs in to
  * the engine's socket, and the answer to git. It answers only `get`; it stores and erases nothing.
- * No engine to ask: no answer, and git goes on without one.
+ * No engine to ask: no answer, and git goes on without one. The socket is written into the script,
+ * never passed as an argument: a shell on Windows may rewrite an argument that looks like a path.
  */
-export const HELPER_SCRIPT = `// FlowBench's credential helper (ADR-0048 amendment 5): asks the engine; holds nothing.
+export function helperScript(socket: string): string {
+  return `// FlowBench's credential helper (ADR-0048 amendment 5): asks the engine; holds nothing.
 import { connect } from 'node:net';
-const [socket, op] = process.argv.slice(2);
+const socket = ${JSON.stringify(socket)};
+const op = process.argv[2];
 if (op !== 'get') process.exit(0);
 let ask = '';
 process.stdin.setEncoding('utf8');
@@ -55,16 +58,21 @@ process.stdin.on('end', () => {
   c.on('error', () => { process.exit(0); });
 });
 `;
+}
 
 /** A word for the shell git runs a helper with: single-quoted, so nothing in it is read as the shell's. */
 const quoted = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`;
 
-/** Where the engine listens: a named pipe on Windows, else a socket in its data folder (or the temp folder, when that path is too long). */
-export function pushSocketIn(dataDir: string, platform: NodeJS.Platform = process.platform): string {
-  const id = createHash('sha256').update(dataDir).digest('hex').slice(0, 16);
-  if (platform === 'win32') return `\\\\.\\pipe\\flowbench-push-${id}`;
-  const inData = join(dataDir, 'push', 'engine.sock');
-  return Buffer.byteLength(inData) <= SOCKET_MAX ? inData : join(tmpdir(), `flowbench-push-${id}.sock`);
+/**
+ * Where one engine listens: a named pipe on Windows, else a socket in its data folder (or the temp
+ * folder, when that path is too long). `id` is this engine's own, so two engines on one data folder
+ * never take each other's.
+ */
+export function pushSocketIn(dataDir: string, id: string, platform: NodeJS.Platform = process.platform): string {
+  const tag = `${createHash('sha256').update(dataDir).digest('hex').slice(0, 12)}-${id}`;
+  if (platform === 'win32') return `\\\\.\\pipe\\flowbench-push-${tag}`;
+  const inData = join(dataDir, 'push', `${id}.sock`);
+  return Buffer.byteLength(inData) <= SOCKET_MAX ? inData : join(tmpdir(), `flowbench-push-${tag}.sock`);
 }
 
 /** Git's question as its lines say it (`protocol=https`, `host=github.com`, …). */
@@ -99,10 +107,12 @@ export interface PushKeeper {
  */
 export async function pushKeeper(o: { dataDir: string; value: (secret: string) => string | undefined; node?: string; platform?: NodeJS.Platform; report?: (what: string, e: unknown) => void }): Promise<PushKeeper> {
   const platform = o.platform ?? process.platform;
-  const socket = pushSocketIn(o.dataDir, platform);
+  const id = randomBytes(6).toString('hex');
+  const socket = pushSocketIn(o.dataDir, id, platform);
+  // one script per data folder, so a clone's helper setting stays right across the engine's restarts; it names this engine's socket
   const script = join(o.dataDir, 'push', 'helper.mjs');
   mkdirSync(join(o.dataDir, 'push'), { recursive: true });
-  writeFileSync(script, HELPER_SCRIPT);
+  writeFileSync(script, helperScript(socket));
   const grants = new Map<string, PushGrant>();
   const real = (p: string): string => {
     try {
@@ -167,7 +177,7 @@ export async function pushKeeper(o: { dataDir: string; value: (secret: string) =
   if (platform !== 'win32') chmodSync(socket, 0o600);
   const node = (o.node ?? process.execPath).replace(/\\/g, '/');
   return {
-    helper: `!${quoted(node)} ${quoted(script.replace(/\\/g, '/'))} ${quoted(socket)}`,
+    helper: `!${quoted(node)} ${quoted(script.replace(/\\/g, '/'))}`,
     grant(folder, g) {
       grants.set(real(folder), g);
     },

@@ -14,11 +14,10 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { FileTree, KitFiles } from '@flowbench/schema';
 import { compile, splitBuild, buildKind, declaredHooks, freshPlumbing, intentHash } from '../../src/index.js';
-import { hookOf } from '../../src/compile/perms.js';
+import { SESSION_RECORDER, hookCommand, hookOf } from '../../src/compile/perms.js';
 import { HOOK_RUNNER } from '../../src/compile/hookrunner.js';
 import { COMPILER_VERSION, KIT_STUB } from '../kit-stub.js';
 import { must } from '../../src/fault.js';
-import { hookCommand, SESSION_RECORDER } from '../../src/compile/perms.js';
 
 const at = (p: string) => fileURLToPath(new URL(`../../../../${p}`, import.meta.url));
 const json = (p: string) => JSON.parse(readFileSync(at(p), 'utf8')) as unknown;
@@ -157,6 +156,13 @@ describe('build inventory (ADR-0058)', () => {
       f('payload/settings.json', '{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"./mine.sh"}]}],"Stop":3}}'),
       f('payload/pi/extensions/flowbench-guard.ts', '// no rules here\n'),
       f('harness.lock.json', '"a string"'),
+      // agents' frontmatter this release cannot read as hooks it wires: left as it is
+      f('payload/claude/agents/open.md', '---\nname: open\nhooks:\n  Stop: []\n'),
+      f('payload/claude/agents/bad.md', '---\nname: bad\nhooks:\n  - : : [\n---\nbody\n'),
+      f('payload/claude/agents/nameless.md', '---\nhooks:\n  Stop: []\n---\nbody\n'),
+      f('payload/claude/agents/mine.md', '---\nname: mine\nhooks:\n  Stop:\n    - hooks:\n        - type: command\n          command: ./mine.sh\n---\nbody\n'),
+      f('payload/claude/agents/none.md', '---\nname: none\n---\nbody\n'),
+      f('payload/claude/agents/plain.md', 'no frontmatter\n'),
     ];
     const fresh = freshPlumbing({ files: odd, hash: '', sourceHash: '' }, { kit: KIT_STUB, compilerVersion: COMPILER_VERSION });
     for (const o of odd) expect(fresh.files.find((x) => x.path === o.path)?.content, o.path).toBe(o.content);
@@ -237,5 +243,22 @@ describe('build inventory (ADR-0058)', () => {
     expect(blocked.status).toBe(2);
     expect(blocked.stderr).toContain('FlowBench probe: not allowed');
     expect(probe('someone-else').status).toBe(0);
+  });
+
+  it('wires each frontmatter hook once, beside the settings’ own hooks, and keeps what it cannot read', () => {
+    const f = (path: string, content: string) => ({ path, content, executable: false, policy: 'managed', lines: [], sources: [], sha256: '' }) as FileTree['files'][number];
+    const tail = (script: string) => `cd "$cwd"; bash "$CLAUDE_PROJECT_DIR/${script}" >&2 || exit 2`;
+    const settings = { hooks: { Stop: 3, SessionStart: [{ hooks: [{ type: 'command', command: SESSION_RECORDER }] }], PreToolUse: [{ matcher: 'Edit', hooks: [{ type: 'command', command: hookCommand('w', 'bash', '.flowbench/scripts/a.sh') }] }] } };
+    const md = `---\nname: w\n${stringify({ hooks: { PreToolUse: [{ matcher: 'Edit', hooks: [{ type: 'command', command: tail('.flowbench/scripts/a.sh') }] }], Stop: [{ hooks: [{ type: 'command', command: tail('.flowbench/scripts/b.sh') }] }] } }).replace(/\n$/, '')}\nmodel: x\n---\nbody\n`;
+    const fresh = freshPlumbing({ files: [f('payload/settings.json', JSON.stringify(settings)), f('payload/claude/agents/w.md', md)], hash: '', sourceHash: '' }, { kit: { version: '1.0.0', files: {} }, compilerVersion: COMPILER_VERSION });
+    const got = JSON.parse(must(fresh.files.find((x) => x.path === 'payload/settings.json'), 's').content) as { hooks: Record<string, unknown> };
+    expect(got.hooks['Stop']).toEqual([{ hooks: [{ type: 'command', command: hookCommand('w', 'bash', '.flowbench/scripts/b.sh') }] }]);
+    expect(got.hooks['PreToolUse']).toEqual(settings.hooks.PreToolUse);
+    expect(got.hooks['SessionStart']).toEqual(settings.hooks.SessionStart);
+    expect(fresh.files.find((x) => x.path === 'payload/claude/agents/w.md')?.content).toBe('---\nname: w\nmodel: x\n---\nbody\n');
+    expect(fresh.files.some((x) => x.path === 'payload/flowbench/bin/claude-hook.mjs')).toBe(true);
+    // with no settings to wire them into, the agent file is still freed of them and nothing else is made
+    const alone = freshPlumbing({ files: [f('payload/claude/agents/w.md', md)], hash: '', sourceHash: '' }, { kit: { version: '1.0.0', files: {} }, compilerVersion: COMPILER_VERSION });
+    expect(alone.files.map((x) => x.path)).toEqual(['payload/claude/agents/w.md']);
   });
 });

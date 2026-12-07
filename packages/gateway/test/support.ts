@@ -184,7 +184,7 @@ async function frontOf(engineUrl: string, front: EngineFront): Promise<{ url: st
   };
 }
 
-export async function world(o: { hold?: boolean; registry?: TableRegistry; library?: LibraryPort; compiler?: CompilerPort; repo?: { dir: string; base: string }; gateway?: Partial<GatewayConfig>; timers?: Array<() => void>; assistantToken?: string; launcherKey?: string; engineFront?: EngineFront; pending?: () => string | undefined; picks?: Array<{ project: string; repo: string; picks: Array<{ capability: string; plugin: string }>; values?: Array<{ name: string; value: string }> }> } = {}): Promise<World> {
+export async function world(o: { hold?: boolean; registry?: TableRegistry; library?: LibraryPort; compiler?: CompilerPort; repo?: { dir: string; base: string }; gateway?: Partial<GatewayConfig>; timers?: Array<() => void>; assistantToken?: string; launcherKey?: string; engineFront?: EngineFront; pending?: () => string | undefined; picks?: Array<{ project: string; repo: string; picks: Array<{ capability: string; plugin: string }>; values?: Array<{ name: string; value: string }> }>; signInFetch?: (url: string | URL, init?: RequestInit) => Promise<Response> } = {}): Promise<World> {
   const c = o.repo ?? clone();
   const data = tmp();
   const engineCfg: EngineConfig = {
@@ -228,6 +228,8 @@ export async function world(o: { hold?: boolean; registry?: TableRegistry; libra
         programFound: () => Promise.resolve(true),
         cwd: join(data, 'engine', 'readiness'),
         now: () => new Date(Date.UTC(2026, 11, 2, 10)).toISOString(),
+        // ADR-0057: a sign-in reaches no real provider from a test
+        fetchFn: o.signInFetch ?? (() => Promise.reject(new Error('no network in tests'))),
       }),
     },
   );

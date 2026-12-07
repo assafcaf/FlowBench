@@ -37,11 +37,13 @@ A workflow is versioned, shared and copied into every repo it dresses, so a toke
 only be `${NAME}` (e.g. `Bearer ${GITHUB_TOKEN}`), and no value may have the shape of a known token
 (`ghp_…`, `ATATT…`, `xoxb-…`, `user:pass@`…). Claude Code expands `${NAME}` from the environment it
 starts in. In Claude Code on your own machine, a remote server with OAuth (Atlassian, Linear,
-Sentry) signs in once with `/mcp`. In engine runs (Docker) nobody is there to sign in: the engine
-connects to each server as an MCP client before a step (P7-3), and a server that answers HTTP
-401/403 and reads no token shows as "Needs sign-in" with no way to sign in from this machine yet.
-Use a token-based server for engine runs (for Jira, the `mcp-atlassian` plugin with
-`JIRA_API_TOKEN`). OAuth sign-in for remote servers is proposed in ADR-0057.
+Sentry) signs in once with `/mcp`. In engine runs (Docker) the engine is the OAuth client
+(ADR-0057): a server that answers HTTP 401/403 and reads no token shows **Sign in** in Settings ›
+Runs. It opens the provider's consent page in a new tab; the provider returns to FlowBench, and the
+engine keeps the token for that server's address and gives it only there, refreshing it as it
+nears expiry. **Sign out** forgets it. A plugin whose definition sets its own `Authorization`
+header keeps it, and no sign-in is offered for it. A token-based server (for Jira, the
+`mcp-atlassian` plugin with `JIRA_API_TOKEN`) still works as before.
 
 ## What a run's agents act as (ADR-0047 amendment 1)
 

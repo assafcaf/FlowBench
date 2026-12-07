@@ -286,9 +286,9 @@
       },
       {
         "name": "create-feature-branch",
-        "description": "Creates feature/<run> from the default branch (once) and writes its name; passes the spec through. Args: spec in, spec out, branch file out",
+        "description": "Creates feature/<run> from the commit the run started from (once) and writes its name; passes the spec through. Args: spec in, spec out, branch file out",
         "runtime": "bash",
-        "body": "set -e\nrun=$(basename \"$(dirname \"$1\")\")\nif [ ! \"$1\" -ef \"$2\" ]; then cp \"$1\" \"$2\"; fi\nbase=$(bash .flowbench/bin/fb.sh default-branch)\nbranch=\"feature/$run\"\ngit rev-parse --verify --quiet \"$branch\" >/dev/null || git branch \"$branch\" \"$base\"\nprintf '%s\\n' \"$branch\" > \"$3\"\n"
+        "body": "set -e\nrun=$(basename \"$(dirname \"$1\")\")\nif [ ! \"$1\" -ef \"$2\" ]; then cp \"$1\" \"$2\"; fi\n# build on what the run started from (the checked-out commit), so a run started from earlier work continues it\nbase=$(git rev-parse HEAD)\nbranch=\"feature/$run\"\ngit rev-parse --verify --quiet \"$branch\" >/dev/null || git branch \"$branch\" \"$base\"\nprintf '%s\\n' \"$branch\" > \"$3\"\n"
       },
       {
         "name": "stories-covered",

@@ -1,0 +1,1 @@
+A problem may name the compile rule that found it (`rule`, e.g. `F31`), so the reason a version does not compile can be grouped and looked up (ADR-0058). The rule stays out of the text the person reads.

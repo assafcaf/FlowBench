@@ -98,4 +98,23 @@ describe('one pinned harness hash per document (QA P13-5)', () => {
     const bad = c.handle(req('dress.reads', { doc: broken, harness: published.harness, build: lying, locks: [] }));
     expect(bad.ok ? 'answered' : bad.error.code).toBe('invalid');
   });
+
+  it('dresses a version published before a kit change with today’s plumbing: today’s fb.sh, the version’s own agents (ADR-0058)', async () => {
+    const k = (await kit()) as { version: string; files: Record<string, { content: string; executable: boolean }> };
+    const FB = 'payload/flowbench/bin/fb.sh';
+    const then = { ...k, version: '0.0.1', files: { ...k.files, [FB]: { content: '#!/usr/bin/env bash\necho then\n', executable: true } } };
+    const opened = openCompiler({ nodeVersion: NODE_MINIMUM, env: {}, kit: then, onError: (e) => errors.push(e), version: '0.1.0' });
+    if (!opened.ok) throw new Error(opened.error.message);
+    const published = ask(opened.value, 'plan.compile', { doc: doc('mini') });
+    if (!published.runnable) throw new Error('did not compile');
+    expect(published.build.files.find((f) => f.path === FB)?.content).toContain('echo then');
+    const planned = ask(c, 'dress.plan', { doc: doc('mini'), harness: published.harness, build: published.build, repo: snapshotOf(tempDir(), []), options: {} });
+    if (!planned.runnable) throw new Error('not runnable');
+    const written = (p: string) => planned.effects.find((e) => e.op === 'write' && e.path === p);
+    expect(written('.flowbench/bin/fb.sh')).toMatchObject({ content: k.files[FB]?.content });
+    const agent = published.build.files.find((f) => f.path.startsWith('payload/claude/agents/'));
+    if (agent?.target === undefined) throw new Error('no agent');
+    expect(written(agent.target)).toMatchObject({ content: agent.content });
+    expect(errors).toEqual([]);
+  });
 });

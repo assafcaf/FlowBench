@@ -40,6 +40,10 @@ export function codexRules(m: Model, p: Perms): FileEntry {
   return entryOf('payload/codex/rules/flowbench.rules', w);
 }
 
+/** The platform's launch wrapper around an agent's hook script (`agent` already shell-quoted): runs it only while that agent's step runs. */
+export const codexHookCommand = (agent: string, runtime: string, script: string): string =>
+  `[ "\${FLOWBENCH_AGENT:-}" = ${agent} ] || exit 0; ` + `top="$(git rev-parse --show-toplevel)"; export FLOWBENCH_CWD="$PWD"; ${runtime} "$top/${script}" >&2 || exit 2`;
+
 /** `.codex/hooks.json` (json-merge): each agent hook, run only while that agent's step runs. */
 export function codexHooks(m: Model): FileEntry | undefined {
   const out: Record<string, unknown[]> = {};
@@ -47,9 +51,7 @@ export function codexHooks(m: Model): FileEntry | undefined {
     for (const h of a.hooks ?? []) {
       const s = m.scripts.get(h.script);
       if (!s || !CODEX_HOOK_EVENTS.includes(h.event)) continue;
-      const command =
-        `[ "\${FLOWBENCH_AGENT:-}" = ${shq(m.agentName(a.name))} ] || exit 0; ` +
-        `top="$(git rev-parse --show-toplevel)"; export FLOWBENCH_CWD="$PWD"; ${s.runtime} "$top/${scriptFile(s)}" >&2 || exit 2`;
+      const command = codexHookCommand(shq(m.agentName(a.name)), s.runtime, scriptFile(s));
       (out[h.event] ??= []).push(tag({ ...(h.matcher ? { matcher: h.matcher } : {}), hooks: [{ type: 'command', command }] }, O.ent('agent', a.name, 'hooks')));
     }
   if (!Object.keys(out).length) return undefined;

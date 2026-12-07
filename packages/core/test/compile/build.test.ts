@@ -9,7 +9,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { FileTree, KitFiles } from '@flowbench/schema';
-import { compile, splitBuild, buildKind, intentHash } from '../../src/index.js';
+import { compile, splitBuild, buildKind, freshPlumbing, intentHash } from '../../src/index.js';
 import { COMPILER_VERSION, KIT_STUB } from '../kit-stub.js';
 import { must } from '../../src/fault.js';
 
@@ -94,5 +94,59 @@ describe('build inventory (ADR-0058)', () => {
     const f = [{ path: 'manifest.json', content: JSON.stringify({ harness: { name: 'x', compilerVersion: '1' } }), policy: 'managed' }, { path: 'payload/AGENTS.md', content: 'a', policy: 'managed' }] as FileTree['files'];
     const g = [{ ...must(f[1], 'f1') }, { ...must(f[0], 'f0'), content: JSON.stringify({ harness: { name: 'x', compilerVersion: '2', kitVersion: '3' } }) }];
     expect(intentHash(g)).toBe(intentHash(f));
+  });
+
+  it('lays today’s plumbing over a build an older release made: today’s kit, line files, deny rules, guard code and launch wrappers, the same intent hash', () => {
+    const old: KitFiles = { version: '0.0.1-old', files: { ...KIT_STUB.files, 'payload/flowbench/bin/fb.sh': { content: '#!/usr/bin/env bash\necho old "$*"\n', executable: true } } };
+    /** What an older release wrote around the workflow's part of each mixed file. */
+    const yesterday = (t: FileTree): FileTree => ({
+      ...t,
+      files: t.files.map((f) => {
+        if (f.path === 'payload/pi/extensions/flowbench-guard.ts') return { ...f, content: f.content + '// the old guard code\n' };
+        if (f.path === 'payload/codex-hooks.json') return { ...f, content: f.content.replaceAll(' export FLOWBENCH_CWD=\\"$PWD\\";', '') };
+        if (f.path === 'payload/settings.json') {
+          const o = JSON.parse(f.content) as { permissions: { deny: string[] } };
+          o.permissions.deny = o.permissions.deny.filter((r) => !r.endsWith('(.flowbench/**)'));
+          return { ...f, content: JSON.stringify(o, null, 2) + '\n' };
+        }
+        if (f.path === 'payload/gitignore.lines') return { ...f, content: '.work/\n' };
+        return f;
+      }),
+    });
+    const shape = (t: FileTree) => t.files.map((f) => [f.path, f.executable, f.content]);
+    let laid = 0;
+    for (const [name, doc] of DOCS)
+      for (const targets of TARGETS) {
+        const then = build(doc, { targets, kit: old, compilerVersion: '0.0.1' });
+        const now = build(doc, { targets });
+        if (!then || !now) continue;
+        laid++;
+        const before = yesterday(then);
+        for (const p of ['payload/pi/extensions/flowbench-guard.ts', 'payload/codex-hooks.json', 'payload/settings.json', 'payload/gitignore.lines', 'payload/flowbench/bin/fb.sh']) {
+          const b = before.files.find((f) => f.path === p);
+          if (b && !(p === 'payload/codex-hooks.json' && !b.content.includes('FLOWBENCH_AGENT'))) expect(b.content, `${name} ${p} is older`).not.toBe(now.files.find((f) => f.path === p)?.content);
+        }
+        const fresh = freshPlumbing(before, { kit: KIT_STUB, compilerVersion: COMPILER_VERSION });
+        expect(splitBuild(fresh, kitPaths(KIT_STUB)).intent.hash, `${name} ${targets.join('+')}`).toBe(splitBuild(before, kitPaths(old)).intent.hash);
+        expect(shape(fresh), `${name} ${targets.join('+')}`).toEqual(shape(now));
+        expect(fresh.hash).toBe(now.hash);
+      }
+    expect(laid).toBeGreaterThan(DOCS.length);
+  }, SLOW);
+
+  it('leaves a mixed file it cannot read as the build has it, and adds today’s kit files to a build that lacks them', () => {
+    const f = (path: string, content: string) => ({ path, content, executable: false, policy: 'managed', lines: [], sources: [], sha256: '' }) as FileTree['files'][number];
+    const odd = [
+      f('manifest.json', 'not json'),
+      f('payload/flowbench/manifest.json', '{"name":"no harness"}'),
+      f('payload/settings.json', '{"permissions":{"allow":[]}}'),
+      f('payload/codex-hooks.json', '[1]'),
+      f('payload/pi/extensions/flowbench-guard.ts', '// no rules here\n'),
+      f('harness.lock.json', '"a string"'),
+    ];
+    const fresh = freshPlumbing({ files: odd, hash: '', sourceHash: '' }, { kit: KIT_STUB, compilerVersion: COMPILER_VERSION });
+    for (const o of odd) expect(fresh.files.find((x) => x.path === o.path)?.content, o.path).toBe(o.content);
+    for (const p of Object.keys(KIT_STUB.files)) expect(fresh.files.some((x) => x.path === p), p).toBe(true);
+    expect(fresh.files.some((x) => x.path === 'payload/gitignore.lines' || x.path === 'payload/gitattributes.lines')).toBe(false);
   });
 });

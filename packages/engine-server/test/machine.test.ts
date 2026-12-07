@@ -226,6 +226,35 @@ describe('the machine (ADR-0046, ES29)', () => {
     expect((await m.readiness({})).toolChecks).toBeUndefined();
   });
 
+  it('checks a server with the token the engine keeps for its address, and says whether it is signed in, offered one, lapsed or holds its own header (ADR-0057)', async () => {
+    const store = new SetupStore(':memory:', false);
+    const seen: unknown[] = [];
+    // a server answers 401 unless it is given the kept token
+    const tools = testTools((spec) => {
+      seen.push(spec);
+      const auth = 'headers' in spec ? spec.headers.find((h) => h.name === 'Authorization')?.value : undefined;
+      return Promise.resolve(auth === 'Bearer access-1' || auth === 'Bearer own' ? { state: 'reachable', tools: 1 } : { state: 'needs-sign-in', reason: 'it answered 401' });
+    });
+    const m = new Machine({ agent: AGENT, agents: {}, env: {}, store, servers: [], tools, probe: readyProbe, programFound: () => Promise.resolve(true), cwd: join(tmp(), 'readiness'), now: () => '2026-12-07T10:00:00.000Z', nowMs: () => 1_000 });
+    store.putToken({ url: 'https://mcp.linear.example/mcp', issuer: 'https://auth.linear.example', redirectUri: 'http://127.0.0.1:5180/v1/engine/oauth/callback', access: 'access-1', expiresAt: 1_000 + 3600_000 });
+    // expired, with no refresh token: lapses at the check, before any step's turn
+    store.putToken({ url: 'https://mcp.sentry.example/mcp', issuer: 'https://sentry.example', redirectUri: 'http://127.0.0.1:5180/v1/engine/oauth/callback', access: 'old', expiresAt: 500 });
+    const http = (server: string, url: string, headers: Record<string, string> = {}) => ({ server, def: { transport: 'http' as const, url, headers } });
+    const r = await m.readiness({ tools: { check: 'now', servers: [http('linear', 'https://mcp.linear.example/mcp'), http('sentry', 'https://mcp.sentry.example/mcp'), http('notion', 'https://mcp.notion.example/mcp'), http('own', 'https://mcp.own.example/mcp', { Authorization: 'Bearer x' })] } });
+    expect(r.toolChecks?.map((c) => [c.server, c.state, c.signIn])).toEqual([
+      ['linear', 'reachable', { state: 'signed-in', issuer: 'auth.linear.example', until: new Date(1_000 + 3600_000).toISOString() }],
+      ['sentry', 'needs-sign-in', { state: 'lapsed', issuer: 'sentry.example' }],
+      ['notion', 'needs-sign-in', { state: 'offered' }],
+      ['own', 'needs-sign-in', { state: 'conflict' }],
+    ]);
+    // the plugin's own header wins: no token is added beside it
+    expect(seen.find((x) => typeof x === 'object' && x !== null && 'name' in x && x.name === 'own')).toMatchObject({ headers: [{ name: 'Authorization', value: 'Bearer x' }] });
+    expect(m.forgetSignIn('https://mcp.linear.example/mcp')).toBe(true);
+    expect((await m.readiness({ tools: { check: 'now', servers: [http('linear', 'https://mcp.linear.example/mcp')] } })).toolChecks?.[0]).toMatchObject({ state: 'needs-sign-in', signIn: { state: 'offered' } });
+    // a token never shows in what the machine answers
+    expect(JSON.stringify(r)).not.toContain('access-1');
+  });
+
   it("says how far a secret's token reaches from its shape, never its value (ADR-0047 amendment 1)", async () => {
     const classic = `ghp_${'a'.repeat(36)}`;
     const m = new Machine({ agent: AGENT, agents: {}, env: { WIDE: classic, NARROW: `github_pat_${'b'.repeat(40)}` }, store: new SetupStore(':memory:', false), servers: [], tools: testTools(), probe: readyProbe, programFound: () => Promise.resolve(true), cwd: join(tmp(), 'readiness'), now: () => '2026-12-06T10:00:00.000Z' });

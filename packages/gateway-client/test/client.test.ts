@@ -120,6 +120,17 @@ describe('GatewayClient (GC1–GC6)', () => {
     expect(seen.at(-1)).toMatchObject({ url: 'http://g/v1/runs/preflight', init: { method: 'POST' } });
   });
 
+  it('ADR-0057: starts and forgets a tool server\'s sign-in at the engine routes, proving each answer', async () => {
+    const { f, seen } = fake(({ url }) => (url.endsWith('/start') ? json(200, { authorizationUrl: 'https://auth.example/authorize?state=s' }) : json(200, {})));
+    const c = new GatewayClient({ url: 'http://g', client: 'web', fetch: f });
+    const def = { transport: 'http' as const, url: 'https://mcp.example/mcp', headers: {} };
+    expect(await c.signInStart('tracker', def, 'http://127.0.0.1:5180/v1/engine/oauth/callback')).toEqual({ ok: true, value: { authorizationUrl: 'https://auth.example/authorize?state=s' } });
+    expect(seen.at(-1)).toMatchObject({ url: 'http://g/v1/engine/oauth/start', init: { method: 'POST' } });
+    expect(JSON.parse(bodyOf(seen.at(-1)))).toEqual({ server: 'tracker', def, redirectUri: 'http://127.0.0.1:5180/v1/engine/oauth/callback' });
+    expect(await c.signInForget('https://mcp.example/mcp')).toEqual({ ok: true, value: {} });
+    expect(seen.at(-1)?.url).toBe('http://g/v1/engine/oauth/forget');
+  });
+
   it('GC3: Registry requests go through the door as {type, v, body}, keys on commands only', async () => {
     const project = { project: 'p', name: 'P', revision: 1, latest: 1, basedOn: 1, draftChanged: false, createdAt: AT, updatedAt: AT };
     const { f, seen } = fake(() => json(200, project));

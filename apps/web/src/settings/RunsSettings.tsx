@@ -15,7 +15,7 @@ import { errorText } from '../server/http';
 import { when } from '../home/bits';
 import { runHref } from '../store/route';
 import { defineInLibrary } from '../library/Shared';
-import { elsewhereLine, harnessRow, serverRow, unlistedRows, readElsewhere, readReadiness, readSetup, removeSecret, resetHarness, saveHarness, saveSecret, type ElsewhereRun } from './machine';
+import { elsewhereLine, forgetSignIn, harnessRow, serverRow, startSignIn, unlistedRows, readElsewhere, readReadiness, readSetup, removeSecret, resetHarness, saveHarness, saveSecret, type ElsewhereRun } from './machine';
 
 const UNREACHABLE = 'The engine does not answer. Check that FlowBench is running, then reload this page.';
 const KNOWN = ['claude', 'codex', 'pi'] as const;
@@ -142,6 +142,27 @@ export function RunsSettings() {
     setEditing(null);
     load(true);
   };
+  /**
+   * ADR-0057: the person consents in a tab of their own; the engine keeps the sign-in. The tab is
+   * opened on the click (a later open is blocked as a pop-up) and sent to the provider once the
+   * engine answers where.
+   */
+  const signIn = (server: string, def: (typeof servers)[number]['def']) => {
+    const tab = window.open('about:blank', '_blank');
+    if (tab !== null) tab.opener = null;
+    startSignIn(server, def, window.location.origin)
+      .then((to) => {
+        if (tab === null) setNote(`Your browser blocked the sign-in tab. Open it yourself: ${to}`);
+        else {
+          tab.location.href = to;
+          setNote('Approve FlowBench in the new tab, then press Check again here.');
+        }
+      })
+      .catch((e: unknown) => {
+        tab?.close();
+        setNote(`Not signed in: ${errorText(e, UNREACHABLE)}`);
+      });
+  };
 
   if (loaded.state !== 'ready')
     return (
@@ -227,6 +248,7 @@ export function RunsSettings() {
         <ul className="x-dirs" aria-label="Tool servers">
           {servers.map((x) => {
             const row = serverRow(x, ready);
+            const signedInAt = row.signIn?.act === 'sign-out' ? row.signIn.url : undefined;
             return (
               <li key={row.server}>
                 <code>{row.server}</code>
@@ -246,6 +268,16 @@ export function RunsSettings() {
                   </span>
                 ) : null}
                 {row.note ? <span className="x-h">{row.note}</span> : null}
+                {row.signIn?.act === 'sign-in' ? (
+                  <Button small onClick={() => signIn(x.name, x.def)}>
+                    Sign in
+                  </Button>
+                ) : null}
+                {signedInAt !== undefined ? (
+                  <Button small onClick={() => void forgetSignIn(signedInAt).then(() => load(true)).catch((e: unknown) => setNote(`Not signed out: ${errorText(e, UNREACHABLE)}`))}>
+                    Sign out
+                  </Button>
+                ) : null}
               </li>
             );
           })}

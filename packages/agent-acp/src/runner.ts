@@ -83,6 +83,11 @@ export interface AcpRunnerOptions {
   installed: (a: AgentCommand) => Promise<boolean>;
   /** Whether a tool server, as the agent would be given it, can serve: a check young enough, else one made now (P7-3). Absent: not checked. */
   toolCheck?: (spec: McpServer) => Promise<ToolCheck>;
+  /**
+   * ADR-0057: the server with the engine's OAuth token for its address, where it has one and its
+   * definition sets no Authorization header of its own (`SignIns.withToken`). Absent: as defined.
+   */
+  signedIn?: (spec: McpServer) => Promise<McpServer>;
 }
 
 export interface AcpRunner {
@@ -375,7 +380,9 @@ async function turn(o: AcpRunnerOptions, cmd: AgentCommand, connect: Connect, c:
     const caps = init.agentCapabilities ?? {};
     const announced = signInMethods(init);
     signIns = announced;
-    const mcpServers = serversFor(o.servers, { ...c, agent: cmd }, init, secrets, (n) => o.setup.value(n));
+    const defined = serversFor(o.servers, { ...c, agent: cmd }, init, secrets, (n) => o.setup.value(n));
+    const signedIn = o.signedIn;
+    const mcpServers = signedIn === undefined ? defined : await Promise.all(defined.map((m) => signedIn(m)));
     // ADR-0047: never a silent drop; the compiler (T9) and admit refuse this first, so it shows only on a configuration changed mid-run
     if (mcpServers.length > 0 && toolServersOf(cmd, init) === 'none') throw new Error(`This step's agent is given the tool servers ${mcpServers.map((m) => `"${m.name}"`).join(', ')}, and the ${c.harness ?? 'default'} agent takes none. Run it on another harness.`);
     // P7-3: a server that cannot serve stops the step before its turn, never a turn without its tools

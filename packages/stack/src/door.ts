@@ -15,7 +15,7 @@
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { once } from 'node:events';
-import { CLIENT_HEADER, CONTRACT_HEADER, GATEWAY_CONTRACT, GATEWAY_LIMITS, IDEMPOTENCY_HEADER, REASONS, ServiceErrorSchema, SessionAnswer, asServiceError, readAnswer, refusedFor, type ServiceError } from '@flowbench/contracts';
+import { CLIENT_HEADER, CONTRACT_HEADER, GATEWAY_CONTRACT, GATEWAY_LIMITS, IDEMPOTENCY_HEADER, OAUTH_CALLBACK_PATH, REASONS, ServiceErrorSchema, SessionAnswer, asServiceError, readAnswer, refusedFor, type ServiceError } from '@flowbench/contracts';
 
 /** The request headers the Gateway's contract names, passed on as sent. */
 const PASSED = ['content-type', 'accept', 'last-event-id', IDEMPOTENCY_HEADER, CLIENT_HEADER] as const;
@@ -134,7 +134,26 @@ export function gatewayDoor(o: DoorOptions & { keeper?: SessionKeeper }): (req: 
     });
   };
 
+  /**
+   * ADR-0057: the person's browser returning from a tool server's sign-in, the one request a page's
+   * script does not make. Only `code`, `state`, `iss` and `error` are passed on, without the
+   * person's session; the Gateway answers one fixed page and the engine refuses a state it did not make.
+   */
+  async function signInReturn(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
+    req.resume();
+    const given = new URL(path, 'http://door').searchParams;
+    const q = new URLSearchParams();
+    for (const k of ['code', 'state', 'iss', 'error']) {
+      const v = given.get(k);
+      if (v !== null) q.set(k, v);
+    }
+    const up = await fetchFn(`${o.gateway}${OAUTH_CALLBACK_PATH}?${q.toString()}`, { method: 'GET', headers: { [CONTRACT_HEADER]: GATEWAY_CONTRACT } });
+    res.writeHead(up.status, { 'content-type': up.headers.get('content-type') ?? 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'content-security-policy': "default-src 'none'" });
+    res.end(await up.text());
+  }
+
   async function pass(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
+    if ((req.method ?? 'GET') === 'GET' && new URL(path, 'http://door').pathname === OAUTH_CALLBACK_PATH) return signInReturn(req, res, path);
     // DOOR3: only the page's own scripts
     if (req.headers[CLIENT_HEADER] === undefined || !sameSite(req)) {
       req.resume();

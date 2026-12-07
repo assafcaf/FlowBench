@@ -25,6 +25,10 @@ import {
   MyRunPageQuery,
   HarnessId,
   ReadinessAsk,
+  OAUTH_CALLBACK_PATH,
+  OAuthCallback,
+  OAuthForget,
+  OAuthStart,
   RegistryCall,
   SecretName,
   SecretWrite,
@@ -76,14 +80,41 @@ export interface ApiOptions {
   launcher?: LauncherLink;
   /** The live streams (GW17, ADR-0050), and every single-topic stream as a view of them. */
   live: LiveHub;
+  /** The clock (ms) the sign-in callback's rate limit counts by. */
+  now?: () => number;
+}
+
+/** ADR-0057 condition 2: at most this many sign-in returns a minute, from anywhere; a sign-in is a person's click, so this is far above use. */
+export const SIGN_IN_RETURNS_PER_MINUTE = 30;
+
+/** The one page a sign-in's return answers: it says how it ended and never shows what it was sent. */
+export function signInPage(done: boolean): string {
+  const say = done ? 'Signed in. You can close this tab and go back to FlowBench.' : 'The sign-in did not finish. Go back to FlowBench, Settings › Runs, and start it again.';
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>FlowBench sign-in</title></head><body><p>${say}</p></body></html>`;
+}
+
+/** A fixed window: at most `max` in each minute. */
+function perMinute(max: number, now: () => number): () => boolean {
+  let window = -1;
+  let used = 0;
+  return () => {
+    const w = Math.floor(now() / 60_000);
+    if (w !== window) {
+      window = w;
+      used = 0;
+    }
+    used += 1;
+    return used <= max;
+  };
 }
 
 /** The request handler for `http.createServer`. */
 export function gatewayApi(o: ApiOptions): (req: IncomingMessage, res: ServerResponse) => void {
+  const returns = perMinute(SIGN_IN_RETURNS_PER_MINUTE, o.now ?? (() => Date.now()));
   return (req, res) => {
     // ADR-0055: every answer names the contract it is in, so a reader that cannot read it says why
     res.setHeader(CONTRACT_HEADER, GATEWAY_CONTRACT);
-    handle(o, req, res).catch((e: unknown) => {
+    handle(o, req, res, returns).catch((e: unknown) => {
       o.report(`${req.method ?? '?'} ${req.url ?? '?'}`, e);
       if (!res.headersSent) send(res, 500, { code: 'unavailable', message: 'The Gateway failed while answering. It is in the Gateway log; try again.', retryable: true });
       else res.destroy();
@@ -91,7 +122,7 @@ export function gatewayApi(o: ApiOptions): (req: IncomingMessage, res: ServerRes
   };
 }
 
-async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse): Promise<Answered> {
+async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse, returns: () => boolean): Promise<Answered> {
   const url = new URL(req.url ?? '/', 'http://gateway');
   const path = url.pathname;
   const method = req.method ?? 'GET';
@@ -121,6 +152,27 @@ async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse):
     if (!h.ok) return error(res, h.error);
     const a = welcome(h.value, GATEWAY_CONTRACT);
     return send(res, a.ok ? 200 : 400, a);
+  }
+
+  // ADR-0057 condition 2: the browser's return from a tool server's sign-in, the one route with no
+  // session. It reads only code, state, iss and error, is rate limited, and answers one fixed page;
+  // the engine refuses a state it did not make, one that expired, or one already used
+  if (path === OAUTH_CALLBACK_PATH) {
+    if (method !== 'GET') return wrongMethod(res, 'GET');
+    const page = (done: boolean, status: number): Answered => {
+      res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'content-security-policy': "default-src 'none'" });
+      res.end(signInPage(done));
+      return ANSWERED;
+    };
+    if (!returns()) return page(false, 429);
+    const pick = (k: string): Record<string, string> => {
+      const v = url.searchParams.get(k);
+      return v === null ? {} : { [k]: v };
+    };
+    const c = check(OAuthCallback, { ...pick('state'), ...pick('code'), ...pick('iss'), ...pick('error') });
+    if (!c.ok) return page(false, 400);
+    const done = await o.gateway.engineSignInFinish(c.value);
+    return done.ok ? page(true, 200) : page(false, 400);
   }
 
   if (path === '/v1/sign-in') {
@@ -185,6 +237,21 @@ async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse):
     const w = kind === 'harnesses' ? check(SetupHarness, body.json) : check(SecretWrite, body.json);
     if (!w.ok) return error(res, w.error);
     return reply(res, await o.gateway.engineSetupWrite(kind, name.value, w.value));
+  }
+
+  // ADR-0057: a tool server's sign-in, started and forgotten by a signed-in person
+  if (path === '/v1/engine/oauth/start' || path === '/v1/engine/oauth/forget') {
+    if (method !== 'POST') return wrongMethod(res, 'POST');
+    const body = await readBody(req, res, GATEWAY_LIMITS.bodyBytes);
+    if (body === ANSWERED) return body;
+    if (path === '/v1/engine/oauth/start') {
+      const s = check(OAuthStart, body.json);
+      if (!s.ok) return error(res, s.error);
+      return reply(res, await o.gateway.engineSignInStart(s.value));
+    }
+    const f = check(OAuthForget, body.json);
+    if (!f.ok) return error(res, f.error);
+    return reply(res, await o.gateway.engineSignInForget(f.value.url));
   }
 
   if (path === '/v1/sign-out') {

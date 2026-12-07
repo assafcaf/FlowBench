@@ -1,6 +1,7 @@
 # ADR-0057: A remote tool server signs in with OAuth, through the person's browser, and the engine keeps its token
 
 - **Status:** Accepted
+- **Built in:** #235 (2026-12-07)
 - **Date:** 2026-12-07
 - **Decided by:** proposed by the integrations thread (P14-2); the tech-lead thread reviewed it and accepted it on assaf's delegation of 2026-12-06, with the conditions under "Tech-lead review".
 - **Builds on:** ADR-0046 (the engine owns the machine's setup and its secrets), ADR-0047 (a plugin's servers are defined once in the Library; amendment 2: what a run's agents act as), ADR-0040 (secrets fill `${NAME}` and never reach an agent's files), ADR-0024 (the Gateway), ADR-0026 (the engine never recognises a server by name).
@@ -55,6 +56,29 @@ Accepted. The design keeps every secret in the engine, needs no token in an agen
 4. **The person's definition wins over plumbing.** If a plugin's definition already sets an `Authorization` header for that server, the engine does not replace it: Settings shows the conflict and the sign-in is not offered for it (ADR-0041/0042).
 5. **Use the MCP SDK's OAuth client helpers where they fit;** write no cryptography of our own. The choice, and why, is recorded here at build time.
 6. **Contract changes go through change files** (ADR-0055 item 7), and the build ships with a test that a refused `state`, a wrong `iss` and an expired token each end in "Needs sign-in" without a turn.
+
+## Provider check (2026-12-07, condition 1)
+
+Checked before any code, from each provider's published metadata and documentation. The Gateway's callback on a local install is `http://127.0.0.1:<port>/v1/engine/oauth/callback`, on the port the browser reaches the Gateway on; with Dynamic Client Registration that exact URI, port included, is what the engine registers, so a provider never has to match a port it was not told.
+
+| Provider (server) | Client ID Metadata Document | Dynamic Client Registration | `127.0.0.1` redirect on any port | Route on a local install |
+|---|---|---|---|---|
+| Atlassian (`mcp.atlassian.com`) | Not advertised (no `client_id_metadata_document_supported` in its metadata) | Yes (`registration_endpoint` `/v1/register`) | Allowed by default: its support page lists `http://localhost:*/**` and `http://127.0.0.1:*/**`. A site admin can remove them; then the sign-in is refused and Settings says so. | Registration |
+| Linear (`mcp.linear.app`) | Advertised (per its authorization server metadata, as reported Oct 2026; the metadata itself was not reachable from the build machine) | Yes ("OAuth 2.1 with dynamic client registration", linear.app/docs/mcp) | Not published. Registration registers the exact URI, and published client examples use `http://127.0.0.1:<port>/callback`. | Registration |
+| Sentry (`mcp.sentry.dev`) | Advertised; a reported "Invalid redirect URI" with a metadata-document client id (Claude Code issue 81643) | Yes (`/oauth/register`) | Not published; registration registers the exact URI. | Registration |
+| Notion (`mcp.notion.com`) | Advertised; it rejects a document whose redirect URI has no port or another port (Claude Code issues 52896, 52961), so a document cannot cover a loopback port it does not list | Yes (`/register`; its guide: "Register once and store the result per issuer") | HTTP allowed for localhost only ("Never use HTTP except for localhost development"); registration registers the exact URI. | Registration |
+
+Result: on a local install every one of the four signs in through Dynamic Client Registration with the Gateway's exact loopback URI; none needs the person to register a client. A metadata document is the route only where the install has a public HTTPS address, and Notion's exact-match rule means that document must list the callback URI exactly. All four require S256 PKCE. A provider that stops offering registration falls to the person-registered client id (decision 2.2.3). The registration is kept per issuer and reused, as Notion asks; registering again would orphan earlier grants.
+
+## Build notes (2026-12-07, conditions 2 to 6)
+
+- **Condition 5, the SDK's helpers.** The engine (`packages/agent-acp/src/oauth.ts`, `SignIns`) uses the MCP TypeScript SDK's client helpers as they are: `discoverOAuthServerInfo` (protected-resource metadata, else the authorization server at the server's own origin), `registerClient` (Dynamic Client Registration, once per issuer and redirect URI, kept in `setup.db` and reused), `startAuthorization` (PKCE S256: the SDK makes the verifier and challenge and refuses a server that does not offer S256), `exchangeAuthorization` and `refreshAuthorization`. The SDK's `auth()` orchestrator is not used: it assumes one client in one process that holds its own redirect, while here the browser leaves and returns through the Gateway, possibly long after, so the engine keeps each pending sign-in itself. No cryptography is our own: the `state` is 32 random bytes from `node:crypto` (`randomBytes`, base64url), compared as a map key, never parsed.
+- **Condition 2.** A pending sign-in lives 10 minutes, at most 50 wait at once (the oldest goes), and it is deleted before anything else is checked, so a `state` is used once even when the rest is refused. `iss` is checked against the issuer when the server says it sends one (RFC 9207). The Gateway takes `GET /v1/engine/oauth/callback` without a session, at most 30 times a minute, reads only the four fields and answers one fixed page with `no-store`, `no-referrer` and `default-src 'none'`; the web door passes only those four fields on, with no session.
+- **Condition 3.** The tokens table is in `setup.db`; sign-in events (started, finished, refreshed, lapsed, refused, forgotten) carry the server's address and a reason, never a token, a refresh token or a code (`oauth.test.ts` checks every event).
+- **Condition 4.** A definition with its own `Authorization` header gets no token and no offer; Settings › Runs shows the conflict.
+- **Condition 6.** A refused `state`, a wrong `iss` and an expired token each leave the server unsigned, so its check before a step answers "Needs sign-in" and the step stops before its turn (`oauth.test.ts`, `machine.test.ts`).
+- A pending sign-in is kept in the engine's memory, not in `setup.db`: an engine restart drops every sign-in in progress, and the person starts it again. At 10 minutes' life that costs at most one click, and nothing that can finish a sign-in is ever written to disk.
+- The token is given to the exact address it was issued for, and refreshed when it is within 5 minutes of its expiry; an expired token without a refresh token, a failed refresh, or a changed authorization server lapses it.
 
 ## Alternatives considered
 

@@ -1,5 +1,5 @@
 /** Settings › Runs (ADR-0046): each harness in words, never "works" when FlowBench cannot tell; the calls through the Gateway. */
-import type { HarnessReadiness, MachineReadiness, Result, SetupView } from '@flowbench/contracts';
+import { GATEWAY_CONTRACT, type HarnessReadiness, type MachineReadiness, type Result, type SetupView } from '@flowbench/contracts';
 import { describe, expect, it, vi } from 'vitest';
 import { createEditor, editor, installEditor } from '../../src/store/editor';
 import { exampleDoc } from '../../src/store/persist';
@@ -7,7 +7,7 @@ import { entityHref } from '../../src/store/route';
 import { defineInLibrary } from '../../src/library/Shared';
 import { RegistryError } from '../../src/registry/client';
 import type { LibraryClient } from '../../src/library/service';
-import { NO_SIGN_IN, OWN_HEADER, elsewhereLine, forgetSignIn, signInReturn, startSignIn, harnessRow, libraryDefOf, serverRow, unlistedRows, readElsewhere, readReadiness, removeSecret, resetHarness, saveHarness, saveSecret, type MachinePort } from '../../src/settings/machine';
+import { NO_SIGN_IN, OWN_HEADER, elsewhereLine, forgetSignIn, signInReturn, startSignIn, harnessRow, libraryDefOf, serverRow, serviceRows, unlistedRows, readElsewhere, readReadiness, readServices, removeSecret, resetHarness, saveHarness, saveSecret, type MachinePort } from '../../src/settings/machine';
 
 const at = '2026-12-06T10:00:00.000Z';
 const h = (o: Partial<HarnessReadiness> = {}): HarnessReadiness => ({ harness: 'codex', command: 'codex-acp', found: true, started: true, version: '0.16.0', transports: { http: true, sse: false }, authMethods: [], signIn: 'signed-in', signInBy: 'command', from: 'environment', checkedAt: at, ...o });
@@ -244,5 +244,24 @@ describe('Define it in the Library (P13-2)', () => {
     await defineInLibrary(server, c);
     expect(editor().getState().doc).toBe(before);
     expect(editor().getState().ui.toast?.text).toBe('Not defined in the Library. A plugin called mock-tracker is in the Library.');
+  });
+});
+
+describe('serviceRows (ADR-0055)', () => {
+  const ready = (o: object = {}) => ({ service: 'gateway', version: '0.1.0', ready: true, checks: [{ name: 'store', ok: true }, { name: 'engine', ok: true }, { name: 'registry', ok: false, reason: 'The Registry speaks registry 1, the Gateway needs 2: restart the Registry so both run the same FlowBench version.' }], contracts: [GATEWAY_CONTRACT], ...o });
+  it('names each service the Gateway relies on, ready or not and why, and whether this app and the Gateway agree', () => {
+    expect(serviceRows(200, ready())).toEqual([
+      { name: 'This app and the Gateway', ok: true },
+      { name: "The Gateway's database", ok: true },
+      { name: 'The engine', ok: true },
+      { name: 'The Registry', ok: false, reason: expect.stringContaining('restart the Registry') as string },
+    ]);
+    const older = serviceRows(503, ready({ contracts: ['gateway/0.9'] }));
+    expect(older[0]).toMatchObject({ ok: false, reason: expect.stringContaining('restart') as string });
+  });
+
+  it('never says fine when the answer could not be read', async () => {
+    expect(serviceRows(502, 'not json')).toEqual([{ name: 'The Gateway', ok: false, reason: expect.stringContaining('HTTP 502') as string }]);
+    expect(await readServices(() => Promise.resolve({ status: 200, body: ready({ checks: [] }) }))).toEqual([{ name: 'This app and the Gateway', ok: true }]);
   });
 });

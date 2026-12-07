@@ -4,7 +4,7 @@
  * secrets tool servers read as `${NAME}`. The engine keeps all of it; a secret's value is sent
  * once and never read back. `harnessRow` is the pure part the page draws.
  */
-import { OAUTH_CALLBACK_PATH, harnessName, unlistedServers, type HarnessReadiness, type MachineReadiness, type PlanServer, type ServerFacts, type SetupHarness, type SetupView } from '@flowbench/contracts';
+import { GATEWAY_CONTRACT, HEALTH_PATHS, OAUTH_CALLBACK_PATH, Readiness, compatibility, harnessName, partTitle, readAnswer, unlistedServers, type HarnessReadiness, type MachineReadiness, type PlanServer, type ServerFacts, type SetupHarness, type SetupView } from '@flowbench/contracts';
 import { GatewayClient } from '@flowbench/gateway-client';
 import { DOOR } from '../runs/api';
 import { value } from '../runs/talks';
@@ -186,4 +186,45 @@ export function unlistedRows(r: MachineReadiness, library: readonly string[]): U
     if (!SLUG_RE.test(f.name)) return [{ ...base, todo: `A Library name is lower-case letters, digits and dashes, starting with a letter (at most 48). Rename "${f.name}" on the engine first, so the two names match.` }];
     return [{ ...base, def: libraryDefOf(f) }];
   });
+}
+
+/** One part of FlowBench as Settings › Runs shows it (ADR-0055): whether it answers and speaks the version the others need, in plain words. */
+export interface ServiceRow {
+  name: string;
+  ok: boolean;
+  /** What is wrong and which side to restart; absent when it is fine. */
+  reason?: string;
+}
+
+/**
+ * What the Gateway says of the services behind it (`/readyz`: each one ready and speaking the
+ * contracts the Gateway reads, ADR-0055), and whether this app and the Gateway speak the same
+ * major (`compatibility()`), read through the door. An answer that is not a readiness answer is
+ * itself a row: FlowBench never reports "fine" when it could not tell.
+ */
+/** A check the Gateway's readiness names, as a person reads it: its own database, else the part it is. */
+const checkTitle = (name: string): string => (name === 'store' ? "The Gateway's database" : partTitle(name));
+
+export function serviceRows(status: number, body: unknown): ServiceRow[] {
+  const r = readAnswer(Readiness, body);
+  if (!r.ok) return [{ name: 'The Gateway', ok: false, reason: `The Gateway's readiness answer could not be read (HTTP ${String(status)}): ${r.error.message}` }];
+  const app = r.value.contracts === undefined ? undefined : compatibility('web', GATEWAY_CONTRACT, 'gateway', r.value.contracts);
+  const own: ServiceRow = app === undefined || app.ok ? { name: 'This app and the Gateway', ok: true } : { name: 'This app and the Gateway', ok: false, reason: app.error.message };
+  return [own, ...r.value.checks.map((c): ServiceRow => (c.ok ? { name: checkTitle(c.name), ok: true } : { name: checkTitle(c.name), ok: false, reason: c.reason }))];
+}
+
+export async function readServices(get: (path: string) => Promise<{ status: number; body: unknown }> = doorGet): Promise<ServiceRow[]> {
+  const r = await get(HEALTH_PATHS.ready);
+  return serviceRows(r.status, r.body);
+}
+
+async function doorGet(path: string): Promise<{ status: number; body: unknown }> {
+  const res = await fetch(`${DOOR}${path}`, { headers: { 'flowbench-client': 'web' } });
+  let body: unknown;
+  try {
+    body = await res.json();
+  } catch {
+    body = undefined;
+  }
+  return { status: res.status, body };
 }

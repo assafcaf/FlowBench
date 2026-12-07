@@ -14,7 +14,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { client, methods, ndJsonStream, PROTOCOL_VERSION, type ClientApp, type ClientContext, type InitializeResponse, type McpServer, type NewSessionRequest, type Stream } from '@agentclientprotocol/sdk';
-import { STDERR_MAX, stderrEnd, type HarnessReadiness, type PlanServer, type Probe, type SignInState, type ToolServers } from '@flowbench/contracts';
+import { STDERR_MAX, hooksOn, stderrEnd, type HarnessReadiness, type PlanServer, type Probe, type SignInState, type ToolServers } from '@flowbench/contracts';
 import { workflowEnv, type TurnCall, type TurnEnd, type TurnRunner } from '@flowbench/engine-node';
 import { agentEnv, envRefsOf, fillEnv, fillJson, fillParams, fillVars, harnessOf, usesRole, type AgentCommand, type MachineSetup, type ServerDefs, type TurnVars } from './config.js';
 import { unusable, type ToolCheck } from './toolcheck.js';
@@ -169,11 +169,13 @@ export function acpRunner(o: AcpRunnerOptions): AcpRunner {
  * a check's deadline). Never throws.
  */
 export async function probeHarness(o: Pick<AcpRunnerOptions, 'env' | 'servers' | 'installed'>, harness: string, cmd: AgentCommand, connect: Connect, cwd: string, deadlineMs = SIGN_IN_DEADLINE_MS, exec: Exec = execExit, signal?: AbortSignal): Promise<Probed> {
-  const base = { harness, command: cmd.command, authMethods: [] as string[] };
+  // whether its hooks run in an engine run: a fact of the harness FlowBench proves (QA P15-5), said whether or not it answers
+  const hooks = hooksOn(harnessOf(cmd));
+  const base = { harness, command: cmd.command, authMethods: [] as string[], ...(hooks !== undefined ? { hooks } : {}) };
   if (!(await o.installed(cmd))) return { ...base, found: false, started: false, signIn: 'unknown', signInBy: 'none', reason: `"${cmd.command}" is not on this machine.` };
   let conn: Connection | undefined;
   let timer: NodeJS.Timeout | undefined;
-  const env = (): Record<string, string> => workflowEnv([agentEnv(o.env, envRefsOf(o.servers))], { declared: Object.fromEntries(Object.entries(cmd.env).map(([k, v]) => [k, fillVars(v, vars)])) });
+  const env = (): Record<string, string> => workflowEnv([agentEnv(o.env, envRefsOf(o.servers)), Object.fromEntries(Object.entries(cmd.env).map(([k, v]) => [k, fillVars(v, vars)]))]);
   // no agent, role or run yet: the turn variables are empty, so a command that names them still starts
   const vars: TurnVars = { agent: '', cwd, roleFile: '', role: '' };
   let init: InitializeResponse;
@@ -336,8 +338,8 @@ async function turn(o: AcpRunnerOptions, cmd: AgentCommand, connect: Connect, c:
     args: cmd.args.map((a) => fillVars(a, vars)),
     cwd: c.cwd,
     // the machine's, then the configured agent's: one way to make a workflow process's environment (QA P15-5),
-    // no engine variable survives but the adapter names the agent command declares
-    env: workflowEnv([agentEnv(o.env, envRefsOf(o.servers, (c.servers ?? []).map((x) => x.def)))], { declared: Object.fromEntries(Object.entries(cmd.env).map(([k, v]) => [k, fillVars(v, vars)])) }),
+    // and no engine variable survives it
+    env: workflowEnv([agentEnv(o.env, envRefsOf(o.servers, (c.servers ?? []).map((x) => x.def))), Object.fromEntries(Object.entries(cmd.env).map(([k, v]) => [k, fillVars(v, vars)]))]),
   };
   const conn = connect(app, launch);
   const race = <T>(p: Promise<T>): Promise<T> => Promise.race([p, conn.exited]);

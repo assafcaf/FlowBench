@@ -1284,6 +1284,13 @@ EOF
   elif [ ! -f "$FB_TOP/.claude/settings.json" ]; then
     bad "settings: .claude/settings.json is missing. Dress the repo again."
   else
+    # the agents' hooks run through the compiled runner (.flowbench/bin/claude-hook.mjs), which needs node
+    if values "$s" '^hooks[.]' | grep -q 'claude-hook[.]mjs'; then
+      if [ ! -f "$FB_TOP/.flowbench/bin/claude-hook.mjs" ]; then bad "hooks: .flowbench/bin/claude-hook.mjs is missing, so the agents' hooks cannot run. Dress the repo again."
+      elif command -v node >/dev/null 2>&1; then ok "hooks: node $(command -v node)"
+      else bad "hooks: the agents' hooks run with node, which is not on PATH, so every call they cover would be blocked. Install node 20 or newer."
+      fi
+    fi
     for list in allow ask deny; do
       have="$(values "$s" "^permissions[.]${list}[.][0-9]+\$")"
       while IFS= read -r rule; do

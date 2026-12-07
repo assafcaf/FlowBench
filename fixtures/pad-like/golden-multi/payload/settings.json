@@ -12,6 +12,29 @@
       "Bash(git push *)"
     ]
   },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.flowbench/bin/claude-hook.mjs\" run 'owner' 'bash' '.flowbench/scripts/no-main-branch.sh' || exit 2"
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.flowbench/bin/claude-hook.mjs\" session"
+          }
+        ]
+      }
+    ]
+  },
   "worktree": {
     "baseRef": "head"
   }

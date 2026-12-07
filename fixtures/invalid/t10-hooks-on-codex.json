@@ -1,0 +1,179 @@
+{
+  "format": "flowbench.workflow/v1",
+  "root": "ship",
+  "harness": {
+    "name": "ship",
+    "version": "0.1.0",
+    "description": "Ticket to reviewed PR"
+  },
+  "params": [
+    {
+      "name": "test_command",
+      "scope": "target",
+      "value": "npm test",
+      "description": "Runs the tests"
+    }
+  ],
+  "library": {
+    "skills": [],
+    "rules": [],
+    "scripts": [
+      {
+        "name": "no-main-branch",
+        "description": "Fails when the current branch is the repository's default branch",
+        "runtime": "bash",
+        "body": "set -euo pipefail\n# A hook passes the agent's working folder as FLOWBENCH_CWD; fb.sh script runs where it is called.\ndir=\"${FLOWBENCH_CWD:-$PWD}\"\ntop=\"$(git -C \"$dir\" rev-parse --show-toplevel)\"\ndefault=\"$(bash \"$top/.flowbench/bin/fb.sh\" default-branch)\"\nbranch=\"$(git -C \"$dir\" rev-parse --abbrev-ref HEAD)\"\nif [ \"$branch\" = \"$default\" ]; then\n  echo \"on the default branch $default: work on the run's branch; never switch branches\" >&2\n  exit 1\nfi\n"
+      }
+    ],
+    "agents": [
+      {
+        "name": "planner",
+        "description": "Turns a ticket into a plan",
+        "model": "inherit",
+        "system": "You plan changes. Read the ticket and the code, then write the plan.",
+        "harness": "codex",
+        "hooks": [
+          {
+            "event": "PreToolUse",
+            "matcher": "Edit|Write",
+            "script": "no-main-branch"
+          }
+        ]
+      }
+    ],
+    "artifacts": [
+      {
+        "name": "ticket",
+        "format": "markdown",
+        "description": "The request"
+      },
+      {
+        "name": "plan",
+        "format": "markdown",
+        "description": "Steps to build"
+      }
+    ],
+    "plugins": []
+  },
+  "workflows": [
+    {
+      "id": "ship",
+      "name": "Ship a ticket",
+      "description": "",
+      "steps": [
+        {
+          "id": "start",
+          "kind": "trigger",
+          "name": "Ship",
+          "on": "manual",
+          "argumentHint": "<ticket>",
+          "outputs": [
+            {
+              "name": "ticket",
+              "artifact": "ticket"
+            }
+          ]
+        },
+        {
+          "id": "plan",
+          "kind": "agent",
+          "name": "Plan",
+          "agent": "planner",
+          "task": "Write the plan.",
+          "inputs": [
+            {
+              "name": "ticket",
+              "artifact": "ticket"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "plan",
+              "artifact": "plan"
+            }
+          ],
+          "doneWhen": [
+            {
+              "text": "Every criterion has a step",
+              "judgedBy": "approve"
+            }
+          ]
+        },
+        {
+          "id": "approve",
+          "kind": "gate",
+          "name": "Approve plan",
+          "question": "Build this plan?",
+          "inputs": [
+            {
+              "name": "plan",
+              "artifact": "plan"
+            }
+          ]
+        },
+        {
+          "id": "done",
+          "kind": "end",
+          "name": "Done",
+          "inputs": [
+            {
+              "name": "plan",
+              "artifact": "plan"
+            }
+          ]
+        }
+      ],
+      "connections": [
+        {
+          "id": "c1",
+          "kind": "handoff",
+          "from": {
+            "step": "start",
+            "port": "ticket"
+          },
+          "to": {
+            "step": "plan",
+            "port": "ticket"
+          }
+        },
+        {
+          "id": "c2",
+          "kind": "handoff",
+          "from": {
+            "step": "plan",
+            "port": "plan"
+          },
+          "to": {
+            "step": "approve",
+            "port": "plan"
+          }
+        },
+        {
+          "id": "c3",
+          "kind": "handoff",
+          "from": {
+            "step": "approve",
+            "port": "approve"
+          },
+          "to": {
+            "step": "done",
+            "port": "plan"
+          }
+        },
+        {
+          "id": "c4",
+          "kind": "loop",
+          "from": {
+            "step": "approve",
+            "port": "reject"
+          },
+          "to": {
+            "step": "plan",
+            "port": "ticket"
+          },
+          "maxAttempts": 3
+        }
+      ]
+    }
+  ]
+}

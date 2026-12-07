@@ -11,7 +11,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { WorkerCtx } from '@flowbench/engine';
 import { describe, expect, it } from 'vitest';
-import { RUN_KIT_PATH, RUN_KIT_SH, Workspace, makeRunPlace, readDirsOf, nodeWorkers, runFolder, runScript, runTurn, scriptEnv, workflowEnv, ADAPTER_ENV, type RunPlace, type TurnCall } from '../src/index.js';
+import { RUN_KIT_PATH, RUN_KIT_SH, Workspace, makeRunPlace, readDirsOf, nodeWorkers, runFolder, runScript, runTurn, scriptEnv, workflowEnv, type RunPlace, type TurnCall } from '../src/index.js';
 import { BASH, TOOLS, dress, present, sh, tmp } from './support.js';
 
 /** The entry point every dressed harness holds (packages/kit), which hands its calls to the run kit. */
@@ -189,9 +189,8 @@ describe('the run kit (ADR-0035)', () => {
     expect(outside).toBe('outside\n0\n');
     expect(inside).toMatchObject({ kind: 'script', passed: true, output: outside });
     expect(scriptEnv({ PATH: '/bin', FLOWBENCH_RUN: 'r' }, { FLOWBENCH_ROOT: '/x', KEEP: 'y' })).toEqual({ PATH: '/bin', KEEP: 'y', GIT_TERMINAL_PROMPT: '0' });
-    // an agent command's own declaration may pass the adapter names, and only those; never inherited
-    expect(workflowEnv([{ PATH: '/bin', FLOWBENCH_AGENT: 'engine', FLOWBENCH_RUN: 'r' }], { declared: { FLOWBENCH_AGENT: 'agent', FLOWBENCH_ROLE: 'role', flowbench_agent: 'x', FLOWBENCH_RUN: 'r', KEEP: 'y' } })).toEqual({ PATH: '/bin', FLOWBENCH_AGENT: 'agent', KEEP: 'y' });
-    expect([...ADAPTER_ENV]).toEqual(['FLOWBENCH_AGENT']);
+    // no exception, whichever layer names one: an agent command's own declaration neither
+    expect(workflowEnv([{ PATH: '/bin', FLOWBENCH_AGENT: 'engine', FLOWBENCH_RUN: 'r' }, { FLOWBENCH_AGENT: 'agent', flowbench_role: 'x', KEEP: 'y' }])).toEqual({ PATH: '/bin', KEEP: 'y' });
   });
 
   it('says why when the engine did not put its run beside it', () => {

@@ -12,6 +12,7 @@ import type { FileTree, KitFiles } from '@flowbench/schema';
 import { compile, splitBuild, buildKind, intentHash } from '../../src/index.js';
 import { COMPILER_VERSION, KIT_STUB } from '../kit-stub.js';
 import { must } from '../../src/fault.js';
+import { hookCommand, SESSION_RECORDER } from '../../src/compile/perms.js';
 
 const at = (p: string) => fileURLToPath(new URL(`../../../../${p}`, import.meta.url));
 const json = (p: string) => JSON.parse(readFileSync(at(p), 'utf8')) as unknown;
@@ -81,13 +82,16 @@ describe('build inventory (ADR-0058)', () => {
     expect(splitBuild(b).intent.hash).not.toBe(splitBuild(a).intent.hash);
   });
 
-  it('reads Codex hooks as agent, runtime and script, not the launch wrapper', () => {
-    const hook = (cmd: string) => [{ path: 'payload/codex-hooks.json', content: JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Edit', hooks: [{ type: 'command', command: cmd }] }] } }), policy: 'managed' }] as FileTree['files'];
-    const a = `[ "\${FLOWBENCH_AGENT:-}" = 'owner' ] || exit 0; top="$(git rev-parse --show-toplevel)"; bash "$top/.flowbench/scripts/x.sh" >&2 || exit 2`;
-    const b = `[ "\${FLOWBENCH_AGENT:-}" = 'owner' ] || exit 0; top="$(git rev-parse --show-toplevel)"; export FLOWBENCH_CWD="$PWD"; bash "$top/.flowbench/scripts/x.sh" >&2 || exit 2`;
-    expect(intentHash(hook(b))).toBe(intentHash(hook(a)));
-    expect(intentHash(hook(b.replace('x.sh', 'y.sh')))).not.toBe(intentHash(hook(a)));
-    expect(intentHash(hook(b.replace("'owner'", "'other'")))).not.toBe(intentHash(hook(a)));
+  it("reads Claude's settings hooks as agent, runtime and script, not the platform's runner or its session record", () => {
+    const settings = (hooks: unknown) => [{ path: 'payload/settings.json', content: JSON.stringify({ permissions: { deny: ['Edit(.flowbench/**)'] }, hooks }), policy: 'json-merge' }] as FileTree['files'];
+    const pre = (cmd: string) => ({ PreToolUse: [{ matcher: 'Edit', hooks: [{ type: 'command', command: cmd }] }] });
+    const a = settings({ SessionStart: [{ hooks: [{ type: 'command', command: SESSION_RECORDER }] }], ...pre(hookCommand('owner', 'bash', '.flowbench/scripts/x.sh')) });
+    // the platform's part (the runner's own call, its session record) is not intent
+    expect(intentHash(a)).toBe(intentHash(settings(pre(hookCommand('owner', 'bash', '.flowbench/scripts/x.sh')))));
+    // the agent, its script and its runtime are
+    expect(intentHash(settings(pre(hookCommand('owner', 'bash', '.flowbench/scripts/y.sh'))))).not.toBe(intentHash(a));
+    expect(intentHash(settings(pre(hookCommand('other', 'bash', '.flowbench/scripts/x.sh'))))).not.toBe(intentHash(a));
+    expect(intentHash(settings(pre(hookCommand('owner', 'sh', '.flowbench/scripts/x.sh'))))).not.toBe(intentHash(a));
   });
 
   it('hashes file order away and reads a mixed file through its intent view', () => {

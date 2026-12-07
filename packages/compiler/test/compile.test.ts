@@ -60,12 +60,18 @@ describe('harness.compile', () => {
 
   it('compiles for the targets a request names, and refuses one it does not know (CMP6)', () => {
     const claude = ask(c, 'harness.compile', { doc: doc('pad-like'), targets: ['claude'] });
-    const codex = ask(c, 'harness.compile', { doc: doc('pad-like'), targets: ['codex'] });
+    // Codex runs no hooks in an engine run, so pad-like's hooked agent does not compile for it (T10)
+    const refused = ask(c, 'harness.compile', { doc: doc('pad-like'), targets: ['codex'] });
+    expect(refused.runnable).toBe(false);
+    if (!refused.runnable) expect(refused.problems.filter((p) => p.level === 'error').map((p) => p.rule)).toEqual(['T10']);
+    const unhooked = structuredClone(doc('pad-like'));
+    for (const a of (unhooked as unknown as { library: { agents: Array<{ hooks?: unknown }> } }).library.agents) delete a.hooks;
+    const codex = ask(c, 'harness.compile', { doc: unhooked, targets: ['codex'] });
     if (!claude.runnable || !codex.runnable) throw new Error('did not compile');
     expect(claude.targets).toEqual(['claude']);
     expect(codex.targets).toEqual(['codex']);
     expect(codex.harness).not.toBe(claude.harness);
-    const plan = ask(c, 'plan.compile', { doc: doc('pad-like'), targets: ['codex'] });
+    const plan = ask(c, 'plan.compile', { doc: unhooked, targets: ['codex'] });
     if (!plan.runnable) throw new Error('did not compile');
     expect(plan.harness).toBe(codex.harness);
     const unknown = ask(c, 'harness.compile', { doc: doc('pad-like'), targets: ['nosuch'] });

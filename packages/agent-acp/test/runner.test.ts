@@ -250,9 +250,9 @@ describe('an engine with an agent per harness (ADR-0043)', () => {
   it('starts the agent of the step\'s harness, its role file\'s text filled in, and sets the session as configured and as the step asks', async () => {
     const f = fake({ options: [modes, models, effort] });
     const end = await acpRunner(options(f, { agents: { codex } })).run(call(ctx(), { cwd: role, harness: 'codex', model: 'gpt-5.5', effort: 'high' }));
-    expect(f.log.launches[0]).toMatchObject({ command: 'codex-acp', args: ['-c', `developer_instructions=${JSON.stringify('You write "notes".\nShort ones.\n')}`, '-c', `projects.${JSON.stringify(role)}.trust_level="trusted"`], env: { HOME: '/home/x', AGENT_NAME: 'writer', FLOWBENCH_AGENT: 'writer' } });
-    // no engine variable reaches the agent's process but the adapter names its command declares (QA P15-5, WEB19)
-    expect(Object.keys(f.log.launches[0]?.env ?? {}).filter((k) => k.startsWith('FLOWBENCH_'))).toEqual(['FLOWBENCH_AGENT']);
+    expect(f.log.launches[0]).toMatchObject({ command: 'codex-acp', args: ['-c', `developer_instructions=${JSON.stringify('You write "notes".\nShort ones.\n')}`, '-c', `projects.${JSON.stringify(role)}.trust_level="trusted"`], env: { HOME: '/home/x', AGENT_NAME: 'writer' } });
+    // no engine variable reaches the agent's process, whatever its command declares (QA P15-5, WEB19)
+    expect(Object.keys(f.log.launches[0]?.env ?? {}).filter((k) => k.startsWith('FLOWBENCH_'))).toEqual([]);
     expect(f.log.sets).toEqual([{ configId: 'mode', value: 'auto' }, { configId: 'model', value: 'gpt-5.5' }, { configId: 'reasoning', value: 'high' }]);
     expect(end.model).toBe('gpt-5.5');
   });
@@ -418,7 +418,7 @@ describe('one harness\'s agent checked now (ADR-0046)', () => {
 
   it('says what the agent said in initialize, and its own answer to auth/status, asked with no session and no prompt', async () => {
     const out = fake({ auth: 'unauthenticated', caps: { http: true } });
-    expect(await probeHarness(options(out), 'claude', agent, out.connect, '/data/sign-in')).toEqual({ harness: 'claude', command: 'my-agent', found: true, started: true, transports: { http: true, sse: false }, toolServers: 'http', authMethods: [], signIn: 'signed-out', signInBy: 'agent' });
+    expect(await probeHarness(options(out), 'claude', agent, out.connect, '/data/sign-in')).toEqual({ harness: 'claude', command: 'my-agent', found: true, started: true, transports: { http: true, sse: false }, toolServers: 'http', authMethods: [], hooks: 'enforced', signIn: 'signed-out', signInBy: 'agent' });
     expect(out.log.launches).toEqual([{ command: 'my-agent', args: ['--as', ''], cwd: '/data/sign-in', env: { HOME: '/home/x', GIT_TERMINAL_PROMPT: '0', WHO: '' } }]);
     expect(out.log.news).toEqual([]);
     expect(out.log.prompts).toEqual([]);
@@ -496,7 +496,10 @@ describe('one harness\'s agent checked now (ADR-0046)', () => {
   });
 
   it('is unknown, never signed out, when the agent cannot be asked: not installed, failing, gone, or late', async () => {
-    expect(await probe(fake({}), agent, { installed: () => Promise.resolve(false) })).toEqual({ harness: 'claude', command: 'my-agent', found: false, started: false, authMethods: [], signIn: 'unknown', signInBy: 'none', reason: '"my-agent" is not on this machine.' });
+    expect(await probe(fake({}), agent, { installed: () => Promise.resolve(false) })).toEqual({ harness: 'claude', command: 'my-agent', found: false, started: false, authMethods: [], hooks: 'enforced', signIn: 'unknown', signInBy: 'none', reason: '"my-agent" is not on this machine.' });
+    // whether its hooks run is a fact of the harness FlowBench proved, said even when it is not there (QA P15-5)
+    expect(await probe(fake({}), AgentCommand.parse({ ...agent, target: 'codex' }), { installed: () => Promise.resolve(false) })).toMatchObject({ hooks: 'none' });
+    expect(await probe(fake({}), AgentCommand.parse({ ...agent, target: 'gemini' }), { installed: () => Promise.resolve(false) })).not.toHaveProperty('hooks');
     expect(await probe(fake({ auth: 'fail' }))).toMatchObject({ found: true, started: false, signIn: 'unknown', reason: expect.stringContaining('it did not start') as string });
     const gone = fake({ auth: 'authenticated' });
     gone.exit(new Error('The agent stopped (exit 1).'));

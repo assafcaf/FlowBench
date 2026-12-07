@@ -32,8 +32,12 @@ export interface SavedVersion {
   verdict: Verdict;
   /** Its build was recorded by the one-time upgrade with this compiler, at this time (ms), not at publish (ADR-0058). */
   rebuilt?: { compiler: string; at: number };
-  /** It cannot run until it is published again: no build was kept and today's compiler cannot make one. */
-  republish?: 'build-missing';
+  /**
+   * Why it cannot run as it is kept (ADR-0058, P7-2): `does-not-compile`, today's compiler cannot
+   * build it (open it as a draft, fix it and publish); `plan-unreadable`, its kept plan is in a format
+   * this FlowBench cannot read and it compiles today (publish it again as the next version).
+   */
+  republish?: 'does-not-compile' | 'plan-unreadable';
 }
 
 /** Runnable with the workflows the plan starts at (its entries), or not runnable with its problems. */

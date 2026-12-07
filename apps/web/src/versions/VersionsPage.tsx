@@ -20,6 +20,9 @@ import { blockSummary, diffDocs, type DocDiff, type Mark, type WorkflowDiff } fr
 import './versions.css';
 import { asShown } from '../store/names';
 import { InstallHarness } from './InstallHarness';
+import { Button } from '../ui/controls';
+import { versionWord } from '../ui/stateWords';
+import { republishVersion } from '../store/projects';
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const MARK_WORD: Record<Mark, string> = { added: 'Added', removed: 'Removed', changed: 'Changed', same: 'Same' };
@@ -168,11 +171,15 @@ export function BuildNote({ v, full = false }: { v: SavedVersion; full?: boolean
 
 /**
  * A version that cannot run says why, in the Registry's words (QA P13-1 follow-up). One rule for
- * every such version, whether it never compiled or the build sweep found today's compiler cannot
- * build it (ADR-0058, `republish`): on its page, a note with every problem the Registry keeps; on
- * its row, a "Won't run" mark with the reason as its tooltip.
+ * every such version, whether it never compiled or the Registry found it cannot run as it is kept
+ * (ADR-0058, `republish`): on its page, a note with every problem the Registry keeps; on its row, a
+ * "Won't run" mark with the reason as its tooltip. The way on follows the reason (P7-2): a version
+ * whose kept plan this FlowBench cannot read, and that compiles today, is published again as the
+ * next version; any other is fixed in a draft.
  */
 export function VerdictNote({ v, full = false }: { v: SavedVersion; full?: boolean }) {
+  const next = (useVersions()[0]?.n ?? v.n) + 1;
+  const [again, setAgain] = useState<{ busy: boolean; said?: string }>({ busy: false });
   const why = wontRun(v.n, v.verdict);
   if (why === undefined || v.verdict.runnable) return null;
   if (!full)
@@ -187,7 +194,7 @@ export function VerdictNote({ v, full = false }: { v: SavedVersion; full?: boole
       <p>
         <Icon name="error" size={14} /> {why}
       </p>
-      {v.republish === 'build-missing' ? <p>It was published before builds were kept, and today's compiler cannot build it.</p> : null}
+      {v.republish === 'does-not-compile' ? <p>It cannot run as it is kept, and today's compiler cannot build it.</p> : null}
       {rest.length ? (
         <ul>
           {rest.map((p, i) => (
@@ -195,7 +202,27 @@ export function VerdictNote({ v, full = false }: { v: SavedVersion; full?: boole
           ))}
         </ul>
       ) : null}
-      <p>Fix it in a draft and save a new version: the same document fails the same way.</p>
+      {v.republish === 'plan-unreadable' ? (
+        <div className="x-again" data-republish>
+          <p>Its workflow compiles today: publishing it again keeps the workflow as it is and builds it with today's compiler.</p>
+          <Button
+            size="md"
+            disabled={again.busy}
+            onClick={() => {
+              setAgain({ busy: true });
+              republishVersion(v.n).then(
+                (n) => setAgain({ busy: false, said: `Saved ${versionWord(n.n)}.` }),
+                (e: unknown) => setAgain({ busy: false, said: e instanceof Error ? e.message : `${versionWord(v.n)} was not published again.` }),
+              );
+            }}
+          >
+            {again.busy ? 'Publishing…' : `Publish again as ${versionWord(next)}`}
+          </Button>
+          {again.said !== undefined ? <p role="status">{again.said}</p> : null}
+        </div>
+      ) : (
+        <p>Fix it in a draft and save a new version: the same document fails the same way.</p>
+      )}
     </div>
   );
 }

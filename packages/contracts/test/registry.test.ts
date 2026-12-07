@@ -13,6 +13,11 @@ import {
   WorkflowDocument,
   isRegistryCommand,
   isRegistryQuery,
+  readAnswer,
+  republishReason,
+  runPlanReadable,
+  RUN_PLAN_FORMAT,
+  VersionSummary,
 } from '../src/index.js';
 
 const doc = { format: 'flowbench.workflow/v1', harness: { name: 'x', version: '0.1.0' }, library: {}, workflows: [], root: 'main', extra: { kept: true } };
@@ -66,5 +71,24 @@ describe('registry/1.1', () => {
     expect(RequestEnvelope.parse(r)).toEqual(r);
     expect(RequestEnvelope.safeParse({ ...r, extra: 1 }).success).toBe(false);
     expect(RequestEnvelope.safeParse({ ...r, idempotencyKey: '' }).success).toBe(false);
+  });
+});
+
+describe('why a version cannot run (ADR-0058, P7-2)', () => {
+  it('reads a run plan format of its own major only', () => {
+    expect(runPlanReadable(RUN_PLAN_FORMAT)).toBe(true);
+    expect(runPlanReadable('flowbench.runplan/v2')).toBe(false);
+    expect(runPlanReadable('flowbench.runplan/v0')).toBe(false);
+    expect(runPlanReadable('flowbench.runplan/v1.extra')).toBe(false);
+    expect(runPlanReadable('something else')).toBe(false);
+  });
+
+  it('acts on an older Registry\'s build-missing as does-not-compile, and refuses a reason it does not know in plain words', () => {
+    expect(republishReason('build-missing')).toBe('does-not-compile');
+    expect(republishReason('does-not-compile')).toBe('does-not-compile');
+    expect(republishReason('plan-unreadable')).toBe('plan-unreadable');
+    const r = readAnswer(VersionSummary, { project: 'p', version: 1, hash: `sha256:${'a'.repeat(64)}`, note: '', publishedAt: '2026-12-07T08:00:00.000Z', by: 'x', runnable: false, compiler: 'c', republish: 'a-newer-reason' });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error.message).toContain('A version cannot run for a reason this FlowBench does not know ("a-newer-reason"): update FlowBench.');
   });
 });

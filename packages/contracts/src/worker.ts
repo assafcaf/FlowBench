@@ -10,7 +10,7 @@
  * says nothing the receiver can still use.
  */
 import { z } from 'zod';
-import { EffectInput, EffectResult, Progress, RunLayout, RunPlace } from './engine.js';
+import { EffectInput, EffectResult, Progress, RunFilesTracked, RunLayout, RunPlace } from './engine.js';
 import { VERSIONS } from './versions.gen.js';
 
 // The version is worked out from changes/worker/ (one file per change, ADR-0055 item 7); that folder is its history.

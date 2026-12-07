@@ -12,17 +12,10 @@ import { Actor, type ErrorCode } from './envelope.js';
 import { RepoPath, RepoSnapshot } from './compiler.js';
 import { Binding, EngineCommands } from './engine.js';
 import { RunPlanSchema } from './runplan.js';
+import { VERSIONS } from './versions.gen.js';
 
-// 1.7: RunStarted carries the run folder's layout (ADR-0049)
-// 1.8: readiness and the machine's setup (ADR-0046)
-// 1.9: `resumeHalt`, one way on from every halt (ADR-0051); `retry` stays as its deprecated alias.
-// 1.10: a harness's readiness says what tool servers it takes and its folder slots; plans pin tool servers (ADR-0047)
-// 1.11: /v1/repos/read, /v1/check and a start's dress (ADR-0048, ADR-0056)
-// 1.12: a run's folder on the engine's disk (`RunSummary.folder`, ADR-0049 amendment 1).
-// 1.13: a harness's readiness names the variables the engine signed it in with to check it (`signedInWith`, AC21)
-// 1.14: readiness answers the tool servers asked about, each as an MCP client last found it (`tools`, `toolChecks`; P7-3, AC23)
-// 1.15: a start check names the credentials the run's agents will hold and the run's repository; a secret says what its shape reaches (ADR-0047 amendment 1)
-export const ENGINE_API_CONTRACT = 'engine-api/1.15';
+// The version is worked out from changes/engine-api/ (one file per change, ADR-0055 item 7); that folder is its history.
+export const ENGINE_API_CONTRACT = VERSIONS['engine-api'];
 export const ENGINE_API_SERVICE = 'engine-api';
 
 /** The header every request names its contract in, and the one that carries the service token. */

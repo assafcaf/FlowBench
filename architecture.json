@@ -14,7 +14,11 @@
         "packages": [
           "vitest"
         ],
-        "builtins": []
+        "builtins": [
+          "node:fs",
+          "node:path",
+          "node:url"
+        ]
       }
     },
     "packages/engine": {

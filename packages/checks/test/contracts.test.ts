@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { contractShapes, mustUnderstand, type ContractShape, type Json } from '@flowbench/contracts';
+import { ENGINE_API_CONTRACT, contractShapes, mustUnderstand, type ContractShape, type Json } from '@flowbench/contracts';
 import { z } from 'zod';
-import { checkContracts, checkRequestDirections, checkVersionRule, compareContract, readShapes, REQUEST_DOORS, versionOf, writeShapes, type ContractsInput } from '../src/contracts.js';
+import { checkChangesKept, checkContracts, majorOnly, versionFromChanges, checkRequestDirections, checkVersionRule, compareContract, readShapes, REQUEST_DOORS, versionOf, writeShapes, type ContractsInput } from '../src/contracts.js';
 
 const js = (s: z.ZodType): Json => {
   const shape = readShapes(JSON.stringify({ f: { version: null, schemas: { s: z.toJSONSchema(s, { io: 'input', unrepresentable: 'any' }) } } }));
@@ -131,14 +131,14 @@ describe('checkVersionRule: the version follows the change', () => {
   it('an addition that keeps its version is a finding that names the next minor; a minor or major bump is clean', () => {
     const f = checkVersionRule('packages/contracts/src/engine-api.ts', v16, added('engine-api/1.6'));
     expect(f).toHaveLength(1);
-    expect(f[0]?.message).toMatch(/adds to engine-api\/1\.6 \(Agent\.signIn is a new optional field\) but keeps its version\. Bump the minor to engine-api\/1\.7/);
+    expect(f[0]?.message).toMatch(/adds to engine-api\/1\.6 \(Agent\.signIn is a new optional field\) but keeps its version\. Add a change file, packages\/contracts\/changes\/engine-api\/1\/<what-changed>\.md/);
     expect(checkVersionRule('w', v16, added('engine-api/1.7'))).toEqual([]);
     expect(checkVersionRule('w', v16, added('engine-api/2.0'))).toEqual([]);
   });
 
   it('a breaking change within the same major is a finding that names the next major, even with a minor bump', () => {
     const f = checkVersionRule('w', v16, broke('engine-api/1.7'));
-    expect(f[0]?.message).toMatch(/older readers refuse \(Agent\.harnesses was removed\).*bump the major to engine-api\/2\.0/);
+    expect(f[0]?.message).toMatch(/older readers refuse \(Agent\.harnesses was removed\).*open the major engine-api\/2\.0: add packages\/contracts\/changes\/engine-api\/2\/major\.md/);
     expect(checkVersionRule('w', v16, broke('engine-api/2.0'))).toEqual([]);
   });
 
@@ -180,12 +180,37 @@ describe('checkContracts: the kept file, the listed files and main', () => {
     if (engineApi === undefined) throw new Error('engine-api.ts has no shapes');
     const { EngineAgent: _gone, ...older } = engineApi.schemas;
     const main = { ...now, 'engine-api.ts': { ...engineApi, schemas: older } };
-    const f = checkContracts({ ...base, base: { text: writeShapes(main) } });
-    expect(f.map((x) => x.message)).toEqual([expect.stringMatching(/adds to engine-api\/1\.\d+ \(EngineAgent is new\)/)]);
+    // main's version comes from its change files: the same files as this tree, so nothing was added
+    const files = ['engine-api/1/major.md', ...Array.from({ length: Number(ENGINE_API_CONTRACT.split('.')[1]) }, (_, i) => `engine-api/1/v${String(i + 1)}.md`)];
+    const f = checkContracts({ ...base, base: { text: writeShapes(main) }, changes: { now: files, base: files } });
+    expect(f.map((x) => x.message)).toEqual([expect.stringMatching(/adds to engine-api\/1\.\d+ \(EngineAgent is new\) but keeps its version\. Add a change file/)]);
+    // one change file more than main had: the version moved, clean
+    expect(checkContracts({ ...base, base: { text: writeShapes(main) }, changes: { now: files, base: files.slice(0, -1) } })).toEqual([]);
+  });
+
+  it('a change file on main that this tree lost is a finding: a version never goes down (ADR-0055 item 7)', () => {
+    const files = ['gateway/1/major.md', 'gateway/1/a.md', 'gateway/1/b.md'];
+    expect(checkChangesKept(files, files)).toEqual([]);
+    expect(checkChangesKept([...files, 'gateway/1/c.md'], files)).toEqual([]);
+    expect(checkChangesKept(['gateway/1/major.md', 'gateway/1/a.md', 'gateway/1/b2.md'], files)).toEqual([{ rule: 'A8', where: 'packages/contracts/changes/gateway/1/b.md', message: expect.stringContaining('never removed or renamed') as string }]);
+    expect(checkContracts({ ...base, changes: { now: files.slice(1), base: files } })).toEqual([]);
+    expect(checkContracts({ ...base, base: { text: writeShapes(now) }, changes: { now: files.slice(1), base: files } }).map((x) => x.where)).toEqual(['packages/contracts/changes/gateway/1/major.md']);
+  });
+
+  it('a version is its highest major and that major\'s change files but major.md; two PRs that each add one make two minors', () => {
+    expect(versionFromChanges('gateway', ['gateway/1/major.md', 'gateway/1/a.md', 'gateway/1/b.md', 'engine/1/x.md'])).toBe('gateway/1.2');
+    expect(versionFromChanges('gateway', ['gateway/1/a.md', 'gateway/2/major.md'])).toBe('gateway/2.0');
+    expect(versionFromChanges('gateway', ['gateway/1/notes.txt', 'engine/1/a.md'])).toBeUndefined();
+    const main = ['gateway/1/major.md', 'gateway/1/a.md'];
+    const merged = [...main, 'gateway/1/from-pr-one.md', 'gateway/1/from-pr-two.md'];
+    expect(versionFromChanges('gateway', merged)).toBe('gateway/1.3');
+    expect(majorOnly('gateway/1.3')).toBe('gateway/1');
+    expect(majorOnly(null)).toBeNull();
   });
 
   it('the shapes file round-trips, and anything else is refused', () => {
-    expect(readShapes(writeShapes(now))).toEqual(now);
+    // the kept file names the major only, so two PRs that each add a change never touch the same line
+    expect(readShapes(writeShapes(now))).toEqual(Object.fromEntries(Object.entries(now).map(([f, c]) => [f, { ...c, version: majorOnly(c.version) }])));
     expect(writeShapes({ 'a.ts': { version: null, schemas: {} } })).toBe('{\n  "a.ts": {\n    "version": null,\n    "schemas": {}\n  }\n}\n');
     for (const bad of ['[]', 'null', '{"a":1}', '{"a":{"version":1,"schemas":{}}}', '{"a":{"version":null,"schemas":[]}}', '{"a":{"version":null}}']) expect(readShapes(bad)).toBeUndefined();
   });

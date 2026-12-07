@@ -13,21 +13,12 @@ import { check, fail, ok, sameMajor, type Result } from './envelope.js';
 import { Effect } from './compiler.js';
 import { mustUnderstand, readAnswer, readEvent, type SkippedEvent } from './readers.js';
 import { PLAN_LIMITS, PlanServer, RunPlanSchema } from './runplan.js';
+import { MINORS, VERSIONS } from './versions.gen.js';
 
-// 1.1: RunStarted carries the run folder's layout (ADR-0049).
-// 1.2: a halt names its kind, `HaltResumed` (ADR-0051), tool calls reported from their start (`call`, `status`).
-// 1.3: a run's plan pins its tool servers, and a turn effect names the ones it gets (ADR-0047). A log started at 1.0, 1.1 or 1.2 stays readable.
-// 1.4: RunStarted carries the run's dress, its harness overlay (ADR-0048, ADR-0056).
-// 1.5: RunStarted.layout 3, an opaque run folder; `layout` is must-understand (ADR-0049 amendment 1, ADR-0055). Logs started at 1.0 to 1.4 stay readable.
-// 1.6: `HaltResumed` names who resumed the halt (`by`), as `Answered` does, so their own page reads it as theirs. Logs started at 1.0 to 1.5 stay readable.
-// 1.7: a `work` result names the uncommitted files (`files`, at most DRESS_LIMITS.workFiles), so the run page shows what a person would commit. Logs started at 1.0 to 1.6 stay readable.
-// 1.8: a turn's result keeps the end of the agent process's stderr (`stderr`, ADR-0051), shown on a halt after it. Logs started at 1.0 to 1.7 stay readable.
-// 1.9: a person's commit of an ended run's work is a fact, `WorkCommitted`, never an effect that reopens the run; it names its author (`CommitWork.author`); a `work` reading names the commit made and the repository's own author. Logs started at 1.0 to 1.8 stay readable.
-// 1.10: FlowBench's run files committed to a branch of the run halt the step that did it (`tracked` on a turn's result, `EffectFailed` and `Halted`); `resumeHalt {action: 'untrack'}` removes them in a forward commit by the person (`HaltResumed.commit`, `author`; the action is must-understand), asked of a worker as a `work` effect's `untrack`, ADR-0049 amendment 2. Logs started at 1.0 to 1.9 stay readable.
-// 1.11: the run's repository as its host names it (`RunStarted.repository`, a turn's `repository`), filled where a server reads `${FLOWBENCH_REPOSITORY}` (ADR-0047 amendment 1). Logs started at 1.0 to 1.9 stay readable.
-export const ENGINE_CONTRACT = 'engine/1.11';
+// The version is worked out from changes/engine/ (one file per change, ADR-0055 item 7); that folder is its history.
+export const ENGINE_CONTRACT = VERSIONS.engine;
 /** Every event contract a run's log may name in its RunStarted: a minor only adds. */
-export const ENGINE_CONTRACTS = ['engine/1.0', 'engine/1.1', 'engine/1.2', 'engine/1.3', 'engine/1.4', 'engine/1.5', 'engine/1.6', 'engine/1.7', 'engine/1.8', 'engine/1.9', 'engine/1.10', ENGINE_CONTRACT] as const;
+export const ENGINE_CONTRACTS = MINORS.engine;
 
 export type ScopeId = string;
 export type InstanceId = string;

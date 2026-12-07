@@ -10,10 +10,11 @@
  */
 import { z } from 'zod';
 import { RunPlanSchema } from './runplan.js';
+import { VERSIONS } from './versions.gen.js';
 
 /** The contract this file defines (ADR-0003: a minor only adds, a major breaks). */
-// 1.3: a version's run plan pins its tool servers (ADR-0047)
-export const REGISTRY_CONTRACT = 'registry/1.3';
+// The version is worked out from changes/registry/ (one file per change, ADR-0055 item 7); that folder is its history.
+export const REGISTRY_CONTRACT = VERSIONS.registry;
 /** The service name in a hello. */
 export const REGISTRY_SERVICE = 'registry';
 /** The one event stream the Registry writes: every change of every project, in one order (G13). */

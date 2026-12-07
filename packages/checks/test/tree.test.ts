@@ -94,7 +94,7 @@ describe('the checks on a whole tree', () => {
     let written = '';
     const code = main(['contracts', '--write'], cleanRepo(), { out: () => undefined, err: () => undefined, writeShapes: (t) => (written = t) });
     expect(code).toBe(0);
-    expect(written).toMatch(/^\{\n {2}"assistant-api\.ts": \{\n {4}"version": "assistant-api\/1\./);
+    expect(written).toMatch(/^\{\n {2}"assistant-api\.ts": \{\n {4}"version": "assistant-api\/1",/);
     expect(run(['contracts', '--write'], cleanRepo())).toMatchObject({ code: 2, err: expect.stringMatching(/needs a place to write/) as unknown });
   });
 

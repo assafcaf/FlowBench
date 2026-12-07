@@ -120,7 +120,7 @@ describe("a run's push credential (ADR-0048 amendment 5)", () => {
   });
 
   it('listens where only the engine\'s user can ask, and on Windows on a named pipe', () => {
-    expect(pushSocketIn('/data/engine', 'linux')).toBe('/data/engine/push/engine.sock');
+    expect(pushSocketIn('/data/engine', 'linux')).toBe(join('/data/engine', 'push', 'engine.sock'));
     expect(pushSocketIn(`/${'x'.repeat(120)}`, 'linux')).toMatch(/flowbench-push-[0-9a-f]{16}\.sock$/);
     expect(pushSocketIn('C:\\data', 'win32')).toMatch(/^\\\\\.\\pipe\\flowbench-push-[0-9a-f]{16}$/);
   });

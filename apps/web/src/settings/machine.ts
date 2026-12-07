@@ -43,12 +43,14 @@ export interface HarnessRow {
   todo?: string;
   /** What "signed in" rests on, where it is not yet proven (a key the engine signed in with, AC21). */
   note?: string;
+  /** What it cannot do in a run, whatever its state: hooks it does not run (QA P15-5). */
+  limit?: string;
 }
 
 export function harnessRow(h: HarnessReadiness): HarnessRow {
   const name = harnessName(h.harness);
   const detail = `${h.command}${h.version !== undefined ? ` · version ${h.version}` : ''}`;
-  const base = { harness: h.harness, name, detail };
+  const base = { harness: h.harness, name, detail, ...(h.hooks === 'none' ? { limit: `${name} runs no hooks in a run, so an agent with hooks does not compile for it. Keep such a rule as a permission, or run that agent on another harness.` } : {}) };
   if (!h.found) return { ...base, state: 'Not installed', tone: 'failed', todo: `"${h.command}" is not on this machine. Install it, or set the program FlowBench starts for ${name}.` };
   if (!h.started) return { ...base, state: "Didn't start", tone: 'failed', todo: h.reason ?? `${name}'s agent did not answer. Check its program and arguments.` };
   if (h.signIn === 'signed-in') return { ...base, state: 'Signed in', tone: 'done', ...(h.signedInWith !== undefined && h.signedInWith.length > 0 ? { note: `Signed in with ${h.signedInWith.join(' and ')} (checked when a step first runs).` } : {}) };

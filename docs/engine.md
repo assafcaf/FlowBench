@@ -84,8 +84,8 @@ harness's own system prompt, never a message of ours:
 
 | Agent | How it becomes the workflow's agent | Its harness files |
 | --- | --- | --- |
-| Claude Code | `_meta.claudeCode.options.agent`: `.claude/agents/<agent>.md` | the `claude` target |
-| Codex | `codex-acp -c developer_instructions=<the agent's role>`, its folder trusted (`.codex/` rules and hooks load), `FLOWBENCH_AGENT` | the `codex` target (`.flowbench/agents/<agent>.md`) |
+| Claude Code | `_meta.claudeCode.options.agent`: `.claude/agents/<agent>.md`; its hooks are in `.claude/settings.json` as calls of `.flowbench/bin/claude-hook.mjs` (node), each run for the agent's calls and its subagents' (the hook input's `agent_type`; for a subagent, the session's agent as the runner's SessionStart hook recorded it). Frontmatter hooks of a project agent wait for a trust dialog no run accepts | the `claude` target |
+| Codex | `codex-acp -c developer_instructions=<the agent's role>`, its folder trusted (`.codex/` rules load; Codex runs no hooks in a run, so an agent with hooks does not compile for it, T10) | the `codex` target (`.flowbench/agents/<agent>.md`) |
 | Pi | pi-acp starts the harness's launcher for the agent (`PI_ACP_PI_COMMAND={cwd}/.pi/flowbench-agents/{agent}`): `pi -a --append-system-prompt <role file> --flowbench-agent=<agent>`; the guard gives the agent its tools and hooks by that flag | the `pi` target (`.flowbench/agents/<agent>.md`, `.pi/extensions/flowbench-guard.ts`, `.pi/flowbench-agents/<agent>`) |
 
 A run whose workflow does not target the chosen agent is refused at launch; a step on a repo with no

@@ -1,6 +1,7 @@
 /** Target rules T1–T7 (docs/research/harness-targets.md §3.4). */
 import { TARGET_IDS, type AgentDef } from '@flowbench/schema';
-import { CODEX_BUILTIN_SKILLS, CODEX_HOOK_EVENTS, EXEC_REPLACED_TOOLS, PI_BUILTIN_COMMANDS, PI_HOOK_EVENTS, PI_TOOLS } from '../compile/targets/caps.js';
+import { hooksOn } from '@flowbench/contracts';
+import { CODEX_BUILTIN_SKILLS, EXEC_REPLACED_TOOLS, PI_BUILTIN_COMMANDS, PI_HOOK_EVENTS, PI_TOOLS } from '../compile/targets/caps.js';
 import { DEFAULT_ORCHESTRATION, harnessOfAgent, toolServersOn, isTargetId, resolveTargets, targetConfigs, type ResolvedTarget } from '../compile/targets/config.js';
 import { bashPrefix, modelFor } from '../compile/targets/exec.js';
 import { stagesOf } from '../graph/index.js';
@@ -45,6 +46,7 @@ export function checkTargets(ctx: Ctx): void {
   });
   for (const t of resolveTargets(file, ctx.targetIds)) if (t.orchestration === 'exec') checkExec(ctx, t);
   checkHarnessNeeds(ctx);
+  checkHarnessHooks(ctx);
 }
 
 /**
@@ -68,6 +70,27 @@ function checkHarnessNeeds(ctx: Ctx): void {
     }
 }
 
+/**
+ * T10 (QA P15-5): an agent's hooks keep rules (a deny, a check before a write), so an agent step
+ * runs an agent with hooks only on a harness that runs them in an engine run: the machine's
+ * readiness when checked against one, else what FlowBench proved of the harness (`hooksOn`,
+ * tests/docker/harnesses.ts). Codex runs none headless, so the rule would silently not hold there.
+ * Only hooks: a permission rule stays the harness's own (Codex's `.codex/rules`, T4).
+ */
+function checkHarnessHooks(ctx: Ctx): void {
+  for (const { wf, wi, g } of ctx.workflows())
+    for (const s of g.steps) {
+      if (s.kind !== 'agent') continue;
+      const a = ctx.agents.get(s.agent);
+      if (!a || !(a.hooks ?? []).length) continue;
+      const h = harnessOfAgent(ctx.file, a, ctx.targetIds);
+      if ((ctx.machineHooks.get(h) ?? hooksOn(h)) !== 'none') continue;
+      const on = isTargetId(h) ? NAME[h] : h;
+      for (const k of a.hooks ?? [])
+        ctx.report('T10', stepAt(wf, wi, s, '/agent'), `"${s.name}" runs agent "${a.name}" on ${on}, which does not run hooks in an engine run, so its ${k.event} hook "${k.script}" would never run and the rule it keeps would not hold. Move this rule to a permission, or run "${a.name}" on a harness that enforces hooks.`);
+    }
+}
+
 /** What an exec target (Codex, Pi) cannot carry: T2–T5, T7 warnings, T6 errors. */
 function checkExec(ctx: Ctx, t: ResolvedTarget): void {
   const file = ctx.file;
@@ -84,10 +107,10 @@ function checkExec(ctx: Ctx, t: ResolvedTarget): void {
     if (t.id === 'codex' && a.workspace === 'readonly')
       ctx.report('T4', at('workspace'), `Agent "${a.name}" is read-only, which Codex cannot enforce per agent: it runs in the workspace-write sandbox (it must still write its run files) and is only told not to edit. Accept it, or leave Codex out of the targets.`);
     if (a.memory && a.memory !== 'none') ctx.report('T5', at('memory'), `Agent "${a.name}" keeps a memory, which ${on} has no place for: it runs without one. Accept it, or set memory to "none".`);
-    const events = t.id === 'codex' ? CODEX_HOOK_EVENTS : PI_HOOK_EVENTS;
-    (a.hooks ?? []).forEach((h, j) => {
-      if (!events.includes(h.event))
-        ctx.report('T5', { ...at(`hooks/${j}/event`) }, `The ${h.event} hook of agent "${a.name}" has no ${on} event, so it does not run there. Use one of: ${events.join(', ')}.`);
+    // Codex runs no hooks in an engine run at all (T10); on Pi, only the events its guard maps
+    if (t.id === 'pi') (a.hooks ?? []).forEach((h, j) => {
+      if (!PI_HOOK_EVENTS.includes(h.event))
+        ctx.report('T5', { ...at(`hooks/${j}/event`) }, `The ${h.event} hook of agent "${a.name}" has no ${on} event, so it does not run there. Use one of: ${PI_HOOK_EVENTS.join(', ')}.`);
     });
   });
   for (const { wf, g } of ctx.workflows()) {

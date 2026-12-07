@@ -1,8 +1,5 @@
 /** What each exec target can carry, for its adapter and for the T rules (validate/targets.ts). */
 
-/** Hook events Codex runs from `.codex/hooks.json`, by the Claude Code name a workflow uses. */
-export const CODEX_HOOK_EVENTS = ['PreToolUse', 'PostToolUse', 'SessionStart', 'UserPromptSubmit', 'Stop', 'SubagentStart', 'SubagentStop'];
-
 /** Skills Codex CLI bundles (T7), seen in codex-cli 0.172.0. */
 export const CODEX_BUILTIN_SKILLS = ['create-statusline', 'imagegen', 'openai-docs', 'review-agent', 'skill-creator', 'skill-installer'];
 

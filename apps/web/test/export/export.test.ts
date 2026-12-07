@@ -141,8 +141,8 @@ describe('plan as consequences', () => {
     expect(of('grants')).not.toContain('npm test');
     expect(of('blocks')).toContain('git push *');
     expect(of('exec')).toContain('.flowbench/bin/fb.sh');
-    // owner.md is a conflict in the sample (not written), so its hook shows on a fresh repo only
-    expect(of('hooks').some((h) => h.startsWith('owner:'))).toBe(false);
+    // an agent's hook is in settings.json, named by the agent whose session it runs in (QA P15-5)
+    expect(of('hooks')).toContain('owner: PreToolUse on Edit|Write');
     const fresh = consequences(planFor(tree, { files: {}, base: {}, git: { isRepo: true, dirtyPaths: [] } }));
     expect(fresh.find((x) => x.key === 'hooks')!.items.some((h) => h.text === 'owner: PreToolUse on Edit|Write')).toBe(true);
   });

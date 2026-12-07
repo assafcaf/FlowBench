@@ -1,7 +1,7 @@
 /** Dress planning in the browser: a TargetSnapshot from a folder picked read-only (Chromium) or a
  *  sample repo, a pasted `flowbench dress --dry-run --json` plan, the plan's display order and the
  *  branch + PR text for applying it. planDress itself is core's; nothing here writes a repo. */
-import { normalizeLock, CLAUDE_MD_PATH, GITIGNORE_PATH, LEGACY_BASE_DIR, LEGACY_BASE_DIR_03, LEGACY_LOCK_PATH, LOCK_PATH, SETTINGS_PATH, basePath, extraPathsToRead, planDress } from '@flowbench/core';
+import { hookAgent, normalizeLock, CLAUDE_MD_PATH, GITIGNORE_PATH, LEGACY_BASE_DIR, LEGACY_BASE_DIR_03, LEGACY_LOCK_PATH, LOCK_PATH, SETTINGS_PATH, basePath, extraPathsToRead, planDress } from '@flowbench/core';
 import type { DressAction, DressLock, DressOptions, DressPlan, DressStep, FileTree, TargetSnapshot } from '@flowbench/schema';
 
 /** Every target path the planner may look at for this harness and an optional previous lock. */
@@ -193,39 +193,29 @@ const listAt = (v: unknown, ...keys: string[]): string[] => {
   for (const k of keys) cur = cur && typeof cur === 'object' && !Array.isArray(cur) ? (cur as Record<string, unknown>)[k] : undefined;
   return Array.isArray(cur) ? cur.filter((x): x is string => typeof x === 'string') : [];
 };
-const hookEvents = (v: unknown): Array<{ event: string; matcher?: string }> => {
+/** A settings file's hooks: event, matcher, and the agent whose session it runs in (a FlowBench
+ *  agent's hook lives in settings.json and runs only in that agent's session; QA P15-5). */
+const hookEvents = (v: unknown): Array<{ event: string; matcher?: string; agent?: string }> => {
   const h = v && typeof v === 'object' ? (v as Record<string, unknown>).hooks : undefined;
   if (!h || typeof h !== 'object') return [];
-  return Object.entries(h as Record<string, unknown>).flatMap(([event, arr]) => (Array.isArray(arr) ? arr.map((x) => ({ event, matcher: (x as { matcher?: string })?.matcher })) : []));
+  return Object.entries(h as Record<string, unknown>).flatMap(([event, arr]) =>
+    (Array.isArray(arr) ? arr : []).flatMap((x) => {
+      const e = x && typeof x === 'object' ? (x as { matcher?: unknown; hooks?: unknown }) : {};
+      const matcher = typeof e.matcher === 'string' ? e.matcher : undefined;
+      const cmds = (Array.isArray(e.hooks) ? e.hooks : []).map((c) => (c && typeof c === 'object' ? (c as { command?: unknown }).command : undefined));
+      const agents = [...new Set(cmds.map((c) => (typeof c === 'string' ? hookAgent(c) : undefined)))];
+      return agents.map((agent) => ({ event, matcher, agent }));
+    }),
+  );
 };
+const hookKey = (h: { event: string; matcher?: string; agent?: string }) => `${h.agent ?? ''}|${h.event}|${h.matcher ?? ''}`;
+const hookText = (h: { event: string; matcher?: string; agent?: string }) => `${h.agent ? `${h.agent}: ` : ''}${h.event}${h.matcher ? ` on ${h.matcher}` : ''}`;
 /** "Bash(git commit *)" → "git commit *"; other tools keep their name. */
 const ruleWord = (r: string) => r.replace(/^Bash\((.*)\)$/, '$1');
 
-/** Hooks in an agent file's frontmatter: `hooks:` → event names and matchers. */
-function frontmatterHooks(md: string): Array<{ event: string; matcher?: string }> {
-  const m = /^---\n([\s\S]*?)\n---/.exec(md);
-  if (!m) return [];
-  const out: Array<{ event: string; matcher?: string }> = [];
-  let inHooks = false;
-  let event: string | undefined;
-  for (const line of m[1]!.split('\n')) {
-    if (/^hooks:\s*$/.test(line)) {
-      inHooks = true;
-      continue;
-    }
-    if (!inHooks) continue;
-    if (/^\S/.test(line)) break;
-    const ev = /^ {2}([A-Za-z]+):\s*$/.exec(line);
-    if (ev) event = ev[1];
-    const mt = /^\s*- matcher:\s*(.+)$/.exec(line);
-    if (mt && event) out.push({ event, matcher: mt[1]!.trim() });
-  }
-  return out;
-}
-
 /**
  * What applying the plan lets the harness do, as its own rows (devtools-dx F4): new allow, ask and
- * deny rules in settings, hooks (settings and per agent), and scripts written executable. `yours`
+ * deny rules in settings, hooks (each named by the agent it runs for), and scripts written executable. `yours`
  * holds the repo's files when known, so rules you already have are not counted as new.
  */
 export function consequences(plan: DressPlan, yours: Record<string, string> = {}): Consequence[] {
@@ -244,11 +234,8 @@ export function consequences(plan: DressPlan, yours: Record<string, string> = {}
       grants.push(...fresh('allow').map((r) => ({ text: ruleWord(r), path: s.path })));
       asks.push(...fresh('ask').map((r) => ({ text: ruleWord(r), path: s.path })));
       blocks.push(...fresh('deny').map((r) => ({ text: ruleWord(r), path: s.path })));
-      const had = new Set(hookEvents(before).map((h) => `${h.event}|${h.matcher ?? ''}`));
-      hooks.push(...hookEvents(after).filter((h) => !had.has(`${h.event}|${h.matcher ?? ''}`)).map((h) => ({ text: `${h.event}${h.matcher ? ` on ${h.matcher}` : ''}`, path: s.path })));
-    } else if (/^\.claude\/agents\/[^/]+\.md$/.test(s.path)) {
-      const agent = s.path.split('/').pop()!.replace(/\.md$/, '');
-      hooks.push(...frontmatterHooks(s.content!).map((h) => ({ text: `${agent}: ${h.event}${h.matcher ? ` on ${h.matcher}` : ''}`, path: s.path })));
+      const had = new Set(hookEvents(before).map(hookKey));
+      hooks.push(...hookEvents(after).filter((h) => !had.has(hookKey(h))).map((h) => ({ text: hookText(h), path: s.path })));
     }
   }
   add('grants', 'Grants', grants);

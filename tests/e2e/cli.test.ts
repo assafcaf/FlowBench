@@ -356,7 +356,8 @@ describe('dress with several targets', () => {
     expect(read(dir, 'AGENTS.md')).toBe(USER_AGENTS_MD);
     expect(read(dir, 'CLAUDE.md')).toBe(USER_CLAUDE_MD);
     expect(read(dir, '.codex/config.toml')).toBe(USER_CODEX_TOML);
-    expect(JSON.parse(read(dir, '.codex/hooks.json'))).toHaveProperty('hooks.PreToolUse');
+    // Codex runs no hooks in an engine run (T10), so it gets no .codex/hooks.json
+    expect(existsSync(join(dir, '.codex/hooks.json'))).toBe(false);
     expect(existsSync(join(dir, '.codex/rules/flowbench.rules'))).toBe(true);
     expect(existsSync(join(dir, '.flowbench/targets'))).toBe(false);
     const lock = JSON.parse(read(dir, LOCK)) as { targets: string[]; files: Array<{ path: string; owner: string }>; merges: Array<{ path: string; owner: string }> };
@@ -367,7 +368,7 @@ describe('dress with several targets', () => {
     expect(owner['.agents/skills/write-plan/SKILL.md']).toBe('shared');
     expect(Object.keys(owner).filter((p) => p.startsWith('.agents/skills/ship') || p.startsWith('.flowbench/jobs/'))).toEqual([]);
     expect(owner[FB_SH]).toBe('shared');
-    expect(lock.merges.map((m) => `${m.path}:${m.owner}`)).toEqual(['.claude/settings.json:claude', '.codex/hooks.json:codex']);
+    expect(lock.merges.map((m) => `${m.path}:${m.owner}`)).toEqual(['.claude/settings.json:claude']);
     commit(dir, 'dressed for claude and codex');
     expect(preflight(dir).out.trim().split('\n').at(-1)).toBe('PREFLIGHT OK');
 

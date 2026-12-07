@@ -467,8 +467,9 @@ export class Workspace {
     this.kit = kit;
     for (const [k, v] of [['repo', facts.repo], ['branch', facts.branch], ['base', facts.base], ['base ref', facts.baseRef ?? '']] as const) if (/[\r\n]/.test(v)) throw new Error(`The run's ${k} holds a line break: ${JSON.stringify(v)}.`);
     // the harness contract (docs/fb-sh-contract.md): base= is the branch the run started from (the
-    // commit itself when it started on none), and base_commit= the commit id the run is pinned to
-    writeIfChanged(join(this.place.files, 'run.env'), `run=${this.place.runId}\nrepo=${facts.repo}\nbranch=${facts.branch}\nbase=${facts.baseRef ?? facts.base}\nbase_commit=${facts.base}\n`);
+    // commit itself when it started on none), base_commit= the commit id the run is pinned to, and
+    // base_branch= that branch or nothing (ADR-0059: fb.sh base, fb.sh base --branch)
+    writeIfChanged(join(this.place.files, 'run.env'), `run=${this.place.runId}\nrepo=${facts.repo}\nbranch=${facts.branch}\nbase=${facts.baseRef ?? facts.base}\nbase_commit=${facts.base}\nbase_branch=${facts.baseRef ?? ''}\n`);
     this.linkRunFiles(this.place.checkout);
   }
 

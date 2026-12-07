@@ -150,7 +150,7 @@ function setup(d: string, read: Partial<{ events: EngineEvent[]; dir?: string; c
   return { runs, launcher: createLauncher(runs, { start, preflight, engine }), started, asked };
 }
 
-const cont = (doc: WorkflowFile, o: { version?: number; force?: string[] } = {}) => ({ project: 'p1', workflow: 'ignored', version: o.version ?? 5, doc, folder: 'r', continues: 'old', ...(o.force ? { force: o.force } : {}) });
+const cont = (doc: WorkflowFile, o: { version?: number; rerun?: string[] } = {}) => ({ project: 'p1', workflow: 'ignored', version: o.version ?? 5, doc, folder: 'r', continues: 'old', ...(o.rerun ? { rerun: o.rerun } : {}) });
 const fates = (p: LaunchPlan) => Object.fromEntries((p.update?.rows ?? []).map((r) => [r.key, r.fate]));
 const startText = (p: LaunchPlan) => p.steps.find((s) => s.stage === 'start')?.text;
 
@@ -168,11 +168,16 @@ describe('CONT1: what carries over, against real compiles', () => {
     expect(p.update).toMatchObject({ from: { runId: 'old', version: 4 }, carried: 1, startsAt: 'Read note', branch: 'flowbench/run-a' });
     expect(p.update?.rows.find((r) => r.key === 'main.read')).toMatchObject({ why: "its agent's definition", own: true });
     expect(startText(p)).toBe('Continues old on a new branch, with its work');
-    // the person keeps the changed step: what follows holds too
-    const kept = await launcher.plan(cont(edit((x) => (x.library.agents[1]!.system = 'You read the note twice.')), { force: ['main.read'] }));
-    expect(fates(kept)).toMatchObject({ 'main.read': 'keep' });
-    expect(kept.update?.carried).toBe(2);
-    expect(kept.token).not.toBe(p.token);
+    // ADR-0059: a step the rule runs again cannot be carried; naming it changes nothing
+    const refused = await launcher.plan(cont(edit((x) => (x.library.agents[1]!.system = 'You read the note twice.')), { rerun: ['main.read'] }));
+    expect(fates(refused)).toEqual(fates(p));
+    expect(refused.update?.carried).toBe(1);
+    // the person unticks a carry: it runs again, and everything after it
+    const unticked = await launcher.plan(cont(edit((x) => (x.library.agents[1]!.system = 'You read the note twice.')), { rerun: ['main.write'] }));
+    expect(fates(unticked)).toMatchObject({ 'main.write': 'again', 'main.read': 'again' });
+    expect(unticked.update?.rows.find((r) => r.key === 'main.write')).toMatchObject({ why: 'you chose to run it again', rerun: true });
+    expect(unticked.update).toMatchObject({ carried: 0, startsAt: 'Write note' });
+    expect(unticked.token).not.toBe(p.token);
   });
 
   it('a changed task (the brief the engine sends) is a changed step', async () => {
@@ -190,7 +195,7 @@ describe('CONT1: what carries over, against real compiles', () => {
 
 describe('CONT2: what the plan refuses', () => {
   const next = edit((x) => (x.workflows[0]!.steps[3]!['question'] = 'Ship this note?'));
-  it('a run that is working, finished, continued already, or on this version', async () => {
+  it('a run that is working, continued already, or on this version; an ended run continues (ADR-0059)', async () => {
     const d = repo();
     runBranch(d, 'flowbench/run-c');
     const at = (more: Array<Record<string, unknown>>, o: { continuedAs?: string; version?: number } = {}) =>
@@ -203,7 +208,11 @@ describe('CONT2: what the plan refuses', () => {
     expect(working.update?.blocked).toMatch(/Stop it first/);
     // the refusal carries the action its words ask for (QA P5-4)
     expect(working.update?.act).toBe('stop');
-    expect((await at([{ type: 'RunEnded', result: 'success', notice: 'Done.' }])).update?.blocked).toMatch(/finished/);
+    for (const result of ['success', 'failure', 'cancelled', 'abandoned']) {
+      const ended = await at([{ type: 'RunEnded', result, notice: 'Ended.' }]);
+      expect(ended.update?.blocked).toBeUndefined();
+      expect(ended.ok).toBe(true);
+    }
     expect((await at([], { continuedAs: 'newer' })).update?.blocked).toMatch(/already continued/);
     const same = await setup(d, { events: log({ branch: 'flowbench/run-c', done: ['start'], version: 5 }) }).launcher.plan(cont(next));
     expect(same.update?.blocked).toMatch(/already works with this version/);
@@ -260,5 +269,84 @@ describe('CONT3–4: the start', () => {
     expect(g.started[0]!.continues).toEqual({ run: 'old', commit: sh(e, 'rev-parse', 'flowbench/run-g'), carry: ['main:start', 'main:write'] });
     expect(g.started[0]!.continues).not.toHaveProperty('base');
     expect(g.started[0]!.base).toBe(sh(e, 'rev-parse', 'flowbench/run-g'));
+  });
+});
+
+describe('START: where a new run starts (ADR-0059 item 6)', () => {
+  const fresh = (d: string, o: Record<string, unknown> = {}) => ({ project: 'p1', workflow: 'main', version: 4, doc: MINI, folder: d, ...o });
+  const checkText = (p: LaunchPlan) => p.steps.find((s) => s.stage === 'check')?.text;
+
+  it('by default from the checked-out branch, named as the base branch; the folder\'s own branches are offered, never the platform\'s', async () => {
+    const d = repo();
+    sh(d, 'branch', 'feature/x');
+    runBranch(d, 'flowbench/run-h');
+    const { launcher, started } = setup(d, {});
+    const p = await launcher.plan(fresh(d));
+    expect(p.ok).toBe(true);
+    expect(p.branches).toEqual(['feature/x', 'main']);
+    expect(p).not.toHaveProperty('from');
+    expect(await launcher.launch({ token: p.token, inputs: { request: 'tea' } })).toMatchObject({ ok: true });
+    expect(started[0]).toMatchObject({ base: sh(d, 'rev-parse', 'main'), baseRef: 'main' });
+  });
+
+  it('from another branch: its head, and the run names that branch as its base', async () => {
+    const d = repo();
+    sh(d, 'checkout', '-q', '-b', 'feature/x');
+    writeFileSync(join(d, 'x.md'), 'x\n');
+    sh(d, 'add', '-A');
+    sh(d, 'commit', '-q', '-m', 'x');
+    sh(d, 'checkout', '-q', 'main');
+    const { launcher, started } = setup(d, {});
+    const p = await launcher.plan(fresh(d, { from: { branch: 'feature/x' } }));
+    expect(p).toMatchObject({ ok: true, from: { branch: 'feature/x' }, base: sh(d, 'rev-parse', 'feature/x') });
+    expect(await launcher.launch({ token: p.token, inputs: { request: 'tea' } })).toMatchObject({ ok: true });
+    expect(started[0]).toMatchObject({ base: sh(d, 'rev-parse', 'feature/x'), baseRef: 'feature/x' });
+    expect(started[0]).not.toHaveProperty('continues');
+    // the person's checkout is not touched
+    expect(sh(d, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('main');
+  });
+
+  it("from a past run's last commit: its branch head, with no base branch", async () => {
+    const d = repo();
+    const work = runBranch(d, 'flowbench/run-i');
+    const { launcher, started } = setup(d, { events: log({ branch: 'flowbench/run-i', done: ['start', 'write'], more: [{ type: 'RunEnded', result: 'failure', notice: 'Failed.' }] }) });
+    const p = await launcher.plan(fresh(d, { from: { run: 'old' } }));
+    expect(p).toMatchObject({ ok: true, from: { run: 'old' }, base: work });
+    expect(await launcher.launch({ token: p.token, inputs: { request: 'tea' } })).toMatchObject({ ok: true });
+    expect(started[0]?.base).toBe(work);
+    expect(started[0]).not.toHaveProperty('baseRef');
+    expect(started[0]).not.toHaveProperty('continues');
+  });
+
+  it('refuses a branch that is not there, and never starts from another commit in its place', async () => {
+    const d = repo();
+    const p = await setup(d, {}).launcher.plan(fresh(d, { from: { branch: 'nope' } }));
+    expect(p.ok).toBe(false);
+    expect(p).not.toHaveProperty('base');
+    expect(p.steps.find((s) => s.stage === 'check')).toMatchObject({ state: 'failed', fix: { text: 'Pick another place to start from.' } });
+    expect(checkText(p)).toMatch(/nope/);
+  });
+
+  it("refuses a run of another repository, a run that cannot be read, and a run whose branch is gone", async () => {
+    const d = repo();
+    runBranch(d, 'flowbench/run-j');
+    const other = await setup(d, { events: log({ branch: 'flowbench/run-j', done: ['start'] }), dir: join(TMP, 'elsewhere') }).launcher.plan(fresh(d, { from: { run: 'old' } }));
+    expect(other.ok).toBe(false);
+    expect(checkText(other)).toMatch(/of another repository/);
+    const unread = await setup(d, { fail: 'No such run.' }).launcher.plan(fresh(d, { from: { run: 'old' } }));
+    expect(checkText(unread)).toBe('Run old could not be read: No such run.');
+    const gone = await setup(d, { events: log({ branch: 'flowbench/gone', done: ['start'] }) }).launcher.plan(fresh(d, { from: { run: 'old' } }));
+    expect(gone.ok).toBe(false);
+    expect(gone).not.toHaveProperty('base');
+    expect(checkText(gone)).toMatch(/branch flowbench\/gone is not in/);
+  });
+
+  it('refuses a start point together with a run to continue, and a start point that is not one', async () => {
+    const d = repo();
+    const { launcher } = setup(d, {});
+    await expect(launcher.plan(fresh(d, { continues: 'old', from: { branch: 'main' } }))).rejects.toMatchObject({ status: 400, message: expect.stringMatching(/send no start point/) });
+    for (const from of [null, 'main', ['main'], {}, { branch: 'main', run: 'old' }, { branch: 'main', x: 1 }, { branch: '-x' }, { branch: 'a..b' }, { branch: 'a b' }, { branch: 'a\u0001' }, { branch: 'a\u007f' }, { branch: 7 }, { run: '../x' }, { run: '' }])
+      await expect(launcher.plan(fresh(d, { from }))).rejects.toMatchObject({ status: 400 });
+    for (const rerun of ['main.write', [7], ['write']]) await expect(launcher.plan({ ...cont(MINI), rerun })).rejects.toMatchObject({ status: 400 });
   });
 });

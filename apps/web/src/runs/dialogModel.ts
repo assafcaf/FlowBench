@@ -6,7 +6,7 @@ import type { Slug, WorkflowFile } from '@flowbench/schema';
 import type { IconName } from '../ui/icons';
 import { wfOf } from '../store/ops';
 import { isStarted } from '../shell/wfTree';
-import type { LaunchAct, LaunchPlan, LaunchStage, LaunchStep, RunFolder, StageState } from './api';
+import type { LaunchAct, LaunchPlan, LaunchStage, LaunchStep, RunFolder, RunSummary, StageState } from './api';
 import { nameOf } from '../store/names';
 import type { Verdict } from '../store/persist';
 import { wontRun } from '../store/versions';
@@ -164,4 +164,19 @@ export function pendingSteps(steps: LaunchStep[], line: string | undefined): Lau
   const rows = steps.length ? steps : [{ stage: 'check' as const, state: 'todo' as const, text: '' }];
   const at = rows.findIndex((s) => s.stage === 'check');
   return rows.map((s, i) => (i < at || at < 0 ? s : i === at ? { stage: 'check', state: 'failed', text: line } : { ...s, state: s.state === 'skip' ? 'skip' : 'todo' }));
+}
+
+/** A "Start from" pick as the select holds it (ADR-0059 item 6): '' = the checked-out branch, `b:<branch>`, `r:<run>` (pure). */
+export function startFromOf(key: string): { branch: string } | { run: string } | undefined {
+  if (key.startsWith('b:') && key.length > 2) return { branch: key.slice(2) };
+  if (key.startsWith('r:') && key.length > 2) return { run: key.slice(2) };
+  return undefined;
+}
+/** The past runs of this repository whose last commit a run may start from: they have a branch; newest first, at most 10 (pure). */
+export function startRunsOf(runs: readonly RunSummary[], folder: string | undefined): RunSummary[] {
+  if (folder === undefined) return [];
+  return runs
+    .filter((r) => r.folder === folder && r.branch !== undefined && r.imported === undefined)
+    .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))
+    .slice(0, 10);
 }

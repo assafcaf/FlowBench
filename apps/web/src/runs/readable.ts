@@ -92,6 +92,7 @@ const QUIET: Record<string, string> = {
   preflight: 'Checked the setup',
   'run-start': 'Started the run',
   'default-branch': 'Looked up the default branch',
+  base: 'Looked up where the run started',
   'reset-loop': 'Reset a loop',
   feedback: 'Saved feedback',
 };

@@ -177,7 +177,7 @@ describe('a dressed harness runs end to end on the engine', { timeout: 180_000 }
     expect(readFileSync(join(files, 'build.md'), 'utf8')).toBe(`# Build\ntest_command: ${TEST_COMMAND}\nbranch: flowbench/run-e2e\nspec: # Spec: a feature flag\n`);
     expect(readFileSync(join(files, 'rounds', '1.md'), 'utf8')).toBe('round 1\n');
     expect(readFileSync(join(files, 'notes', 'agent-config.md'), 'utf8')).toBe(`${TEST_COMMAND}\n`);
-    expect(readFileSync(join(files, 'run.env'), 'utf8')).toBe(`run=${runId}\nrepo=shop\nbranch=flowbench/run-e2e\nbase=${base}\nbase_commit=${base}\n`);
+    expect(readFileSync(join(files, 'run.env'), 'utf8')).toBe(`run=${runId}\nrepo=shop\nbranch=flowbench/run-e2e\nbase=${base}\nbase_commit=${base}\nbase_branch=\n`);
 
     // the step that needs a tracker got the picked plugin's server, named for the need (mcp__tracker__*), and no other step got one
     const sessions = readFileSync(m.record, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as { kind: string; prompt?: string; mcpServers?: unknown[] }).filter((r) => r.kind === 'prompt');

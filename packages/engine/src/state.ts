@@ -3,7 +3,7 @@
  * it is pure: the same events always give the same state. Every reader (the scheduler, the run
  * page, the terminal, MCP) reads this, so none can disagree (docs/engine-spec.md §State).
  */
-import { EMPTY_PLAN, type Binding, type RunLayout, type RunPlace, type EffectInput, type EffectResult, type EngineEvent, type EngineEventBody, type HaltAction, type HaltKind, type InstanceId, type PlanLoop, type PlanRoute, type PlanStep, type RunPlanContract, type RunStatus, type ScopeId, type WorkReading } from '@flowbench/contracts';
+import { EMPTY_PLAN, type Binding, type RunLayout, type RunPlace, type EffectInput, type EffectResult, type EngineEvent, type EngineEventBody, type HaltAction, type HaltKind, type InstanceId, type PlanLoop, type PlanRoute, type PlanStep, type RunPlanContract, type RunFilesTracked, type RunStatus, type ScopeId, type WorkReading } from '@flowbench/contracts';
 import { EngineFault, must } from './fault.js';
 import { childScope, instId, opened, openerOf, parseInst, scopeChain, within } from './ids.js';
 
@@ -62,6 +62,10 @@ export interface InstState {
   saved?: boolean;
   baseline?: Record<string, string | null>;
   turn?: Extract<EffectResult, { kind: 'turn' }>;
+  /** ADR-0049 amendment 2: the run files its last turn's branch tracked were taken off by the person (`untrack`); that turn goes on. */
+  untracked?: boolean;
+  /** ADR-0049 amendment 2: its effect stopped because a branch of the run tracks FlowBench's run files. */
+  tracked?: RunFilesTracked;
   /**
    * What its last turn did, from the log's own facts (QA P12-1): when it was asked for and when it
    * answered, and its tool calls (each call id once; a 1.0 report without one is one finished call).
@@ -107,6 +111,8 @@ export interface Halt {
   why: string;
   loop?: string;
   redo?: InstanceId;
+  /** ADR-0049 amendment 2: the run files a branch of the run tracks; `untrack` takes them off. */
+  tracked?: RunFilesTracked;
 }
 
 /** A halt's id: `halt` and the seq of its `Halted` event, so a replay names it the same. */
@@ -543,6 +549,7 @@ export function apply(s: RunState, e: EngineEvent): RunState {
         if (r.session) st.session = r.session;
         else delete st.session;
         st.turn = r;
+        delete st.untracked;
         if (st.turnFacts) st.turnFacts.to = e.at;
       }
       if (r.kind === 'list') st.lines = r.lines;
@@ -573,6 +580,8 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       delete st.effect;
       st.phase = 'failed';
       st.error = b.error;
+      if (b.tracked !== undefined) st.tracked = b.tracked;
+      else delete st.tracked;
       break;
     }
     case 'MessageDelivered':
@@ -685,7 +694,7 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       st.status = 'halted';
       // a 1.0 log names no kind: its conflict and loop halts say so by what they carry
       const kind: HaltKind = b.kind ?? (b.redo !== undefined ? 'conflict' : b.loop !== undefined ? 'loop' : 'step');
-      st.halt = { id: haltId(e.seq), kind, why: b.why, ...(b.loop ? { loop: b.loop } : {}), ...(b.redo ? { redo: b.redo } : {}) };
+      st.halt = { id: haltId(e.seq), kind, why: b.why, ...(b.loop ? { loop: b.loop } : {}), ...(b.redo ? { redo: b.redo } : {}), ...(b.tracked ? { tracked: b.tracked } : {}) };
       putInst(s, st);
       break;
     }
@@ -785,6 +794,8 @@ export interface HaltOption {
 export function haltActions(s: RunState, st: InstState): HaltOption[] {
   const h = st.halt;
   if (st.status !== 'halted' || !h) return [];
+  // run files committed to a branch of the run: taken off, the step goes on where it stood (ADR-0049 amendment 2)
+  if (h.tracked !== undefined) return [{ action: 'untrack', note: 'none' }];
   const out: HaltOption[] = [{ action: 'retry', note: takesTurns(s, haltTarget(s, st, h)) ? 'optional' : 'none' }];
   if ((h.kind === 'step' || h.kind === 'crash' || h.kind === 'worker') && st.session !== undefined && takesTurns(s, st.id)) out.push({ action: 'continue', note: 'required' });
   return out;
@@ -840,11 +851,16 @@ function resume(s: RunState, st: InstState, action: HaltAction, note: string | u
   }
   delete st.halt;
   delete st.error;
+  delete st.tracked;
   st.status = 'ready';
   st.phase = 'retried';
   st.checkTries = 0;
   delete st.lastCause;
-  if (action === 'continue') {
+  if (action === 'untrack') {
+    // the files are off the branch: what the step did stands, and it goes on from there (its turn
+    // is not asked again; an effect that stopped on them is asked again)
+    if (st.turn !== undefined) st.untracked = true;
+  } else if (action === 'continue') {
     // its session is told the note: what it did stays as it is
     if (note !== undefined) st.say = note;
   } else {

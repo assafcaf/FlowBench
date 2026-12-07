@@ -341,8 +341,8 @@ export class RunsSource {
   }
 
   /** The person's answer to an item, as the engine command its kind takes (gate, question, permission, halt). */
-  async answer(runId: string, item: string, answer: string, comment?: string): Promise<void> {
-    const c = (await this.held_(runId)).commandFor(item, answer, comment);
+  async answer(runId: string, item: string, answer: string, comment?: string, author?: { name: string; email: string }): Promise<void> {
+    const c = (await this.held_(runId)).commandFor(item, answer, comment, author);
     if (!c) throw new RunsError('That question is no longer open, or that answer is not one it takes. Look again.', 'conflict');
     await this.command(runId, c.type, c.body);
   }

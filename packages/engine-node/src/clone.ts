@@ -20,6 +20,7 @@
 import { existsSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { gitOk, gitSaid, git as machineGit, type Git } from './git.js';
+import { holdRunFiles } from './runfiles.js';
 
 /** The remote the clone fetches the person's repository from. */
 export const SOURCE_REMOTE = 'flowbench-source';
@@ -167,9 +168,12 @@ export async function readAt(clone: string, commit: string, paths: readonly stri
  * Push the run branch `branch` from the clone to the person's repository, under the same name
  * (`refs/heads/flowbench/…`, ADR-0048 item 6). It is the platform's ref there: it is moved to the
  * run branch's head whatever it held. A source that is the clone's own folder has it already.
+ * Given the run's `base`, a branch that tracks FlowBench's run files is never pushed: the effect
+ * that moved it stops naming them (ADR-0049 amendment 2).
  */
-export async function mirrorBranch(clone: string, source: string, branch: string, run: Git = machineGit): Promise<void> {
+export async function mirrorBranch(clone: string, source: string, branch: string, run: Git = machineGit, base?: string): Promise<void> {
   if (!branch.startsWith('flowbench/')) throw new Error(`Only a run's own branch is mirrored; ${branch} is not under flowbench/.`);
+  if (base !== undefined) await holdRunFiles(clone, base, `refs/heads/${branch}`, branch, run);
   await gitOk(run, clone, ['push', '-q', '--force', '--no-verify', SOURCE_REMOTE, `refs/heads/${branch}:refs/heads/${branch}`], `Could not show the run branch ${branch} in ${source}`);
 }
 

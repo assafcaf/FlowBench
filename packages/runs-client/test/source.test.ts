@@ -293,6 +293,18 @@ describe('runs from the Gateway (source.ts)', () => {
     await expect(new RunsSource(f.gw).answer('run-9', 'x', 'y')).rejects.toThrow(/not one of yours/);
   });
 
+  it("taking run files off the branch sends the person's author with the halt's way on (ADR-0049 amendment 2)", async () => {
+    const tracked = { branch: 'flowbench/run-1', commit: 'a'.repeat(40), paths: ['.work/engine/fb.sh'] };
+    const halt = { type: 'Halted' as const, inst: 'main:design', kind: 'worker' as const, why: 'files', tracked };
+    const f = fakeGateway({ 'run-1': { mine: {}, events: logOf([...log.map(({ seq: _s, at: _a, ...b }) => b), halt]) } }, 1000);
+    const s = new RunsSource(f.gw);
+    const { run } = await s.get('run-1');
+    const item = run.items.find((i) => i.kind === 'halt' && !i.answered);
+    const dana = { name: 'Dana Q', email: 'dana@example.com' };
+    await s.answer('run-1', item?.id ?? '', 'untrack', undefined, dana);
+    expect(f.commands[0]).toMatchObject({ type: 'resumeHalt', body: { halt: item?.id, action: 'untrack', author: dana } });
+  });
+
   it('words go to the lane’s agent while it works, else to the first working; none working is refused', async () => {
     const turn = { type: 'EffectRequested' as const, id: 'e1', inst: 'main:design', input: { kind: 'turn' as const, inst: 'main:design', agent: 'a-design', step: 'design', fresh: true, prompt: 'Do design.', outputs: ['.work/runs/r1/design.md'] } };
     const working = logOf([...log.map(({ seq: _s, at: _a, ...b }) => b), turn, { type: 'EffectStarted', id: 'e1' }]);

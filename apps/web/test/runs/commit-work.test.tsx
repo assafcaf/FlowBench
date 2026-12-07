@@ -7,7 +7,8 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { DRESS_LIMITS } from '@flowbench/contracts';
-import { CommitWork, authorProblem, commitMessageOf, messageProblem } from '../../src/runs/CommitWork';
+import { CommitWork, commitMessageOf, messageProblem } from '../../src/runs/CommitWork';
+import { authorProblem } from '../../src/runs/author';
 
 const decode = (s: string) => s.replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
 const base = { rid: 'r1', workflow: 'Feature', title: 'Add CSV export', branch: 'flowbench/run-1' };

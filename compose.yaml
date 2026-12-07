@@ -26,7 +26,7 @@ x-image: &build
 # DEPLOYMENT_VERSION in packages/service-node/src/deployment.ts: change this file or .env*.example
 # and bump both (npm run check:standard says so). A service whose code expects another refuses to
 # serve and says to run npm run docker:dev (or docker:up) again.
-x-deployment: &deployment "3"
+x-deployment: &deployment "4"
 
 # The ACP agent the engine and the Assistant start (ADR-0026) is Claude Code's ACP adapter unless
 # .env names another; it is installed in the images from the lockfile. It signs in with
@@ -66,8 +66,9 @@ services:
       FLOWBENCH_ENGINE_AGENT: ${FLOWBENCH_ENGINE_AGENT:-{"command":"claude-agent-acp","args":[],"env":{"ENABLE_CLAUDEAI_MCP_SERVERS":"false"},"meta":{"claudeCode":{"options":{"settingSources":["project"],"agent":"{agent}"}}},"modelAt":["_meta","_claude/model"],"folderSlots":["CLAUDE_PROJECT_DIR"]}}
       # the agents for the other harnesses a workflow's agents may run on (ADR-0043, docs/docker.md
       # "Codex and Pi"): Codex with its own sandbox off (the container is the sandbox: it has no
-      # bubblewrap), Pi through pi-approved so the harness's guard extension loads
-      FLOWBENCH_ENGINE_AGENTS: ${FLOWBENCH_ENGINE_AGENTS:-{"codex":{"command":"codex-acp","args":["-c","developer_instructions={role|json}","-c","projects={ {cwd|json} = { trust_level = \"trusted\" } }"],"env":{"FLOWBENCH_AGENT":"{agent}"},"options":{"mode":"full-access"}},"pi":{"command":"pi-acp","args":[],"env":{"PI_ACP_PI_COMMAND":"/opt/flowbench-agents/pi-approved","FLOWBENCH_AGENT":"{agent}","FLOWBENCH_ROLE":"{role}"},"toolServers":"none"}}}
+      # bubblewrap), Pi through the harness's own launcher for the agent (.pi/flowbench-agents/<agent>:
+      # trust, role and which agent it is, on Pi's command line; QA P15-5)
+      FLOWBENCH_ENGINE_AGENTS: ${FLOWBENCH_ENGINE_AGENTS:-{"codex":{"command":"codex-acp","args":["-c","developer_instructions={role|json}","-c","projects={ {cwd|json} = { trust_level = \"trusted\" } }"],"env":{"FLOWBENCH_AGENT":"{agent}"},"options":{"mode":"full-access"}},"pi":{"command":"pi-acp","args":[],"env":{"PI_ACP_PI_COMMAND":"{cwd}/.pi/flowbench-agents/{agent}"},"toolServers":"none"}}}
       # tool servers runs may bind, by name (docs/docker.md "Tool servers"); their programs can live in /tools
       FLOWBENCH_ENGINE_SERVERS: ${FLOWBENCH_ENGINE_SERVERS:-{}}
       ANTHROPIC_API_KEY:

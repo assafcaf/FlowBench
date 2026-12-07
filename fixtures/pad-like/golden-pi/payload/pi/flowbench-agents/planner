@@ -1,0 +1,5 @@
+#!/bin/sh
+# FlowBench: starts Pi as the agent 'planner' of harness "ship" (generated: do not edit; dress again).
+# pi-acp runs it as PI_ACP_PI_COMMAND. Its own folder names the harness: <top>/.pi/flowbench-agents/.
+top="$(cd "$(dirname "$0")/../.." && pwd)" || exit 2
+exec pi -a --append-system-prompt "$top/.flowbench/agents/planner.md" --flowbench-agent='planner' "$@"

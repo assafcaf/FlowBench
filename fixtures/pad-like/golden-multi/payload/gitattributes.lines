@@ -4,3 +4,4 @@
 .codex/rules/** text eol=lf
 .flowbench/** text eol=lf
 .pi/extensions/** text eol=lf
+.pi/flowbench-agents/** text eol=lf

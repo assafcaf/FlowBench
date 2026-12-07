@@ -20,14 +20,17 @@ import {
   EngineImport, checkImportedLine, RunDeleteQuery, RunFilesQuery,
   RunLookup,
   RunPageQuery,
+  RepoInstall,
   RepoRead,
   StartCheck,
+  type StartCheckAnswer,
   ReadinessAsk,
   HarnessId,
   SecretName,
   SecretWrite,
   SetupHarness,
   StreamFrom,
+  type RepoInstallAnswer,
   type RepoReadAnswer,
   type Result,
   check,
@@ -62,8 +65,10 @@ export interface ApiOptions {
   agent: () => Promise<EngineAgent>;
   /** 1.11 (ADR-0056): fetch a repository into the engine's clone and read what a dress plan reads at a commit or branch. */
   read: (r: RepoRead) => Promise<Result<RepoReadAnswer>>;
+  /** Part 2b: the installable harness as one commit on a flowbench/install- branch of the engine's clone, mirrored. */
+  install: (r: RepoInstall) => Promise<Result<RepoInstallAnswer>>;
   /** 1.11 (ADR-0048 item 3): why this engine could not start a run of a plan on a repository with its bindings now; admission runs the same. */
-  check: (c: StartCheck) => Promise<string[]>;
+  check: (c: StartCheck) => Promise<StartCheckAnswer>;
   /** ADR-0046: the machine's setup and readiness (`/v1/readiness`, `/v1/setup`). */
   machine: Machine;
   /** Readiness checks besides the host's own (the agent runner). */
@@ -100,8 +105,9 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
     const r = readiness('engine', ENGINE_VERSION, [...o.host.probes(), ...(await o.probes())], ENGINE_SPEAKS, o.build?.());
     // two checks with one name is this process's own bug: a 500, reported, never an answer about the caller
     if (!r.ok) throw new Error(r.error.message);
-    // what a restart would cut off: docker:dev waits for 0 before it starts the stack again
-    return send(res, r.value.ready ? 200 : 503, { ...r.value, working: o.host.working(), ...pendingField(o.pending?.()) });
+    // which store this engine writes, so an operator can tell two engines' stores apart (QA P6-4);
+    // and what a restart would cut off: docker:dev waits for 0 before it starts the stack again
+    return send(res, r.value.ready ? 200 : 503, { ...r.value, store: o.host.store(), working: o.host.working(), ...pendingField(o.pending?.()) });
   }
 
   // the token: compared in constant time over its digest, so neither its value nor its length leaks
@@ -133,13 +139,23 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
     return a.ok ? send(res, 200, a.value) : error(res, a.error);
   }
 
+  if (path === '/v1/repos/install') {
+    if (method !== 'POST') return wrongMethod(res, 'POST');
+    const body = await readBody(req, res, ENGINE_API_LIMITS.commandBytes);
+    if (body === ANSWERED) return body;
+    const r = check(RepoInstall, body.json);
+    if (!r.ok) return error(res, r.error);
+    const a = await o.install(r.value);
+    return a.ok ? send(res, 200, a.value) : error(res, a.error);
+  }
+
   if (path === '/v1/check') {
     if (method !== 'POST') return wrongMethod(res, 'POST');
     const body = await readBody(req, res, ENGINE_API_LIMITS.bodyBytes);
     if (body === ANSWERED) return body;
     const c = check(StartCheck, body.json);
     if (!c.ok) return error(res, c.error);
-    return send(res, 200, { problems: await o.check(c.value) });
+    return send(res, 200, await o.check(c.value));
   }
 
   if (path === '/v1/commands') {
@@ -151,7 +167,8 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
     // QA P16-1: while an update waits, nothing new starts; stopping work stays possible
     if (o.pending?.() !== undefined && !STOPS_WORK.has(c.value.type)) return error(res, pendingRefusal());
     const answer: CommandResult = await o.idempotent.run(c.value, () => o.host.command(c.value));
-    return answer.ok ? send(res, 200, answer.value) : error(res, answer.error);
+    // 1.15: the store the run is written to, so a client knows which store's answers speak for it
+    return answer.ok ? send(res, 200, { ...answer.value, store: o.host.store().id }) : error(res, answer.error);
   }
 
   if (path === '/v1/agent') {
@@ -229,10 +246,14 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
 
   const one = /^\/v1\/runs\/(?<id>[^/]+)$/.exec(path)?.groups?.['id'];
   if (one !== undefined && one !== 'lookup' && one !== 'import') {
-    // ES26: delete an ended run, by its id; asked again, it removes nothing more
-    if (method !== 'DELETE') return wrongMethod(res, 'DELETE');
+    // 1.15: one run, or a refusal that says why; ES26: delete an ended run, by its id; asked again, it removes nothing more
+    if (method !== 'DELETE' && method !== 'GET') return wrongMethod(res, 'GET, DELETE');
     const run = check(RunId, decodeURIComponent(one));
     if (!run.ok) return error(res, run.error);
+    if (method === 'GET') {
+      const found = await o.host.find(run.value);
+      return found.ok ? send(res, 200, found.value) : error(res, found.error);
+    }
     const q = check(RunDeleteQuery, query(url));
     if (!q.ok) return error(res, q.error);
     const r = await o.host.remove(run.value, q.value.branches);
@@ -250,7 +271,8 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
       // ES25: a run this engine has a log of, its own files only
       const q = check(RunFilesQuery, query(url));
       if (!q.ok) return error(res, q.error);
-      if ((await o.host.lookup([run.value])).length === 0) return error(res, fail('not_found', `There is no run ${run.value}.`).error);
+      const found = await o.host.find(run.value);
+      if (!found.ok) return error(res, found.error);
       const r = await runFiles(await o.filesOf(run.value), q.value.path, q.value.after);
       return r.ok ? send(res, 200, r.value) : error(res, r.error);
     }

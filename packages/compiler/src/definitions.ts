@@ -18,10 +18,13 @@ export function within(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
 }
 
-/** A compiler finding as the Registry keeps it: the rule, then the message; where it points. */
+/**
+ * A compiler finding as the Registry keeps it: the sentence for a person, its rule as a field
+ * (never in the text: whoever shows the message shows no code), and where it points.
+ */
 export function registryProblem(p: CompilerProblem): Problem {
   const max = REGISTRY_LIMITS.problemChars;
-  return { message: within(`${p.rule}: ${p.message}`, max), ...(p.where === undefined ? {} : { where: within(p.where, max) }) };
+  return { message: within(p.message, max), rule: p.rule, ...(p.where === undefined ? {} : { where: within(p.where, max) }) };
 }
 
 export function definitionsOf(compiler: Compiler): RegistryDefinitions {
@@ -29,7 +32,7 @@ export function definitionsOf(compiler: Compiler): RegistryDefinitions {
     compiler: compiler.name,
     compile(doc: WorkflowDocument): Promise<unknown> {
       const a = compiler.plan(doc);
-      if (a.runnable) return Promise.resolve({ runnable: true, plan: a.plan, harness: a.harness });
+      if (a.runnable) return Promise.resolve({ runnable: true, plan: a.plan, harness: a.harness, build: a.build });
       // a version that does not compile keeps the errors that stop it; its warnings are the editor's
       const errors = a.problems.filter((p) => p.level === 'error');
       return Promise.resolve({ runnable: false, problems: errors.map(registryProblem) });

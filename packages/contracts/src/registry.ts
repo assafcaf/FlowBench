@@ -84,6 +84,8 @@ export type WorkflowDocument = z.infer<typeof WorkflowDocument>;
 export const Problem = z.strictObject({
   message: z.string().min(1).max(REGISTRY_LIMITS.problemChars),
   where: z.string().max(REGISTRY_LIMITS.problemChars).optional(),
+  /** The compile rule that found it (`F31`), kept so a reason can be grouped and looked up; never shown as text. */
+  rule: z.string().min(1).max(32).exactOptional(),
 });
 export type Problem = z.infer<typeof Problem>;
 
@@ -160,6 +162,8 @@ export const RegistryQueries = {
   'version.get': OfVersion,
   /** The proven run plan of a version that compiles (what the engine starts a run with). */
   'version.plan': OfVersion,
+  /** The build a runnable version dresses (ADR-0058). */
+  'version.build': OfVersion,
   /** Every live project at its newest version, in id order (what Find and MCP search). */
   'catalog.list': z.strictObject({ after: ProjectId.optional(), limit: Limit }),
   /** The Registry's events after `after` (0 = from the start), in order. */
@@ -187,6 +191,27 @@ export type ProjectSummary = z.infer<typeof ProjectSummary>;
 export const Draft = z.strictObject({ project: ProjectId, revision: Revision, basedOn: VersionNumber, hash: DocHash, doc: WorkflowDocument, savedAt: Instant });
 export type Draft = z.infer<typeof Draft>;
 
+/**
+ * A version's build as the Registry keeps it (ADR-0058): the harness its document compiled to, kept
+ * under its pin and dressed as it is, never compiled again. The compiler proves it again, file by
+ * file, when it is dressed (its own `HarnessBuild`); here it is only carried.
+ */
+export const KeptBuild = z.strictObject({
+  source: DocHash,
+  files: z
+    .array(z.strictObject({ path: z.string().min(1), target: z.string().min(1).exactOptional(), policy: z.string().min(1), executable: z.boolean(), sha256: z.string().regex(/^[0-9a-f]{64}$/), content: z.string() }))
+    .min(1),
+});
+export type KeptBuild = z.infer<typeof KeptBuild>;
+
+/** A version's build recorded by the one-time upgrade (ADR-0058): by which compiler, when, and the pin it had before. */
+export const Rebuilt = z.strictObject({ compiler: z.string().min(1), at: Instant, previous: DocHash });
+export type Rebuilt = z.infer<typeof Rebuilt>;
+
+/** Why a version must be published again to run: `build-missing`, the upgrade found no build and today's compiler cannot make one (ADR-0058). */
+export const Republish = z.enum(['build-missing']);
+export type Republish = z.infer<typeof Republish>;
+
 export const VersionSummary = z.strictObject({
   project: ProjectId,
   version: VersionNumber,
@@ -199,6 +224,10 @@ export const VersionSummary = z.strictObject({
   runnable: z.boolean(),
   /** The compiler that judged it, as the Definitions port names itself. */
   compiler: z.string().min(1),
+  /** Its build was recorded by the one-time upgrade, not at publish (ADR-0058). */
+  rebuilt: Rebuilt.exactOptional(),
+  /** Set when it cannot run until it is published again, and why. */
+  republish: Republish.exactOptional(),
 });
 export type VersionSummary = z.infer<typeof VersionSummary>;
 
@@ -212,6 +241,10 @@ export type PublishedVersion = z.infer<typeof PublishedVersion>;
  */
 export const VersionPlan = z.strictObject({ project: ProjectId, version: VersionNumber, hash: DocHash, harness: DocHash, root: z.string().min(1), plan: RunPlanSchema });
 export type VersionPlan = z.infer<typeof VersionPlan>;
+
+/** A version's build (ADR-0058): what a run dresses, with the pin it hashes to. */
+export const VersionBuild = z.strictObject({ project: ProjectId, version: VersionNumber, harness: DocHash, build: KeptBuild });
+export type VersionBuild = z.infer<typeof VersionBuild>;
 
 export const CatalogEntry = z.strictObject({ project: ProjectId, name: Name, version: VersionNumber, hash: DocHash, runnable: z.boolean(), doc: WorkflowDocument });
 export type CatalogEntry = z.infer<typeof CatalogEntry>;
@@ -253,6 +286,7 @@ export const RegistryAnswers = {
   'version.list': pageOf(VersionSummary, VersionNumber),
   'version.get': PublishedVersion,
   'version.plan': VersionPlan,
+  'version.build': VersionBuild,
   'catalog.list': pageOf(CatalogEntry, ProjectId),
   'events.read': z.strictObject({ items: z.array(RegistryEvent).max(REGISTRY_LIMITS.page), last: z.number().int().min(0) }),
 } as const satisfies Record<RegistryCommandType | RegistryQueryType, z.ZodType>;

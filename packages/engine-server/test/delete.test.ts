@@ -17,7 +17,7 @@ function host(store: SqliteLogStore, clear: HostOptions['clear'], clock = new Te
     clock,
     leaseMs: 30_000,
     report: () => undefined,
-    admit: () => Promise.resolve({ ok: true, value: undefined }),
+    admit: () => Promise.resolve({ ok: true, value: {} }),
     clear,
   });
 }
@@ -137,7 +137,7 @@ describe('deleting a run (ES26)', () => {
       expect(sh(e.clone.dir, 'branch', '--list', 'flowbench/run').trim()).toBe('');
       expect(await e.get('/v1/runs/run1/files')).toMatchObject({ status: 404 });
       expect(await e.del('/v1/runs/run1')).toMatchObject({ status: 200, body: { removed: { lines: 0, files: false, branches: [] } } });
-      expect((await e.get('/v1/runs/run1')).status).toBe(405);
+      expect(await e.get('/v1/runs/run1')).toMatchObject({ status: 404, body: { reason: 'no-such-run' } });
       expect((await e.del('/v1/runs/bad%20id')).status).toBe(400);
     } finally {
       await e.close();

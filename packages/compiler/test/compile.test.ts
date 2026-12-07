@@ -4,7 +4,7 @@ import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { checkRunPlan } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
-import { ROOT, ask, compiler, doc, docAt, goldenPlan, NAMES, rawAt, req, reversed } from './support.js';
+import { ROOT, ask, compiler, doc, docAt, goldenPlan, NAMES, pinOf, rawAt, req, reversed, treeHashOf } from './support.js';
 
 const { compiler: c, errors } = await compiler();
 
@@ -45,27 +45,33 @@ describe('plan.compile', () => {
 });
 
 describe('harness.compile', () => {
-  it.each(NAMES)('gives %s as files in path order, each with its hash, and the harness hash over them (CMP3)', (name) => {
+  it.each(NAMES)('gives %s as files in path order, each with its hash, and the pin: the hash of its intent files (CMP3, ADR-0058)', async (name) => {
     const h = ask(c, 'harness.compile', { doc: doc(name) });
     if (!h.runnable) throw new Error('harness did not compile');
     const paths = h.files.map((f) => f.path);
     expect(paths).toEqual([...paths].sort((a, b) => (Buffer.from(a) < Buffer.from(b) ? -1 : 1)));
     expect(new Set(paths).size).toBe(paths.length);
     for (const f of h.files) expect(f.sha256).toBe(createHash('sha256').update(f.content, 'utf8').digest('hex'));
-    const over = h.files.map((f) => `${f.path}\0${f.executable ? '755' : '644'}\0${f.sha256}\n`).join('');
-    expect(h.harness).toBe(`sha256:${createHash('sha256').update(over, 'utf8').digest('hex')}`);
+    expect(h.harness).toBe(await pinOf(h.files));
+    expect(h.harness).not.toBe(treeHashOf(h.files));
     for (const f of h.files) expect(f.policy === 'harness-only' ? f.target === undefined : typeof f.target === 'string').toBe(true);
     expect(h.targets.length).toBeGreaterThan(0);
   });
 
   it('compiles for the targets a request names, and refuses one it does not know (CMP6)', () => {
     const claude = ask(c, 'harness.compile', { doc: doc('pad-like'), targets: ['claude'] });
-    const codex = ask(c, 'harness.compile', { doc: doc('pad-like'), targets: ['codex'] });
+    // Codex runs no hooks in an engine run, so pad-like's hooked agent does not compile for it (T10)
+    const refused = ask(c, 'harness.compile', { doc: doc('pad-like'), targets: ['codex'] });
+    expect(refused.runnable).toBe(false);
+    if (!refused.runnable) expect(refused.problems.filter((p) => p.level === 'error').map((p) => p.rule)).toEqual(['T10']);
+    const unhooked = structuredClone(doc('pad-like'));
+    for (const a of (unhooked as unknown as { library: { agents: Array<{ hooks?: unknown }> } }).library.agents) delete a.hooks;
+    const codex = ask(c, 'harness.compile', { doc: unhooked, targets: ['codex'] });
     if (!claude.runnable || !codex.runnable) throw new Error('did not compile');
     expect(claude.targets).toEqual(['claude']);
     expect(codex.targets).toEqual(['codex']);
     expect(codex.harness).not.toBe(claude.harness);
-    const plan = ask(c, 'plan.compile', { doc: doc('pad-like'), targets: ['codex'] });
+    const plan = ask(c, 'plan.compile', { doc: unhooked, targets: ['codex'] });
     if (!plan.runnable) throw new Error('did not compile');
     expect(plan.harness).toBe(codex.harness);
     const unknown = ask(c, 'harness.compile', { doc: doc('pad-like'), targets: ['nosuch'] });

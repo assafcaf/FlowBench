@@ -43,6 +43,27 @@ connects to each server as an MCP client before a step (P7-3), and a server that
 Use a token-based server for engine runs (for Jira, the `mcp-atlassian` plugin with
 `JIRA_API_TOKEN`). OAuth sign-in for remote servers is proposed in ADR-0057.
 
+## What a run's agents act as (ADR-0047 amendment 1)
+
+A tool server acts as its token, on everything that token reaches. FlowBench cannot narrow a token,
+so it says what each one reaches and gives a server that can limit itself the run's repository:
+
+- **The Run dialog lists every credential** under its stages, one line per tool server, e.g.
+  "github (the run's tracker): acts as the token in GITHUB_TOKEN, on whatever that token can reach".
+  Starting the run consents to that list; the values never leave the engine.
+- **`${FLOWBENCH_REPOSITORY}`** is filled per run with the run's repository: the one its branch is
+  made in, as that repository's `origin` names it (`owner/name`). Write it where a server takes a
+  repository filter, e.g. `--repository ${FLOWBENCH_REPOSITORY}`. A run whose repository has no
+  hosted origin is refused when it gives such a server; nothing else is filled in its place.
+  github-mcp-server has no repository allowlist (its toolsets, read-only mode and lockdown limit
+  what it does, not where), so for it the token is the boundary.
+- **Use a fine-grained token** limited to the repositories runs need (on GitHub, a fine-grained
+  personal access token or a GitHub App installation on those repositories). A token whose shape
+  says it reaches everything its owner can reach (a classic `ghp_` GitHub token, a GitLab `glpat-`,
+  an Atlassian `ATATT` or Linear `lin_api_` key) shows "Reaches …" in Settings › Runs and warning
+  **M8** before a run. The shapes are one table, `TOKEN_SHAPES` in `@flowbench/contracts`, which F23
+  reads too; a new vendor is one row.
+
 ## Why this shape (research, 2026-11-30)
 
 - **Claude Code**: project servers live in `.mcp.json` with `${VAR}` / `${VAR:-default}` expansion

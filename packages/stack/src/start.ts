@@ -21,7 +21,7 @@
  */
 import { execFile } from 'node:child_process';
 import { realpath } from 'node:fs/promises';
-import { isSkipped, type EngineEvent, type MachineReadiness, type MyRun, type PreflightAnswer, type ReadinessAsk, type Result } from '@flowbench/contracts';
+import { isSkipped, type EngineEvent, type MachineReadiness, type InstallAnswer, type MyRun, type PreflightAnswer, type ReadinessAsk, type Result } from '@flowbench/contracts';
 import { GatewayClient, type Fetch } from '@flowbench/gateway-client';
 import { repoFolder, reposWith } from '@flowbench/service-node';
 import type { SessionKeeper } from './door.js';
@@ -169,6 +169,24 @@ export function enginePreflight(o: Pick<StartOptions, 'gateway' | 'keeper' | 're
     return ask((client) =>
       client.preflight({ project: s.project, version: s.version, repo, at: s.at, bindings: s.bindings, ...(s.workflow !== undefined ? { workflow: s.workflow } : {}), ...(s.dress !== undefined ? { dress: s.dress } : {}) }),
     );
+  };
+}
+
+/** What `engineInstall` asks (part 2b): the version, the folder, where its install branch starts, and the author when given. */
+export interface InstallSpec {
+  dir: string;
+  project: string;
+  version: number;
+  at: string;
+  author?: { name: string; email: string };
+}
+
+/** Part 2b: the Gateway's install of a version's installable harness on its own branch of the folder's repository. */
+export function engineInstall(o: Pick<StartOptions, 'gateway' | 'keeper' | 'repos' | 'root' | 'fetch'>): (s: InstallSpec) => Promise<InstallAnswer> {
+  const ask = sessioned(o);
+  return async (s) => {
+    const repo = await repoOf(o, s.dir);
+    return ask((client) => client.install({ project: s.project, version: s.version, repo, at: s.at, ...(s.author !== undefined ? { author: s.author } : {}) }));
   };
 }
 

@@ -11,7 +11,7 @@ import { value } from '../runs/talks';
 import type { BadgeTone } from '../ui/Chip';
 
 /** What the page calls (the app's Gateway client; tests hand in a fake). */
-export type MachinePort = Pick<GatewayClient, 'engineReadiness' | 'engineSetup' | 'putHarness' | 'removeHarness' | 'putSecret' | 'removeSecret'>;
+export type MachinePort = Pick<GatewayClient, 'engineReadiness' | 'engineSetup' | 'putHarness' | 'removeHarness' | 'putSecret' | 'removeSecret' | 'runsElsewhere'>;
 
 let client: GatewayClient | undefined;
 const gateway = (): MachinePort => (client ??= new GatewayClient({ url: DOOR, client: 'web' }));
@@ -31,6 +31,23 @@ export const resetHarness = (harness: string, port: MachinePort = gateway()): Pr
 export const saveSecret = (name: string, secret: string, port: MachinePort = gateway()): Promise<SetupView> => value(port.putSecret(name, secret));
 export const removeSecret = (name: string, port: MachinePort = gateway()): Promise<SetupView> => value(port.removeSecret(name));
 
+/** A run of the person's that the engine's store does not have: it was written to another engine store (QA P6-4). */
+export interface ElsewhereRun {
+  rid: string;
+  project?: string;
+  createdAt: string;
+}
+
+/** The person's runs kept in another engine store: how many in all, and the newest page of them. */
+export async function readElsewhere(port: MachinePort = gateway()): Promise<{ count: number; runs: ElsewhereRun[] }> {
+  const page = await value(port.runsElsewhere());
+  const runs = page.runs.map((r) => ({ rid: r.runId, ...(r.project !== undefined ? { project: r.project } : {}), createdAt: r.createdAt }));
+  return { count: page.count ?? runs.length, runs };
+}
+
+/** The one line Settings › Runs shows for them; none when there are none. */
+export const elsewhereLine = (count: number): string | null => (count === 0 ? null : count === 1 ? '1 run belongs to another engine store' : `${String(count)} runs belong to another engine store`);
+
 /** One harness as the page shows it: its name, a state in words with its tone, and what to do. */
 export interface HarnessRow {
   harness: string;
@@ -43,12 +60,14 @@ export interface HarnessRow {
   todo?: string;
   /** What "signed in" rests on, where it is not yet proven (a key the engine signed in with, AC21). */
   note?: string;
+  /** What it cannot do in a run, whatever its state: hooks it does not run (QA P15-5). */
+  limit?: string;
 }
 
 export function harnessRow(h: HarnessReadiness): HarnessRow {
   const name = harnessName(h.harness);
   const detail = `${h.command}${h.version !== undefined ? ` · version ${h.version}` : ''}`;
-  const base = { harness: h.harness, name, detail };
+  const base = { harness: h.harness, name, detail, ...(h.hooks === 'none' ? { limit: `${name} runs no hooks in a run, so an agent with hooks does not compile for it. Keep such a rule as a permission, or run that agent on another harness.` } : {}) };
   if (!h.found) return { ...base, state: 'Not installed', tone: 'failed', todo: `"${h.command}" is not on this machine. Install it, or set the program FlowBench starts for ${name}.` };
   if (!h.started) return { ...base, state: "Didn't start", tone: 'failed', todo: h.reason ?? `${name}'s agent did not answer. Check its program and arguments.` };
   if (h.signIn === 'signed-in') return { ...base, state: 'Signed in', tone: 'done', ...(h.signedInWith !== undefined && h.signedInWith.length > 0 ? { note: `Signed in with ${h.signedInWith.join(' and ')} (checked when a step first runs).` } : {}) };

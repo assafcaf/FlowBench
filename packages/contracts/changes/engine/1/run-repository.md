@@ -1,0 +1,1 @@
+engine: the run's repository as its host names it (`StartRun.repository`, set by the engine; `RunStarted.repository`; a turn's `repository`), filled where a server reads `${FLOWBENCH_REPOSITORY}` (ADR-0047 amendment 1). Logs started before stay readable.

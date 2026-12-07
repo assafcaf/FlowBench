@@ -188,6 +188,20 @@ describe('POST /runs/launch/plan', { timeout: 60_000 }, () => { // real compiles
     actionable(p.steps);
   });
 
+  it("lists every credential the run's agents will hold, and the run's repository, in the plan a start consents to (ADR-0047 amendment 1)", async () => {
+    const d = repo();
+    const credentials = [{ server: 'github', usedBy: "the run's tracker", secrets: [{ name: 'GITHUB_TOKEN', reach: 'every repository its owner can reach' }], limitedTo: 'acme/shop' }];
+    const { launcher } = setup([d], { answer: () => ({ credentials, repository: 'acme/shop' }) });
+    const p = await launcher.plan(body(d));
+    expect(p.credentials).toEqual(credentials);
+    expect(p.repository).toBe('acme/shop');
+    // a plan with other credentials is another plan: its token changes, so a start consents to what it showed
+    const other = setup([d], { answer: () => ({ credentials: [{ ...credentials[0]!, secrets: [{ name: 'GITHUB_TOKEN' }] }], repository: 'acme/shop' }) });
+    expect((await other.launcher.plan(body(d))).token).not.toBe(p.token);
+    // none: no list
+    expect((await setup([d]).launcher.plan(body(d))).credentials).toBeUndefined();
+  });
+
   it('checks the version against the machine\'s readiness, by the compiler\'s rules (ADR-0046)', async () => {
     const d = repo();
     const { runs, preflight, asked: preAsked } = setup([d]);
@@ -221,6 +235,9 @@ describe('POST /runs/launch/plan', { timeout: 60_000 }, () => { // real compiles
     // an agent that cannot say is a note, never "ready"; a harness this version does not use stops nothing
     const unknown = await asked([h('claude', { signIn: 'unknown', signInBy: 'none' }), h('codex', { signIn: 'signed-out' })]);
     expect(stage(unknown, 'agents')).toMatchObject({ state: 'done', text: 'Claude Code is set up', note: "FlowBench can't tell if Claude Code is signed in. If it is not, its first step stops. Give it a readiness command in Settings › Runs to check." });
+    // a key it was signed in with is set, not proven: no model call checks it, the first step does
+    const keyed = await asked([h('claude', { signedInWith: ['ANTHROPIC_API_KEY'] })]);
+    expect(stage(keyed, 'agents')).toMatchObject({ state: 'done', text: 'Claude Code is set up', note: "Claude Code has a key set (ANTHROPIC_API_KEY); it's checked when a step first runs." });
     const down = await createLauncher(runs, { start: fakeStart().start, preflight, engine: reader(() => Promise.reject(new Error('The Gateway does not answer.'))) }).plan(body(d));
     expect(stage(down, 'agents')).toMatchObject({ state: 'failed', text: 'FlowBench could not check the machine it runs on: The Gateway does not answer.', fix: { act: 'look' } });
     expect(untouched(d)).toBe(before);
@@ -687,5 +704,34 @@ describe('settings per workflow', { timeout: 60_000 }, () => {
     expect(p.ok).toBe(true);
     expect(p.settings).toBeUndefined();
     expect(await launcher.launch({ token: p.token, inputs: {} })).toMatchObject({ ok: true });
+  });
+});
+
+describe('Install harness (part 2b)', () => {
+  const answer = { ok: true, branch: 'flowbench/install-p1-main-v4', commit: 'a'.repeat(40), made: true, files: [], conflicts: [], blockers: [] };
+
+  it('asks the Gateway from the commit the folder is on, with the author when given, and changes nothing in the folder', async () => {
+    const d = repo();
+    const asked: unknown[] = [];
+    const { runs } = setup([d]);
+    const before = untouched(d);
+    const l = createLauncher(runs, { install: (s) => (asked.push(s), Promise.resolve(answer)) });
+    expect(await l.install({ project: 'p1', version: 4, folder: d })).toEqual(answer);
+    expect(await l.install({ project: 'p1', version: 4, folder: d, author: { name: 'Dana', email: 'dana@example.invalid' } })).toEqual(answer);
+    expect(asked).toEqual([
+      { dir: d, project: 'p1', version: 4, at: headOf(d) },
+      { dir: d, project: 'p1', version: 4, at: headOf(d), author: { name: 'Dana', email: 'dana@example.invalid' } },
+    ]);
+    expect(untouched(d)).toBe(before);
+  });
+
+  it('refuses what it cannot send: no engine, a folder not open to FlowBench, a bad author or version', async () => {
+    const d = repo();
+    const { runs } = setup([d]);
+    const ok = createLauncher(runs, { install: () => Promise.resolve(answer) });
+    await expect(createLauncher(runs).install({ project: 'p1', version: 4, folder: d })).rejects.toMatchObject({ status: 503 });
+    await expect(ok.install({ project: 'p1', version: 4, folder: join(TMP, 'elsewhere') })).rejects.toMatchObject({ status: 404 });
+    await expect(ok.install({ project: 'p1', version: 4, folder: d, author: { name: 'A <x>', email: 'a' } })).rejects.toMatchObject({ status: 400 });
+    await expect(ok.install({ project: 'p1', version: 0, folder: d })).rejects.toMatchObject({ status: 400 });
   });
 });

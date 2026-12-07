@@ -59,6 +59,7 @@ export const RULES: Readonly<Record<RuleId, RuleInfo>> = Object.fromEntries(
     r('F22', 'A plugin server can be reached: a remote one has a url, a local one a command, and no fields of the other kind'),
     r('F23', 'A plugin holds no credential: a token, key or password is only named, as ${NAME}, and set where the agent runs'),
     r('T9', 'An agent step is given tool servers (its needs\', its agent\'s plugins\') only on a harness that takes them, by capability: the machine\'s readiness, else the harness\'s default (Pi: none)'),
+    r('T10', 'An agent with hooks runs only on a harness that runs its hooks in an engine run, as FlowBench proves per harness (Codex runs none headless); its permissions are not affected'),
     r('F24', 'A step needs a kind of tool some Library plugin provides; its repo setting (use_<need>) is not also a param'),
     r('F25', 'A step that needs a kind of tool does not name one vendor of it in its task, agent or skills', 'warning'),
     r('F26', 'Text an agent reads names none of the platform\'s plumbing (fb.sh, .flowbench/bin, SCRIPT OK): the engine runs checks, fills settings and gives run files'),
@@ -77,6 +78,7 @@ export const RULES: Readonly<Record<RuleId, RuleInfo>> = Object.fromEntries(
     r('M5', 'Every secret a bound tool server reads (${NAME}) has a value on the machine'),
     r('M6', 'Every tool server a run binds is defined, and a local one\'s program is on the machine'),
     r('M7', 'Every tool server a run binds, where it was checked, can serve: it lists its tools, needs no sign-in, and can be reached'),
+    r('M8', 'Every token a run\'s tool server acts as is limited to what runs need: a token whose shape says it reaches all its owner can reach is said', 'warning'),
   ].map((x) => [x.id, x]),
 );
 

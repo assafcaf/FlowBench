@@ -182,11 +182,25 @@ describe('the machine (ADR-0046, ES29)', () => {
     // a value the machine lacks, or a run's own secret: the step's check, not this one
     const lacks = { server: 'jira', def: { transport: 'http' as const, url: 'https://j/mcp', headers: { A: '${JIRA}' } } };
     const param = { server: 'gh', def: { transport: 'http' as const, url: 'https://g/mcp', headers: { A: '{param:gh}' } } };
-    const r = await m.readiness({ tools: { servers: [lacks, param], check: 'now' } });
+    // ADR-0047 amendment 1: one limited to a run's repository has none until a run gives it one
+    const scoped = { server: 'github', def: { transport: 'stdio' as const, command: 'github-mcp-server', args: ['--repository', '${FLOWBENCH_REPOSITORY}'], env: {} } };
+    const r = await m.readiness({ tools: { servers: [lacks, param, scoped], check: 'now' } });
     expect(r.toolChecks).toEqual([
       { server: 'jira', state: 'unchecked', reason: 'it is checked before the step that needs it: The tool server "jira" needs JIRA, and this machine has no value for it. Set JIRA in Settings › Runs.' },
       { server: 'gh', state: 'unchecked', reason: expect.stringContaining('it is checked before the step that needs it') as string },
+      { server: 'github', state: 'unchecked', reason: "it is limited to each run's repository, so the step that needs it checks it" },
     ]);
     expect((await m.readiness({})).toolChecks).toBeUndefined();
+  });
+
+  it("says how far a secret's token reaches from its shape, never its value (ADR-0047 amendment 1)", async () => {
+    const classic = `ghp_${'a'.repeat(36)}`;
+    const m = new Machine({ agent: AGENT, agents: {}, env: { WIDE: classic, NARROW: `github_pat_${'b'.repeat(40)}` }, store: new SetupStore(':memory:', false), servers: [], tools: testTools(), probe: readyProbe, programFound: () => Promise.resolve(true), cwd: join(tmp(), 'readiness'), now: () => '2026-12-06T10:00:00.000Z' });
+    const r = await m.readiness({ secrets: ['WIDE', 'NARROW'] });
+    expect(r.secrets).toEqual([
+      { name: 'WIDE', present: true, from: 'environment', reach: 'every repository its owner can reach' },
+      { name: 'NARROW', present: true, from: 'environment' },
+    ]);
+    expect(JSON.stringify(r)).not.toContain(classic);
   });
 });

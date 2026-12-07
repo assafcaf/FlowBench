@@ -16,9 +16,10 @@
 import { existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import Database from 'better-sqlite3';
-import { Problem, RegistryEvent, RunPlanSchema, WorkflowDocument, type Probe } from '@flowbench/contracts';
+import { KeptBuild, Problem, Rebuilt, RegistryEvent, Republish, RunPlanSchema, WorkflowDocument, type Probe } from '@flowbench/contracts';
 import { z } from 'zod';
-import { nameKey, type CatalogRow, type Compiled, type ProjectRow, type Recalled, type RegistryStore, type VersionHead, type VersionRow, type Write, type WriteOutcome } from './store.js';
+import { nameKey, type CatalogRow, type Compiled, type ProjectRow, type Rebuild, type Recalled, type RegistryStore, type VersionHead, type VersionRow, type Write, type WriteOutcome } from './store.js';
+import { sentenceOf } from './problems.js';
 
 /** The schema this code writes; a database of another version is refused, never guessed at (G9). */
 export const SCHEMA_VERSION = '2';
@@ -65,7 +66,18 @@ const TextSql = z.strictObject({ text: z.string() });
 const RecallSql = z.strictObject({ request_hash: z.string(), answer: z.string() });
 const SeqSql = z.strictObject({ seq: z.number().int().min(0) });
 const RevisionSql = z.strictObject({ revision: z.number().int().min(1) });
-const Kept = z.discriminatedUnion('runnable', [z.strictObject({ runnable: z.literal(true), plan: RunPlanSchema, harness: z.string().regex(/^sha256:[0-9a-f]{64}$/) }), z.strictObject({ runnable: z.literal(false), problems: z.tuple([Problem], Problem) })]);
+const Kept = z.discriminatedUnion('runnable', [
+  z.strictObject({ runnable: z.literal(true), plan: RunPlanSchema, harness: z.string().regex(/^sha256:[0-9a-f]{64}$/), rebuilt: Rebuilt.exactOptional() }),
+  z.strictObject({ runnable: z.literal(false), problems: z.tuple([Problem], Problem), republish: Republish.exactOptional(), rebuilt: Rebuilt.exactOptional() }),
+]);
+/** Only what a version list shows of what it compiled to. */
+const KeptMarks = z.looseObject({ rebuilt: Rebuilt.optional(), republish: Republish.optional() });
+const BuildSql = z.strictObject({ build: z.string() });
+/** What a head shows of what its version compiled to (ADR-0058). */
+function marksOf(compiled: string, what: string): Pick<VersionHead, 'rebuilt' | 'republish'> {
+  const m = json(KeptMarks, compiled, what);
+  return { ...(m.rebuilt === undefined ? {} : { rebuilt: m.rebuilt }), ...(m.republish === undefined ? {} : { republish: m.republish }) };
+}
 
 function proven<T>(schema: z.ZodType<T>, row: unknown, what: string): T {
   const r = schema.safeParse(row);
@@ -114,6 +126,7 @@ const HEAD_COLUMNS = 'project, version, hash, note, published_at, by_whom, compi
 
 export class SqliteRegistryStore implements RegistryStore {
   private readonly db: Database.Database;
+  private readonly keepBuild: (harness: string, build: KeptBuild) => void;
   private readonly writeAll: (change: Write) => WriteOutcome;
 
   /**
@@ -162,6 +175,10 @@ export class SqliteRegistryStore implements RegistryStore {
           doc          TEXT    NOT NULL,
           PRIMARY KEY (project, version)
         ) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS builds (
+          harness TEXT PRIMARY KEY,
+          build   TEXT NOT NULL
+        ) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS events (
           seq  INTEGER PRIMARY KEY CHECK (seq > 0),
           id   TEXT    NOT NULL UNIQUE,
@@ -203,6 +220,9 @@ export class SqliteRegistryStore implements RegistryStore {
       `INSERT INTO versions (${HEAD_COLUMNS}, compiled, doc) VALUES (@project, @version, @hash, @note, @publishedAt, @by, @compiler, @runnable, @compiled, @doc)`,
     );
     const insertEvent = this.db.prepare('INSERT INTO events (seq, id, body) VALUES (?, ?, ?)');
+    // OR IGNORE: a build is content-addressed by its pin, so one already kept is the same build
+    const insertBuild = this.db.prepare('INSERT OR IGNORE INTO builds (harness, build) VALUES (?, ?)');
+    this.keepBuild = (harness, build) => insertBuild.run(harness, JSON.stringify(build));
     const insertRequest = this.db.prepare('INSERT INTO requests (key, request_hash, answer, at) VALUES (?, ?, ?, ?)');
 
     const tx = this.db.transaction((change: Write): WriteOutcome => {
@@ -233,8 +253,13 @@ export class SqliteRegistryStore implements RegistryStore {
         if (change.draft !== undefined) updateDraft.run(change.draft.text, p.project);
       }
       for (const { row, text } of change.versions) {
+        const { build, rebuilt: _r, republish: _p, ...head } = row;
         const compiled: Compiled = row.compiled;
-        insertVersion.run({ ...row, runnable: row.runnable ? 1 : 0, compiled: JSON.stringify(compiled), doc: text });
+        if (build !== undefined) {
+          if (!compiled.runnable) throw new RegistryStoreError(`Version ${String(row.version)} of ${row.project} comes with a build but does not compile.`);
+          this.keepBuild(compiled.harness, build);
+        }
+        insertVersion.run({ ...head, runnable: row.runnable ? 1 : 0, compiled: JSON.stringify(compiled), doc: text });
       }
       const seq = proven(SeqSql, lastSeq.get(), 'the last event seq').seq + 1;
       insertEvent.run(seq, change.event.id, JSON.stringify({ ...change.event, seq }));
@@ -301,18 +326,23 @@ export class SqliteRegistryStore implements RegistryStore {
       if (row === undefined) return undefined;
       const what = `version ${String(version)} of ${project}`;
       const r = proven(VersionSql, row, what);
-      const compiled = json(Kept, r.compiled, `what ${what} compiled to`);
+      const kept = json(Kept, r.compiled, `what ${what} compiled to`);
+      // a problem kept before the rule was a field reads as the sentence alone (problems.ts)
+      const compiled: Compiled = kept.runnable ? kept : { ...kept, problems: [sentenceOf(kept.problems[0]), ...kept.problems.slice(1).map(sentenceOf)] };
       if (compiled.runnable !== (r.runnable === 1)) throw new RegistryStoreError(`The Registry database says ${what} is ${r.runnable === 1 ? '' : 'not '}runnable, but keeps ${compiled.runnable ? 'a plan' : 'problems'} for it.`);
-      return { ...headOf(r), doc: json(WorkflowDocument, r.doc, `the document of ${what}`), compiled };
+      return { ...headOf(r), ...marksOf(r.compiled, `what ${what} compiled to`), doc: json(WorkflowDocument, r.doc, `the document of ${what}`), compiled };
     });
   }
 
   versions(project: string, before: number | undefined, limit: number): Promise<VersionHead[]> {
     return settle(() =>
       this.db
-        .prepare(`SELECT ${HEAD_COLUMNS} FROM versions WHERE project = ? AND version < ? ORDER BY version DESC LIMIT ?`)
+        .prepare(`SELECT ${HEAD_COLUMNS}, compiled FROM versions WHERE project = ? AND version < ? ORDER BY version DESC LIMIT ?`)
         .all(project, before ?? Number.MAX_SAFE_INTEGER, limit)
-        .map((row) => headOf(proven(HeadSql, row, `a version of ${project}`))),
+        .map((row) => {
+          const r = proven(z.strictObject({ ...HeadSql.shape, compiled: z.string() }), row, `a version of ${project}`);
+          return { ...headOf(r), ...marksOf(r.compiled, `what v${String(r.version)} of ${project} compiled to`) };
+        }),
     );
   }
 
@@ -343,6 +373,29 @@ export class SqliteRegistryStore implements RegistryStore {
         out.push(e);
       }
       return out;
+    });
+  }
+
+  build(harness: string): Promise<KeptBuild | undefined> {
+    return settle(() => {
+      const row = this.db.prepare('SELECT build FROM builds WHERE harness = ?').get(harness);
+      return row === undefined ? undefined : json(KeptBuild, proven(BuildSql, row, `the build of ${harness}`).build, `the build of ${harness}`);
+    });
+  }
+
+  rebuild(r: Rebuild): Promise<void> {
+    return settle(() => {
+      const what = `version ${String(r.version)} of ${r.project}`;
+      this.db.transaction(() => {
+        if (r.build !== undefined) {
+          if (!r.compiled.runnable) throw new RegistryStoreError(`The build of ${what} comes with a compile that does not run.`);
+          this.keepBuild(r.compiled.harness, r.build);
+        }
+        const changed = this.db
+          .prepare('UPDATE versions SET compiler = ?, runnable = ?, compiled = ? WHERE project = ? AND version = ?')
+          .run(r.compiler, r.compiled.runnable ? 1 : 0, JSON.stringify(r.compiled), r.project, r.version).changes;
+        if (changed !== 1) throw new RegistryStoreError(`Recording the build of ${what} changed ${String(changed)} rows where one was expected.`);
+      }).immediate();
     });
   }
 

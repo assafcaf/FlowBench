@@ -61,3 +61,21 @@
   .fb-vlist > li { grid-template-columns: minmax(0, 1fr); }
   .fb-vlist .x-acts { padding: 0 var(--sp-2) var(--sp-2); }
 }
+
+/* Install harness (part 2b): the version's harness on its own branch of a repository */
+.fb-install { display: flex; flex-direction: column; gap: var(--sp-2); margin: 0 0 var(--sp-4); padding: var(--sp-3) var(--sp-4); background: var(--bg-raised); border-radius: var(--r-lg); }
+.fb-install .x-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); margin: 0; }
+.fb-install .x-row { display: flex; align-items: flex-end; flex-wrap: wrap; gap: var(--sp-2); }
+.fb-install .x-msg { display: flex; flex-direction: column; gap: var(--sp-1); flex: 1 1 16rem; min-width: 0; font: var(--text-caption); }
+.fb-install .x-why { flex: 1 0 100%; font: var(--text-caption); }
+.fb-install .x-ok { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-1); margin: 0; font: var(--text-caption); }
+.fb-install .fb-err { margin: 0; color: var(--failed-fg); font: var(--text-caption); }
+.fb-install .fb-err ul { margin: var(--sp-1) 0 0; padding-left: var(--sp-4); }
+
+/* ADR-0058: a build recorded by the one-time upgrade, or a version to publish again */
+.fb-buildnote { color: var(--fg-3); font-size: var(--fs-sm); }
+p.fb-buildnote { margin: 0 0 var(--sp-2); }
+div.fb-buildnote { margin: 0 0 var(--sp-2); }
+div.fb-buildnote p, div.fb-buildnote ul { margin: 0; }
+div.fb-buildnote ul { padding-left: var(--sp-5); }
+.fb-buildnote.is-republish { color: var(--fg); }

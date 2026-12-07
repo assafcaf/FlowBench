@@ -288,6 +288,30 @@ function filled(s: RunState, sc: ScopeState, t: string, more: { item?: number; l
  * agent only where the brief names them (`{item}`, `{line}`, or the copy's own files). The engine
  * adds no words of its own (finding F1).
  */
+/** The `again` the step a loop goes back to has for it (engine/1.11), if any. */
+function againOf(wf: PlanWf, l: PlanLoop): string | undefined {
+  const to = wf.steps[l.to];
+  return to?.kind === 'agent' ? to.brief.again?.[l.key] : undefined;
+}
+
+/**
+ * A brief's `again`, filled (engine/1.11): `{back}` is the try that sent the step back, `{wrote:<i>}`
+ * the try that last wrote output i. A line naming an output no try of the run wrote is left out,
+ * so nothing is said that is not so; the rest is filled as the brief is.
+ */
+function againText(s: RunState, sc: ScopeState, t: string, outputs: readonly string[], back: number, st: InstState, n?: number, line?: string): string {
+  const by = (i: string): number | undefined => {
+    const path = outputs[Number(i)];
+    return path !== undefined ? s.wrote.get(path) : undefined;
+  };
+  const lines = t
+    .split('\n')
+    .filter((l) => [...l.matchAll(/\{wrote:([0-9]+)\}/g)].every((m) => by(m[1] ?? '') !== undefined))
+    .map((l) => l.replace(/\{back\}/g, String(back)).replace(/\{wrote:([0-9]+)\}/g, (_whole, i: string) => String(by(i) ?? '')));
+  const ln = line ?? sc.copy?.line;
+  return expand(lines.join('\n'), { run: s.runId, ...(sc.copy ? { copy: sc.copy.id } : {}), ...(n !== undefined ? { item: n } : {}), ...(ln !== undefined ? { line: ln } : {}), attempt: st.attempt, params: s.params, keep: new Set(Object.keys(s.secrets)) });
+}
+
 function brief(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: number, line?: string): string | { missing: string } {
   for (const x of p.brief.params) if (!x.optional && !s.params[x.name] && s.secrets[x.name] === undefined) return { missing: `${x.name} is not set for this repository.` };
   const ln = line ?? sc.copy?.line;
@@ -408,7 +432,11 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
     // a session goes on only when there is one and words to tell it; else a fresh one starts from the brief
     const fresh = session === undefined || say === undefined;
     const feedback = fresh ? (s.feedback.get(instId(sc.id, p.id)) ?? '') : '';
-    const prompt = [b, feedback, ...(fresh && note ? [note] : [])].filter(Boolean).join('\n\n');
+    // a try a loop sent back is told what the plan says it is told (engine/1.11), nothing of the engine's
+    const sent = s.sentBack.get(st.id) ?? s.sentBack.get(instId(sc.id, p.id));
+    const told = fresh && sent !== undefined ? p.brief.again?.[sent.loop] : undefined;
+    const again = told !== undefined && sent !== undefined ? againText(s, sc, told, outputs, sent.back, st, n, line) : '';
+    const prompt = [b, again, feedback, ...(fresh && note ? [note] : [])].filter(Boolean).join('\n\n');
     const needs = p.needs ?? [];
     const bound = s.bindings.filter((x) => needs.some((nd) => nd.capability === x.capability));
     const servers = turnServers(s, p, bound);
@@ -432,6 +460,8 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
         ...(needs.length ? { needs: needs.map((x) => ({ capability: x.capability, optional: x.optional })) } : {}),
         ...(bound.length ? { bindings: bound } : {}),
         ...(servers.length ? { servers } : {}),
+        // ADR-0047 amendment 1: what a server's ${FLOWBENCH_REPOSITORY} is filled with
+        ...(servers.length && s.repository !== undefined ? { repository: s.repository } : {}),
         ...(secret.length ? { secrets: secret.map(([param, name]) => ({ param, secret: name })) } : {}),
         ...(p.fills?.length ? { fill: { files: p.fills, params: fillParams } } : {}),
         outputs: watched,
@@ -530,7 +560,9 @@ function script(s: RunState, sc: ScopeState, wf: PlanWf, p: PlanScript, st: Inst
   if (r.passed) return route(s, sc, wf, p.pass, st.id, undefined, `${p.name} passed, and the workflow stops here`);
   const why = lastLines(r.output) || `${p.script} failed`;
   if (p.kind === 'script') return [{ type: 'Halted', inst: st.id, kind: 'step', why }];
-  return route(s, sc, wf, p.fail, st.id, r.report ?? why, why);
+  // a loop whose step is told the report by its path (engine/1.11) sends it that one way, never pasted as well
+  const named = p.failReport !== undefined && 'loop' in p.fail && againOf(wf, p.fail.loop) !== undefined;
+  return route(s, sc, wf, p.fail, st.id, named ? undefined : (r.report ?? why), why);
 }
 
 /* ─────────── gates ─────────── */

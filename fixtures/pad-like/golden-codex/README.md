@@ -22,7 +22,7 @@ Files you edited are merged on upgrade, never silently overwritten.
 
 ## Targets
 
-- Codex CLI: the agents' roles (`.flowbench/agents/`), `.agents/skills/`, `.codex/rules/flowbench.rules` and `.codex/hooks.json`.
+- Codex CLI: the agents' roles (`.flowbench/agents/`), `.agents/skills/` and `.codex/rules/flowbench.rules`.
 
 ## Commands
 

@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { FileEntry } from '@flowbench/schema';
 import { compile, ownerOf, targetOf } from '../src/index.js';
-import { COMPILER_VERSION, KIT_STUB } from './kit-stub.js';
+import { COMPILER_VERSION, KIT_STUB, forTargets } from './kit-stub.js';
 import { must } from '../src/fault.js';
 
 const FIXTURE = fileURLToPath(new URL('../../../fixtures/pad-like/', import.meta.url));
@@ -21,10 +21,12 @@ const load = (name: string) => JSON.parse(readFileSync(join(FIXTURE, name), 'utf
  *  alias maps and one agent's own `models`, compiled for each target set. */
 const SRC = load('workflow.json');
 const MULTI_SRC = load('workflow.targets.json');
+/** The same for Codex alone: there its agents keep no hooks, which Codex does not run in an engine run (T10, QA P15-5). */
+const CODEX_SRC = forTargets(MULTI_SRC, ['codex']);
 
 const SETS: Array<{ dir: string; src: unknown; targets?: string[] }> = [
   { dir: 'golden', src: SRC },
-  { dir: 'golden-codex', src: MULTI_SRC, targets: ['codex'] },
+  { dir: 'golden-codex', src: CODEX_SRC, targets: ['codex'] },
   { dir: 'golden-pi', src: MULTI_SRC, targets: ['pi'] },
   { dir: 'golden-multi', src: MULTI_SRC, targets: ['claude', 'codex', 'pi'] },
 ];
@@ -40,7 +42,7 @@ function walk(root: string, dir = root): string[] {
 
 const isKit = (f: FileEntry) => f.sources.every((s) => s.kind === 'kit');
 function generatedFor(targets?: string[]): FileEntry[] {
-  const r = compile(MULTI_SRC, { kit: KIT_STUB, compilerVersion: COMPILER_VERSION, ...(targets ? { targets } : {}) });
+  const r = compile(CODEX_SRC, { kit: KIT_STUB, compilerVersion: COMPILER_VERSION, ...(targets ? { targets } : {}) });
   if (!r.ok) throw new Error(JSON.stringify(r.diagnostics));
   return must(r.tree, 'r.tree').files.filter((f) => !isKit(f));
 }
@@ -80,7 +82,7 @@ for (const set of SETS) {
 const PER_SET = new Set(['README.md', 'harness.lock.json', 'origins.json', 'payload/gitattributes.lines']);
 
 describe('emitted once', () => {
-  // the same source compiled for one target at a time
+  // the same source compiled for one target at a time (one every target compiles: no hooks, T10)
   const single = new Map(['claude', 'codex', 'pi'].map((t) => [t, new Map(generatedFor([t]).map((f) => [f.path, f.content]))]));
   const multi = generatedFor(['claude', 'codex', 'pi']);
 

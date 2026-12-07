@@ -66,11 +66,11 @@ RUN git config --system safe.directory '*' \
 FROM ${TOOLS_IMAGE} AS agents
 LABEL io.flowbench.project="flowbench"
 WORKDIR /opt/flowbench-agents
-COPY docker/agents/package.json docker/agents/package-lock.json docker/agents/pi-approved ./
+COPY docker/agents/package.json docker/agents/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm \
     --mount=type=secret,id=ca,required=false \
     if [ -s /run/secrets/ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/ca npm_config_cafile=/run/secrets/ca; fi; \
-    npm ci --ignore-scripts --omit=dev --no-audit --no-fund && chmod 755 pi-approved
+    npm ci --ignore-scripts --omit=dev --no-audit --no-fund
 
 # ── uv (its `uvx` starts Python tool servers, e.g. the Library's "Jira with an API token",
 #    `uvx mcp-atlassian`): the official wheel from PyPI, pinned by version and sha256 per

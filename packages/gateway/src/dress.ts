@@ -10,7 +10,7 @@
  * where the harness puts its own is a conflict: the run is refused, naming it, unless the person
  * chose to run on the harness's version for this run (`replace`; theirs stays on their branch).
  */
-import { CompilerAnswers, fail, ok, type DressAnswer, type Effect, type RepoReadAnswer, type RepoSnapshot, type RequestEnvelope, type Result, type StartDress, type WorkflowDocument } from '@flowbench/contracts';
+import { CompilerAnswers, fail, ok, type DressAnswer, type Effect, type Installed, type KeptBuild, type RepoReadAnswer, type RepoSnapshot, type RequestEnvelope, type Result, type StartDress, type WorkflowDocument } from '@flowbench/contracts';
 import { fingerprint } from '@flowbench/service-node';
 import type { z } from 'zod';
 import type { EngineClient } from './engine.js';
@@ -33,12 +33,19 @@ export interface DressAsk {
   /** A full commit id, or a branch of the person's (what the engine's clone fetched last). */
   at: string;
   doc: WorkflowDocument;
-  /** The harness the version was published with (`sha256:…`). */
+  /** The version's pin (`sha256:…`). */
   harness: string;
+  /** The version's build (ADR-0058): dressed as it is once it hashes to the pin. */
+  build: KeptBuild;
   /** Repository settings written when the dress makes `.flowbench/config.env`. */
   set?: Readonly<Record<string, string>>;
   /** Run on the harness's version of files of the person's that conflict with it (theirs stay on their branch). */
   replace?: boolean;
+  /**
+   * Part 2b: plan the installable harness (`install.reads`, `install.plan`), its lock naming whose it
+   * is. Another harness on `at` is never taken off for an install: it blocks it.
+   */
+  install?: Installed;
 }
 
 /** A conflict between the harness and a file of the person's. */
@@ -62,6 +69,8 @@ export interface PlannedDress {
   blockers: string[];
   /** The changes, ready for the engine (absent while there are conflicts or blockers). */
   dress?: StartDress;
+  /** The agents whose hooks the harness declares (ADR-0058): the engine admits their steps only on a harness that runs hooks. */
+  hooked?: string[];
 }
 
 export interface DressDeps {
@@ -124,11 +133,14 @@ export async function planRunDress(d: DressDeps, q: DressAsk): Promise<Result<Pl
   const first = await d.engine.read({ repo: q.repo, at: q.at, paths: [] });
   if (!first.ok) return first;
   const commit = first.value.commit;
-  const pin = { doc: q.doc, harness: q.harness };
+  const pin = { doc: q.doc, harness: q.harness, build: q.build };
+  const install = q.install;
+  const reading = install === undefined ? ('dress.reads' as const) : ('install.reads' as const);
+  const planning = (body: { repo: RepoSnapshot; options: object }) => (install === undefined ? ask(d, 'dress.plan', { ...pin, ...body }) : ask(d, 'install.plan', { ...pin, installed: install, ...body }));
   const options = { ...(q.set !== undefined && Object.keys(q.set).length > 0 ? { set: { ...q.set } } : {}), ...(q.replace === true ? { force: true } : {}) };
 
   const readFor = async (locks: RepoSnapshot['locks'], also: readonly string[] = []): Promise<Result<RepoReadAnswer>> => {
-    const reads = await ask(d, 'dress.reads', { ...pin, locks });
+    const reads = await ask(d, reading, { ...pin, locks });
     if (!reads.ok) return reads;
     if (!reads.value.runnable) return notCompiled(reads.value);
     return d.engine.read({ repo: q.repo, at: commit, paths: [...new Set([...reads.value.files, ...also])].sort() });
@@ -138,11 +150,11 @@ export async function planRunDress(d: DressDeps, q: DressAsk): Promise<Result<Pl
   if (!read.ok) return read;
   let snapshot = read.value.snapshot;
   let undress: DressAnswer | undefined;
-  let plan = await ask(d, 'dress.plan', { ...pin, repo: snapshot, options });
+  let plan = await planning({ repo: snapshot, options });
   if (!plan.ok) return plan;
   if (!plan.value.runnable) return notCompiled(plan.value);
-  // another harness on the base: taken off on the run's branch, then this one laid down
-  if (plan.value.blockers.length > 0 && snapshot.locks.length > 0) {
+  // another harness on the base: taken off on the run's branch, then this one laid down (never for an install: the person's own branch decides)
+  if (install === undefined && plan.value.blockers.length > 0 && snapshot.locks.length > 0) {
     const off = await ask(d, 'undress.plan', { repo: snapshot, options: {} });
     if (!off.ok) return off;
     if (off.value.blockers.length === 0) {
@@ -150,7 +162,7 @@ export async function planRunDress(d: DressDeps, q: DressAsk): Promise<Result<Pl
       const after = await readFor([], touched(off.value.effects));
       if (!after.ok) return after;
       snapshot = overlay(after.value.snapshot, off.value.effects);
-      plan = await ask(d, 'dress.plan', { ...pin, repo: snapshot, options });
+      plan = await planning({ repo: snapshot, options });
       if (!plan.ok) return plan;
       if (!plan.value.runnable) return notCompiled(plan.value);
     }
@@ -161,8 +173,9 @@ export async function planRunDress(d: DressDeps, q: DressAsk): Promise<Result<Pl
     .filter((s) => WRITES.has(s.action))
     .map((s) => ({ path: s.path, action: s.action === 'backup' ? ('update' as const) : (s.action as 'create' | 'update' | 'merge' | 'delete') }));
   const replaced = undress?.harness !== undefined ? { name: undress.harness.name, version: undress.harness.version } : undefined;
-  const out: PlannedDress = { commit, harness: p.harness, ...(replaced !== undefined ? { replaced } : {}), files, conflicts, blockers: p.blockers };
+  const hooked = p.hooked ?? [];
+  const out: PlannedDress = { commit, harness: p.harness, ...(replaced !== undefined ? { replaced } : {}), files, conflicts, blockers: p.blockers, ...(hooked.length ? { hooked } : {}) };
   if (p.blockers.length > 0 || conflicts.length > 0) return ok(out);
   const effects = [...(undress?.effects ?? []), ...p.effects];
-  return ok({ ...out, dress: { effects, hash: fingerprint(effects) } });
+  return ok({ ...out, dress: { effects, hash: fingerprint(effects), ...(hooked.length ? { hooked } : {}) } });
 }

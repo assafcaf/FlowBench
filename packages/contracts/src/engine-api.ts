@@ -10,7 +10,7 @@
 import { z } from 'zod';
 import { Actor, type ErrorCode } from './envelope.js';
 import { RepoPath, RepoSnapshot } from './compiler.js';
-import { Binding, EngineCommands } from './engine.js';
+import { Author, Binding, DRESS_LIMITS, EngineCommands, StartDress } from './engine.js';
 import { RunPlanSchema } from './runplan.js';
 import { VERSIONS } from './versions.gen.js';
 
@@ -76,7 +76,17 @@ export const CommandRequest = z.strictObject({
 export type CommandRequest = z.infer<typeof CommandRequest>;
 
 /** What a command answers when it is done: the run, and the last seq of its log once the command was recorded. */
-export const CommandAnswer = z.strictObject({ runId: RunId, seq: z.number().int().nonnegative() });
+/**
+ * The engine's store (1.17): an id made once, with the time, when its log is made. A store that
+ * already held runs when it learned to name itself takes the time of its earliest line it wrote
+ * itself, never earlier than it was made. "No such run" from a store is true of that store only:
+ * a client's record made before the store existed may belong to another store.
+ */
+export const EngineStore = z.strictObject({ id: z.string().min(1).max(100), createdAt: z.iso.datetime() });
+export type EngineStore = z.infer<typeof EngineStore>;
+
+/** `store` (1.17): the store the run was written to. */
+export const CommandAnswer = z.strictObject({ runId: RunId, seq: z.number().int().nonnegative(), store: z.string().min(1).max(100).optional() });
 export type CommandAnswer = z.infer<typeof CommandAnswer>;
 
 /** Where a run is, as a list shows it: the fold's own words (engine core), never a second guess. */
@@ -111,6 +121,15 @@ export const RunLookup = z.strictObject({ runs: z.array(RunId).min(1).max(ENGINE
 export type RunLookup = z.infer<typeof RunLookup>;
 export const RunLookupAnswer = z.strictObject({ runs: z.array(RunSummary).max(ENGINE_API_LIMITS.page) });
 export type RunLookupAnswer = z.infer<typeof RunLookupAnswer>;
+
+/**
+ * `GET /v1/runs/<id>` (1.17): one run, from the store named. A run the store has no line of, and no
+ * import of, is refused with reason `no-such-run` (`REASONS.noRun`) and the store in `details.store`.
+ */
+export const RunFound = z.strictObject({ run: RunSummary, store: EngineStore });
+export type RunFound = z.infer<typeof RunFound>;
+/** What a `no-such-run` refusal carries in its details. */
+export const NoRunDetails = z.object({ store: EngineStore });
 
 /**
  * `GET /v1/agent` (1.2): what the engine's agents need of a workflow, from the engine's own
@@ -208,13 +227,67 @@ export const RepoReadAnswer = z.strictObject({
 });
 export type RepoReadAnswer = z.infer<typeof RepoReadAnswer>;
 
+/** The branch an installed harness is built on (part 2b): `flowbench/install-` and the workflow's ids, one segment each. */
+export const INSTALL_BRANCH = /^flowbench\/install-[A-Za-z0-9._-]{1,200}$/;
+
+/**
+ * `POST /v1/repos/install` (part 2b, Install harness): the engine makes one commit
+ * in its own clone on `branch`, `at` (the commit the plan read) with `dress.effects` applied, and
+ * shows the branch in the person's repository through the same mirror as a run's branch. Nothing
+ * is written to the person's working tree or to any other branch. A `branch` that exists must be
+ * at `at` (else a conflict: plan again). The author is the person (as given, else the repository's
+ * own git settings); the committer is FlowBench. `made` is false when the commit would change
+ * nothing: the branch is then left at `at`.
+ */
+export const RepoInstall = z
+  .strictObject({
+    repo: z.string().min(1).max(200),
+    branch: z.string().max(250).regex(INSTALL_BRANCH, 'an install branch is flowbench/install-<workflow>'),
+    at: z.string().regex(/^([0-9a-f]{40}|[0-9a-f]{64})$/, 'a full commit id'),
+    dress: StartDress,
+    message: z.string().min(1).max(DRESS_LIMITS.messageChars),
+    author: Author.optional(),
+  })
+  .meta({ direction: 'command' });
+export type RepoInstall = z.infer<typeof RepoInstall>;
+export type RepoInstallInput = z.input<typeof RepoInstall>;
+export const RepoInstallAnswer = z.strictObject({
+  repo: z.string().min(1),
+  branch: z.string().min(1),
+  /** The branch's head now: the commit made, or `at` when it changed nothing. */
+  commit: z.string().regex(/^([0-9a-f]{40}|[0-9a-f]{64})$/),
+  made: z.boolean(),
+});
+export type RepoInstallAnswer = z.infer<typeof RepoInstallAnswer>;
+
 /**
  * `POST /v1/check` (1.7, ADR-0048 item 3): whether this engine can start a run of `plan` on `repo`
  * with `bindings` now: the same function a start's admission runs, so the Run dialog and the start
  * refuse for the same reasons. Each problem says what is wrong and how to fix it.
  */
-export const StartCheck = z.strictObject({ repo: z.string().min(1).max(200), plan: RunPlanSchema, bindings: z.array(Binding).default([]) }).meta({ direction: 'command' });
+export const StartCheck = z.strictObject({ repo: z.string().min(1).max(200), plan: RunPlanSchema, bindings: z.array(Binding).default([]), hooked: z.array(z.string().min(1).max(100)).max(500).exactOptional() }).meta({ direction: 'command' });
 export type StartCheck = z.infer<typeof StartCheck>;
 export type StartCheckInput = z.input<typeof StartCheck>;
-export const StartCheckAnswer = z.strictObject({ problems: z.array(z.string().min(1)).max(100) });
+/**
+ * (ADR-0047 amendment 1, QA P15-6) A credential a run's agents will hold, through one tool
+ * server: the secrets it reads (`${NAME}`, never a value) with what each one's shape says it
+ * reaches, and the run's repository when the server's definition limits itself to it. Starting the
+ * run is the person's consent to the list.
+ */
+export const RunCredential = z.strictObject({
+  server: z.string().min(1).max(200),
+  /** Who uses it, in people's words: `the run's tracker`, `a plugin of the run's agents`. */
+  usedBy: z.string().min(1).max(500),
+  secrets: z.array(z.strictObject({ name: z.string().min(1).max(200), reach: z.string().min(1).max(200).optional() })).max(100),
+  /** `owner/name`: the server is given the run's repository (`${FLOWBENCH_REPOSITORY}`) and limits itself to it. */
+  limitedTo: z.string().min(1).max(300).optional(),
+});
+export type RunCredential = z.infer<typeof RunCredential>;
+export const StartCheckAnswer = z.strictObject({
+  problems: z.array(z.string().min(1)).max(100),
+  /** Every credential the run's agents will hold, per tool server. */
+  credentials: z.array(RunCredential).max(100).optional(),
+  /** The run's repository as its host names it (`owner/name`, from the origin of the repository the run's branch is made in), when it has one. */
+  repository: z.string().min(1).max(300).optional(),
+});
 export type StartCheckAnswer = z.infer<typeof StartCheckAnswer>;

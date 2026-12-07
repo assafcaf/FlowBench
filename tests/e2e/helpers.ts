@@ -111,8 +111,10 @@ export async function registryDoor(ctx: any): Promise<void> {
   const { runPlan } = await import('@flowbench/core');
   const judge = (doc: unknown): unknown => {
     const p = runPlan(doc);
-    if (p.ok) return { runnable: true, plan: p.plan, harness: `sha256:${'0'.repeat(64)}` };
-    return { runnable: false, problems: p.diagnostics.filter((d) => d.level === 'error').map((d) => ({ message: d.message })) };
+    // the harness hash and its build are placeholders: no run in these tests dresses a repository
+    const build = { source: `sha256:${'0'.repeat(64)}`, files: [{ path: 'README.md', policy: 'managed', executable: false, sha256: createHash('sha256').update('').digest('hex'), content: '' }] };
+    if (p.ok) return { runnable: true, plan: p.plan, harness: `sha256:${'0'.repeat(64)}`, build };
+    return { runnable: false, problems: p.diagnostics.filter((d) => d.level === 'error').map((d) => ({ message: d.message, rule: d.rule })) };
   };
   const registry = new Registry({
     store: new SqliteRegistryStore(':memory:'),
@@ -134,3 +136,32 @@ export async function registryDoor(ctx: any): Promise<void> {
     await route.fulfill({ status: r.ok ? 200 : (status[r.error.code] ?? 500), contentType: 'application/json', body: JSON.stringify(r.ok ? r.value : r.error) });
   });
 }
+
+/** The task list the e2e agent writes for Implement: the run's own words, which may look like anything. */
+export const TASKS: readonly string[] = ['- T1: Add the theme tokens', '- T2: Wire the theme toggle', '- T3: Remember the choice'];
+
+/**
+ * Rule codes never show as text (QA, P13 follow-up; the mock's audit did the same): a problem is a
+ * sentence, and its rule is kept in a field, a data attribute or a tooltip. Fails naming the code
+ * and the words around it when the page's visible text holds one of the validator's rule ids. Words
+ * the run's agent wrote (TASKS) are its content, not the app's, and are read past.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function noRuleCodes(p: any): Promise<void> {
+  const { RULES } = await import('@flowbench/core');
+  const ids = Object.keys(RULES).sort((a, b) => b.length - a.length);
+  const code = new RegExp(`(?<![\\w-])(${ids.join('|')})(?![\\w-])`);
+  const text: unknown = await p.evaluate(() => document.body.innerText);
+  if (typeof text !== 'string') throw new Error('The page has no text to read.');
+  const ours = TASKS.map((t) => t.slice(2)).reduce((left, written) => left.split(written).join(' '), text);
+  const hit = code.exec(ours);
+  if (hit) throw new Error(`Visible text shows the rule code ${String(hit[1])}: "…${ours.slice(Math.max(0, hit.index - 60), hit.index + 60).replace(/\s+/g, " ")}…"`);
+}
+
+/** A screenshot, after the page's visible text is checked for rule codes. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function look(p: any, options: Record<string, unknown>): Promise<unknown> {
+  await noRuleCodes(p);
+  return p.screenshot(options);
+}
+

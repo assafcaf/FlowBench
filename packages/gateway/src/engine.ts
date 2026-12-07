@@ -17,6 +17,8 @@ import {
   RunDeleted,
   RunFilesAnswer,
   RunLookupAnswer,
+  RunFound,
+  RepoInstallAnswer,
   RepoReadAnswer,
   StartCheckAnswer,
   ServiceErrorSchema,
@@ -28,6 +30,7 @@ import {
   type Probe,
   type Result,
   type RunFilesQuery,
+  type RepoInstallInput,
   type RepoReadInput,
   type StartCheckInput,
   type EngineImport,
@@ -92,12 +95,20 @@ export class EngineClient {
     return a.ok ? a : this.broken('a repository read', a.error.message);
   }
 
-  /** 1.11 (ADR-0048 item 3): why the engine could not start this plan on this repository now (admission's own reasons). */
-  async check(q: StartCheckInput): Promise<Result<string[]>> {
+  /** Part 2b: the installable harness as one commit on its flowbench/install- branch of the engine's clone, mirrored. */
+  async install(q: RepoInstallInput): Promise<Result<RepoInstallAnswer>> {
+    const r = await this.call('/v1/repos/install', { method: 'POST', body: JSON.stringify(q) });
+    if (!r.ok) return r;
+    const a = readAnswer(RepoInstallAnswer, r.value);
+    return a.ok ? a : this.broken('an install', a.error.message);
+  }
+
+  /** 1.11 (ADR-0048 item 3): why the engine could not start this plan on this repository now (admission's own reasons); it also names the credentials the run would hold and its repository (ADR-0047 amendment 1). */
+  async check(q: StartCheckInput): Promise<Result<StartCheckAnswer>> {
     const r = await this.call('/v1/check', { method: 'POST', body: JSON.stringify(q) });
     if (!r.ok) return r;
     const a = readAnswer(StartCheckAnswer, r.value);
-    return a.ok ? ok(a.value.problems) : this.broken('a start check', a.error.message);
+    return a.ok ? a : this.broken('a start check', a.error.message);
   }
 
   /** What the engine's agent needs of a workflow (ES28): the harness target it reads. */
@@ -140,6 +151,14 @@ export class EngineClient {
     if (!r.ok) return r;
     const a = readAnswer(RunLookupAnswer, r.value);
     return a.ok ? ok(a.value.runs) : this.broken('a lookup', a.error.message);
+  }
+
+  /** One run and the store it is in (engine-api 1.17), or the engine's refusal as it gave it (its reason kept). */
+  async find(run: string): Promise<Result<RunFound>> {
+    const r = await this.call(`/v1/runs/${encodeURIComponent(run)}`, { method: 'GET' });
+    if (!r.ok) return r;
+    const a = readAnswer(RunFound, r.value);
+    return a.ok ? a : this.broken('a run', a.error.message);
   }
 
   async events(run: string, after: number, limit: number): Promise<Result<EventPage>> {

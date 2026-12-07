@@ -14,3 +14,14 @@ export const KIT_STUB: KitFiles = {
 };
 
 export const COMPILER_VERSION = '0.1.0';
+
+/**
+ * `src` as it compiles for `targets`: where Codex runs the agents (it alone), they keep no hooks,
+ * which Codex does not run in an engine run (T10, QA P15-5).
+ */
+export function forTargets(src: unknown, targets: readonly string[] | undefined): unknown {
+  if (targets?.[0] !== 'codex') return src;
+  const f = structuredClone(src) as { library: { agents: Array<{ hooks?: unknown }> } };
+  for (const a of f.library.agents) delete a.hooks;
+  return f;
+}

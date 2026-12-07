@@ -46,7 +46,9 @@ import {
   type ServiceError,
   type RunCommandType,
   type StartRequestInput,
+  InstallAnswer,
   PreflightAnswer,
+  type InstallRequestInput,
   type PreflightRequestInput,
   type SetupHarness,
 } from '@flowbench/contracts';
@@ -149,6 +151,14 @@ export class GatewayClient {
     return this.call('GET', `/v1/runs${s === '' ? '' : `?${s}`}`, MyRunPage);
   }
 
+  /** gateway/1.14 (QA P6-4): the runs kept in another engine store, newest first, with how many there are in all. */
+  runsElsewhere(before?: string, limit?: number): Promise<Result<MyRunPage>> {
+    const q = new URLSearchParams({ only: 'elsewhere' });
+    if (before !== undefined) q.set('before', before);
+    if (limit !== undefined) q.set('limit', String(limit));
+    return this.call('GET', `/v1/runs?${q.toString()}`, MyRunPage);
+  }
+
   run(runId: string): Promise<Result<MyRun>> {
     return this.call('GET', `/v1/runs/${encodeURIComponent(runId)}`, MyRun);
   }
@@ -161,6 +171,11 @@ export class GatewayClient {
   /** gateway/1.8 (ADR-0048 item 3): everything a start would check, with nothing written. */
   preflight(request: PreflightRequestInput): Promise<Result<PreflightAnswer>> {
     return this.call('POST', '/v1/runs/preflight', PreflightAnswer, request);
+  }
+
+  /** part 2b: install a published version's installable harness on its own branch. */
+  install(request: InstallRequestInput): Promise<Result<InstallAnswer>> {
+    return this.call('POST', '/v1/installs', InstallAnswer, request);
   }
 
   /** One command to a run (answer, retry, message, stop, resume, abandon, commitWork). */

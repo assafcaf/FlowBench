@@ -361,6 +361,29 @@ describe('a run is pinned to what runs it (F3, F7, F22)', () => {
     expect(again.state).toMatchObject({ project: 'p1', harness: PIN.harness, place: PIN.place, bindings: tracker });
   });
 
+  it("RunStarted records the run's repository, and a turn given tool servers carries it; one given none does not (ADR-0047 amendment 1)", async () => {
+    const log = new MemLog();
+    const turns: EffectInput[] = [];
+    const workers: Workers = {
+      perform: (i) => {
+        if (i.kind === 'turn') turns.push(i);
+        return Promise.resolve(plainResult(i));
+      },
+    };
+    const run = runWith('repo1', { log, workers });
+    await run.open();
+    await run.start({ plan: needing(false), ...PIN, bindings: tracker, workflow: 'main', params: { token: 't' }, repository: 'acme/shop' });
+    await run.settled();
+    expect(log.of('repo1')[0]).toMatchObject({ type: 'RunStarted', repository: 'acme/shop' });
+    expect(turns[0]).toMatchObject({ kind: 'turn', servers: [{ as: 'tracker', server: 'mock-tracker' }], repository: 'acme/shop' });
+    expect(fold(log.of('repo1')).repository).toBe('acme/shop');
+    const plain = runWith('repo2', { log, workers });
+    await plain.open();
+    await plain.start({ plan: planOf([agent('a')], [['a']]), ...PIN, workflow: 'main', repository: 'acme/shop' });
+    await plain.settled();
+    expect(turns[1]).not.toHaveProperty('repository');
+  });
+
   const refusedStart = async (cmd: Partial<StartRunInput>, plan = needing(true)) => {
     const run = runWith('pin2', { log: new MemLog(), workers: { perform: (i) => Promise.resolve(plainResult(i)) } });
     await run.open();
@@ -606,6 +629,33 @@ describe('Abandon, Restart and Continue are engine commands (F6)', () => {
     await again.open();
     await again.start({ plan: twoSteps, ...PIN, workflow: 'main', restartOf: 'ct1' });
     expect(again.events[0]).toMatchObject({ restartOf: 'ct1' });
+  });
+
+  it('a carried step a loop sends back is not told a try of this run wrote its output: that line is left out (engine/1.11)', async () => {
+    const seen: EffectInput[] = [];
+    const plan = planOf(
+      [
+        agent('a', { brief: { text: 'Do a.', outputs: ['out/a.md'], checks: [], params: [], again: { 'main.back': 'Sent back by c (try {back}).\n- a: `out/a.md`, written by try {wrote:0}' } } }),
+        { id: 'c', key: 'main.c', name: 'c', kind: 'check', script: 'c.sh', args: [], tries: [], pass: { go: { skip: [] } }, fail: { loop: { key: 'main.back', max: 1, resets: ['main.a', 'main.c'], to: 'a', exhausted: 'halt' } }, failReport: 'reports/c-{attempt}.md' },
+      ],
+      [['a'], ['c']],
+    );
+    let n = 0;
+    const run = runWith('ct2', {
+      log: new MemLog(),
+      workers: {
+        perform: (i) => {
+          seen.push(i);
+          if (i.kind === 'script') return Promise.resolve({ kind: 'script', passed: (n += 1) > 1, output: 'c failed', report: 'Not yet.' });
+          return Promise.resolve(i.kind === 'turn' ? { kind: 'turn', stopReason: 'end_turn', last: 'Done.', hashes: Object.fromEntries(i.outputs.map((o) => [o, 'h'])) } : plainResult(i));
+        },
+      },
+    });
+    await run.open();
+    await run.start({ plan, ...PIN, workflow: 'main', continues: { run: 'ct0', commit: 'c'.repeat(40), carry: ['main:a'] } });
+    await run.settled();
+    expect(run.state.ended?.result).toBe('success');
+    expect(seen.flatMap((i) => (i.kind === 'turn' ? [i.prompt] : []))).toEqual(['Do a.\n\nSent back by c (try 1).']);
   });
 
   it('refuses a start that links itself, links twice, or carries a step the plan lacks', async () => {

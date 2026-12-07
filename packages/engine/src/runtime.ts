@@ -174,6 +174,7 @@ export class Run {
         params: c.params,
         secrets: c.secrets,
         ...(c.restartOf !== undefined ? { restartOf: c.restartOf } : {}),
+        ...(c.repository !== undefined ? { repository: c.repository } : {}),
         ...(c.continues ? { continues: { run: c.continues.run, commit: c.continues.commit, carry: [...c.continues.carry] } } : {}),
         ...(c.key !== undefined ? { key: c.key } : {}),
         ...(c.dress !== undefined ? { dress: { hash: c.dress.hash, effects: c.dress.effects.length } } : {}),

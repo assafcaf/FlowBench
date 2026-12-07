@@ -20,8 +20,9 @@ import { useDraftChanges } from '../claude/draft';
 import { compileDoc, KIT, shortHash } from '../preview/compile';
 import { wfOf } from '../store/ops';
 import { Dialog } from './FileViewer';
-import { ACT_LABEL, commandsOf, primaryLabel, repoNameProblem, runBlocker, runTitle, settingsMissing } from './dialogModel';
-import { DialogNote, Said, StageRow } from './LaunchRows';
+import { ACT_LABEL, commandsOf, pendingSteps, primaryLabel, repoNameProblem, runBlocker, runTitle, settingsMissing } from './dialogModel';
+import { usePending } from '../shell/pending';
+import { CredentialList, DialogNote, Said, StageRow } from './LaunchRows';
 import type { LaunchAct } from './api';
 import { useFolders } from './useFolders';
 import { AddInFolder } from './AddInFolder';
@@ -75,7 +76,9 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
   const taken = useMemo(() => (folders ?? []).map((f) => f.name), [folders]);
   const creatingTyped = creating?.name.trim() ? repoNameProblem(creating.name, taken) : undefined;
   const creatingMsg = creating?.error ?? creatingTyped;
-  const { plan, planning, phase, note, setNote, look, start, steps, replaceFiles } = useLaunchPlan({
+  // QA P16-3: while an update waits, Check stops with its line and Start stays off
+  const waiting = usePending();
+  const { plan, planning, phase, note, setNote, look, start, steps: planned, replaceFiles } = useLaunchPlan({
     project,
     workflow,
     version,
@@ -96,12 +99,14 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
     location.hash = a === 'settings' ? href({ screen: 'settings' }) : href({ screen: 'workflow', workflow }, project);
   };
 
+  const steps = phase === 'launching' ? planned : pendingSteps(planned, waiting);
   const command = commands.find((c) => c.command === cmd) ?? commands[0];
   const fields = plan && (!command || command.command === plan.command) ? plan.inputs.map((i) => ({ port: i.port, label: i.label })) : (command?.inputs ?? []);
   const missing = fields.filter((i) => !(inputs[i.port] ?? '').trim());
   const unset = settingsMissing(plan, settings);
 
   const go = async () => {
+    if (waiting !== undefined) return;
     if (!plan || !plan.ok || phase === 'failed') return void look();
     // the fields to fill are right above: the note names them, they are the action
     if (missing.length) return setNote({ text: `Write ${missing.map((m) => m.label).join(', ')} first.` });
@@ -126,7 +131,7 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
       actions={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button kind="primary" disabled={!path || planning || phase === 'launching'} onClick={() => void go()}>
+          <Button kind="primary" disabled={!path || planning || phase === 'launching' || waiting !== undefined} title={waiting} onClick={() => void go()}>
             {label}
           </Button>
         </>
@@ -305,7 +310,7 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
       {path ? (
         <section className="x-plan" aria-label="What will happen" aria-busy={planning || phase === 'launching'}>
           <div className="x-l">What will happen</div>
-          {planning && !plan ? (
+          {planning && !plan && waiting === undefined ? (
             <p className="x-quiet">Looking at {folders?.find((f) => f.path === path)?.name ?? 'the repository'}…</p>
           ) : (
             <ol className="x-stages">
@@ -314,6 +319,7 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
               ))}
             </ol>
           )}
+          {plan?.credentials ? <CredentialList credentials={plan.credentials} /> : null}
         </section>
       ) : null}
       {note ? <DialogNote note={note} onAct={act} busy={planning} /> : null}

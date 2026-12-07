@@ -2,7 +2,7 @@ import { ENGINE_API_CONTRACT, ENGINE_API_LIMITS, ENGINE_CONTRACT, checkEvent, ty
 import type { TurnCall } from '@flowbench/engine-node';
 import { existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { TOKEN, agent, clone, command, engine, placeOf, settled, startBody, testTools, writingRunner } from './support.js';
+import { TOKEN, agent, clone, command, engine, placeOf, settled, sh, startBody, testTools, writingRunner } from './support.js';
 
 const types = (events: unknown): string[] =>
   (events as unknown[]).map((l) => {
@@ -16,7 +16,7 @@ describe('the engine over HTTP', () => {
     const e = await engine();
     try {
       const r = await e.send(command('start', 'run1', startBody(e.clone.base)));
-      expect(r).toEqual({ status: 200, body: { runId: 'run1', seq: expect.any(Number) as number } });
+      expect(r).toEqual({ status: 200, body: { runId: 'run1', seq: expect.any(Number) as number, store: expect.any(String) as string } });
       await settled(e, 'run1');
       const page = await e.get('/v1/runs/run1/events');
       expect(page.status).toBe(200);
@@ -217,6 +217,38 @@ describe('the engine over HTTP', () => {
     }
   });
 
+  it("lists what a run's agents act as and limits a server to the run's repository, which only the engine names (ADR-0047 amendment 1)", async () => {
+    const c = clone();
+    const gh = { transport: 'stdio' as const, command: 'github-mcp-server', args: ['stdio', '--repository', '${FLOWBENCH_REPOSITORY}'], env: { GITHUB_PERSONAL_ACCESS_TOKEN: '${GITHUB_TOKEN}' } };
+    const body = (repository?: string): Omit<StartRunInput, 'runId'> => {
+      const b = startBody(c.base, [{ ...agent('write'), servers: ['github'] }]);
+      return { ...b, plan: { ...b.plan, servers: { github: gh } }, ...(repository !== undefined ? { repository } : {}) };
+    };
+    const calls: TurnCall[] = [];
+    // shaped like a classic token, never a real one
+    const e = await engine({ clone: c, env: { GITHUB_TOKEN: `ghp_${'a'.repeat(36)}` }, runner: writingRunner(calls) });
+    try {
+      // no origin on a host: nothing to limit it to, so the run is refused, never given a stand-in
+      const none = await e.post('/v1/check', { repo: 'demo', plan: body().plan, bindings: [] });
+      expect((none.body as { problems: string[] }).problems).toEqual([expect.stringContaining('github is limited to the run\'s repository, but demo has no origin on a host')]);
+      expect((await e.send(command('start', 'r0', body()))).body).toMatchObject({ code: 'refused' });
+      sh(c.dir, 'remote', 'add', 'origin', 'git@github.com:acme/shop.git');
+      const checked = await e.post('/v1/check', { repo: 'demo', plan: body().plan, bindings: [] });
+      expect(checked).toEqual({
+        status: 200,
+        body: { problems: [], repository: 'acme/shop', credentials: [{ server: 'github', usedBy: "a plugin of the run's agents", secrets: [{ name: 'GITHUB_TOKEN', reach: 'every repository its owner can reach' }], limitedTo: 'acme/shop' }] },
+      });
+      // what a client names is replaced by the engine's own reading
+      expect((await e.send(command('start', 'r1', body('someone/else')))).status).toBe(200);
+      await settled(e, 'r1');
+      const first = (await e.get('/v1/runs/r1/events?limit=1')).body as { events: Array<{ repository?: string }> };
+      expect(first.events[0]?.repository).toBe('acme/shop');
+      expect(calls.map((x) => x.repository)).toEqual(['acme/shop']);
+    } finally {
+      await e.close();
+    }
+  });
+
   it('says which harness its agent reads, and every harness it runs an agent for, from its configuration (ES28)', async () => {
     const claude = await engine({ cfg: { agents: { codex: { command: 'codex-acp', args: [], env: {} }, pi: { command: 'pi-acp', args: [], env: {} } } } });
     try {
@@ -241,7 +273,7 @@ describe('the engine over HTTP', () => {
       expect(r.status).toBe(503);
       // ADR-0055: every answer names the contract it is in
       expect(r.headers.get('flowbench-contract')).toBe(ENGINE_API_CONTRACT);
-      expect(await r.json()).toEqual({ service: 'engine', version: '0.1.0', ready: false, checks: [{ name: 'store', ok: true }, { name: 'runs', ok: true }, { name: 'runner', ok: false, reason: 'No agent is installed.' }], contracts: [ENGINE_API_CONTRACT, ENGINE_CONTRACT], working: 0 });
+      expect(await r.json()).toEqual({ service: 'engine', version: '0.1.0', ready: false, checks: [{ name: 'store', ok: true }, { name: 'runs', ok: true }, { name: 'runner', ok: false, reason: 'No agent is installed.' }], contracts: [ENGINE_API_CONTRACT, ENGINE_CONTRACT], store: { id: expect.any(String) as string, createdAt: expect.any(String) as string }, working: 0 });
     } finally {
       await e.close();
     }
@@ -350,6 +382,25 @@ describe('the engine over HTTP', () => {
       expect((await e.get('/v1/runs/lookup')).status).toBe(405);
       const bad = await fetch(`${e.url}/v1/runs/lookup`, { method: 'POST', headers: { authorization: `Bearer ${TOKEN}`, 'flowbench-contract': ENGINE_API_CONTRACT }, body: '{' });
       expect(bad.status).toBe(400);
+    } finally {
+      await e.close();
+    }
+  });
+
+  it('answers one run with the store it is in, or refuses by its reason, naming the store; a start\'s answer and /readyz name the store too (engine-api 1.17)', async () => {
+    const e = await engine();
+    try {
+      const ready = (await fetch(`${e.url}/readyz`).then((r) => r.json())) as { store: { id: string; createdAt: string } };
+      expect(ready.store).toEqual({ id: expect.stringMatching(/^[0-9a-f-]{36}$/) as string, createdAt: expect.any(String) as string });
+      expect(await e.send(command('start', 'run1', startBody(e.clone.base)))).toMatchObject({ status: 200, body: { runId: 'run1', store: ready.store.id } });
+      await settled(e, 'run1');
+      expect(await e.get('/v1/runs/run1')).toMatchObject({ status: 200, body: { run: { runId: 'run1', status: 'ended' }, store: ready.store } });
+      const none = { status: 404, body: { code: 'not_found', message: 'There is no run nobody.', retryable: false, reason: 'no-such-run', details: { store: ready.store } } };
+      expect(await e.get('/v1/runs/nobody')).toEqual(none);
+      // a run's files: the same answer for a run it has no trace of
+      expect(await e.get('/v1/runs/nobody/files?path=')).toEqual(none);
+      const put = await fetch(`${e.url}/v1/runs/run1`, { method: 'PUT', headers: { authorization: `Bearer ${TOKEN}`, 'flowbench-contract': ENGINE_API_CONTRACT } });
+      expect([put.status, put.headers.get('allow')]).toEqual([405, 'GET, DELETE']);
     } finally {
       await e.close();
     }

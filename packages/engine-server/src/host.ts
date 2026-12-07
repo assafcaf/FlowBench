@@ -7,7 +7,7 @@
  * The host keeps nothing a restart needs: the log and the leases are in the store (R11). Its maps
  * are only which `Run` objects are open now.
  */
-import { ContractError, EngineCommands, StartRun, checkEvent, check, fail, ok, type CommandRequest, type EngineCommandType, type EngineEvent, type Probe, type ImportAnswer, type ImportPart, type Result, type RunDeleted, type RunLayout, type RunSummary, type StartDress, RunImported, checkImported } from '@flowbench/contracts';
+import { ContractError, EngineCommands, REASONS, StartRun, checkEvent, check, fail, ok, refuse, type CommandRequest, type EngineStore, type RunFound, type EngineCommandType, type EngineEvent, type Probe, type ImportAnswer, type ImportPart, type Result, type RunDeleted, type RunLayout, type RunSummary, type StartDress, RunImported, checkImported } from '@flowbench/contracts';
 import { EngineFault, Run, inFlight, runStatus, statusOf, type Workers } from '@flowbench/engine';
 import { LeaseLost, type RunHead, type SqliteLogStore } from '@flowbench/engine-node';
 import type { CommandResult } from './commands.js';
@@ -35,8 +35,11 @@ export interface HostOptions {
   report: (what: string, error: unknown) => void;
   /** Each batch a held run appends (the stream). */
   onEvents?: (runId: string, events: readonly EngineEvent[]) => void;
-  /** Whether this engine can run a start as asked (its repository is one it knows): a refusal names why. */
-  admit: (start: z.infer<typeof StartBody>) => Promise<Result<undefined>>;
+  /**
+   * Whether this engine can run a start as asked (its repository is one it knows): a refusal names
+   * why. An admitted start answers the run's repository as the engine reads it (ADR-0047 amendment 1).
+   */
+  admit: (start: z.infer<typeof StartBody>) => Promise<Result<{ repository?: string }>>;
   /**
    * ADR-0048: make the run's checkout from the engine's clone and lay its harness over it, hidden
    * from git, before the run's log exists. Answers the dress laid (RunStarted records it), or why it
@@ -213,6 +216,9 @@ export class RunHost {
     if (proven.value.type === 'start') {
       const a = await this.o.admit(proven.value.body);
       if (!a.ok) return a;
+      // ADR-0047 amendment 1: the run's repository is the engine's own reading, never what a client sent
+      if (a.value.repository !== undefined) proven.value.body.repository = a.value.repository;
+      else delete proven.value.body.repository;
     }
     // a run that closed itself between two commands (a failed write) is opened again once, here
     for (let attempt = 0; ; attempt++) {
@@ -380,6 +386,23 @@ export class RunHost {
   /** The runs named that have a log, by id (a run never started is left out). */
   async lookup(runIds: readonly string[]): Promise<RunSummary[]> {
     return (await this.o.store.headsOf(runIds)).map((h) => this.summary(h));
+  }
+
+  /** Which store this engine writes (engine-api 1.17). */
+  store(): EngineStore {
+    return this.o.store.identity;
+  }
+
+  /**
+   * One run (engine-api 1.17), or why not. Only a store with no line of the run and no part of an
+   * import of it answers "no such run", by its reason and naming itself: what a client makes of that
+   * depends on whether this store existed when the client recorded the run.
+   */
+  async find(runId: string): Promise<Result<RunFound>> {
+    const [run] = await this.lookup([runId]);
+    if (run !== undefined) return ok({ run, store: this.store() });
+    if (await this.o.store.traces(runId)) return fail('not_found', `Run ${runId} is still being imported; it shows once whole.`);
+    return refuse(REASONS.noRun, 'not_found', `There is no run ${runId}.`, { store: this.store() });
   }
 
   private summary(h: RunHead): RunSummary {

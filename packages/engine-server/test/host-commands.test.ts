@@ -26,7 +26,7 @@ function host(o: Opts): RunHost {
     clock: o.clock ?? new TestClock(),
     leaseMs: 30_000,
     report: (what) => o.reports?.push(what),
-    admit: () => Promise.resolve(o.admit === false ? { ok: false, error: { code: 'refused', message: 'no clone', retryable: false } } : { ok: true, value: undefined }),
+    admit: () => Promise.resolve(o.admit === false ? { ok: false, error: { code: 'refused', message: 'no clone', retryable: false } } : { ok: true, value: {} }),
   });
 }
 

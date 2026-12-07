@@ -116,7 +116,18 @@ const summaryOf = (p: ProjectRow): ProjectSummary => ({
   updatedAt: p.updatedAt,
 });
 
-const headOf = (v: VersionHead): VersionSummary => ({ project: v.project, version: v.version, hash: v.hash, note: v.note, publishedAt: v.publishedAt, by: v.by, runnable: v.runnable, compiler: v.compiler });
+const headOf = (v: VersionHead): VersionSummary => ({
+  project: v.project,
+  version: v.version,
+  hash: v.hash,
+  note: v.note,
+  publishedAt: v.publishedAt,
+  by: v.by,
+  runnable: v.runnable,
+  compiler: v.compiler,
+  ...(v.rebuilt === undefined ? {} : { rebuilt: v.rebuilt }),
+  ...(v.republish === undefined ? {} : { republish: v.republish }),
+});
 
 export class Registry {
   constructor(private readonly o: RegistryOptions) {}
@@ -453,6 +464,41 @@ export class Registry {
     return out;
   }
 
+  /**
+   * ADR-0058's one-time upgrade, once per store (`RECORD_BUILDS`): every version published before
+   * builds were kept is compiled once by today's compiler. One that compiles gets its build kept
+   * under its new pin and a `rebuilt` record (which compiler, when, the pin it had); from then on it
+   * is never compiled again. One that no longer compiles is marked `republish: 'build-missing'`.
+   * Versions that never compiled are left as they are. A failure (the compiler not answering) stops
+   * it unrecorded, so the next start goes on from the versions not done yet.
+   */
+  async recordBuilds(): Promise<BuildRecord[]> {
+    const s = this.o.store;
+    if ((await s.fixDone(RECORD_BUILDS)) !== undefined) return [];
+    const out: BuildRecord[] = [];
+    for (const p of await allProjects(s)) {
+      for (const head of await allVersions(s, p.project)) {
+        const v = await s.version(p.project, head.version);
+        if (v === undefined || !v.compiled.runnable || v.compiled.rebuilt !== undefined) continue;
+        if ((await s.build(v.compiled.harness)) !== undefined) continue;
+        const previous = v.compiled.harness;
+        const rebuilt = { compiler: this.o.definitions.compiler, at: this.o.now(), previous };
+        const now = await compileProven(this.o.definitions, v.doc);
+        if (now.compiled.runnable) {
+          if (now.build === undefined) throw new DefinitionsFault(`The compiler ${this.o.definitions.compiler} compiled v${String(v.version)} of ${v.project} but gave no build.`);
+          await s.rebuild({ project: v.project, version: v.version, compiler: this.o.definitions.compiler, compiled: { ...now.compiled, rebuilt }, build: now.build });
+          out.push({ project: v.project, version: v.version, outcome: 'recorded', previous, harness: now.compiled.harness });
+        } else {
+          await s.rebuild({ project: v.project, version: v.version, compiler: this.o.definitions.compiler, compiled: { ...now.compiled, republish: 'build-missing', rebuilt } });
+          const [first] = now.compiled.problems;
+          out.push({ project: v.project, version: v.version, outcome: 'republish', previous, problem: `${first.where === undefined ? '' : `${first.where}: `}${first.message}`, ...(first.rule === undefined ? {} : { rule: first.rule }) });
+        }
+      }
+    }
+    await s.markFixDone(RECORD_BUILDS, JSON.stringify({ at: this.o.now(), versions: out }));
+    return out;
+  }
+
   /* ─────────── queries ─────────── */
 
   private async query(type: RegistryQueryType, raw: unknown): Promise<Result<unknown>> {
@@ -506,12 +552,27 @@ export class Registry {
         const v = await s.version(b.data.project, b.data.version);
         if (v === undefined) return noVersion(b.data.project, b.data.version, p.value.latest);
         if (!v.compiled.runnable) {
+          if (v.compiled.republish === 'build-missing')
+            return fail('refused', `v${String(v.version)} of ${v.project} was published before builds were kept, and today's compiler cannot build it: ${v.compiled.problems[0].message} Publish it again to run it.`, { republish: 'build-missing', problems: v.compiled.problems });
           return fail('refused', `v${String(v.version)} of ${v.project} does not compile, so it cannot run. The first problem: ${v.compiled.problems[0].message} Fix the draft and publish a new version.`, { problems: v.compiled.problems });
         }
         // What the store gives back is proven again (R4): a run starts only from a plan that holds.
         const plan = checkRunPlan(v.compiled.plan, v.doc.root);
         if (!plan.ok) throw new RegistryFault(`The Registry keeps a run plan for v${String(v.version)} of ${v.project} that no longer holds: ${plan.error.message}`);
         const answer: RegistryAnswer<'version.plan'> = { project: v.project, version: v.version, hash: v.hash, harness: v.compiled.harness, root: v.doc.root, plan: plan.value };
+        return ok(answer);
+      }
+      case 'version.build': {
+        const b = RegistryQueries[type].safeParse(raw);
+        if (!b.success) return badQuery(type, b.error);
+        const p = await this.live(b.data.project);
+        if (!p.ok) return p;
+        const v = await s.version(b.data.project, b.data.version);
+        if (v === undefined) return noVersion(b.data.project, b.data.version, p.value.latest);
+        if (!v.compiled.runnable) return fail('refused', `v${String(v.version)} of ${v.project} cannot run, so it has no build.`);
+        const build = await s.build(v.compiled.harness);
+        if (build === undefined) return fail('not_found', `The Registry keeps no build for v${String(v.version)} of ${v.project} (${v.compiled.harness}). It was published before builds were kept and the one-time upgrade has not recorded it yet.`);
+        const answer: RegistryAnswer<'version.build'> = { project: v.project, version: v.version, harness: v.compiled.harness, build };
         return ok(answer);
       }
       case 'catalog.list': {
@@ -543,8 +604,8 @@ export class Registry {
   }
 
   private async versionRow(project: string, version: number, doc: WorkflowDocument, c: Canonical, note: string, by: string, at: string): Promise<VersionRow> {
-    const compiled = await compileProven(this.o.definitions, doc);
-    return { project, version, hash: c.hash, note, publishedAt: at, by, compiler: this.o.definitions.compiler, runnable: compiled.runnable, doc, compiled };
+    const { compiled, build } = await compileProven(this.o.definitions, doc);
+    return { project, version, hash: c.hash, note, publishedAt: at, by, compiler: this.o.definitions.compiler, runnable: compiled.runnable, doc, compiled, ...(build === undefined ? {} : { build }) };
   }
 
   /** What every event this command writes starts with. */
@@ -586,6 +647,28 @@ export interface NameRestore {
   from: string;
   to: string;
   outcome: 'restored' | 'inUse' | 'changed';
+}
+
+/** The one-time upgrade that records every version's build (ADR-0058). */
+export const RECORD_BUILDS = 'record-builds';
+
+/** What `recordBuilds` did for one version: its build `recorded` under a new pin, or marked to `republish`. */
+export interface BuildRecord {
+  project: string;
+  version: number;
+  outcome: 'recorded' | 'republish';
+  previous: string;
+  harness?: string;
+  /** Why it must be published again: the compiler's first problem with it, where it is first. */
+  problem?: string;
+  /** The compile rule behind `problem`, for grouping (never in the line). */
+  rule?: string;
+}
+
+/** One line for the service log. */
+export function buildRecordLine(r: BuildRecord): string {
+  if (r.outcome === 'recorded') return `Registry: v${String(r.version)} of ${r.project}: build recorded with today's compiler (pin ${r.harness ?? ''}, was ${r.previous}).`;
+  return `Registry: v${String(r.version)} of ${r.project}: today's compiler cannot build it (${r.problem ?? 'no problem named'}); it must be published again to run.`;
 }
 
 /** One line for the service log. */
@@ -631,6 +714,17 @@ const EVENT_PAGE = 500;
 const MAX_EVENT_PAGES = 1_000_000;
 
 /** Every event in the stream, in order. */
+/** Every version of `project`, newest first (bounded like every other read). */
+async function allVersions(s: RegistryStore, project: string): Promise<VersionHead[]> {
+  const out: VersionHead[] = [];
+  for (let i = 0; i < MAX_PROJECT_PAGES; i++) {
+    const page = await s.versions(project, out.at(-1)?.version, PROJECT_PAGE);
+    out.push(...page);
+    if (page.length < PROJECT_PAGE) return out;
+  }
+  throw new RegistryFault(`Project ${project} holds more than ${String(PROJECT_PAGE * MAX_PROJECT_PAGES)} versions, more than one read takes.`);
+}
+
 async function allEvents(s: RegistryStore): Promise<RegistryEvent[]> {
   const out: RegistryEvent[] = [];
   for (let i = 0; i < MAX_EVENT_PAGES; i++) {

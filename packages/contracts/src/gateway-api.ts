@@ -1,5 +1,5 @@
 /**
- * The Gateway's API, `gateway/1.10` (docs/engine-service-spec.md §6, ADR-0024): how a person's
+ * The Gateway's API, `gateway/1.11` (docs/engine-service-spec.md §6, ADR-0024): how a person's
  * client (the web app, the CLI, MCP) reaches FlowBench. A person signs in with an access token
  * issued to them and gets a session; every request after that carries the session. The Gateway
  * fills who acts, keeps each person to their own runs, starts a run from a published version,
@@ -12,8 +12,8 @@
  * `/v1/engine/setup…`), as the engine answers them.
  */
 import { z } from 'zod';
-import { Binding, EngineCommands, RunPlace, StartRun } from './engine.js';
-import { RepoAt, RunId, RunSummary, type EngineCommandType } from './engine-api.js';
+import { Author, Binding, EngineCommands, RunPlace, StartRun } from './engine.js';
+import { RepoAt, RunCredential, RunId, RunSummary, type EngineCommandType } from './engine-api.js';
 import { DressOptions } from './compiler.js';
 import { VERSIONS } from './versions.gen.js';
 
@@ -39,7 +39,7 @@ export const LAUNCH_PREFIX = '/v1/launch';
 export const LAUNCH_GRANT_HEADER = 'flowbench-launch-grant';
 export const LAUNCH_ROUTES: Readonly<Record<'GET' | 'POST', readonly string[]>> = {
   GET: ['/folders'],
-  POST: ['/folders/fix', '/folders/remove', '/folders/create', '/folders/clone', '/folders/clone/dismiss', '/launch/plan', '/launch'],
+  POST: ['/folders/remove', '/folders/create', '/folders/clone', '/folders/clone/dismiss', '/launch/plan', '/launch', '/install'],
 };
 
 /** Bounds of the API (rule R5). Each is an assumption in docs/assumptions.md (GA rows). */
@@ -124,6 +124,10 @@ export const PreflightAnswer = z.strictObject({
   commit: z.string().regex(/^([0-9a-f]{40}|[0-9a-f]{64})$/).optional(),
   /** Why the engine could not start it now (admission's own words). */
   problems: z.array(z.string().min(1)),
+  /** (ADR-0047 amendment 1) Every credential the run's agents will hold, per tool server: starting the run consents to them. */
+  credentials: z.array(RunCredential).max(100).optional(),
+  /** The run's repository as its host names it: what a server limited to it is limited to. */
+  repository: z.string().min(1).max(300).optional(),
   /** The harness laid down on the run branch, and what it changes there. */
   dress: z
     .strictObject({
@@ -136,6 +140,44 @@ export const PreflightAnswer = z.strictObject({
     .optional(),
 });
 export type PreflightAnswer = z.infer<typeof PreflightAnswer>;
+
+/**
+ * `POST /v1/installs` (part 2b, Install harness): the installable harness of a
+ * published version (compiler-spec §2: its tool servers in `.mcp.json`, its own hash), as one commit
+ * of the person's on `flowbench/install-<project>-<workflow>-v<n>`, keyed by ids. The commit is made
+ * in the engine's clone, from `at` the first time and from the branch's head after that, and reaches
+ * the person's repository only through the engine's mirror: their working tree and every other
+ * branch stay as they were. Installing the same version again makes no commit.
+ */
+export const InstallRequest = z
+  .strictObject({
+    project: StartRequest.shape.project,
+    version: StartRequest.shape.version,
+    repo: z.string().min(1).max(200),
+    /** Where the install branch starts when it does not exist yet: a branch or a full commit id. */
+    at: RepoAt,
+    /** The commit's author; else the repository's own git settings. FlowBench is the committer. */
+    author: Author.optional(),
+  })
+  .meta({ direction: 'command' });
+export type InstallRequest = z.infer<typeof InstallRequest>;
+export type InstallRequestInput = z.input<typeof InstallRequest>;
+
+export const InstallAnswer = z.strictObject({
+  /** Installed: the branch holds the harness. False: a blocker or a conflict stopped it, and nothing was written. */
+  ok: z.boolean(),
+  branch: z.string().min(1),
+  /** The branch's head: the commit made, or the one already holding this harness. */
+  commit: z.string().regex(/^([0-9a-f]{40}|[0-9a-f]{64})$/).optional(),
+  /** A commit was made (false: the branch already held this harness). */
+  made: z.boolean().optional(),
+  /** The installable harness: its own hash, never the version's pin. */
+  harness: z.strictObject({ name: z.string(), version: z.string(), hash: z.string() }).optional(),
+  files: z.array(DressFile),
+  conflicts: z.array(z.strictObject({ path: z.string().min(1), reason: z.string() })),
+  blockers: z.array(z.string()),
+});
+export type InstallAnswer = z.infer<typeof InstallAnswer>;
 export type StartRequestInput = z.input<typeof StartRequest>;
 
 /** The engine commands a person sends to a run: every one but `start`. */
@@ -159,16 +201,31 @@ export const MyRun = z.strictObject({
   createdAt: z.iso.datetime(),
   /** An imported run (GW12, `import/0`): a record of an old run, never run here. */
   imported: z.literal(true).optional(),
+  /**
+   * 1.10 (QA P6-4): the engine's store answered it has no such run, while the run belongs to another
+   * store (one made after this run started, or not the one it was written to). `engine` is null.
+   */
+  elsewhere: z.literal(true).optional(),
   engine: RunSummary.nullable(),
 });
 export type MyRun = z.infer<typeof MyRun>;
 
-/** `GET /v1/runs`: the person's runs, newest first; `before` is the `next` of the page before. */
+/**
+ * `GET /v1/runs`: the person's runs, newest first; `before` is the `next` of the page before.
+ * 1.10: `only=elsewhere` lists only the runs kept in another engine store, after checking every run of
+ * the person's against the engine, and the page says how many there are in all (`count`).
+ */
 export const MyRunPageQuery = z.strictObject({
   before: RunId.optional(),
   limit: z.coerce.number().int().min(1).max(GATEWAY_LIMITS.page).default(GATEWAY_LIMITS.defaultPage),
+  only: z.literal('elsewhere').optional(),
 }).meta({ direction: 'command' });
-export const MyRunPage = z.strictObject({ runs: z.array(MyRun).max(GATEWAY_LIMITS.page), next: RunId.optional() });
+export const MyRunPage = z.strictObject({
+  runs: z.array(MyRun).max(GATEWAY_LIMITS.page),
+  next: RunId.optional(),
+  /** 1.10, with `only`: how many runs match in all. */
+  count: z.number().int().nonnegative().optional(),
+});
 export type MyRunPage = z.infer<typeof MyRunPage>;
 
 /**

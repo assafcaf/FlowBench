@@ -168,6 +168,33 @@ describe('what the Run dialog asks the engine (engine-api/1.11)', () => {
     }
   });
 
+  it('installs a harness as one commit on its flowbench/install- branch, from the clone, mirrored; the person\'s repository is as it was but for that branch (part 2b)', async () => {
+    const c = clone();
+    writeFileSync(join(c.dir, 'README.md'), 'being edited\n');
+    const before = stateOf(c.dir);
+    const e = await engine({ clone: c });
+    try {
+      const author = { name: 'Dana', email: 'dana@example.invalid' };
+      const body = { repo: 'demo', branch: 'flowbench/install-p1-mini-v3', at: c.base, dress: dress(), message: 'Install mini v3', author };
+      const r = await e.post('/v1/repos/install', body);
+      expect(r).toMatchObject({ status: 200, body: { repo: 'demo', branch: 'flowbench/install-p1-mini-v3', made: true } });
+      const made = (r.body as { commit: string }).commit;
+      expect(sh(c.dir, 'rev-parse', 'flowbench/install-p1-mini-v3').trim()).toBe(made);
+      expect(sh(c.dir, 'log', '-1', '--format=%an|%cn|%P', made).trim()).toBe(`Dana|FlowBench|${c.base}`);
+      expect(stateOf(c.dir)).toEqual(before);
+      // planned against the old head: the branch moved, plan again
+      expect(await e.post('/v1/repos/install', body)).toMatchObject({ status: 409, body: { code: 'conflict' } });
+      // the same harness on the branch's head: nothing to commit
+      expect((await e.post('/v1/repos/install', { ...body, at: made })).body).toMatchObject({ commit: made, made: false });
+      // a hash that is not the effects', a branch outside flowbench/install-
+      expect((await e.post('/v1/repos/install', { ...body, dress: { ...dress(), hash: `sha256:${'0'.repeat(64)}` } })).body).toMatchObject({ code: 'invalid' });
+      expect((await e.post('/v1/repos/install', { ...body, branch: 'main' })).status).toBe(400);
+      expect(sh(c.dir, 'rev-parse', 'main').trim()).toBe(c.base);
+    } finally {
+      await e.close();
+    }
+  });
+
   it('refuses what is not a read or a check, before anything is fetched', async () => {
     const e = await engine();
     try {
@@ -199,6 +226,31 @@ describe('what the Run dialog asks the engine (engine-api/1.11)', () => {
       // the start refuses for the same reasons, in the same words
       const start = await e.send(command('start', 'r1', startBody(c.base, [{ ...agent('write'), harness: 'pi' }], { place: { repo: 'demo', base: c.base, branch: 'flowbench/r' }, bindings: [{ capability: 'tracker', servers: ['jira'] }] })));
       expect(start.body).toMatchObject({ code: 'refused', message: `${problems.join(' ')} Then start the run again.` });
+    } finally {
+      await e.close();
+    }
+  });
+});
+
+describe('a stored build’s hooks never silently go unrun (ADR-0058, ADR-0046)', () => {
+  it('refuses a step whose agent’s hooks the build declares on a harness that runs no hooks in an engine run, at the check and at the start alike', async () => {
+    const c = clone();
+    const e = await engine({ clone: c });
+    try {
+      const steps = [{ ...agent('write'), harness: 'codex' }];
+      const plan = startBody(c.base, steps).plan;
+      const who = Object.values(plan.workflows).flatMap((w) => Object.values(w.steps)).flatMap((st) => (st.kind === 'agent' ? [st.agent] : []));
+      const reasons = async (hooked?: string[]) => ((await e.post('/v1/check', { repo: 'demo', plan, bindings: [], ...(hooked ? { hooked } : {}) })).body as { problems: string[] }).problems;
+      const without = await reasons();
+      expect(without.join(' ')).not.toContain('does not run hooks');
+      const hooks = await reasons(who);
+      const said = hooks.filter((x) => !without.includes(x));
+      expect(said).toEqual([expect.stringContaining('on codex, which does not run hooks in an engine run')]);
+      expect(said[0]).toContain('Publish the version again');
+      // a hooked agent on a harness that runs hooks is no reason
+      expect(await reasons(['someone-else'])).toEqual(without);
+      const start = await e.send(command('start', 'r1', startBody(c.base, steps, { place: { repo: 'demo', base: c.base, branch: 'flowbench/r' }, dress: { ...dress(), hooked: who } })));
+      expect(start.body).toMatchObject({ code: 'refused', message: `${hooks.join(' ')} Then start the run again.` });
     } finally {
       await e.close();
     }

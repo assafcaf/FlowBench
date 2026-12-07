@@ -19,6 +19,7 @@ import { choicesOf, cleanText, type Choice } from './present';
 import { FolderList } from './FileViewer';
 import { loadView, markAnswered } from './store';
 import { duration } from './words';
+import { usePending } from '../shell/pending';
 
 
 type Ev = { folder?: RunFile & { dir: true }; err?: string };
@@ -100,6 +101,8 @@ export function NeedsCard({
   /** False on every open card but the first: one primary per view. */ primary?: boolean;
   /** Talk about this: a side conversation that knows this item (absent: no link, e.g. the inbox). */ onTalk?: (item: NeedsItem) => void;
 }) {
+  // QA P16-3: while an update waits, a button that starts work says so instead of failing on click
+  const waiting = usePending();
   const v = cardView(item, now, primary, after);
   const [comment, setComment] = useState('');
   const { busy, err, setErr, run } = useServerAction();
@@ -264,7 +267,7 @@ export function NeedsCard({
           </Button>
         ) : (
           v.buttons.map((b) => (
-            <Button key={b.id} kind={kindOf(b)} className="x-ans" disabled={busy} onClick={() => void press(b)}>
+            <Button key={b.id} kind={kindOf(b)} className="x-ans" disabled={busy || (waiting !== undefined && b.id !== 'abandon')} {...(waiting !== undefined && b.id !== 'abandon' ? { title: waiting } : {})} onClick={() => void press(b)}>
               <span className="x-bl">{b.label}</span>
               {b.consequence ? <span className="x-c">{b.consequence}</span> : null}
             </Button>

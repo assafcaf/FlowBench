@@ -1,0 +1,1 @@
+`plan.compile` answers the version's `build` (its harness files and source hash) for the Registry to keep; `dress.*` and `install.*` take that `build` and dress it as it is once it hashes to the pin, compiling nothing (ADR-0058). A pin made before ADR-0058 is refused.

@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { checkRunPlan, type EffectInput, type EffectResult, type EngineEvent } from '@flowbench/contracts';
 import { Run, type WorkerCtx } from '@flowbench/engine';
-import { ROOT } from './helpers.js';
+import { ROOT, TASKS } from './helpers.js';
 
 /** fixtures/pad-like's compiled run plan: the plan of the example project the web tests open. */
 export const PAD_PLAN = join(ROOT, 'fixtures/pad-like/runplan.json');
@@ -30,8 +30,6 @@ export interface EngineRun {
   /** Waits until the workers have answered every effect they do not hold. */
   settle(): Promise<void>;
 }
-
-const TASKS = ['- T1: Add the theme tokens', '- T2: Wire the theme toggle', '- T3: Remember the choice'];
 
 /**
  * Starts a run of the pad-like plan, with workers that answer every effect at once (each output
@@ -57,7 +55,7 @@ export async function engineRun(o: { runId: string; project: string; version?: n
       case 'snapshot':
         return { kind: 'snapshot', hashes: hashes(i.paths) };
       case 'list':
-        return { kind: 'list', lines: TASKS };
+        return { kind: 'list', lines: [...TASKS] };
       case 'check':
         return { kind: 'check', passed: true, output: '' };
       case 'script':

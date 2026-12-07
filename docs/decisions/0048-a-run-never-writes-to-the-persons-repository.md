@@ -56,3 +56,10 @@ The platform owns the infrastructure; the person owns their repository. Writing 
     - pushes by remote name, by path and from a worktree;
     - a clone made before loses its remotes;
     - the mirror still works and moves nothing else.
+- **2026-12-07, amendment 4: Install harness (tech lead, part 2b).** A person who wants a version's harness in their repository, for Claude Code used directly, installs it; FlowBench still writes nothing to their working tree or to any branch of theirs.
+  - **What is installed is the installable harness** (compiler-spec §2): its tool servers in `.mcp.json`, its own name and hash, never compared with the version's pin. The pin only proves the version (`install.reads`, `install.plan`).
+  - **One commit of the person's on `flowbench/install-<project>-<workflow>-v<n>`,** by ids, made in the engine's clone and shown in their repository by the same mirror as a run's branch. The person is the author (as given, else their repository's git settings); FlowBench is the committer. They merge the branch when they want it.
+  - **Again is nothing.** The install plans from the branch's head once it exists, so the same harness makes no commit (`made: false`); a branch that moved since it was read is a conflict.
+  - **Bug n.** The lock names whose installed harness it is (`installed: {project, workflow, version}`). Another project's installed harness with the same name blocks the install instead of being taken for this one; another harness is never taken off by an install.
+  - **Proven** in `compiler/test/install.test.ts`, `engine-node/test/install.test.ts`, `engine-server/test/laydown.test.ts` and `stack/test/install.test.ts`.
+  - **Once merged, it is the person's.** An installed harness committed on a branch of theirs is their content from then on. A later run on that branch treats it like any other committed harness: the run's overlay replaces it in the run's checkout, out of git's sight, and never edits that commit.

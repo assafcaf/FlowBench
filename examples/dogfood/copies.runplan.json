@@ -51,7 +51,10 @@
               ".work/runs/{run}/topics.md"
             ],
             "checks": [],
-            "params": []
+            "params": [],
+            "again": {
+              "main.c5": "This is try {attempt}: Approve notes sent this step back with the person's words below.\n\nYour outputs so far:\n- topics (topics: one line per topic: `- <topic>`): `.work/runs/{run}/topics.md`, written by your try {wrote:0}"
+            }
           },
           "talksTo": []
         },
@@ -172,7 +175,10 @@
               ".work/runs/{run}/copies/{copy}/note.md"
             ],
             "checks": [],
-            "params": []
+            "params": [],
+            "again": {
+              "one.d4": "This is try {attempt}: Three sentences? sent this step back.\nSent back with:\n- fail (report: why the note check failed): `.work/runs/{run}/copies/{copy}/reports/check-{back}.md`, from its try {back}\n\nYour outputs so far:\n- note (note: a short note on one topic): `.work/runs/{run}/copies/{copy}/note.md`, written by your try {wrote:0}"
+            }
           },
           "talksTo": []
         },

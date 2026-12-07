@@ -25,6 +25,7 @@ import { DeleteDialog, RestartDialog } from './RunActions';
 import { UpdateDialog } from './RunUpdate';
 import { updateOffer } from './updateModel';
 import { useVersions, versionOf } from '../store/versions';
+import { BuildNote } from '../versions/VersionsPage';
 import { Workspace } from './Workspace';
 import { CommitWork } from './CommitWork';
 import { runName } from './history';
@@ -39,6 +40,7 @@ import { asRun } from '../store/names';
 import { RUN_STATE, agoWord, between, clock, runEnd, isFinished, size, tokensTitle, tokensWord } from './words';
 
 import './runs.css';
+import { usePending } from '../shell/pending';
 
 type Tab = 'transcript' | 'files';
 
@@ -155,6 +157,8 @@ function land(el: HTMLElement): void {
 }
 
 export function RunPage({ rid, item, review }: { rid: string; item?: string; review?: boolean }) {
+  // QA P16-3: while an update waits, a button that starts work says so instead of failing on click
+  const waiting = usePending();
   useEffect(() => {
     void loadView(rid);
     return () => closeView();
@@ -234,7 +238,7 @@ export function RunPage({ rid, item, review }: { rid: string; item?: string; rev
         <Icon name="stop" size={14} /> Stop
       </Button>
     ) : run.state === 'stopped' ? (
-      <Button kind="primary" disabled={busy} onClick={() => void act(() => resumeRun(rid), 'The run did not resume.')}>
+      <Button kind="primary" disabled={busy || waiting !== undefined} title={waiting} onClick={() => void act(() => resumeRun(rid), 'The run did not resume.')}>
         Resume
       </Button>
     ) : null;
@@ -257,7 +261,8 @@ export function RunPage({ rid, item, review }: { rid: string; item?: string; rev
   // The workspace needs the run's workflow (its graph): its saved version, else the definition the
   // run is pinned to (a run started from a workflow file has no saved version); without either the
   // page keeps the step list.
-  const pinnedRaw = ownVersion(run)?.doc ?? pinnedDoc;
+  const savedVersion = ownVersion(run);
+  const pinnedRaw = savedVersion?.doc ?? pinnedDoc;
   // every block named as the run's plan named it when it was compiled (ADR-0052), so the
   // workspace reads `name` and an old run keeps its names
   const doc = pinnedRaw ? asRun(pinnedRaw, run) : undefined;
@@ -314,6 +319,7 @@ export function RunPage({ rid, item, review }: { rid: string; item?: string; rev
                 v{pinned.version}
               </a>
             ) : null}
+            {savedVersion ? <BuildNote v={savedVersion} /> : null}
             {newer ? (
               <button type="button" className="fb-link x-newer" title={`v${newer.n} was saved after this run started. See what carries over before anything changes.`} onClick={() => setHist('update')}>
                 v{newer.n} available · Continue on it

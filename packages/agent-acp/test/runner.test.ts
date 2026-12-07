@@ -237,7 +237,7 @@ describe('an engine with an agent per harness (ADR-0043)', () => {
   const codex = AgentCommand.parse({
     command: 'codex-acp',
     args: ['-c', 'developer_instructions={role|json}', '-c', 'projects.{cwd|json}.trust_level="trusted"'],
-    env: { AGENT_NAME: '{agent}', FLOWBENCH_AGENT: '{agent}' },
+    env: { AGENT_NAME: '{agent}', FLOWBENCH_AGENT: '{agent}', FLOWBENCH_RUN: 'declared' },
     options: { mode: 'auto' },
   });
   const modes = { id: 'mode', name: 'Approval Preset', category: 'mode', type: 'select' as const, currentValue: 'read-only', options: [{ value: 'read-only', name: 'Read Only' }, { value: 'auto', name: 'Default' }] };
@@ -250,9 +250,9 @@ describe('an engine with an agent per harness (ADR-0043)', () => {
   it('starts the agent of the step\'s harness, its role file\'s text filled in, and sets the session as configured and as the step asks', async () => {
     const f = fake({ options: [modes, models, effort] });
     const end = await acpRunner(options(f, { agents: { codex } })).run(call(ctx(), { cwd: role, harness: 'codex', model: 'gpt-5.5', effort: 'high' }));
-    expect(f.log.launches[0]).toMatchObject({ command: 'codex-acp', args: ['-c', `developer_instructions=${JSON.stringify('You write "notes".\nShort ones.\n')}`, '-c', `projects.${JSON.stringify(role)}.trust_level="trusted"`], env: { HOME: '/home/x', AGENT_NAME: 'writer' } });
-    // no engine variable reaches the agent's process, whatever its command names (QA P15-5)
-    expect(Object.keys(f.log.launches[0]?.env ?? {}).filter((k) => k.startsWith('FLOWBENCH_'))).toEqual([]);
+    expect(f.log.launches[0]).toMatchObject({ command: 'codex-acp', args: ['-c', `developer_instructions=${JSON.stringify('You write "notes".\nShort ones.\n')}`, '-c', `projects.${JSON.stringify(role)}.trust_level="trusted"`], env: { HOME: '/home/x', AGENT_NAME: 'writer', FLOWBENCH_AGENT: 'writer' } });
+    // no engine variable reaches the agent's process but the adapter names its command declares (QA P15-5, WEB19)
+    expect(Object.keys(f.log.launches[0]?.env ?? {}).filter((k) => k.startsWith('FLOWBENCH_'))).toEqual(['FLOWBENCH_AGENT']);
     expect(f.log.sets).toEqual([{ configId: 'mode', value: 'auto' }, { configId: 'model', value: 'gpt-5.5' }, { configId: 'reasoning', value: 'high' }]);
     expect(end.model).toBe('gpt-5.5');
   });

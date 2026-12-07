@@ -17,12 +17,15 @@ import { ROOT, sourcesOf } from './graph.mjs';
 
 /** Edits come in bursts (a pull, a sync of several files): one restart after they settle. */
 export const SETTLE_MS = 300;
+/** How long a service has to end after SIGTERM, as `docker stop` gives it; then it is killed, and that is said as the bug it is. */
+export const STOP_GRACE_MS = 10_000;
 
 const say = (line) => process.stdout.write(`[dev] ${line}\n`);
 
 export async function devRun(entry, args = [], o = {}) {
   const root = o.root ?? ROOT;
   const settle = o.settleMs ?? SETTLE_MS;
+  const grace = o.graceMs ?? STOP_GRACE_MS;
   let child;
   let watchers = [];
   let files = new Set();
@@ -44,7 +47,14 @@ export async function devRun(entry, args = [], o = {}) {
       const it = child;
       child = undefined;
       if (it === undefined || it.exitCode !== null || it.signalCode !== null) return r();
-      it.once('exit', () => r());
+      const late = setTimeout(() => {
+        say(`${entry} did not end within ${String(grace / 1000)} s of SIGTERM, so it was killed: a service must end once it has stopped`);
+        it.kill('SIGKILL');
+      }, grace);
+      it.once('exit', () => {
+        clearTimeout(late);
+        r();
+      });
       it.kill('SIGTERM');
     });
   const watchGraph = async () => {

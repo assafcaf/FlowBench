@@ -277,7 +277,8 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
 
   // ADR-0046 §4: the machine is checked when the engine starts; screens and admit read it from here on
   machine.readiness({ fresh: true }).catch((e: unknown) => {
-    d.report('the first readiness check', e);
+    // a check the engine's own stop ended is no news
+    if (!machine.closed()) d.report('the first readiness check', e);
   });
   const agent = () => Promise.resolve({ target: harnessOf(cfg.agent), harnesses: [...machine.agents().keys()] });
   const server: Server = createServer(engineApi({ host, hub, idempotent, read: readRepo, check: (c) => startProblems(c.repo, c.plan, c.bindings), filesOf: async (runId) => {
@@ -322,6 +323,8 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
         server.closeAllConnections();
         await stopped;
         await host.close();
+        // its checks in flight end with it: an agent that does not answer must not keep the engine alive
+        machine.close();
         commands.close();
         store.close();
       })()),

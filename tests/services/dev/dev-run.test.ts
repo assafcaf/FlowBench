@@ -13,7 +13,7 @@ import { devRun as devRunJs } from '../../../docker/dev-run.mjs';
 import { ENTRIES as ENTRIES_JS, ROOT as ROOT_JS, sourcesOf as sourcesOfJs } from '../../../docker/graph.mjs';
 
 interface Run { files: () => Set<string>; close: () => Promise<void> }
-const devRun = devRunJs as (entry: string, args?: string[], o?: { root?: string; settleMs?: number }) => Promise<Run>;
+const devRun = devRunJs as (entry: string, args?: string[], o?: { root?: string; settleMs?: number; graceMs?: number }) => Promise<Run>;
 const sourcesOf = sourcesOfJs as (entry: string, root?: string) => Promise<string[]>;
 const ENTRIES = ENTRIES_JS as Record<string, string>;
 const ROOT = ROOT_JS as string;
@@ -79,4 +79,23 @@ describe('dev mode restarts a service when a file it is built from changes (QA P
       await run.close();
     }
   }, 90_000);
+
+  it('DEV3: a service that does not end after SIGTERM is killed after the grace, said as the bug it is, and started again', async () => {
+    const dir = join(TMP, 'stuck');
+    const log = join(TMP, 'stuck.log');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(log, '');
+    writeFileSync(join(dir, 'dep.ts'), 'export const value = 1;\n');
+    writeFileSync(join(dir, 'main.ts'), [`import { appendFileSync } from 'node:fs';`, `import { value } from './dep.ts';`, `appendFileSync(${JSON.stringify(log)}, \`started \${String(value)}\\n\`);`, `process.on('SIGTERM', () => undefined);`, 'setInterval(() => undefined, 60_000);', ''].join('\n'));
+    const starts = (): string[] => readFileSync(log, 'utf8').split('\n').filter((l) => l !== '');
+    const run = await devRun(join(dir, 'main.ts'), [], { root: ROOT, settleMs: 50, graceMs: 300 });
+    try {
+      await vi.waitFor(() => { expect(starts()).toEqual(['started 1']); }, { timeout: 15_000, interval: 50 });
+      rmSync(join(dir, 'dep.ts'));
+      writeFileSync(join(dir, 'dep.ts'), 'export const value = 2;\n');
+      await vi.waitFor(() => { expect(starts()).toEqual(['started 1', 'started 2']); }, { timeout: 15_000, interval: 50 });
+    } finally {
+      await run.close();
+    }
+  }, 60_000);
 });

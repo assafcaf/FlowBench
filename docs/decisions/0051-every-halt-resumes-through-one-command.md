@@ -27,6 +27,15 @@
 
 - **Fix the conflict path to pass the note**: fixes (h), leaves the next halt kind to forget it again.
 
+## Amendment 1 (2026-12-07): an unchanged output is delivered (QA P15-1)
+
+The engine counted an output as "not written" when its content equalled what the file held before the step, and exempted a try a loop sent back. A workflow's pass-through steps ("write the slices file out unchanged") then halted on every pass. That was the engine judging the workflow's design, the same mistake decision 5 corrected for empty files.
+
+1. **A declared output is delivered when its file exists at the end of the turn.** Whether its content changed is a fact, never a reason to halt. The unchanged-content rule is removed, and with it the loop-rerun exemption it needed.
+2. **The fact stays visible.** The step's row lists the outputs its last try left as they were (`StepRow.unchanged`): "unchanged since before this step", or "unchanged since try n" when an earlier try of a loop wrote the same content. The run page shows it next to the file. A workflow that needs a change declares it itself, with a check (a script or a pass/fail step).
+3. **A step that did nothing at all** still halts only when an output is missing, and then on the turn's plain facts (no tool calls, nothing written).
+4. **The question file (decision E3) keeps its rule.** It counts only when written anew, because it is an event, not an output: writing it says "I am asking now". A file left as it was after an answer or a Retry asks nothing, so the run cannot go round in circles. An output says what the step delivered; its presence is all the engine checks.
+
 ## Notes
 
 - **2026-12-06, a turn's stderr (#181).** A turn's result keeps the end of the agent process's stderr, and a halt after it shows that text. The capture is verified with a real child process in tests (`agent-acp/test/process.test.ts`). As of 2026-12-06 it is dormant on Claude Code, Codex and Pi: none of them writes to stderr and then finishes a turn (QA P12-1). It stays as harness-agnostic insurance, at no cost when empty.

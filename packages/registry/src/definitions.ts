@@ -9,6 +9,7 @@
  */
 import { DocHash, KeptBuild, Problem, REGISTRY_LIMITS, checkRunPlan, readAnswer, type WorkflowDocument } from '@flowbench/contracts';
 import { z } from 'zod';
+import { sentenceOf } from './problems.js';
 import type { Compiled } from './store.js';
 
 export interface Definitions {
@@ -50,8 +51,10 @@ export async function compileProven(definitions: Definitions, doc: WorkflowDocum
   const a = answer.value;
   if (!a.runnable) {
     const max = REGISTRY_LIMITS.problems;
-    if (a.problems.length <= max) return { compiled: { runnable: false, problems: a.problems } };
-    const [first, ...rest] = a.problems;
+    // the sentence alone, the rule as a field, whichever way the compiler wrote it
+    const first = sentenceOf(a.problems[0]);
+    const rest = a.problems.slice(1).map(sentenceOf);
+    if (a.problems.length <= max) return { compiled: { runnable: false, problems: [first, ...rest] } };
     return { compiled: { runnable: false, problems: [first, ...rest.slice(0, max - 2), { message: `And ${String(a.problems.length - (max - 1))} more problems.` }] } };
   }
   const plan = checkRunPlan(a.plan, doc.root);

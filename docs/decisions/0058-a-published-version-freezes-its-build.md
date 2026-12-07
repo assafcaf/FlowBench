@@ -2,7 +2,7 @@
 
 - **Status:** Proposed
 - **Date:** 2026-12-07
-- **Decided by:** proposed by the "Run without writing to the person's repository" thread on the tech lead's direction (QA P16-2, 2026-12-07), for the tech lead's review in assaf's name.
+- **Decided by:** proposed by the "Run without writing to the person's repository" thread on the tech lead's direction (QA P16-2, 2026-12-07). The tech lead approved it on 2026-12-07 with one change, to the one-time upgrade (item 4, below). The status is set by whoever holds that authority.
 - **Builds on:**
   - ADR-0048: a run never writes the person's repository.
   - ADR-0056: the engine lays the dress effects; the Gateway asks the Compiler.
@@ -70,14 +70,14 @@ Most of the tree, and so most of the hash, is plumbing. Plumbing is exactly what
 - In both cases the person's act is P7-2's **"Publish again as vN+1"**. PR B gives that refusal its reason-coded words and button, replacing today's "Set it up in Settings › Runs".
 - No other compiler or kit change refuses a published version.
 
-### 4. Existing versions: a one-time Registry upgrade
+### 4. Existing versions: a one-time Registry upgrade, recorded
 
-- Each version without a build is compiled once at upgrade with the current compiler.
-  - **The hash matches its recorded pin under the old definition (the whole tree):** its intent tree is stored, and the version is re-keyed to the intent hash.
-  - **It does not match:** the version is marked `republish: {reason: 'build-missing', recorded, compiler}`. The runs list and the version page say so, with the same "Publish again as vN+1" action.
-  - Nothing is guessed. A version is never silently re-pinned to what today's compiler makes.
-- The upgrade is idempotent and journaled like the store's other upgrades (`.bak` first). A version that is already marked is not compiled again.
-- **Expected outcome.** Versions published by kit 0.7.0 and compiler 0.1.0 rebuild. Older ones are marked. That is one republish per old version, once, instead of one per platform release.
+Old pins hashed plumbing, so today's compiler reproduces almost none of them. A republish would compile the same document with today's compiler anyway and get the same result, with only version noise. So the upgrade does the same thing once, in the open:
+
+- **Each version without a build** is built from its own frozen document with the current compiler. Its intent tree is stored and the version is re-pinned to the intent hash.
+- **The re-pin is recorded and shown.** The version keeps `rebuilt: {compiler, at, previous}`, where `previous` is its old pin. The version page and each of its runs say "Build recorded on <compiler> at upgrade, <date>". It is an honest, recorded re-pin, never a silent one.
+- **Only a document that no longer compiles** is marked `republish: {reason: 'build-missing', compiler, problems}`. The runs list and the version page say so, with P7-2's "Publish again as vN+1".
+- **Safe to run again.** The upgrade is journaled like the store's other upgrades, with a `.bak` first. A version that already has a build is left as it is.
 
 ### 5. Install harness (ADR-0048 amendment 4) follows
 
@@ -88,7 +88,7 @@ Most of the tree, and so most of the hash, is plumbing. Plumbing is exactly what
 ## Consequences
 
 - **Platform releases stop breaking published versions.** A compiler or kit release changes what new publishes build and what the engine lays as plumbing. It never changes a stored build or a pin.
-- **"Frozen" means frozen.** A run of v3 next month dresses exactly the intent files v3 was published with, even if a compiler fix would emit them differently today. A person who wants the fix publishes v4: the ordinary act, now explicit.
+- **"Frozen" means frozen, from the upgrade on.** A run of v3 next month dresses exactly the intent files v3 was published with, even if a compiler fix would emit them differently today. A person who wants the fix publishes v4: the ordinary act, now explicit.
 - **The Registry grows by one blob per distinct build.** Builds are small (KBs), and shared intent is stored once.
 - **Contract changes, each a change file:**
   - compiler: `dress.reads` and `dress.plan` take a `build`; a new `build.compile` answers intent and plumbing apart.
@@ -99,12 +99,13 @@ Most of the tree, and so most of the hash, is plumbing. Plumbing is exactly what
   - A compiler or kit version bump leaves every stored build passing Check.
   - A tampered build (files that do not hash to the pin) is refused.
   - A plan of another major is refused with `plan-format`.
-  - The upgrade keeps a reproducible version and marks one that is not.
+  - The upgrade records a build for every version that compiles, with its compiler and date, and marks only one that does not compile.
   - The inventory test: every emitted file is classed as intent or plumbing.
 
 ## Alternatives considered
 
 - **Keep recompiling, pin only the intent subset.** Smaller change: no stored builds. But a compiler change that alters an agent's emitted text, a permission's spelling, or a settings merge still breaks every version. The person still pays for platform work. Rejected: it narrows the blast radius and keeps the cause.
 - **Keep every compiler release and recompile each version with the compiler that published it.** This is reproducible, but the Gateway would have to load N compiler versions side by side, and a security fix in an old compiler could never reach old versions. Rejected: a stored build gives the same fidelity with one compiler.
-- **Re-pin silently at upgrade to what today's compiler makes.** Zero friction, but it breaks "a published version is frozen": a run could execute intent nobody published. Rejected; item 4 marks instead.
+- **Re-pin silently at upgrade to what today's compiler makes.** It breaks "a published version is frozen" without saying so. Rejected. Item 4 re-pins the same way, but records and shows it.
+- **Mark every version whose old pin today's compiler does not reproduce for republish.** That would be nearly every version, because old pins hashed plumbing. The republish would make the same build, with more work for the person. Rejected in review.
 - **Store the whole tree, plumbing included.** Simpler to build, but then a run of an old version would carry the old `fb.sh` and guards: plumbing pinned to the past, which is the opposite of the principle that the platform's behaviour depends only on the platform. Rejected.

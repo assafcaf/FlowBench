@@ -46,6 +46,13 @@ ADR-0060 (accepted 2026-12-07) adds live run controls: a run's own "at most N at
 - A grandchild that a step forks before the score is written keeps the step's starting score. The window is a few milliseconds, and the engine container's own limit still bounds it.
 - `availableMemory()` counts the page cache as used on some kernels, so the floor can hold a step a little early. Lowering the floor is the person's choice.
 
+## Alternatives considered
+
+- **Cap the fan-out in the workflow.** Refused: the fan-out is the workflow's intent, and the same workflow runs on machines of every size. How much a machine does is the platform's.
+- **Kill or pause running steps under pressure.** Refused: a step stopped mid-turn loses its work and repeats it. A step that has started runs to its end; only new starts wait.
+- **Fixed compose limits.** Refused: one number cannot suit a laptop and a server. The limits are worked out from what docker has, and the person can set them.
+- **A queue per run.** Refused: the machine is shared. One room for every run on the engine is the only place that sees the whole load, so the run controls of ADR-0060 plug into it.
+
 ## Tests
 
 - `engine/test/admission.test.ts`: a fan-out wider than the slots waits in order and completes; a memory wait; a closed run gives up its ticket.

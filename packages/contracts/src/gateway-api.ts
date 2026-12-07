@@ -13,7 +13,7 @@
  */
 import { z } from 'zod';
 import { Author, Binding, EngineCommands, RunPlace, StartRun } from './engine.js';
-import { RepoAt, RunCredential, RunId, RunSummary, type EngineCommandType } from './engine-api.js';
+import { KeptPick, KeptValue, RepoAt, RunCredential, RunId, RunPush, RunSummary, type EngineCommandType } from './engine-api.js';
 import { DressOptions } from './compiler.js';
 import { VERSIONS } from './versions.gen.js';
 
@@ -95,6 +95,8 @@ export const StartRequest = z.strictObject({
    * harness's version of the person's files that conflict with it (theirs stay on their branch).
    */
   dress: z.strictObject({ set: DressOptions.shape.set, replace: z.boolean().optional() }).optional(),
+  /** ADR-0048 amendment 5: the machine secret the person granted in the Run dialog for pushes to the run's origin, by name. Absent: none. */
+  push: z.strictObject({ secret: StartRun.shape.push.unwrap().shape.secret }).optional(),
 }).meta({ direction: 'command' });
 export type StartRequest = z.infer<typeof StartRequest>;
 
@@ -128,6 +130,12 @@ export const PreflightAnswer = z.strictObject({
   credentials: z.array(RunCredential).max(100).optional(),
   /** The run's repository as its host names it: what a server limited to it is limited to. */
   repository: z.string().min(1).max(300).optional(),
+  /** ADR-0048 amendment 5: where the run can push, and the secrets the person can grant for it. */
+  push: RunPush.optional(),
+  /** (P17-1) The plugin picked for each need at this project's last start on this repository: the Run dialog preselects it. */
+  picks: z.array(KeptPick).max(100).optional(),
+  /** (P17-1) Each repository setting's value at this project's last start on this repository: the Run dialog fills it in. */
+  values: z.array(KeptValue).max(500).optional(),
   /** The harness laid down on the run branch, and what it changes there. */
   dress: z
     .strictObject({

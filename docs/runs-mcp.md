@@ -32,7 +32,7 @@ Claude Code / Claude Desktop ──stdio──▶ flowbench-mcp ──HTTP (loca
 | `read_run_file` | Reads a file the run wrote (or lists a folder), in 30,000-character pages using `offset`. | read-only |
 | `stop_run` / `resume_run` | Stops the current turn, or carries on from where it stopped. | idempotent |
 | `restart_run` | Starts the run over from scratch as a new run, linked to the old one. | write |
-| `continue_run` | Continues an unfinished run on a newer version of its workflow (its project's newest saved version): a linked run that keeps the finished steps that still hold. `dryRun` lists each step as keep, again, new or gone; `keep` keeps a step that changed itself; `settings` as for `start_run`. See docs/runs-update.md. | write |
+| `continue_run` | Continues a run that is not running (stopped or ended) on a newer version of its workflow (its project's newest saved version): a linked run from its last commit that carries the finished steps that still hold (ADR-0059). `dryRun` lists each step as keep, again, new or gone; `rerun` runs kept steps again, and what follows; `settings` as for `start_run`. See docs/runs-update.md. | write |
 | `abandon_run` | Ends the run for good, with a reason. | destructive |
 
 A run can be named by its rid, its fb.sh run id or `#n`. Every answer is short JSON with a `next` hint.

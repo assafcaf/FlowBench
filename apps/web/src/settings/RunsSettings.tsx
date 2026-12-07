@@ -14,7 +14,8 @@ import { Icon } from '../ui/Icon';
 import { errorText } from '../server/http';
 import { when } from '../home/bits';
 import { runHref } from '../store/route';
-import { elsewhereLine, harnessRow, serverRow, readElsewhere, readReadiness, readSetup, removeSecret, resetHarness, saveHarness, saveSecret, type ElsewhereRun } from './machine';
+import { defineInLibrary } from '../library/Shared';
+import { elsewhereLine, forgetSignIn, harnessRow, serverRow, startSignIn, unlistedRows, readElsewhere, readReadiness, readSetup, removeSecret, resetHarness, saveHarness, saveSecret, type ElsewhereRun } from './machine';
 
 const UNREACHABLE = 'The engine does not answer. Check that FlowBench is running, then reload this page.';
 const KNOWN = ['claude', 'codex', 'pi'] as const;
@@ -141,6 +142,27 @@ export function RunsSettings() {
     setEditing(null);
     load(true);
   };
+  /**
+   * ADR-0057: the person consents in a tab of their own; the engine keeps the sign-in. The tab is
+   * opened on the click (a later open is blocked as a pop-up) and sent to the provider once the
+   * engine answers where.
+   */
+  const signIn = (server: string, def: (typeof servers)[number]['def']) => {
+    const tab = window.open('about:blank', '_blank');
+    if (tab !== null) tab.opener = null;
+    startSignIn(server, def, window.location.origin)
+      .then((to) => {
+        if (tab === null) setNote(`Your browser blocked the sign-in tab. Open it yourself: ${to}`);
+        else {
+          tab.location.href = to;
+          setNote('Approve FlowBench in the new tab, then press Check again here.');
+        }
+      })
+      .catch((e: unknown) => {
+        tab?.close();
+        setNote(`Not signed in: ${errorText(e, UNREACHABLE)}`);
+      });
+  };
 
   if (loaded.state !== 'ready')
     return (
@@ -151,6 +173,8 @@ export function RunsSettings() {
     );
 
   const { ready, setup } = loaded;
+  // P13-2: servers the engine defines and this project's Library does not (ADR-0047)
+  const unlisted = unlistedRows(ready, servers.map((x) => x.name));
   const defs = new Map(setup.harnesses.map((h) => [h.harness, h]));
   const absent = KNOWN.filter((h) => !defs.has(h));
   const setSecretNow = () => {
@@ -224,6 +248,7 @@ export function RunsSettings() {
         <ul className="x-dirs" aria-label="Tool servers">
           {servers.map((x) => {
             const row = serverRow(x, ready);
+            const signedInAt = row.signIn?.act === 'sign-out' ? row.signIn.url : undefined;
             return (
               <li key={row.server}>
                 <code>{row.server}</code>
@@ -243,11 +268,40 @@ export function RunsSettings() {
                   </span>
                 ) : null}
                 {row.note ? <span className="x-h">{row.note}</span> : null}
+                {row.signIn?.act === 'sign-in' ? (
+                  <Button small onClick={() => signIn(x.name, x.def)}>
+                    Sign in
+                  </Button>
+                ) : null}
+                {signedInAt !== undefined ? (
+                  <Button small onClick={() => void forgetSignIn(signedInAt).then(() => load(true)).catch((e: unknown) => setNote(`Not signed out: ${errorText(e, UNREACHABLE)}`))}>
+                    Sign out
+                  </Button>
+                ) : null}
               </li>
             );
           })}
         </ul>
       )}
+      {unlisted.length > 0 ? (
+        <ul className="x-dirs" aria-label="Tool servers only the engine defines">
+          {unlisted.map(({ def, ...u }) => (
+            <li key={u.server} data-unlisted={u.server}>
+              <code>{u.server}</code>
+              <span className="x-vendor">{u.transport} · only on the engine</span>
+              <Badge tone="failed">Not in the Library</Badge>
+              <span className="x-h">{u.message}</span>
+              {def ? (
+                <Button small onClick={() => void defineInLibrary(def)}>
+                  Define it in the Library
+                </Button>
+              ) : (
+                <span className="x-h">{u.todo}</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : null}
       <h4>Secrets</h4>
       <p className="x-h">Tool servers read these as {'${NAME}'}. They stay on the engine; FlowBench shows only that they are set. A run's agents act as each token, on all it reaches: use a fine-grained token limited to the repositories runs need.</p>
       <ul className="x-dirs" aria-label="Secrets">

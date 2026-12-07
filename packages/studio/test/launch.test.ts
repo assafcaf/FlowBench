@@ -202,6 +202,25 @@ describe('POST /runs/launch/plan', { timeout: 60_000 }, () => { // real compiles
     expect((await setup([d]).launcher.plan(body(d))).credentials).toBeUndefined();
   });
 
+  it('says where the run can push and starts with the push credential the person picked, only one the check offered (ADR-0048 amendment 5)', async () => {
+    const d = repo();
+    const push = { origin: 'https://github.com/acme/shop.git', host: 'https://github.com', secrets: [{ name: 'GH_PUSH' }, { name: 'GITHUB_TOKEN', reach: 'every repository its owner can reach' }] };
+    const { launcher, started } = setup([d], { answer: () => ({ push }) });
+    const p = await launcher.plan(body(d));
+    expect(p.push).toEqual(push);
+    await expect(launcher.launch({ token: p.token, inputs: { request: 'x' }, push: 'OTHER' })).rejects.toThrow('Pick the push credential from GH_PUSH, GITHUB_TOKEN.');
+    expect(await launcher.launch({ token: p.token, inputs: { request: 'x' }, push: 'GH_PUSH' })).toMatchObject({ ok: true });
+    expect(started[0]?.push).toEqual({ secret: 'GH_PUSH' });
+    // none picked: no grant, nothing filled in
+    const q = await launcher.plan(body(d));
+    expect(await launcher.launch({ token: q.token, inputs: { request: 'x' } })).toMatchObject({ ok: true });
+    expect(started[1]?.push).toBeUndefined();
+    // an origin git asks no credential for: nothing can be granted
+    const ssh = setup([d], { answer: () => ({ push: { origin: 'git@github.com:acme/shop.git', secrets: [] } }) });
+    const r = await ssh.launcher.plan(body(d));
+    await expect(ssh.launcher.launch({ token: r.token, inputs: { request: 'x' }, push: 'GH_PUSH' })).rejects.toThrow('This repository takes no push credential. Start without one.');
+  });
+
   it('checks the version against the machine\'s readiness, by the compiler\'s rules (ADR-0046)', async () => {
     const d = repo();
     const { runs, preflight, asked: preAsked } = setup([d]);
@@ -412,10 +431,72 @@ describe('POST /runs/launch', { timeout: 60_000 }, () => {
     const r = await launcher.launch({ token: p.token, inputs: { request: 'Tea.' }, settings: { use_tracker: 'linear' } });
     expect(r).toEqual({ ok: true, rid: 'run-10000000' });
     // the optional need the repo did not pick is left out; the picked plugin's servers, in its order
-    expect(started[0]?.bindings).toEqual([{ capability: 'tracker', servers: ['linear-mcp', 'linear-docs'] }]);
+    expect(started[0]?.bindings).toEqual([{ capability: 'tracker', servers: ['linear-mcp', 'linear-docs'], plugin: 'linear' }]);
     // the pick travels with the run: a config.env the dress makes holds it; the repository is not written
     expect(started[0]?.dress).toEqual({ set: { use_tracker: 'linear' } });
     expect(status(d)).toBe('');
+  });
+
+  it('offers again the plugin picked at the project\'s last start on this repository, and checks the run with it (P17-1)', async () => {
+    const doc = structuredClone(MINI) as unknown as { library: { plugins?: unknown[] }; workflows: Array<{ steps: Array<{ id: string; needs?: unknown[] }> }> };
+    doc.library.plugins = [
+      { name: 'jira', description: 'Jira issues', servers: [{ name: 'atlassian', transport: 'http', url: 'https://mcp.atlassian.com/v2/mcp' }], provides: ['tracker'] },
+      { name: 'linear', description: 'Linear issues', servers: [{ name: 'linear-mcp', transport: 'http', url: 'https://mcp.linear.app/mcp' }], provides: ['tracker'] },
+    ];
+    const write = doc.workflows[0]?.steps.find((x) => x.id === 'write');
+    if (!write) throw new Error('MINI has no write step');
+    write.needs = ['tracker'];
+    const d = repo();
+    // the engine keeps linear for p1 on this repository; and a plugin no longer in the Library is not offered
+    const { launcher, asked, started } = setup([d], { answer: () => ({ picks: [{ capability: 'tracker', plugin: 'linear' }, { capability: 'chat', plugin: 'slack' }] }) });
+    const p = await launcher.plan(body(d, doc as unknown as WorkflowFile));
+    expect(p.settings).toEqual([expect.objectContaining({ name: 'use_tracker', need: 'tracker', hint: 'linear' })]);
+    // asked once with what the repository picks (nothing), then again with the kept pick bound
+    expect(asked.map((a) => a.bindings)).toEqual([[], [{ capability: 'tracker', servers: ['linear-mcp'], plugin: 'linear' }]]);
+    const r = await launcher.launch({ token: p.token, inputs: { request: 'Tea.' }, settings: { use_tracker: 'linear' } });
+    expect(r.ok).toBe(true);
+    expect(started[0]?.bindings).toEqual([{ capability: 'tracker', servers: ['linear-mcp'], plugin: 'linear' }]);
+    // a kept pick that is no longer one of the choices is not offered, and the plan asks once
+    const gone = setup([d], { answer: () => ({ picks: [{ capability: 'tracker', plugin: 'asana' }] }) });
+    const q = await gone.launcher.plan(body(d, doc as unknown as WorkflowFile));
+    expect(q.settings?.[0]?.hint).toBeUndefined();
+    expect(gone.asked).toHaveLength(1);
+  });
+
+  it('fills in each setting as given at the project\'s last start here, and preselects nothing the person did not pick: never a guess from the repository (P17-1)', async () => {
+    const doc = structuredClone(MINI) as unknown as { params: unknown[]; harness: { version: string }; library: { plugins?: unknown[] }; workflows: Array<{ steps: Array<{ id: string; needs?: unknown[] }> }> };
+    doc.library.plugins = [
+      { name: 'github', description: 'GitHub issues', servers: [{ name: 'github', transport: 'http', url: 'https://api.githubcopilot.com/mcp/' }], provides: ['tracker'] },
+      { name: 'atlassian', description: 'Jira issues', servers: [{ name: 'atlassian', transport: 'http', url: 'https://mcp.atlassian.com/v2/mcp' }], provides: ['tracker'] },
+    ];
+    doc.params = [{ name: 'test_command', description: 'Runs the tests', scope: 'target' }];
+    doc.harness.version = '0.1.9';
+    const write = doc.workflows[0]?.steps.find((x) => x.id === 'write');
+    if (!write) throw new Error('MINI has no write step');
+    write.needs = ['tracker'];
+    // a repository on github.com that already points at the GitHub server: still not a pick
+    const d = repo();
+    sh(d, 'remote', 'add', 'origin', 'https://github.com/acme/app.git');
+    writeFileSync(join(d, '.mcp.json'), JSON.stringify({ mcpServers: { github: { type: 'http', url: 'https://api.githubcopilot.com/mcp/' } } }));
+    sh(d, 'add', '-A');
+    sh(d, 'commit', '-qm', 'mcp');
+    const fresh = setup([d]);
+    const p = await fresh.launcher.plan(body(d, doc as unknown as WorkflowFile));
+    expect(p.settings?.map((x) => [x.name, x.hint])).toEqual([
+      ['test_command', undefined],
+      ['use_tracker', undefined],
+    ]);
+    // the engine kept atlassian and the test command: both come back as given; a kept value never answers a need
+    const kept = setup([d], { answer: () => ({ picks: [{ capability: 'tracker', plugin: 'atlassian' }], values: [{ name: 'test_command', value: 'npm run gate' }, { name: 'use_tracker', value: 'github' }, { name: 'unasked', value: 'x' }] }) });
+    const q = await kept.launcher.plan(body(d, doc as unknown as WorkflowFile));
+    expect(q.settings?.map((x) => [x.name, x.hint])).toEqual([
+      ['test_command', 'npm run gate'],
+      ['use_tracker', 'atlassian'],
+    ]);
+    expect(kept.asked.at(-1)?.bindings).toEqual([{ capability: 'tracker', servers: ['atlassian'], plugin: 'atlassian' }]);
+    const r = await kept.launcher.launch({ token: q.token, inputs: { request: 'Tea.' }, settings: { test_command: 'npm run gate', use_tracker: 'atlassian' } });
+    expect(r.ok).toBe(true);
+    expect(kept.started[0]).toMatchObject({ params: { test_command: 'npm run gate', use_tracker: 'atlassian' }, bindings: [{ capability: 'tracker', servers: ['atlassian'], plugin: 'atlassian' }] });
   });
 
   it('starts on the engine from the commit the plan checked, and the repository stays as it was', async () => {
@@ -429,7 +510,7 @@ describe('POST /runs/launch', { timeout: 60_000 }, () => {
     expect(calls).toEqual([]);
 
     // the engine starts the published version, in this repository, from its commit, with the inputs
-    expect(started).toEqual([{ dir: d, project: 'p1', version: 4, inputs: { request: 'A note about tea.' }, params: {}, bindings: [], workflow: 'main', base: headOf(d) }]);
+    expect(started).toEqual([{ dir: d, project: 'p1', version: 4, baseRef: 'main', inputs: { request: 'A note about tea.' }, params: {}, bindings: [], workflow: 'main', base: headOf(d) }]);
 
     // launch events in stage order, each stage ending done
     const ls = events.filter((e): e is Extract<RunEvent, { type: 'launch' }> => e.type === 'launch' && e.token === p.token);

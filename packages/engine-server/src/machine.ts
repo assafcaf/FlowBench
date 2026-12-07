@@ -13,15 +13,69 @@
 import { chmodSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import Database from 'better-sqlite3';
-import { SetupHarness, tokenReach, usesRepository, type HarnessReadiness, type MachineReadiness, type PlanServer, type ProgramReadiness, type ReadinessAsk, type SecretReadiness, type ServerFacts, type SetupView, type ToolServerCheck } from '@flowbench/contracts';
+import { z } from 'zod';
+import { KeptPick, KeptValue, needKey, SetupHarness, TOKEN_SHAPES, tokenReach, usesRepository, type HarnessReadiness, type MachineReadiness, type PlanServer, type ProgramReadiness, type ReadinessAsk, type SecretReadiness, type ServerFacts, type SetupView, type ToolServerCheck } from '@flowbench/contracts';
 import { join } from 'node:path';
-import { AgentCommand, agentEnv, agentsByHarness, asPlanServer, checkServer, envRefsOf, fillEnv, fillParams, findProgram, harnessOf, probeHarness, serverFacts, specOf, spawnAgent, ToolChecks, type AgentCommands, type MachineSetup, type Probed, type ServerDefs, type ToolCheck, type ToolServerSpec } from '@flowbench/agent-acp';
+import { AgentCommand, SignIns, agentEnv, agentsByHarness, asPlanServer, checkServer, envRefsOf, fillEnv, fillParams, findProgram, harnessOf, probeHarness, serverFacts, specOf, spawnAgent, ToolChecks, type AgentCommands, type MachineSetup, type Probed, type ServerDefs, type ToolCheck, type ToolServerSpec, type KeptToken, type SignInEvent, type SignInStore } from '@flowbench/agent-acp';
 import type { EngineConfig } from './config.js';
 
 const SCHEMA_VERSION = '1';
 
+/** P17-1's one-time fix: the picks and setting values of runs started before the engine kept them. */
+export const SEED_PICKS = 'seed-picks';
+
+/** What a run's first line holds that a pick is read from. */
+const Started = z.looseObject({
+  project: z.string().min(1),
+  place: z.looseObject({ repo: z.string().min(1) }),
+  bindings: z.array(z.looseObject({ capability: z.string().min(1), plugin: z.string().min(1).optional() })),
+  params: z.record(z.string(), z.string()),
+  secrets: z.record(z.string(), z.string()).optional(),
+  plan: z.unknown().optional(),
+});
+
+/** What a plan holds that says which params are secret: each step's brief params (only agent steps have a brief). */
+const PlanParams = z.looseObject({ workflows: z.record(z.string(), z.looseObject({ steps: z.record(z.string(), z.looseObject({ brief: z.looseObject({ params: z.array(z.looseObject({ name: z.string(), secret: z.boolean().optional() })) }).optional() })) })) });
+
+/** A kept token as the store holds it (agent-acp `KeptToken`). */
+const StoredToken = z.strictObject({ url: z.string(), issuer: z.string(), redirectUri: z.string(), access: z.string(), refresh: z.string().exactOptional(), expiresAt: z.number().exactOptional(), lapsed: z.boolean().exactOptional() });
+
+/** A value that names a `${NAME}` slot: a secret's place, never a setting's own value. */
+const NAMES_SECRET = /\$\{[A-Za-z_][A-Za-z0-9_]*(:-[^}]*)?\}/;
+
+/**
+ * A start's params the Run dialog could offer again (`KeptValue`), and, by name only, the ones
+ * not kept because they are or name a secret: a param the plan marks secret or the start gives as
+ * a secret (`secret`), a value naming a `${NAME}` slot, or a value shaped like a credential
+ * (`TOKEN_SHAPES`). A value that is not one line of at most 1000 characters is not kept either.
+ */
+export function keptValues(params: Readonly<Record<string, string>>, secret: ReadonlySet<string>): { values: KeptValue[]; secrets: string[] } {
+  const values: KeptValue[] = [];
+  const secrets: string[] = [];
+  for (const [name, value] of Object.entries(params)) {
+    if (secret.has(name) || NAMES_SECRET.test(value) || TOKEN_SHAPES.some((t) => t.pattern.test(value))) {
+      secrets.push(name);
+      continue;
+    }
+    const v = KeptValue.safeParse({ name, value });
+    if (v.success) values.push(v.data);
+  }
+  return { values, secrets };
+}
+
+/**
+ * The names a start holds as secrets: the params its plan's agent steps mark secret, and the ones
+ * it gives as secrets. A plan this cannot read marks none; the value checks of `keptValues` still hold.
+ */
+export function secretNames(plan: unknown, secrets: Readonly<Record<string, string>> = {}): Set<string> {
+  const out = new Set(Object.keys(secrets));
+  const p = PlanParams.safeParse(plan);
+  if (p.success) for (const w of Object.values(p.data.workflows)) for (const st of Object.values(w.steps)) for (const x of st.brief?.params ?? []) if (x.secret === true) out.add(x.name);
+  return out;
+}
+
 /** The store of what this machine is set up with: one row per harness, one per secret. */
-export class SetupStore {
+export class SetupStore implements SignInStore {
   private readonly db: Database.Database;
 
   constructor(path: string, posix: boolean) {
@@ -36,6 +90,10 @@ export class SetupStore {
         INSERT OR IGNORE INTO meta (k, v) VALUES ('schema', '${SCHEMA_VERSION}');
         CREATE TABLE IF NOT EXISTS harnesses (harness TEXT PRIMARY KEY, def TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS secrets (name TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS picks (project TEXT NOT NULL, repo TEXT NOT NULL, capability TEXT NOT NULL, plugin TEXT NOT NULL, PRIMARY KEY (project, repo, capability));
+        CREATE TABLE IF NOT EXISTS oauth_clients (issuer TEXT NOT NULL, redirect TEXT NOT NULL, client TEXT NOT NULL, PRIMARY KEY (issuer, redirect));
+        CREATE TABLE IF NOT EXISTS oauth_tokens (url TEXT PRIMARY KEY, token TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS kept_values (project TEXT NOT NULL, repo TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (project, repo, name));
       `))();
       const v = (this.db.prepare("SELECT v FROM meta WHERE k = 'schema'").get() as { v: string } | undefined)?.v;
       if (v !== SCHEMA_VERSION) throw new Error(`The setup store ${path} has schema ${String(v)}; this engine reads schema ${SCHEMA_VERSION}.`);
@@ -76,6 +134,67 @@ export class SetupStore {
     return this.db.prepare('DELETE FROM secrets WHERE name = ?').run(name).changes > 0;
   }
 
+  /** (P17-1) The plugin picked for each need of `project` on the repository `repo`, by capability. */
+  picks(project: string, repo: string): KeptPick[] {
+    return z.array(KeptPick).parse(this.db.prepare('SELECT capability, plugin FROM picks WHERE project = ? AND repo = ? ORDER BY capability').all(project, repo));
+  }
+
+  /** Whether the one-time fix `fix` was done on this store. */
+  fixDone(fix: string): boolean {
+    return this.db.prepare('SELECT 1 FROM meta WHERE k = ?').get(`fix:${fix}`) !== undefined;
+  }
+
+  /** Records the one-time fix `fix` as done, with what it did. */
+  markFixDone(fix: string, record: string): void {
+    this.db.prepare('INSERT OR IGNORE INTO meta (k, v) VALUES (?, ?)').run(`fix:${fix}`, record);
+  }
+
+  /** Keeps each pick, replacing the one kept for the same need; a need not picked now keeps its earlier pick. */
+  putPicks(project: string, repo: string, picks: readonly KeptPick[]): void {
+    const put = this.db.prepare('INSERT INTO picks (project, repo, capability, plugin) VALUES (?, ?, ?, ?) ON CONFLICT(project, repo, capability) DO UPDATE SET plugin = excluded.plugin');
+    this.db.transaction(() => {
+      for (const p of picks) put.run(project, repo, p.capability, p.plugin);
+    })();
+  }
+
+  /** (P17-1) Each repository setting's value at `project`'s last start on the repository `repo`, by name. */
+  values(project: string, repo: string): KeptValue[] {
+    return z.array(KeptValue).parse(this.db.prepare('SELECT name, value FROM kept_values WHERE project = ? AND repo = ? ORDER BY name').all(project, repo));
+  }
+
+  /** Keeps each value, replacing the one kept under the same name; a setting not given now keeps its earlier value. */
+  putValues(project: string, repo: string, values: readonly KeptValue[]): void {
+    const put = this.db.prepare('INSERT INTO kept_values (project, repo, name, value) VALUES (?, ?, ?, ?) ON CONFLICT(project, repo, name) DO UPDATE SET value = excluded.value');
+    this.db.transaction(() => {
+      for (const v of values) put.run(project, repo, v.name, v.value);
+    })();
+  }
+
+  /** (ADR-0057) The OAuth client registered with `issuer` for `redirectUri`, as registered (JSON). */
+  client(issuer: string, redirectUri: string): string | undefined {
+    return z.object({ client: z.string() }).optional().parse(this.db.prepare('SELECT client FROM oauth_clients WHERE issuer = ? AND redirect = ?').get(issuer, redirectUri))?.client;
+  }
+
+  putClient(issuer: string, redirectUri: string, client: string): void {
+    this.db.prepare('INSERT INTO oauth_clients (issuer, redirect, client) VALUES (?, ?, ?) ON CONFLICT(issuer, redirect) DO UPDATE SET client = excluded.client').run(issuer, redirectUri, client);
+  }
+
+  /** (ADR-0057) The token kept for a server's address: a secret, kept as secrets are (0600 store), never read back out of the engine. */
+  token(url: string): KeptToken | undefined {
+    const row = z.object({ token: z.string() }).optional().parse(this.db.prepare('SELECT token FROM oauth_tokens WHERE url = ?').get(url));
+    if (row === undefined) return undefined;
+    const t = StoredToken.safeParse(JSON.parse(row.token));
+    return t.success ? t.data : undefined;
+  }
+
+  putToken(t: KeptToken): void {
+    this.db.prepare('INSERT INTO oauth_tokens (url, token) VALUES (?, ?) ON CONFLICT(url) DO UPDATE SET token = excluded.token').run(t.url, JSON.stringify(t));
+  }
+
+  forgetToken(url: string): boolean {
+    return this.db.prepare('DELETE FROM oauth_tokens WHERE url = ?').run(url).changes > 0;
+  }
+
   close(): void {
     this.db.close();
   }
@@ -110,16 +229,60 @@ export interface MachineOptions {
   /** An empty folder of its own the checks start agents in. */
   cwd: string;
   now: () => string;
+  /** (ADR-0057) What happened to an OAuth sign-in, for the engine's log; never a token. */
+  signInEvent?: (e: SignInEvent) => void;
+  /** (ADR-0057) How the engine reaches authorization servers (tests answer them). */
+  fetchFn?: ConstructorParameters<typeof SignIns>[0]['fetchFn'];
+  /** (ADR-0057) The clock of sign-ins, in ms (tests fix it). */
+  nowMs?: () => number;
+  /** (ADR-0057) The `state` of a new sign-in (tests fix it). */
+  signInState?: () => string;
 }
 
 /** The machine as the engine knows it: its setup (the runner reads it each turn) and its readiness. */
 export class Machine implements MachineSetup {
   private readonly checked = new Map<string, HarnessReadiness>();
   private readonly checking = new Map<string, Promise<HarnessReadiness>>();
+  private storeClosed = false;
+  /** Readiness answers in flight, each settled either way: `stop` waits for them. */
+  private readonly answering = new Set<Promise<void>>();
   /** Aborted by `close`: ends the checks in flight. */
   private readonly stopping = new AbortController();
 
-  constructor(private readonly o: MachineOptions) {}
+  /** (ADR-0057) The OAuth sign-ins of remote tool servers, kept in the setup store. */
+  private readonly signIns: SignIns;
+
+  constructor(private readonly o: MachineOptions) {
+    const fetchFn = o.fetchFn;
+    const state = o.signInState;
+    this.signIns = new SignIns({ store: o.store, now: o.nowMs ?? (() => Date.now()), event: o.signInEvent ?? (() => undefined), ...(fetchFn !== undefined ? { fetchFn } : {}), ...(state !== undefined ? { state } : {}) });
+  }
+
+  /** (ADR-0057) The definition a server is used with: the machine's own by name, else the one asked about. */
+  private defOf(server: string, def: PlanServer): PlanServer {
+    const own = this.o.defs?.[server];
+    return own !== undefined ? asPlanServer(own) : def;
+  }
+
+  /** (ADR-0057) Starts a sign-in to `server`; answers the address the person opens. */
+  startSignIn(server: string, def: PlanServer, redirectUri: string): Promise<string> {
+    return this.signIns.start(server, this.defOf(server, def), redirectUri);
+  }
+
+  /** (ADR-0057) Finishes a sign-in from the browser's return. */
+  finishSignIn(r: { state: string; code?: string | undefined; iss?: string | undefined; error?: string | undefined }): Promise<{ server: string; url: string }> {
+    return this.signIns.finish(r);
+  }
+
+  /** (ADR-0057) Forgets the sign-in kept for a server's address. */
+  forgetSignIn(url: string): boolean {
+    return this.signIns.forget(url);
+  }
+
+  /** (ADR-0057) A server as a step is given it, with the engine's token for its address where it has one. */
+  signedIn(spec: ToolServerSpec): Promise<ToolServerSpec> {
+    return this.signIns.withToken(spec);
+  }
 
   /** The agents by harness, the default first: the environment's, each replaced or joined by the store's. */
   agents(): ReadonlyMap<string, AgentCommand> {
@@ -168,18 +331,84 @@ export class Machine implements MachineSetup {
     return this.o.store.removeSecret(name);
   }
 
+  /** (P17-1) The plugins the person picked for `project`'s needs on `repo`, at its last start there. */
+  picks(project: string, repo: string): KeptPick[] {
+    return this.o.store.picks(project, repo);
+  }
+
+  /** (P17-1) Keeps the plugin of each binding that names one: the person's pick, offered again at the next start. */
+  keepPicks(project: string, repo: string, bindings: readonly { capability: string; plugin?: string | undefined }[]): void {
+    this.o.store.putPicks(project, repo, bindings.flatMap((b) => (b.plugin === undefined ? [] : [{ capability: b.capability, plugin: b.plugin }])));
+  }
+
+  /** (P17-1) Each repository setting's value at `project`'s last start on `repo`. */
+  values(project: string, repo: string): KeptValue[] {
+    return this.o.store.values(project, repo);
+  }
+
   /**
-   * Ends every check in flight (its agent process with it), then closes the store. A stopping engine
-   * never waits on a check's deadline: an agent that does not answer would keep it alive for as long.
+   * (P17-1) Keeps each of a start's repository settings (its params) that the Run dialog could
+   * offer again: one line, at most 1000 characters, not empty, and never a secret (`keptValues`).
+   * An empty one keeps the earlier value. Answers the names it did not keep as secrets.
    */
-  /** Whether `close` ran. */
+  keepValues(project: string, repo: string, params: Readonly<Record<string, string>>, secret: ReadonlySet<string>): string[] {
+    const { values, secrets } = keptValues(params, secret);
+    this.o.store.putValues(project, repo, values);
+    return secrets;
+  }
+
+  /**
+   * (P17-1) Once per store: the picks and setting values of starts made before the engine kept
+   * them, read from the runs that used them (each run's `RunStarted`, oldest first, so the newest
+   * start's stays). A binding names its plugin from now on; an older one is read from the run's
+   * `use_<need>` setting. Answers how many picks and values it kept.
+   */
+  async seedPicks(starts: () => Promise<unknown[]>): Promise<{ picks: number; values: number }> {
+    const s = this.o.store;
+    const kept = { picks: 0, values: 0 };
+    if (s.fixDone(SEED_PICKS)) return kept;
+    for (const raw of await starts()) {
+      const r = Started.safeParse(raw);
+      if (!r.success) continue; // not a start the engine can read a pick from: nothing to carry
+      const { project, place, bindings, params, plan, secrets } = r.data;
+      const picks = bindings.flatMap((b) => {
+        const plugin = (b.plugin ?? params[needKey(b.capability)] ?? '').trim();
+        return plugin === '' ? [] : [{ capability: b.capability, plugin }];
+      });
+      const { values } = keptValues(params, secretNames(plan, secrets));
+      s.putPicks(project, place.repo, picks);
+      s.putValues(project, place.repo, values);
+      kept.picks += picks.length;
+      kept.values += values.length;
+    }
+    s.markFixDone(SEED_PICKS, JSON.stringify(kept));
+    return kept;
+  }
+
+  /** Whether `close` (or `stop`) ran. */
   closed(): boolean {
     return this.stopping.signal.aborted;
   }
 
-  close(): void {
-    if (this.stopping.signal.aborted) return;
+  /**
+   * Ends every check in flight and waits until their agent processes have exited and every
+   * readiness answer that asked them is done (each bounded by
+   * the connection's own exit wait, never a check's deadline), then closes the store. On Windows a
+   * process holds its working folder (`readiness/`) until it exits, so the engine's data folder can
+   * be removed or reused only after this.
+   */
+  async stop(): Promise<void> {
+    const inFlight = [...this.checking.values(), ...this.answering];
     this.stopping.abort();
+    await Promise.allSettled(inFlight);
+    this.close();
+  }
+
+  /** Ends every check in flight (its agent process with it) without waiting, then closes the store. */
+  close(): void {
+    this.stopping.abort();
+    if (this.storeClosed) return;
+    this.storeClosed = true;
     this.o.store.close();
   }
 
@@ -201,9 +430,22 @@ export class Machine implements MachineSetup {
   /**
    * The machine's readiness. Every harness is answered from its last check, unless `fresh` or
    * named in `harnesses` (checked now) or never checked; the secrets and programs asked, those of
-   * the machine's own servers, and the secrets the store holds, are answered now.
+   * the machine's own servers, and the secrets the store holds, are answered now. `stop` waits for
+   * every readiness answer in flight.
    */
-  async readiness(ask: Partial<ReadinessAsk> = {}): Promise<MachineReadiness> {
+  readiness(ask: Partial<ReadinessAsk> = {}): Promise<MachineReadiness> {
+    if (this.stopping.signal.aborted) return Promise.reject(new Error('The engine is stopping.'));
+    const p = this.readinessNow(ask);
+    const tracked = p.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.answering.add(tracked);
+    void tracked.then(() => this.answering.delete(tracked));
+    return p;
+  }
+
+  private async readinessNow(ask: Partial<ReadinessAsk>): Promise<MachineReadiness> {
     mkdirSync(this.o.cwd, { recursive: true });
     const harnesses = await Promise.all(
       [...this.agents()].map(([h, a]) => {
@@ -235,8 +477,7 @@ export class Machine implements MachineSetup {
    */
   private async toolCheck(server: string, def: PlanServer, check: 'kept' | 'due' | 'now'): Promise<ToolServerCheck> {
     const tools = this.o.tools;
-    const own = this.o.defs?.[server];
-    const used = own !== undefined ? asPlanServer(own) : def;
+    const used = this.defOf(server, def);
     // ADR-0047 amendment 1: a server limited to a run's repository has no repository until a run gives it one
     if (usesRepository(used)) return { server, state: 'unchecked', reason: "it is limited to each run's repository, so the step that needs it checks it" };
     let spec: ToolServerSpec;
@@ -245,8 +486,12 @@ export class Machine implements MachineSetup {
     } catch (e) {
       return { server, state: 'unchecked', reason: `it is checked before the step that needs it: ${e instanceof Error ? e.message : String(e)}` };
     }
+    // ADR-0057: checked as a step is given it, with the engine's token where it has one
+    spec = await this.signIns.withToken(spec);
     const kept = check === 'kept' ? tools.keptFor(spec) : await tools.check(spec, check === 'now');
-    return kept === undefined ? { server, state: 'unchecked', reason: 'not checked yet: press Check' } : checkView(server, kept);
+    const signIn = this.signIns.view(used, kept?.state === 'needs-sign-in');
+    const view: ToolServerCheck = kept === undefined ? { server, state: 'unchecked', reason: 'not checked yet: press Check' } : checkView(server, kept);
+    return signIn === undefined ? view : { ...view, signIn };
   }
 
   /** Whether a server, as a step is given it, can serve: the runner's check before a turn (P7-3). */
@@ -263,7 +508,7 @@ export class Machine implements MachineSetup {
  * The machine of a real engine: its store in the data folder, its agents checked with real
  * processes (agent-acp `probeHarness`), its programs looked up on `PATH`.
  */
-export function machineOf(cfg: Pick<EngineConfig, 'dataDir' | 'agent' | 'agents' | 'servers'>, env: Readonly<Record<string, string | undefined>>, platform: NodeJS.Platform): Machine {
+export function machineOf(cfg: Pick<EngineConfig, 'dataDir' | 'agent' | 'agents' | 'servers'>, env: Readonly<Record<string, string | undefined>>, platform: NodeJS.Platform, signInEvent?: (e: SignInEvent) => void): Machine {
   const found = async (command: string): Promise<boolean> => (await findProgram(command, env, platform)) !== undefined;
   return new Machine({
     agent: cfg.agent,
@@ -277,6 +522,7 @@ export function machineOf(cfg: Pick<EngineConfig, 'dataDir' | 'agent' | 'agents'
     programFound: found,
     cwd: join(cfg.dataDir, 'readiness'),
     now: () => new Date().toISOString(),
+    ...(signInEvent !== undefined ? { signInEvent } : {}),
   });
 }
 

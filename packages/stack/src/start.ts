@@ -47,15 +47,19 @@ export interface StartSpec {
   inputs: Record<string, string>;
   params: Record<string, string>;
   /** START6: the capabilities the run's steps need, bound to the servers of the plugins the repo picked. */
-  bindings: Array<{ capability: string; servers: string[] }>;
+  bindings: Array<{ capability: string; servers: string[]; plugin?: string }>;
   /** START5: the workflow to start (a root one); the version's root when none is named. */
   workflow?: string;
   /** The commit the run starts from (the one the plan checked); the folder's HEAD when absent. */
   base?: string;
+  /** The branch `base` is the head of, as the launch found it (run.env `base_branch`); none when the run starts from a commit (ADR-0059). */
+  baseRef?: string;
   /** gateway/1.8: how the harness is laid on the run's branch (settings for a config.env it makes; replace conflicting files). */
   dress?: { set?: Record<string, string>; replace?: boolean };
   /** START4: continue `run`, carrying `carry` (instances done there, their work at `commit`, which the engine merges onto the run's branch). */
   continues?: { run: string; commit: string; carry: string[] };
+  /** ADR-0048 amendment 5: the machine secret the person granted for pushes to the run's origin, by name. */
+  push?: { secret: string };
 }
 
 /** `FLOWBENCH_ENGINE_REPOS`, proven: a JSON object of names to absolute paths. */
@@ -134,8 +138,10 @@ export function engineStart(o: StartOptions): (s: StartSpec) => Promise<string> 
     // ADR-0048: the run starts from the folder's commit now, or, continuing another run, from that
     // run's work (its branch's head, in the engine's clone); the engine lays the harness over it
     const base = c !== undefined ? c.commit : (s.base ?? (await head(s.dir)));
-    // the branch the base was taken from (run.env base=, as the harness contract says), for scripts
-    const baseRef = await branchOf(s.dir);
+    // the branch the base is the head of (run.env base_branch=, fb.sh base --branch), for scripts: as the
+    // launch found it; the folder's own only when the start names no commit. A run that continues
+    // another, or starts from a past run's work, starts from a commit and names none (ADR-0059)
+    const baseRef = c !== undefined ? undefined : (s.baseRef ?? (s.base === undefined ? await branchOf(s.dir) : undefined));
     const key = o.key();
     const body = {
       project: s.project,
@@ -147,6 +153,7 @@ export function engineStart(o: StartOptions): (s: StartSpec) => Promise<string> 
       ...(s.workflow !== undefined ? { workflow: s.workflow } : {}),
       ...(c ? { continues: { run: c.run, commit: c.commit, carry: c.carry } } : {}),
       ...(s.dress !== undefined ? { dress: s.dress } : {}),
+      ...(s.push !== undefined ? { push: s.push } : {}),
     };
     return (await ask((client) => client.start(key, body))).runId;
   };
@@ -165,7 +172,7 @@ export interface PreflightSpec {
   version: number;
   workflow?: string;
   at: string;
-  bindings: Array<{ capability: string; servers: string[] }>;
+  bindings: Array<{ capability: string; servers: string[]; plugin?: string }>;
   dress?: { set?: Record<string, string>; replace?: boolean };
 }
 

@@ -32,6 +32,8 @@ export interface NodeWorkersOptions {
    * an integration, the end's reading and the person's commit). A failure fails that effect, named.
    */
   mirror?: () => Promise<void>;
+  /** Secrets no agent of the run inherits from the machine, by name (ADR-0048 amendment 5: its push credential, which only git is given). */
+  withheld?: readonly string[];
 }
 
 export function nodeWorkers(o: NodeWorkersOptions): Workers & { workspace: Workspace } {
@@ -66,7 +68,7 @@ export function nodeWorkers(o: NodeWorkersOptions): Workers & { workspace: Works
               ctx.onMessage(take);
             },
           };
-          return runTurn(ws, o.runner, e, own)
+          return runTurn(ws, o.runner, e, own, o.withheld)
             .finally(() => takes.delete(e.inst))
             .then(async (r) => {
               // ADR-0049 amendment 2: FlowBench's run files on the branch it worked on are named with its result, so its own step halts

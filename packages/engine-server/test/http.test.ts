@@ -1,8 +1,8 @@
-import { ENGINE_API_CONTRACT, ENGINE_API_LIMITS, ENGINE_CONTRACT, checkEvent, type EngineEvent, type StartRunInput } from '@flowbench/contracts';
+import { ENGINE_API_CONTRACT, ENGINE_API_LIMITS, ENGINE_CONTRACT, OAUTH_CALLBACK_PATH, checkEvent, type EngineEvent, type StartRunInput } from '@flowbench/contracts';
 import type { TurnCall } from '@flowbench/engine-node';
 import { existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { TOKEN, agent, clone, command, engine, placeOf, settled, sh, startBody, testTools, writingRunner } from './support.js';
+import { TOKEN, agent, clone, command, engine, infos, oauthProvider, placeOf, settled, sh, startBody, testTools, writingRunner } from './support.js';
 
 const types = (events: unknown): string[] =>
   (events as unknown[]).map((l) => {
@@ -12,6 +12,30 @@ const types = (events: unknown): string[] =>
   });
 
 describe('the engine over HTTP', () => {
+  it('signs a remote tool server in: starts, takes the return once, refuses what it did not start, and forgets (ADR-0057, ES29e)', async () => {
+    const e = await engine({ signInFetch: oauthProvider() });
+    try {
+      const def = { transport: 'http', url: 'https://mcp.tracker.example/mcp', headers: {} };
+      const redirectUri = `http://127.0.0.1:5180/__flowbench/gateway${OAUTH_CALLBACK_PATH}`;
+      const started = await e.post('/v1/oauth/start', { server: 'tracker', def, redirectUri });
+      expect(started.status).toBe(200);
+      const at = new URL((started.body as { authorizationUrl: string }).authorizationUrl);
+      expect(at.origin + at.pathname).toBe('https://mcp.tracker.example/authorize');
+      const state = at.searchParams.get('state') ?? '';
+      expect(await e.post('/v1/oauth/callback', { state, code: 'good-code' })).toEqual({ status: 200, body: { server: 'tracker', url: 'https://mcp.tracker.example/mcp' } });
+      // a state is used once
+      expect(await e.post('/v1/oauth/callback', { state, code: 'good-code' })).toMatchObject({ body: { code: 'refused' } });
+      expect((await e.post('/v1/oauth/callback', { code: 'x' })).status).toBe(400);
+      expect((await e.post('/v1/oauth/start', { server: 'tracker', def, redirectUri: 'http://evil.example/cb' })).status).toBe(400);
+      expect(await e.post('/v1/oauth/start', { server: 'tracker', def: { ...def, url: 'https://elsewhere.example/mcp' }, redirectUri })).toMatchObject({ body: { code: 'refused' } });
+      expect(await e.post('/v1/oauth/forget', { url: 'https://mcp.tracker.example/mcp' })).toEqual({ status: 200, body: {} });
+      expect((await e.post('/v1/oauth/forget', {})).status).toBe(400);
+      expect((await e.get('/v1/oauth/forget')).status).toBe(405);
+    } finally {
+      await e.close();
+    }
+  });
+
   it('starts a run, runs it to its end in its own folder, and serves its events and its summary', async () => {
     const e = await engine();
     try {
@@ -236,7 +260,8 @@ describe('the engine over HTTP', () => {
       const checked = await e.post('/v1/check', { repo: 'demo', plan: body().plan, bindings: [] });
       expect(checked).toEqual({
         status: 200,
-        body: { problems: [], repository: 'acme/shop', credentials: [{ server: 'github', usedBy: "a plugin of the run's agents", secrets: [{ name: 'GITHUB_TOKEN', reach: 'every repository its owner can reach' }], limitedTo: 'acme/shop' }] },
+        // an SSH origin: git asks no credential for it, so nothing can be granted for a push (ADR-0048 amendment 5)
+        body: { problems: [], repository: 'acme/shop', credentials: [{ server: 'github', usedBy: "a plugin of the run's agents", secrets: [{ name: 'GITHUB_TOKEN', reach: 'every repository its owner can reach' }], limitedTo: 'acme/shop' }], push: { origin: 'git@github.com:acme/shop.git', secrets: [] } },
       });
       // what a client names is replaced by the engine's own reading
       expect((await e.send(command('start', 'r1', body('someone/else')))).status).toBe(200);
@@ -244,6 +269,46 @@ describe('the engine over HTTP', () => {
       const first = (await e.get('/v1/runs/r1/events?limit=1')).body as { events: Array<{ repository?: string }> };
       expect(first.events[0]?.repository).toBe('acme/shop');
       expect(calls.map((x) => x.repository)).toEqual(['acme/shop']);
+    } finally {
+      await e.close();
+    }
+  });
+
+  const SHAPED = `lin_api_${'c'.repeat(32)}`;
+  it('keeps the plugin a start picked for each need and each setting it gave, for its project and repository, and a check of that project gives them back (P17-1)', async () => {
+    const c = clone();
+    const jira = { transport: 'http' as const, url: 'https://jira.example/mcp', headers: { Authorization: 'Bearer ${JIRA_TOKEN}' } };
+    const picked = { capability: 'tracker', servers: ['jira'], plugin: 'atlassian' };
+    const body = (): Omit<StartRunInput, 'runId'> => {
+      const b = startBody(c.base, [{ ...agent('write'), needs: [{ capability: 'tracker', optional: false }] }], { bindings: [picked], params: { test_command: 'npm run gate', api_key: SHAPED } });
+      return { ...b, plan: { ...b.plan, servers: { jira } } };
+    };
+    const without = await engine({ clone: c });
+    try {
+      // a refused start keeps nothing
+      expect((await without.send(command('start', 'r0', body()))).body).toMatchObject({ code: 'refused' });
+      const none = (await without.post('/v1/check', { repo: 'demo', project: 'p1', plan: body().plan, bindings: [] })).body as { picks?: unknown; values?: unknown };
+      expect(none.picks).toBeUndefined();
+      expect(none.values).toBeUndefined();
+    } finally {
+      await without.close();
+    }
+    const e = await engine({ clone: c, env: { JIRA_TOKEN: 't' }, runner: writingRunner([]) });
+    try {
+      const started = await e.send(command('start', 'r1', body()));
+      expect(started.body).toMatchObject({ runId: 'r1' });
+      await settled(e, 'r1');
+      const mine = await e.post('/v1/check', { repo: 'demo', project: 'p1', plan: body().plan, bindings: [] });
+      expect((mine.body as { picks?: unknown }).picks).toEqual([{ capability: 'tracker', plugin: 'atlassian' }]);
+      // a credential-shaped value is never kept, and the start's log line names it, never its value
+      expect((mine.body as { values?: unknown }).values).toEqual([{ name: 'test_command', value: 'npm run gate' }]);
+      expect(infos).toContain("Did not keep 1 setting of p1's start on demo for the Run dialog, as it is or names a secret: api_key.");
+      expect(infos.join('\n')).not.toContain(SHAPED);
+      // another project, or no project named: none
+      const p2 = (await e.post('/v1/check', { repo: 'demo', project: 'p2', plan: body().plan, bindings: [] })).body as { picks?: unknown; values?: unknown };
+      expect(p2.picks).toBeUndefined();
+      expect(p2.values).toBeUndefined();
+      expect(((await e.post('/v1/check', { repo: 'demo', plan: body().plan, bindings: [] })).body as { picks?: unknown }).picks).toBeUndefined();
     } finally {
       await e.close();
     }

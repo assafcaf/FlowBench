@@ -10,7 +10,7 @@
  * environment (ADR-0040), and that variable is then kept out of every agent's environment, as is
  * every `FLOWBENCH_*` variable (`agentEnv`).
  */
-import { REPOSITORY_SLOT, SLOT, STEP_DIR_SLOT, ToolServers, factsOfServer, type PlanServer, type ServerFacts } from '@flowbench/contracts';
+import { REPOSITORY_SLOT, SLOT, STEP_DIR_SLOT, ToolServers, factsOfServer, machineServerFacts, type PlanServer, type ServerFacts } from '@flowbench/contracts';
 import { z } from 'zod';
 import { ENGINE_ENV_PREFIX } from '@flowbench/engine-node';
 
@@ -191,7 +191,7 @@ export function fillEnv(s: string, value: (name: string) => string | undefined, 
 
 /** A server as the machine defines it, for readiness: how it is reached and the `${NAME}`s it reads, no value. */
 export function factsOf(server: string, d: ServerDefs[string]): ServerFacts {
-  return factsOfServer(server, asPlanServer(d));
+  return machineServerFacts(server, asPlanServer(d));
 }
 
 /** A machine's own server in the plan's shape (ADR-0047: one shape for both). */
@@ -217,7 +217,7 @@ export function envRefsOf(defs: ServerDefs, more: ReadonlyArray<PlanServer | und
 export function agentEnv(machine: Readonly<Record<string, string | undefined>>, secret: ReadonlySet<string>): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(machine)) if (v !== undefined && !k.toUpperCase().startsWith(ENGINE_ENV_PREFIX) && !secret.has(k)) out[k] = v;
-  // ADR-0048 amendment 3: git never asks for a credential in a run; with none offered, a push that got past the clone's settings still fails
+  // ADR-0048 amendment 3: git never asks for a credential in a run; only the engine's helper answers, with the one the person granted (amendment 5)
   out['GIT_TERMINAL_PROMPT'] = '0';
   return out;
 }

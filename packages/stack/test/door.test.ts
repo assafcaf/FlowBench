@@ -1,4 +1,4 @@
-import { GATEWAY_CONTRACT } from '@flowbench/contracts';
+import { CONTRACT_HEADER, GATEWAY_CONTRACT, OAUTH_CALLBACK_PATH } from '@flowbench/contracts';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -152,6 +152,24 @@ describe('the web door (DOOR1–DOOR4)', () => {
     expect((await fetch(`${d.url}/__flowbench/gateway/v1/me`, { headers: { ...web, origin: 'not a url' } })).status).toBe(403);
     expect((await fetch(`${d.url}/__flowbench/gateway/v1/me`, { headers: { ...web, origin: d.url } })).status).toBe(200);
     expect(g.seen).toHaveLength(1);
+  });
+
+  it("ADR-0057: a sign-in's return needs no client header and no session; only its four fields go on, and the page comes back as the Gateway made it", async () => {
+    const g = await fakeGateway((_, res) => {
+      res.writeHead(400, { 'content-type': 'text/html; charset=utf-8' });
+      res.end('<p>did not finish</p>');
+    });
+    const d = await door(g.url);
+    const r = await fetch(`${d.url}/__flowbench/gateway${OAUTH_CALLBACK_PATH}?state=s1&code=c1&iss=https%3A%2F%2Fauth.example&error=x&session=steal&next=https://evil.example`);
+    expect(r.status).toBe(400);
+    expect(await r.text()).toBe('<p>did not finish</p>');
+    expect(r.headers.get('cache-control')).toBe('no-store');
+    expect(r.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(g.seen).toEqual([expect.objectContaining({ method: 'GET', url: `${OAUTH_CALLBACK_PATH}?code=c1&state=s1&iss=https%3A%2F%2Fauth.example&error=x` })]);
+    expect(g.seen[0]?.headers['authorization']).toBeUndefined();
+    expect(g.seen[0]?.headers[CONTRACT_HEADER]).toBe(GATEWAY_CONTRACT);
+    // any other method on that path is the door's usual business: refused without the client header
+    expect((await fetch(`${d.url}/__flowbench/gateway${OAUTH_CALLBACK_PATH}`, { method: 'POST' })).status).toBe(403);
   });
 
   it('DOOR4: what is not under the prefix goes on; a Gateway that cannot be reached, or a token it refuses, is a 503 that says why', async () => {

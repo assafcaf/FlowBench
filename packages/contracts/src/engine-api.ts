@@ -265,7 +265,17 @@ export type RepoInstallAnswer = z.infer<typeof RepoInstallAnswer>;
  * with `bindings` now: the same function a start's admission runs, so the Run dialog and the start
  * refuse for the same reasons. Each problem says what is wrong and how to fix it.
  */
-export const StartCheck = z.strictObject({ repo: z.string().min(1).max(200), plan: RunPlanSchema, bindings: z.array(Binding).default([]), hooked: z.array(z.string().min(1).max(100)).max(500).exactOptional() }).meta({ direction: 'command' });
+/** (P17-1) A plugin the person picked for a need, kept by the engine for one project and repository. */
+export const KeptPick = z.strictObject({ capability: z.string().min(1).max(200), plugin: z.string().min(1).max(200) });
+export type KeptPick = z.infer<typeof KeptPick>;
+/**
+ * (P17-1) A repository setting's value at a project's last start on a repository (`test_command`,
+ * say), kept by the engine so the Run dialog offers it again. One line, as the dialog takes it.
+ */
+export const KeptValue = z.strictObject({ name: z.string().min(1).max(200), value: z.string().min(1).max(1000).regex(/^[^\r\n]*$/) });
+export type KeptValue = z.infer<typeof KeptValue>;
+/** `project` (P17-1): the answer also gives the picks and setting values kept for this project and repository. */
+export const StartCheck = z.strictObject({ repo: z.string().min(1).max(200), project: z.string().min(1).max(200).exactOptional(), plan: RunPlanSchema, bindings: z.array(Binding).default([]), hooked: z.array(z.string().min(1).max(100)).max(500).exactOptional() }).meta({ direction: 'command' });
 export type StartCheck = z.infer<typeof StartCheck>;
 export type StartCheckInput = z.input<typeof StartCheck>;
 /**
@@ -283,11 +293,31 @@ export const RunCredential = z.strictObject({
   limitedTo: z.string().min(1).max(300).optional(),
 });
 export type RunCredential = z.infer<typeof RunCredential>;
+/**
+ * (ADR-0048 amendment 5) Where a run of this repository can push: the origin of the repository the
+ * run's branch is made in, as the engine's clone is given it (without any sign-in its URL carries),
+ * and the machine's secrets the person can grant for it in the Run dialog. `host`: the
+ * `protocol://host` git asks a credential for; absent where git asks none (a local path, SSH),
+ * and then nothing can be granted. The engine is not a sandbox: a granted token reaches what it
+ * reaches, which `reach` says where its shape tells.
+ */
+export const RunPush = z.strictObject({
+  origin: z.string().min(1).max(2000),
+  host: z.string().min(1).max(300).optional(),
+  secrets: z.array(z.strictObject({ name: z.string().min(1).max(200), reach: z.string().min(1).max(200).optional() })).max(500),
+});
+export type RunPush = z.infer<typeof RunPush>;
 export const StartCheckAnswer = z.strictObject({
   problems: z.array(z.string().min(1)).max(100),
   /** Every credential the run's agents will hold, per tool server. */
   credentials: z.array(RunCredential).max(100).optional(),
   /** The run's repository as its host names it (`owner/name`, from the origin of the repository the run's branch is made in), when it has one. */
   repository: z.string().min(1).max(300).optional(),
+  /** Where the run can push and what can be granted for it; absent when the repository has no origin (a push then has nowhere to go). */
+  push: RunPush.optional(),
+  /** (P17-1) The plugin picked for each need at this project's last start on this repository, when a project was named. */
+  picks: z.array(KeptPick).max(100).optional(),
+  /** (P17-1) Each repository setting's value at this project's last start on this repository, when a project was named. */
+  values: z.array(KeptValue).max(500).optional(),
 });
 export type StartCheckAnswer = z.infer<typeof StartCheckAnswer>;

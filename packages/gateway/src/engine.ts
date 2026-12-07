@@ -13,6 +13,11 @@ import {
   EventPage,
   ImportAnswer,
   MachineReadiness,
+  OAuthFinished,
+  OAuthForgotten,
+  OAuthStarted,
+  type OAuthCallback,
+  type OAuthStart,
   SetupView,
   RunDeleted,
   RunFilesAnswer,
@@ -136,6 +141,30 @@ export class EngineClient {
   async setupWrite(kind: 'harnesses' | 'secrets', name: string, body: SetupHarness | SecretWrite | undefined): Promise<Result<SetupView>> {
     const path = `/v1/setup/${kind}/${encodeURIComponent(name)}`;
     return this.setupAnswer(await this.call(path, body === undefined ? { method: 'DELETE' } : { method: 'PUT', body: JSON.stringify(body) }));
+  }
+
+  /** ADR-0057: a tool server's sign-in started; the address the person opens. */
+  async oauthStart(s: OAuthStart): Promise<Result<OAuthStarted>> {
+    const r = await this.call('/v1/oauth/start', { method: 'POST', body: JSON.stringify(s) });
+    if (!r.ok) return r;
+    const a = readAnswer(OAuthStarted, r.value);
+    return a.ok ? a : this.broken('a sign-in start', a.error.message);
+  }
+
+  /** ADR-0057: the browser's return, handed to the engine as it came (only its four fields). */
+  async oauthCallback(c: OAuthCallback): Promise<Result<OAuthFinished>> {
+    const r = await this.call('/v1/oauth/callback', { method: 'POST', body: JSON.stringify(c) });
+    if (!r.ok) return r;
+    const a = readAnswer(OAuthFinished, r.value);
+    return a.ok ? a : this.broken('a sign-in', a.error.message);
+  }
+
+  /** ADR-0057: forget the sign-in kept for a server's address. */
+  async oauthForget(url: string): Promise<Result<OAuthForgotten>> {
+    const r = await this.call('/v1/oauth/forget', { method: 'POST', body: JSON.stringify({ url }) });
+    if (!r.ok) return r;
+    const a = readAnswer(OAuthForgotten, r.value);
+    return a.ok ? a : this.broken('a sign-in forget', a.error.message);
   }
 
   private setupAnswer(r: Result<unknown>): Result<SetupView> {

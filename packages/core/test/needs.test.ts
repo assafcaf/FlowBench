@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { parse as parseYaml } from 'yaml';
 import type { FileEntry, Manifest, PluginDef, WorkflowFile } from '@flowbench/schema';
-import { compile, needHint, needKey, needsIn, planDress, runBindings, runPlan, sourceHash, stepTools, validate } from '../src/index.js';
+import { compile, needKey, needsIn, planDress, runBindings, runPlan, sourceHash, stepTools, validate } from '../src/index.js';
 import { envValue } from '../src/dress/text.js';
 import { COMPILER_VERSION, KIT_STUB } from './kit-stub.js';
 import { apply, repo } from './dress/helpers.js';
@@ -15,7 +15,6 @@ const opts = { kit: KIT_STUB, compilerVersion: COMPILER_VERSION };
 
 const JIRA: PluginDef = { name: 'jira', description: 'Jira issues', provides: ['tracker'], servers: [{ name: 'atlassian', transport: 'http', url: 'https://mcp.atlassian.com/v2/mcp' }] };
 const LINEAR: PluginDef = { name: 'linear', description: 'Linear issues', provides: ['tracker'], servers: [{ name: 'linear', transport: 'http', url: 'https://mcp.linear.app/mcp' }] };
-const GITHUB: PluginDef = { name: 'github-issues', description: 'GitHub issues', provides: ['tracker'], servers: [{ name: 'github', transport: 'stdio', command: 'npx', args: ['github-mcp'], env: { GITHUB_TOKEN: '${GITHUB_TOKEN}' } }] };
 
 /** pad-like with the planner step needing a tracker, and Jira and Linear in the Library. */
 function withNeed(plugins: PluginDef[] = [JIRA, LINEAR], optional = false): WorkflowFile {
@@ -104,8 +103,8 @@ describe('needs', () => {
 
   it("binds a run's needs to the repo's picks: the picked plugin's servers, nothing for an optional need left open, and says what is missing or wrong", () => {
     const pick = (f: WorkflowFile, v: string | undefined) => runBindings(f, (k) => (k === needKey('tracker') ? v : undefined));
-    expect(pick(withNeed(), 'jira')).toEqual({ bindings: [{ capability: 'tracker', servers: ['atlassian'] }], missing: [], wrong: [] });
-    expect(pick(withNeed(), ' linear ').bindings).toEqual([{ capability: 'tracker', servers: ['linear'] }]);
+    expect(pick(withNeed(), 'jira')).toEqual({ bindings: [{ capability: 'tracker', servers: ['atlassian'], plugin: 'jira' }], missing: [], wrong: [] });
+    expect(pick(withNeed(), ' linear ').bindings).toEqual([{ capability: 'tracker', servers: ['linear'], plugin: 'linear' }]);
     expect(pick(withNeed(), '').missing.map((x) => x.key)).toEqual(['use_tracker']);
     expect(pick(withNeed([JIRA, LINEAR], true), undefined)).toEqual({ bindings: [], missing: [], wrong: [] });
     expect(pick(withNeed(), 'trello').wrong).toEqual([{ need: 'tracker', key: 'use_tracker', value: 'trello', choices: ['jira', 'linear'] }]);
@@ -132,15 +131,5 @@ describe('needs', () => {
     const tree = must(compile(withNeed(), opts).tree, 'compile(withNeed(), opts).tree');
     expect(planDress(tree, repo()).needs).toEqual([{ need: 'tracker', key: 'use_tracker', choices: ['jira', 'linear'], value: '' }]);
     expect(planDress(must(compile(base(), opts).tree, 'compile(base(), opts).tree'), repo()).needs).toBeUndefined();
-  });
-
-  it('hints the plugin the repo already points at, only when one matches', () => {
-    const choices = [JIRA, LINEAR, GITHUB];
-    expect(needHint(choices, { mcpJson: JSON.stringify({ mcpServers: { work: { type: 'http', url: 'https://mcp.linear.app/mcp' } } }) })).toBe('linear');
-    expect(needHint(choices, { mcpJson: JSON.stringify({ mcpServers: { gh: { command: 'npx', args: ['github-mcp'] } } }) })).toBe('github-issues');
-    expect(needHint(choices, { remotes: ['git@github.com:acme/app.git'] })).toBe('github-issues');
-    expect(needHint(choices, { remotes: ['https://gitlab.com/acme/app.git'] })).toBeUndefined();
-    expect(needHint(choices, { mcpJson: 'not json' })).toBeUndefined();
-    expect(needHint([JIRA, { ...JIRA, name: 'jira-2' }], { mcpJson: JSON.stringify({ mcpServers: { atlassian: { url: 'https://mcp.atlassian.com/v2/mcp' } } }) })).toBeUndefined();
   });
 });

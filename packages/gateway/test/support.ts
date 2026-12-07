@@ -184,7 +184,7 @@ async function frontOf(engineUrl: string, front: EngineFront): Promise<{ url: st
   };
 }
 
-export async function world(o: { hold?: boolean; registry?: TableRegistry; library?: LibraryPort; compiler?: CompilerPort; repo?: { dir: string; base: string }; gateway?: Partial<GatewayConfig>; timers?: Array<() => void>; assistantToken?: string; launcherKey?: string; engineFront?: EngineFront; pending?: () => string | undefined } = {}): Promise<World> {
+export async function world(o: { hold?: boolean; registry?: TableRegistry; library?: LibraryPort; compiler?: CompilerPort; repo?: { dir: string; base: string }; gateway?: Partial<GatewayConfig>; timers?: Array<() => void>; assistantToken?: string; launcherKey?: string; engineFront?: EngineFront; pending?: () => string | undefined; picks?: Array<{ project: string; repo: string; picks: Array<{ capability: string; plugin: string }>; values?: Array<{ name: string; value: string }> }>; signInFetch?: SignInFetch } = {}): Promise<World> {
   const c = o.repo ?? clone();
   const data = tmp();
   const engineCfg: EngineConfig = {
@@ -221,13 +221,15 @@ export async function world(o: { hold?: boolean; registry?: TableRegistry; libra
         agent: engineCfg.agent,
         agents: engineCfg.agents,
         env: {},
-        store: new SetupStore(':memory:', false),
+        store: setupWith(o.picks ?? []),
         servers: [],
         tools: new ToolChecks({ check: () => Promise.resolve({ state: 'reachable', tools: 1 }), now: () => 0, cwd: join(data, 'engine', 'readiness'), env: {} }),
         probe: (harness, cmd) => Promise.resolve({ harness, command: cmd.command, found: true, started: true, transports: { http: true, sse: true }, authMethods: [], signIn: 'signed-in', signInBy: 'agent' }),
         programFound: () => Promise.resolve(true),
         cwd: join(data, 'engine', 'readiness'),
         now: () => new Date(Date.UTC(2026, 11, 2, 10)).toISOString(),
+        // ADR-0057: a sign-in reaches no real provider from a test
+        fetchFn: o.signInFetch ?? (() => Promise.reject(new Error('no network in tests'))),
       }),
     },
   );
@@ -286,6 +288,28 @@ export async function world(o: { hold?: boolean; registry?: TableRegistry; libra
   };
 }
 
+export type SignInFetch = (url: string | URL, init?: RequestInit) => Promise<Response>;
+
+/**
+ * A provider for a remote server's sign-in (ADR-0057), answered in memory: its authorization server
+ * sits at the server's own origin (no resource metadata), lets a client register, and gives
+ * `access-1` for the code `good-code`.
+ */
+export function oauthProvider(origin = 'https://mcp.tracker.example'): SignInFetch {
+  const json = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  return (input, init) => {
+    const u = new URL(String(input));
+    if (u.origin !== origin) return Promise.resolve(new Response('not here', { status: 404 }));
+    if (u.pathname.startsWith('/.well-known/oauth-authorization-server'))
+      return Promise.resolve(json({ issuer: origin, authorization_endpoint: `${origin}/authorize`, token_endpoint: `${origin}/token`, registration_endpoint: `${origin}/register`, response_types_supported: ['code'], code_challenge_methods_supported: ['S256'] }));
+    const sent = init?.body;
+    const body = sent instanceof URLSearchParams ? sent.toString() : typeof sent === 'string' ? sent : '';
+    if (u.pathname === '/register') return Promise.resolve(json({ ...(JSON.parse(body) as object), client_id: 'client-1', token_endpoint_auth_method: 'none' }, 201));
+    if (u.pathname === '/token') return Promise.resolve(new URLSearchParams(body).get('code') === 'good-code' ? json({ access_token: 'access-1', token_type: 'Bearer', expires_in: 3600 }) : json({ error: 'invalid_grant' }, 400));
+    return Promise.resolve(new Response('not here', { status: 404 }));
+  };
+}
+
 /** A start request for V1 on the clone. */
 export const startOf = (base: string, extra: Record<string, unknown> = {}): Record<string, unknown> => ({ project: 'p1', version: 1, place: { repo: 'demo', base, branch: `flowbench/${newKey()}` }, ...extra });
 
@@ -294,4 +318,14 @@ export async function settled(w: World, runId: string): Promise<void> {
   const run = w.engine.host.get(runId);
   if (run === undefined) throw new Error(`run ${runId} is not open in the engine`);
   await run.settled();
+}
+
+/** An engine's setup store holding `picks` and setting values (P17-1). */
+function setupWith(picks: ReadonlyArray<{ project: string; repo: string; picks: Array<{ capability: string; plugin: string }>; values?: Array<{ name: string; value: string }> }>): SetupStore {
+  const store = new SetupStore(':memory:', false);
+  for (const p of picks) {
+    store.putPicks(p.project, p.repo, p.picks);
+    store.putValues(p.project, p.repo, p.values ?? []);
+  }
+  return store;
 }

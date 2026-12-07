@@ -190,8 +190,8 @@ describe('the run kit (ADR-0035)', () => {
     expect(inside).toMatchObject({ kind: 'script', passed: true, output: outside });
     expect(scriptEnv({ PATH: '/bin', FLOWBENCH_RUN: 'r' }, { FLOWBENCH_ROOT: '/x', KEEP: 'y' })).toEqual({ PATH: '/bin', KEEP: 'y', GIT_TERMINAL_PROMPT: '0' });
     // an agent command's own declaration may pass the adapter names, and only those; never inherited
-    expect(workflowEnv([{ PATH: '/bin', FLOWBENCH_AGENT: 'engine', FLOWBENCH_RUN: 'r' }], { declared: { FLOWBENCH_ROLE: 'role', flowbench_agent: 'x', FLOWBENCH_RUN: 'r', KEEP: 'y' } })).toEqual({ PATH: '/bin', FLOWBENCH_ROLE: 'role', KEEP: 'y' });
-    expect([...ADAPTER_ENV]).toEqual(['FLOWBENCH_AGENT', 'FLOWBENCH_ROLE']);
+    expect(workflowEnv([{ PATH: '/bin', FLOWBENCH_AGENT: 'engine', FLOWBENCH_RUN: 'r' }], { declared: { FLOWBENCH_AGENT: 'agent', FLOWBENCH_ROLE: 'role', flowbench_agent: 'x', FLOWBENCH_RUN: 'r', KEEP: 'y' } })).toEqual({ PATH: '/bin', FLOWBENCH_AGENT: 'agent', KEEP: 'y' });
+    expect([...ADAPTER_ENV]).toEqual(['FLOWBENCH_AGENT']);
   });
 
   it('says why when the engine did not put its run beside it', () => {

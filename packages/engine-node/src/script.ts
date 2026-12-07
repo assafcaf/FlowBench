@@ -57,11 +57,12 @@ type EnvLayer = Readonly<Record<string, string | undefined>>;
 
 /**
  * The adapter names a harness's declared agent command may pass to the agent it starts: the agent's
- * name and role, which the compiled Pi guard and Codex hooks read today. The one exception to "no
- * engine variable", allowed only from that declaration, never inherited; it goes away once the
- * compiled harness carries them by construction (QA P15-5 part 2, WEB19).
+ * name, which the compiled Codex hooks read to run only for their agent. The one exception to "no
+ * engine variable", allowed only from that declaration, never inherited. Pi has its identity by
+ * construction (its launcher in the harness, QA P15-5 part 2); Codex follows once it is proven how
+ * its hooks load in an engine run (WEB19).
  */
-export const ADAPTER_ENV: ReadonlySet<string> = new Set(['FLOWBENCH_AGENT', 'FLOWBENCH_ROLE']);
+export const ADAPTER_ENV: ReadonlySet<string> = new Set(['FLOWBENCH_AGENT']);
 
 /**
  * The one way the environment of a process the workflow defines is made (QA P15-5): an agent, a

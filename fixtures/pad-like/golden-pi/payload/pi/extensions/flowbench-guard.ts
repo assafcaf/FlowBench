@@ -1,8 +1,8 @@
 // FlowBench guard for Pi, harness "ship" (generated: do not edit; dress again).
 // Pi has no permission prompts: this extension blocks the harness's deny rules, asks for its ask rules
 // (and blocks them where nobody can be asked: `pi -p`), and runs the agents' hooks for the agent that
-// the engine started (FLOWBENCH_AGENT); it gives that agent its tools and appends its definition
-// (FLOWBENCH_ROLE) to Pi's system prompt. Pi loads it only in a trusted project, or with -a.
+// its launcher started (`--flowbench-agent`, `.pi/flowbench-agents/<agent>`), and gives that agent its
+// tools. Pi loads it only in a trusted project, or with -a.
 import { spawnSync } from 'node:child_process';
 import { join, relative, resolve, sep } from 'node:path';
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
@@ -63,19 +63,25 @@ function runHook(h: Hook, call: Call, cwd: string): { code: number; err: string 
   return { code: r.status ?? 1, err: (r.stderr || r.stdout || '').trim() };
 }
 
-const hooksFor = (event: Hook['event'], call: Call): Hook[] =>
-  HOOKS.filter((h) => h.event === event && h.agent === process.env.FLOWBENCH_AGENT && (!h.matcher || new RegExp('^(?:' + h.matcher + ')$').test(CLAUDE_NAME[call.toolName] ?? call.toolName)));
+/** The flag the harness's launcher for an agent passes (`.pi/flowbench-agents/<agent>`): which agent this Pi is. */
+const AGENT_FLAG = 'flowbench-agent';
+
+const hooksFor = (event: Hook['event'], call: Call, agent: string | undefined): Hook[] =>
+  HOOKS.filter((h) => h.event === event && h.agent === agent && (!h.matcher || new RegExp('^(?:' + h.matcher + ')$').test(CLAUDE_NAME[call.toolName] ?? call.toolName)));
 
 export default function flowbenchGuard(pi: ExtensionAPI): void {
-  // the agent the engine started (ADR-0043): its tools, as its definition lists them (Pi's default set when it lists none)
+  // which agent this Pi is: the harness's launcher for that agent says so on Pi's own command line
+  // (QA P15-5: by construction, never by an environment variable); its role reaches Pi there too
+  // (`--append-system-prompt`)
+  pi.registerFlag(AGENT_FLAG, { type: 'string', description: 'The FlowBench agent this Pi runs as (set by its launcher in .pi/flowbench-agents/).' });
+  const agent = (): string | undefined => {
+    const v = pi.getFlag(AGENT_FLAG);
+    return typeof v === 'string' && v !== '' ? v : undefined;
+  };
+  // its tools, as its definition lists them (Pi's default set when it lists none)
   pi.on('session_start', async () => {
-    const tools = TOOLS[process.env.FLOWBENCH_AGENT ?? ''];
+    const tools = TOOLS[agent() ?? ''];
     if (tools) pi.setActiveTools(tools);
-  });
-  // and its definition, appended to Pi's own system prompt: the text of its role file, which the engine passes as FLOWBENCH_ROLE
-  pi.on('before_agent_start', async (event) => {
-    const role = process.env.FLOWBENCH_ROLE;
-    return role ? { systemPrompt: `${event.systemPrompt}\n\n${role}` } : undefined;
   });
   pi.on('tool_call', async (event, ctx) => {
     const call: Call = { toolName: event.toolName, input: event.input as Record<string, unknown> };
@@ -86,7 +92,7 @@ export default function flowbenchGuard(pi: ExtensionAPI): void {
       if (!c.hasUI) return { block: true, reason: `FlowBench: ${d.rule} needs a person's yes, and nobody can be asked in this run. Do without it, or report BLOCKED.` };
       if (!(await c.ui.confirm('FlowBench', `Allow ${d.rule}?`))) return { block: true, reason: `FlowBench: the user said no to ${d.rule}.` };
     }
-    for (const h of hooksFor('PreToolUse', call)) {
+    for (const h of hooksFor('PreToolUse', call, agent())) {
       const r = runHook(h, call, c.cwd);
       if (r.code === 2) return { block: true, reason: r.err || `blocked by the hook ${h.script}` };
     }
@@ -94,7 +100,7 @@ export default function flowbenchGuard(pi: ExtensionAPI): void {
   });
   pi.on('tool_result', async (event, ctx) => {
     const call: Call = { toolName: event.toolName, input: event.input };
-    const notes = hooksFor('PostToolUse', call)
+    const notes = hooksFor('PostToolUse', call, agent())
       .map((h) => runHook(h, call, (ctx as unknown as Ctx).cwd))
       .filter((r) => r.code === 2 && r.err);
     if (!notes.length) return undefined;

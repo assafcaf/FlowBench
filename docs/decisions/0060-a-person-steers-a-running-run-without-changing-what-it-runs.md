@@ -1,8 +1,8 @@
 # ADR-0060: A person steers a running run's pace without changing what it runs
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-07
-- **Decided by:** proposed by the tech lead on assaf's ask of 2026-12-07 ("run only two workers at a time"; "make this more flexible by interacting more with the run orchestrator"). shaped by assaf's follow-up (words to the orchestrator, no structured controls). assaf decides before anything is built.
+- **Decided by:** proposed by the tech lead on assaf's ask of 2026-12-07 ("run only two workers at a time"; "make this more flexible by interacting more with the run orchestrator"). shaped by assaf's follow-up (words to the orchestrator, no structured controls). Accepted by assaf, 2026-12-07 ("yes build ADR-0060").
 - **Builds on:**
   - ADR-0058: a published version freezes its build; a run is pinned to it.
   - ADR-0059: Continue on a newer version, carrying unchanged steps.

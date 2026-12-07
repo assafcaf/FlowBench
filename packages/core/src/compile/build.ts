@@ -9,7 +9,14 @@
  * - a manifest names the compiler and kit that wrote it (`harness.compilerVersion`, `harness.kitVersion`);
  * - Claude's settings carry the platform's own deny rules on its files (`HARNESS_DENY`);
  * - Pi's guard extension is the platform's runtime with the harness's rules, hooks and tools as
- *   its `export const` lines: only those lines are intent.
+ *   its `export const` lines: only those lines are intent;
+ * - Codex's hooks file holds the agents' own hooks inside the platform's launch wrapper (run only for
+ *   the agent the engine started): each command's intent is its agent, runtime and script.
+ *
+ * The rule (tech lead, ADR-0058): class by author, not by file. What the workflow declares (its
+ * agents, hooks, permission rules, tools) is intent; the mechanism that enforces it (guard code,
+ * launch wrappers, anything the platform adds for itself) is plumbing. A file holding both is read
+ * through an intent view here.
  *
  * Every path the compiler emits is classed here; the inventory test fails on one it does not know.
  */
@@ -53,6 +60,13 @@ export function buildKind(path: string, kitPaths: ReadonlySet<string> = new Set(
 const MANIFESTS = new Set(['manifest.json', 'payload/flowbench/manifest.json']);
 const SETTINGS = new Set(['payload/settings.json']);
 const PI_GUARD = 'payload/pi/extensions/flowbench-guard.ts';
+const CODEX_HOOKS = 'payload/codex-hooks.json';
+/** The wrapper `codexHooks` (targets/codex.ts) puts around an agent's hook script. */
+const CODEX_WRAPPED = /^\[ "\$\{FLOWBENCH_AGENT:-\}" = (.+?) \] \|\| exit 0; .*; (\S+) "\$top\/([^"]+)" >&2 \|\| exit 2$/;
+const codexIntent = (command: string): unknown => {
+  const m = CODEX_WRAPPED.exec(command);
+  return m ? { agent: m[1], runtime: m[2], script: m[3] } : command;
+};
 const DENIED = new Set(HARNESS_DENY);
 
 /**
@@ -62,7 +76,7 @@ const DENIED = new Set(HARNESS_DENY);
  */
 export function intentView(path: string, content: string): string {
   if (path === PI_GUARD) return content.split('\n').filter((l) => l.startsWith('export const ')).join('\n');
-  if (!MANIFESTS.has(path) && !SETTINGS.has(path)) return content;
+  if (!MANIFESTS.has(path) && !SETTINGS.has(path) && path !== CODEX_HOOKS) return content;
   let v: unknown;
   try {
     v = JSON.parse(content);
@@ -75,6 +89,8 @@ export function intentView(path: string, content: string): string {
     const { compilerVersion: _c, kitVersion: _k, ...rest } = o['harness'] as Record<string, unknown>;
     return JSON.stringify({ ...o, harness: rest });
   }
+  if (path === CODEX_HOOKS)
+    return JSON.stringify(o, (k, x: unknown) => (k === 'command' && typeof x === 'string' ? codexIntent(x) : x));
   if (SETTINGS.has(path) && typeof o['permissions'] === 'object' && o['permissions'] !== null) {
     const p = o['permissions'] as Record<string, unknown>;
     const deny = Array.isArray(p['deny']) ? p['deny'].filter((r) => !(typeof r === 'string' && DENIED.has(r))) : p['deny'];

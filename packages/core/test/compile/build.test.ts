@@ -1,5 +1,10 @@
 /** ADR-0058 item 2: every file the compiler emits is classed as intent or plumbing, and a compiler or
- *  kit release (plumbing) never changes the intent hash (the pin). */
+ *  kit release (plumbing) never changes the intent hash (the pin).
+ *
+ *  The rule for classing a new file: by author, not by file. What the workflow declares (its agents,
+ *  hooks, permission rules, tools) is intent; the mechanism that enforces it (guard code, launch
+ *  wrappers, anything the platform adds for itself) is plumbing. A file holding both gets an intent
+ *  view in compile/build.ts. */
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -74,6 +79,15 @@ describe('build inventory (ADR-0058)', () => {
     doc.harness.name = `${doc.harness.name}-renamed`;
     const b = must(build(doc), 'b');
     expect(splitBuild(b).intent.hash).not.toBe(splitBuild(a).intent.hash);
+  });
+
+  it('reads Codex hooks as agent, runtime and script, not the launch wrapper', () => {
+    const hook = (cmd: string) => [{ path: 'payload/codex-hooks.json', content: JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Edit', hooks: [{ type: 'command', command: cmd }] }] } }), policy: 'managed' }] as FileTree['files'];
+    const a = `[ "\${FLOWBENCH_AGENT:-}" = 'owner' ] || exit 0; top="$(git rev-parse --show-toplevel)"; bash "$top/.flowbench/scripts/x.sh" >&2 || exit 2`;
+    const b = `[ "\${FLOWBENCH_AGENT:-}" = 'owner' ] || exit 0; top="$(git rev-parse --show-toplevel)"; export FLOWBENCH_CWD="$PWD"; bash "$top/.flowbench/scripts/x.sh" >&2 || exit 2`;
+    expect(intentHash(hook(b))).toBe(intentHash(hook(a)));
+    expect(intentHash(hook(b.replace('x.sh', 'y.sh')))).not.toBe(intentHash(hook(a)));
+    expect(intentHash(hook(b.replace("'owner'", "'other'")))).not.toBe(intentHash(hook(a)));
   });
 
   it('hashes file order away and reads a mixed file through its intent view', () => {

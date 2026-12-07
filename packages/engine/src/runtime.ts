@@ -597,7 +597,9 @@ export class Run {
         waits.push({ id: ef.id, why: t.wait });
         continue;
       }
-      this.slots.set(ef.id, () => t.release());
+      this.slots.set(ef.id, () => {
+        t.release();
+      });
       ready.push(ef);
     }
     const still = new Set(waits.map((w) => w.id));
@@ -606,7 +608,10 @@ export class Run {
     if (still.size > 0 && this.unRoom === undefined)
       this.unRoom = adm.onRoom(() => {
         this.unRoom = undefined;
-        if (!this.closed) this.pump().catch((e: unknown) => this.o.onError(this.runId, e));
+        if (!this.closed)
+          this.pump().catch((e: unknown) => {
+            this.o.onError(this.runId, e);
+          });
       });
     return { ready, waits };
   }

@@ -77,13 +77,13 @@ describe('the machine room (ADR-0061)', () => {
     expect(room.take(ask('a'))).toEqual({ wait: 'Waiting for memory on this machine (600 MB available; a step starts above 1024 MB)' });
     expect(s.polls).toHaveLength(1);
     listen();
-    s.polls[0]!.f();
+    s.polls[0]?.f();
     expect(s.told).toBe(1);
     s.free = 4000;
     held(room.take(ask('a')));
     // nobody waits any more: the next time room is told, the polling stops
     held(room.take(ask('b'))).release();
-    expect(s.polls[0]!.stopped).toBe(true);
+    expect(s.polls[0]?.stopped).toBe(true);
   });
 
   it("a run's own controls (ADR-0060): effective = min(fan-out, cap, step cap, free slots); held and paused wait and hold nobody back; priority goes first", () => {

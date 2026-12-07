@@ -64,7 +64,9 @@ export interface RoomOptions {
 const everyMs = (f: () => void, ms: number): (() => void) => {
   const t = setInterval(f, ms);
   t.unref();
-  return () => clearInterval(t);
+  return () => {
+    clearInterval(t);
+  };
 };
 
 export class MachineRoom implements Admission {
@@ -164,6 +166,8 @@ export class MachineRoom implements Admission {
   /** Memory comes back without any event of ours: while a step waits for it, look again now and then. */
   private pollMemory(): void {
     if (this.stopPoll !== undefined) return;
-    this.stopPoll = (this.o.every ?? everyMs)(() => this.room(), this.o.pollMs ?? MEMORY_POLL_MS);
+    this.stopPoll = (this.o.every ?? everyMs)(() => {
+      this.room();
+    }, this.o.pollMs ?? MEMORY_POLL_MS);
   }
 }

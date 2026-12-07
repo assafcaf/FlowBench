@@ -41,7 +41,9 @@ function room(n: number) {
       listeners.add(f);
       return () => listeners.delete(f);
     },
-    changed: () => tell(),
+    changed: () => {
+      tell();
+    },
   };
   return Object.assign(o, { adm, asks, busy, tell, queue: () => queue });
 }
@@ -89,7 +91,7 @@ describe('room on the machine (ADR-0061)', () => {
     expect(waiting.map((e) => e.started)).toEqual([undefined, undefined]);
     for (let n = 1; n <= 3; n++) {
       await until(() => h.ends.length >= n);
-      h.ends[n - 1]!();
+      h.ends[n - 1]?.();
     }
     await until(() => h.run.state.ended !== undefined);
     expect(h.run.state.ended?.result).toBe('success');
@@ -100,7 +102,7 @@ describe('room on the machine (ADR-0061)', () => {
     expect([...h.run.state.effects.values()].every((e) => e.waiting === undefined)).toBe(true);
     expect(r.busy.size).toBe(0);
     // each ask names its run and step, and carries the run's own controls (ADR-0060: none yet)
-    expect(r.asks[0]).toEqual({ ticket: expect.stringMatching(/^r1\//u), run: 'r1', step: 'a', controls: {} });
+    expect(r.asks[0]).toEqual({ ticket: expect.stringMatching(/^r1\//u) as unknown, run: 'r1', step: 'a', controls: {} });
     expect(new Set(r.asks.map((x) => x.step))).toEqual(new Set(['a', 'b', 'c']));
   });
 
@@ -116,7 +118,7 @@ describe('room on the machine (ADR-0061)', () => {
     r.lowMemory = false;
     r.tell();
     await until(() => h.ends.length === 1);
-    h.ends[0]!();
+    h.ends[0]?.();
     await until(() => h.run.state.ended !== undefined);
     expect(h.run.state.ended?.result).toBe('success');
   });
@@ -130,7 +132,7 @@ describe('room on the machine (ADR-0061)', () => {
     h.run.close();
     expect(r.dropped).toEqual([`r1/${[...h.run.state.effects.values()].find((e) => e.waiting !== undefined)?.id ?? ''}`]);
     expect(r.queue()).toEqual([]);
-    h.ends[0]!();
+    h.ends[0]?.();
     await until(() => r.busy.size === 0);
   });
 });

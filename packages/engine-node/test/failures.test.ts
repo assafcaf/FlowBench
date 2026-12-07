@@ -343,10 +343,10 @@ describe('a step under memory pressure (ADR-0061)', () => {
     markStepProcess(42, 'darwin', (p, t) => wrote.push([p, t]));
     markStepProcess(undefined, 'linux', (p, t) => wrote.push([p, t]));
     expect(wrote).toEqual([['/proc/42/oom_score_adj', String(STEP_OOM_SCORE)]]);
-    expect(() =>
+    expect(() => {
       markStepProcess(42, 'linux', () => {
         throw Object.assign(new Error('gone'), { code: 'ESRCH' });
-      }),
-    ).not.toThrow();
+      });
+    }).not.toThrow();
   });
 });

@@ -559,6 +559,7 @@ export class ReviewFold {
         this.closeAll(e.at);
         break;
       case 'EffectStarted':
+      case 'EffectWaiting':
       case 'InstanceCarried':
       case 'Messaged':
       case 'MessageDelivered':

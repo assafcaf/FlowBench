@@ -140,6 +140,7 @@ export function openOf(events: readonly LogEvent[]): { items: OpenItem[]; halted
       case 'Messaged':
       case 'MessageNotTaken':
       case 'EffectStarted':
+      case 'EffectWaiting':
       case 'InstanceCarried':
       case 'MessageDelivered':
       case 'MessageDropped':

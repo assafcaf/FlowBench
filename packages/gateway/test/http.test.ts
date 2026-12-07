@@ -131,7 +131,7 @@ describe('the engine as the Gateway reaches it', () => {
       });
       expect((await w.call('/v1/engine/readiness', { session: s, method: 'POST', body: { fresh: 1 } })).status).toBe(400);
       const put = await w.call('/v1/engine/setup/secrets/JIRA_TOKEN', { session: s, method: 'PUT', body: { value: 's3cret' } });
-      expect(put).toEqual({ status: 200, body: { harnesses: [{ harness: 'claude', command: 'agent', args: [], from: 'environment' }], secrets: [{ name: 'JIRA_TOKEN', from: 'setup' }], capacity: expect.objectContaining({ from: 'derived', busy: 0, waiting: 0 }) } });
+      expect(put).toEqual({ status: 200, body: { harnesses: [{ harness: 'claude', command: 'agent', args: [], from: 'environment' }], secrets: [{ name: 'JIRA_TOKEN', from: 'setup' }], capacity: expect.objectContaining({ from: 'derived', busy: 0, waiting: 0 }) as unknown } });
       expect(JSON.stringify(await w.call('/v1/engine/setup', { session: s }))).not.toContain('s3cret');
       // ADR-0061: the machine's steps at once, set and back to the worked-out number
       expect((await w.call('/v1/engine/setup/capacity', { method: 'PUT', body: { slots: 3 } })).status).toBe(401);

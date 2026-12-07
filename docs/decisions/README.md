@@ -64,6 +64,7 @@ Each file here records one decision: its context, what was decided, what follows
 | [0054-the-host-boundary-is-handled-once-at-container-start.md](0054-the-host-boundary-is-handled-once-at-container-start.md) | The host boundary is handled once, when a container starts, and the engine keeps its own clones | Accepted |
 | [0055-readers-accept-newer-minor-versions-and-name-a-major-mismatch.md](0055-readers-accept-newer-minor-versions-and-name-a-major-mismatch.md) | Readers accept a newer minor version of a contract; a major mismatch is named, never a parse error | Accepted |
 | [0056-the-engine-applies-dress-effects-the-gateway-asks-the-compiler.md](0056-the-engine-applies-dress-effects-the-gateway-asks-the-compiler.md) | The engine keeps its own clone and lays a run's harness over its checkout, never into history; the Gateway asks the Compiler for it | Accepted |
+| [0058-a-published-version-freezes-its-build.md](0058-a-published-version-freezes-its-build.md) | A published version freezes its build (intent files, content-addressed by the pin); platform plumbing is laid by the engine and stays out of the pin | Proposed |
 
 ## Decisions to write next
 

@@ -1,0 +1,110 @@
+# ADR-0058: A published version freezes its build; platform plumbing stays out of the pin
+
+- **Status:** Proposed
+- **Date:** 2026-12-07
+- **Decided by:** proposed by the "Run without writing to the person's repository" thread on the tech lead's direction (QA P16-2, 2026-12-07), for the tech lead's review in assaf's name.
+- **Builds on:**
+  - ADR-0048: a run never writes the person's repository.
+  - ADR-0056: the engine lays the dress effects; the Gateway asks the Compiler.
+  - ADR-0055: readers accept newer minor versions.
+  - ADR-0041 (agents get repository settings from the engine) and ADR-0042 (platform plumbing never touches the user's definitions): the plumbing/intent boundary.
+  - compiler-spec §2: one pinned hash, QA P13-5.
+- **Supersedes in part:** ADR-0056 item 2.2 (the dress is planned from a recompiled document, pinned to the published hash).
+
+## Context
+
+**The symptom (QA P16-2).** After #196, every compiler or kit release refuses every published version at Check. For example, v2 compiled `141d425b` but was pinned `7df44588`. Each platform release forces the person to publish every version again.
+
+**The cause.** A published version keeps three things in the Registry:
+- its document;
+- its run plan;
+- the *hash* of its harness.
+
+It does not keep the harness itself. So every Check, start and install recompiles the frozen document with today's compiler and compares the result with the pin (`Compiler.pinned`). The pin is a function of the document, the compiler and the kit (compiler-spec §2). Any change to the compiler or the kit therefore changes it, even a change to a version string the workflow never sees.
+
+**What the harness holds.** Every file `compile()` emits for `examples/dogfood/mini.workflow.json` (kit 0.7.0):
+
+| File (in the harness → in the repository) | Policy | Comes from | Kind |
+|---|---|---|---|
+| `payload/claude/agents/writer.md` → `.claude/agents/writer.md` | managed | the workflow's agents, rules, permissions | **intent** |
+| `payload/settings.json` → `.claude/settings.json` | json-merge | the workflow's permissions, hooks and servers, **plus** platform grants (the `fb.sh` allow) | **intent + plumbing** |
+| `payload/flowbench/workflow.json` → `.flowbench/workflow.json` | managed | the document itself | **intent** |
+| `payload/flowbench/manifest.json` → `.flowbench/manifest.json` | managed | the workflow's params, steps and needs, **plus** `compilerVersion`, `kitVersion` | **intent + plumbing** |
+| `payload/flowbench/VERSION` → `.flowbench/VERSION` | managed | the kit version | plumbing |
+| `payload/flowbench/bin/fb.sh` → `.flowbench/bin/fb.sh` | managed | the kit | plumbing |
+| `payload/gitignore.lines`, `payload/gitattributes.lines` | lines | the kit's line rules | plumbing |
+| `harness.json`, `harness.lock.json`, `origins.json`, `manifest.json`, `VERSION`, `README.md` | harness-only | metadata; the lock carries `compilerVersion` and `kitVersion` | plumbing (provenance) |
+| `install.sh`, `uninstall.sh`, `bin/dress.mjs`, `.gitattributes` | harness-only | the kit | plumbing |
+
+Most of the tree, and so most of the hash, is plumbing. Plumbing is exactly what a platform release changes.
+
+## Decision
+
+### 1. A published version freezes its build, not only its document
+
+- **At publish, the Registry stores the build.** That is the run plan plus the compiled *intent* files (item 2), content-addressed by the pin. The Registry already compiles at publish (Definitions port, `plan.compile`); it now also keeps what that compile made.
+  - One build is stored per pin, as a blob table keyed by the hash. Two versions with the same intent share one blob.
+  - The build has bounds (R5). The store has its own assumption row.
+- **Runs dress from the stored build.** The Gateway reads the build with the version (`version.build`) and proves it: the hash over its files must equal the pin. The function is the one the compiler uses, `path\0mode\0sha256\n` in path order, moved into contracts so both call the same code.
+  - The Gateway then asks the Compiler to plan the dress *of that build*: `dress.reads {build, locks}` and `dress.plan {build, repo, options}`.
+  - The planner is already a pure function of a file tree and a repository snapshot (`planDress(tree, snapshot)`), so it needs no document and runs no compile.
+- **Check verifies, it never recompiles.**
+  - The build exists.
+  - Its files hash to the pin.
+  - This engine reads its plan format: the plan contract's major is the same, and a newer minor is tolerated (ADR-0055).
+  - Today's compiler is not asked what it would make, and nothing is compared with it.
+
+### 2. Platform plumbing is out of the pin
+
+- **The pin is the hash of the intent files only.** That means `.claude/agents/*`, the workflow's own share of `.claude/settings.json`, `.flowbench/workflow.json`, and `.flowbench/manifest.json` without `compilerVersion` and `kitVersion`.
+  - Provenance (the compiler and kit that built it) is kept with the build as metadata, outside the hash.
+- **Plumbing is the engine's, at run time, from its own version.** This covers `fb.sh` and its settings grant, the guards, the target adapters' fixed files, `.gitignore` and `.gitattributes` lines, `VERSION`, and `run.env`. The engine lays these as a second set of ADR-0056 effects, next to the build's effects, in the same overlay, out of git's sight.
+  - A plumbing change is an engine release. It never alters a pin, never touches a stored build, and never asks the person for anything.
+  - This is the 2026-12-04 plumbing/intent split (ADR-0041, ADR-0042), now held in storage too.
+- **Implementation order.** First, the compiler emits intent and plumbing as two trees (`build.intent`, `build.plumbing`), so the inventory above is enforced by a test, not a list. Then the engine takes plumbing from its own kit copy. Until that lands, the plumbing tree travels with the dress effects but stays out of the hash.
+
+### 3. A real incompatibility is the only time the person acts
+
+- A stored build whose plan this engine cannot read (another major of the plan contract) is refused with reason `plan-format`.
+- A version stored before builds existed, which the upgrade could not rebuild (item 4), is refused with reason `build-missing`.
+- In both cases the person's act is P7-2's **"Publish again as vN+1"**. PR B gives that refusal its reason-coded words and button, replacing today's "Set it up in Settings › Runs".
+- No other compiler or kit change refuses a published version.
+
+### 4. Existing versions: a one-time Registry upgrade
+
+- Each version without a build is compiled once at upgrade with the current compiler.
+  - **The hash matches its recorded pin under the old definition (the whole tree):** its intent tree is stored, and the version is re-keyed to the intent hash.
+  - **It does not match:** the version is marked `republish: {reason: 'build-missing', recorded, compiler}`. The runs list and the version page say so, with the same "Publish again as vN+1" action.
+  - Nothing is guessed. A version is never silently re-pinned to what today's compiler makes.
+- The upgrade is idempotent and journaled like the store's other upgrades (`.bak` first). A version that is already marked is not compiled again.
+- **Expected outcome.** Versions published by kit 0.7.0 and compiler 0.1.0 rebuild. Older ones are marked. That is one republish per old version, once, instead of one per platform release.
+
+### 5. Install harness (ADR-0048 amendment 4) follows
+
+- The installable harness is compiled at install time from the version's document with today's compiler. It is its own artifact, its hash domain-separated, never a pin.
+- The version is proven by its stored build's pin (it exists and verifies), not by recompiling and comparing.
+- The installable artifact names the compiler that made it in its lock. Its tool-server form is intent from the version plus today's `.mcp.json` shape.
+
+## Consequences
+
+- **Platform releases stop breaking published versions.** A compiler or kit release changes what new publishes build and what the engine lays as plumbing. It never changes a stored build or a pin.
+- **"Frozen" means frozen.** A run of v3 next month dresses exactly the intent files v3 was published with, even if a compiler fix would emit them differently today. A person who wants the fix publishes v4: the ordinary act, now explicit.
+- **The Registry grows by one blob per distinct build.** Builds are small (KBs), and shared intent is stored once.
+- **Contract changes, each a change file:**
+  - compiler: `dress.reads` and `dress.plan` take a `build`; a new `build.compile` answers intent and plumbing apart.
+  - registry: `version.build`; `VersionPublished` carries the build hash.
+  - gateway: refusal reasons `plan-format` and `build-missing`.
+- **The engine gains a plumbing source of its own** (its kit copy). This tightens ADR-0056: the Gateway still asks the Compiler for the *dress plan*, but plumbing effects come from the engine.
+- **Tests that must exist:**
+  - A compiler or kit version bump leaves every stored build passing Check.
+  - A tampered build (files that do not hash to the pin) is refused.
+  - A plan of another major is refused with `plan-format`.
+  - The upgrade keeps a reproducible version and marks one that is not.
+  - The inventory test: every emitted file is classed as intent or plumbing.
+
+## Alternatives considered
+
+- **Keep recompiling, pin only the intent subset.** Smaller change: no stored builds. But a compiler change that alters an agent's emitted text, a permission's spelling, or a settings merge still breaks every version. The person still pays for platform work. Rejected: it narrows the blast radius and keeps the cause.
+- **Keep every compiler release and recompile each version with the compiler that published it.** This is reproducible, but the Gateway would have to load N compiler versions side by side, and a security fix in an old compiler could never reach old versions. Rejected: a stored build gives the same fidelity with one compiler.
+- **Re-pin silently at upgrade to what today's compiler makes.** Zero friction, but it breaks "a published version is frozen": a run could execute intent nobody published. Rejected; item 4 marks instead.
+- **Store the whole tree, plumbing included.** Simpler to build, but then a run of an old version would carry the old `fb.sh` and guards: plumbing pinned to the past, which is the opposite of the principle that the platform's behaviour depends only on the platform. Rejected.

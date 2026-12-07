@@ -21,7 +21,7 @@ import { CommandStore, Idempotent, KEY_DAYS } from './commands.js';
 import type { EngineConfig } from './config.js';
 import { CallSecrets, guarded } from './guard.js';
 import { RunHost, type Clock } from './host.js';
-import type { Machine } from './machine.js';
+import { secretNames, type Machine } from './machine.js';
 import { engineApi } from './http.js';
 import { secretsIn } from './secrets.js';
 import { StreamHub } from './stream.js';
@@ -305,7 +305,8 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
       if (c.problems.length > 0) return fail('refused', `${c.problems.join(' ')} Then start the run again.`);
       // P17-1: the person's picks are kept for this project and repository until they pick again
       machine.keepPicks(start.project, start.place.repo, start.bindings);
-      machine.keepValues(start.project, start.place.repo, start.params);
+      const unkept = machine.keepValues(start.project, start.place.repo, start.params, secretNames(start.plan, start.secrets));
+      if (unkept.length > 0) d.info?.(`Did not keep ${String(unkept.length)} setting${unkept.length === 1 ? '' : 's'} of ${start.project}'s start on ${start.place.repo} for the Run dialog, as ${unkept.length === 1 ? 'it is' : 'they are'} or name${unkept.length === 1 ? 's' : ''} a secret: ${unkept.join(', ')}.`);
       return ok(c.repository !== undefined ? { repository: c.repository } : {});
     },
   });

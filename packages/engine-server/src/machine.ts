@@ -14,7 +14,7 @@ import { chmodSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import Database from 'better-sqlite3';
 import { z } from 'zod';
-import { KeptPick, KeptValue, needKey, SetupHarness, tokenReach, usesRepository, type HarnessReadiness, type MachineReadiness, type PlanServer, type ProgramReadiness, type ReadinessAsk, type SecretReadiness, type ServerFacts, type SetupView, type ToolServerCheck } from '@flowbench/contracts';
+import { KeptPick, KeptValue, needKey, SetupHarness, TOKEN_SHAPES, tokenReach, usesRepository, type HarnessReadiness, type MachineReadiness, type PlanServer, type ProgramReadiness, type ReadinessAsk, type SecretReadiness, type ServerFacts, type SetupView, type ToolServerCheck } from '@flowbench/contracts';
 import { join } from 'node:path';
 import { AgentCommand, agentEnv, agentsByHarness, asPlanServer, checkServer, envRefsOf, fillEnv, fillParams, findProgram, harnessOf, probeHarness, serverFacts, specOf, spawnAgent, ToolChecks, type AgentCommands, type MachineSetup, type Probed, type ServerDefs, type ToolCheck, type ToolServerSpec } from '@flowbench/agent-acp';
 import type { EngineConfig } from './config.js';
@@ -30,14 +30,45 @@ const Started = z.looseObject({
   place: z.looseObject({ repo: z.string().min(1) }),
   bindings: z.array(z.looseObject({ capability: z.string().min(1), plugin: z.string().min(1).optional() })),
   params: z.record(z.string(), z.string()),
+  secrets: z.record(z.string(), z.string()).optional(),
+  plan: z.unknown().optional(),
 });
 
-/** A start's params the Run dialog could offer again (`KeptValue`): the others are not kept. */
-function keptValues(params: Readonly<Record<string, string>>): KeptValue[] {
-  return Object.entries(params).flatMap(([name, value]) => {
+/** What a plan holds that says which params are secret: each step's brief params (only agent steps have a brief). */
+const PlanParams = z.looseObject({ workflows: z.record(z.string(), z.looseObject({ steps: z.record(z.string(), z.looseObject({ brief: z.looseObject({ params: z.array(z.looseObject({ name: z.string(), secret: z.boolean().optional() })) }).optional() })) })) });
+
+/** A value that names a `${NAME}` slot: a secret's place, never a setting's own value. */
+const NAMES_SECRET = /\$\{[A-Za-z_][A-Za-z0-9_]*(:-[^}]*)?\}/;
+
+/**
+ * A start's params the Run dialog could offer again (`KeptValue`), and, by name only, the ones
+ * not kept because they are or name a secret: a param the plan marks secret or the start gives as
+ * a secret (`secret`), a value naming a `${NAME}` slot, or a value shaped like a credential
+ * (`TOKEN_SHAPES`). A value that is not one line of at most 1000 characters is not kept either.
+ */
+export function keptValues(params: Readonly<Record<string, string>>, secret: ReadonlySet<string>): { values: KeptValue[]; secrets: string[] } {
+  const values: KeptValue[] = [];
+  const secrets: string[] = [];
+  for (const [name, value] of Object.entries(params)) {
+    if (secret.has(name) || NAMES_SECRET.test(value) || TOKEN_SHAPES.some((t) => t.pattern.test(value))) {
+      secrets.push(name);
+      continue;
+    }
     const v = KeptValue.safeParse({ name, value });
-    return v.success ? [v.data] : [];
-  });
+    if (v.success) values.push(v.data);
+  }
+  return { values, secrets };
+}
+
+/**
+ * The names a start holds as secrets: the params its plan's agent steps mark secret, and the ones
+ * it gives as secrets. A plan this cannot read marks none; the value checks of `keptValues` still hold.
+ */
+export function secretNames(plan: unknown, secrets: Readonly<Record<string, string>> = {}): Set<string> {
+  const out = new Set(Object.keys(secrets));
+  const p = PlanParams.safeParse(plan);
+  if (p.success) for (const w of Object.values(p.data.workflows)) for (const st of Object.values(w.steps)) for (const x of st.brief?.params ?? []) if (x.secret === true) out.add(x.name);
+  return out;
 }
 
 /** The store of what this machine is set up with: one row per harness, one per secret. */
@@ -243,10 +274,13 @@ export class Machine implements MachineSetup {
 
   /**
    * (P17-1) Keeps each of a start's repository settings (its params) that the Run dialog could
-   * offer again: one line, at most 1000 characters, not empty. An empty one keeps the earlier value.
+   * offer again: one line, at most 1000 characters, not empty, and never a secret (`keptValues`).
+   * An empty one keeps the earlier value. Answers the names it did not keep as secrets.
    */
-  keepValues(project: string, repo: string, params: Readonly<Record<string, string>>): void {
-    this.o.store.putValues(project, repo, keptValues(params));
+  keepValues(project: string, repo: string, params: Readonly<Record<string, string>>, secret: ReadonlySet<string>): string[] {
+    const { values, secrets } = keptValues(params, secret);
+    this.o.store.putValues(project, repo, values);
+    return secrets;
   }
 
   /**
@@ -262,12 +296,12 @@ export class Machine implements MachineSetup {
     for (const raw of await starts()) {
       const r = Started.safeParse(raw);
       if (!r.success) continue; // not a start the engine can read a pick from: nothing to carry
-      const { project, place, bindings, params } = r.data;
+      const { project, place, bindings, params, plan, secrets } = r.data;
       const picks = bindings.flatMap((b) => {
         const plugin = (b.plugin ?? params[needKey(b.capability)] ?? '').trim();
         return plugin === '' ? [] : [{ capability: b.capability, plugin }];
       });
-      const values = keptValues(params);
+      const { values } = keptValues(params, secretNames(plan, secrets));
       s.putPicks(project, place.repo, picks);
       s.putValues(project, place.repo, values);
       kept.picks += picks.length;

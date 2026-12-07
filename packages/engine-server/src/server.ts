@@ -12,7 +12,7 @@ import { createServer, type Server } from 'node:http';
 import { dirname, join } from 'node:path';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { DRESS_BASE_DIRS, DRESS_STATE_PATHS, REPOSITORY_SLOT, RUN_LAYOUT, checkEvent, credentialsOf, factsOfServer, fail, machineGaps, ok, usesRepository, type StartCheckAnswer, type Binding, type EngineEventBody, type MachineDemand, type PlanServer, type Probe, type RepoInstall, type RepoInstallAnswer, type RepoRead, type RepoReadAnswer, type Result, type RunLayout, type RunPlace as RunPin, type RunPlanContract, type StartDress, type StartRun, type Build } from '@flowbench/contracts';
+import { DRESS_BASE_DIRS, DRESS_STATE_PATHS, REPOSITORY_SLOT, RUN_LAYOUT, checkEvent, credentialsOf, factsOfServer, fail, hooksOn, machineGaps, ok, usesRepository, type StartCheckAnswer, type HookEnforcement, type Binding, type EngineEventBody, type MachineDemand, type PlanServer, type Probe, type RepoInstall, type RepoInstallAnswer, type RepoRead, type RepoReadAnswer, type Result, type RunLayout, type RunPlace as RunPin, type RunPlanContract, type StartDress, type StartRun, type Build } from '@flowbench/contracts';
 import { asPlanServer, harnessOf, type ServerDefs } from '@flowbench/agent-acp';
 import { fingerprint, repoFolder, urlOf } from '@flowbench/service-node';
 import type { Workers } from '@flowbench/engine';
@@ -92,7 +92,7 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
   // ADR-0044: a repository by name, from FLOWBENCH_ENGINE_REPOS or the repositories folder, read when asked (one added since this engine started is found)
   const repoOf = (name: string): string | undefined => repoFolder(cfg.repos, cfg.reposRoot, name);
   const machine = d.machine;
-  const store = new SqliteLogStore(join(cfg.dataDir, 'engine.db'), { owner: cfg.instance });
+  const store = new SqliteLogStore(join(cfg.dataDir, 'engine.db'), { owner: cfg.instance, now: () => new Date(d.clock.ms()) });
   const commands = new CommandStore(join(cfg.dataDir, 'commands.db'));
   const calls = new CallSecrets();
   const runner = d.runner(calls);
@@ -116,7 +116,7 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
    * ADR-0048 item 3: why a run of `plan` on `repo` with `bindings` could not start here now. The
    * Run dialog asks it (`/v1/check`) and admission runs it, so both refuse for the same reasons.
    */
-  const startCheck = async (repo: string, plan: RunPlanContract, bindings: readonly Binding[]): Promise<StartCheckAnswer> => {
+  const startCheck = async (repo: string, plan: RunPlanContract, bindings: readonly Binding[], hooked: readonly string[] = []): Promise<StartCheckAnswer> => {
     const source = repoOf(repo);
     if (source === undefined) return { problems: [`This engine has no clone of the repository "${repo}". ${ADD_IT}`] };
     // ADR-0046: the machine checked now for what this run asks, by the one function every screen uses
@@ -128,7 +128,7 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
     const repository = await originRepository(source);
     const scoped = [...defs].filter(([, def]) => usesRepository(def)).map(([name]) => name);
     const unscoped = repository === undefined && scoped.length > 0 ? [`${scoped.join(', ')} ${scoped.length === 1 ? 'is' : 'are'} limited to the run's repository, but ${repo} has no origin on a host (its remote "origin" names no owner/name), so there is nothing to limit ${scoped.length === 1 ? 'it' : 'them'} to. Add the origin to ${repo}, or use a definition that does not read \${${REPOSITORY_SLOT}}.`] : [];
-    const problems = [...undefinedServers, ...unscoped, ...machineGaps(demand, ready).filter((g) => g.level === 'error').map((g) => g.message)];
+    const problems = [...undefinedServers, ...unscoped, ...machineGaps(demand, ready).filter((g) => g.level === 'error').map((g) => g.message), ...unhooked(plan, hooked, ready.harnesses, harnessOf(cfg.agent))];
     const credentials = credentialsOf(demand, ready, defs, repository);
     return { problems, ...(credentials.length > 0 ? { credentials } : {}), ...(repository !== undefined ? { repository } : {}) };
   };
@@ -298,7 +298,7 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
       hub.end(runId);
     },
     admit: async (start) => {
-      const c = await startCheck(start.place.repo, start.plan, start.bindings);
+      const c = await startCheck(start.place.repo, start.plan, start.bindings, start.dress?.hooked);
       if (c.problems.length > 0) return fail('refused', `${c.problems.join(' ')} Then start the run again.`);
       return ok(c.repository !== undefined ? { repository: c.repository } : {});
     },
@@ -313,7 +313,7 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
     if (!machine.closed()) d.report('the first readiness check', e);
   });
   const agent = () => Promise.resolve({ target: harnessOf(cfg.agent), harnesses: [...machine.agents().keys()] });
-  const server: Server = createServer(engineApi({ host, hub, idempotent, read: readRepo, install: installRepo, check: (c) => startCheck(c.repo, c.plan, c.bindings), filesOf: async (runId) => {
+  const server: Server = createServer(engineApi({ host, hub, idempotent, read: readRepo, install: installRepo, check: (c) => startCheck(c.repo, c.plan, c.bindings, c.hooked), filesOf: async (runId) => {
       const layout = await layoutOf(runId);
       return runPlaceIn(runDir(runId, layout), runId, '', layout).files;
     }, agent, machine, token: d.token, probes: async () => [await d.runnerReady()], report: d.report, ...(d.build !== undefined ? { build: d.build } : {}), ...(d.pending !== undefined ? { pending: d.pending } : {}) }));
@@ -396,6 +396,26 @@ export function runDemand(plan: RunPlanContract, bindings: ReadonlyArray<{ capab
   for (const st of agents) for (const server of st.servers ?? []) own.set(server, (own.get(server) ?? new Set()).add(harnessOfStep(st)));
   for (const [server, on] of own) one(server, `a plugin of the run's agents`, [...on]);
   return { demand: { harnesses, servers }, undefinedServers, defs: used };
+}
+
+/**
+ * ADR-0058 with ADR-0046: a step whose agent's hooks the version's harness declares, on a harness
+ * that does not run hooks in an engine run here, would run with those hooks silently unrun. Each
+ * such step is a reason not to start, in the words of compile rule T10. The build is never
+ * re-judged; what this machine's harness enforces is checked for every run.
+ */
+export function unhooked(plan: RunPlanContract, hooked: readonly string[], harnesses: ReadonlyArray<{ harness: string; hooks?: HookEnforcement | undefined }>, defaultHarness: string): string[] {
+  if (!hooked.length) return [];
+  const declared = new Set(hooked);
+  const out: string[] = [];
+  for (const w of Object.values(plan.workflows))
+    for (const st of Object.values(w.steps)) {
+      if (st.kind !== 'agent' || !declared.has(st.agent)) continue;
+      const h = st.harness ?? defaultHarness;
+      if ((harnesses.find((x) => x.harness === h)?.hooks ?? hooksOn(h)) !== 'none') continue;
+      out.push(`"${st.name}" runs agent "${st.agent}" on ${h}, which does not run hooks in an engine run, so the hooks this version gives "${st.agent}" would never run and the rules they keep would not hold. Publish the version again with "${st.agent}" on a harness that enforces hooks, or with those rules as permissions.`);
+    }
+  return out;
 }
 
 /** What a thrown value says. */

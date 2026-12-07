@@ -40,7 +40,7 @@ import {
   type DressOptions as DressOptionsBody,
   type WorkflowDocument,
 } from '@flowbench/contracts';
-import { COMPILER_VERSION, compile, harnessTargets, planDress, planUndress, runPlan, sha256Hex, splitBuild, treeHash } from '@flowbench/core';
+import { COMPILER_VERSION, compile, declaredHooks, freshPlumbing, meaningHash, harnessTargets, planDress, planUndress, runPlan, sha256Hex, splitBuild, treeHash } from '@flowbench/core';
 import type { DressPlan, FileEntry, FileTree, KitFiles, TargetSnapshot } from '@flowbench/schema';
 import type { z } from 'zod';
 import { buildBeyondBounds, docBeyondBounds, snapshotBeyondBounds } from './bounds.js';
@@ -234,7 +234,11 @@ export class Compiler {
       if (!kept.ok) return kept;
       const made = this.pinOf(kept.value);
       if (made !== b.harness) return fail('refused', `The build given hashes to ${made}, not to the version's pin ${b.harness}: it is not that version's build.`, { expected: b.harness, actual: made, compiler: this.name });
-      tree = kept.value;
+      // ADR-0058 item 2: the build's intent, with the plumbing of the platform that runs it today; laying
+      // it must never change what the workflow says (its hooks compared by meaning, however wired)
+      tree = freshPlumbing(kept.value, { kit: this.o.kit, compilerVersion: COMPILER_VERSION });
+      if (meaningHash(splitBuild(tree, this.kitPaths).intent.files) !== meaningHash(splitBuild(kept.value, this.kitPaths).intent.files))
+        throw new CompilerFault(`laying today's plumbing changed what the build pinned ${b.harness} says`);
     } else {
       const built = this.build(b.doc, b.targets);
       if (!built.ok) return ok({ not: built.not });
@@ -266,7 +270,9 @@ export class Compiler {
     const harness = tree.value.tree;
     const planned = this.planned(b.repo, (target) => this.core.planDress(harness, target, optionsOf(b.options)), harness);
     if (!planned.ok) return planned;
-    return ok({ runnable: true, ...planned.value });
+    // ADR-0058: whose hooks the build declares, so the engine admits those steps only where hooks run
+    const hooked = declaredHooks(harness.files);
+    return ok({ runnable: true, ...planned.value, ...(hooked.length ? { hooked } : {}) });
   }
 
   /**

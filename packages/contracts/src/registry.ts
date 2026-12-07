@@ -84,6 +84,8 @@ export type WorkflowDocument = z.infer<typeof WorkflowDocument>;
 export const Problem = z.strictObject({
   message: z.string().min(1).max(REGISTRY_LIMITS.problemChars),
   where: z.string().max(REGISTRY_LIMITS.problemChars).optional(),
+  /** The compile rule that found it (`F31`), kept so a reason can be grouped and looked up; never shown as text. */
+  rule: z.string().min(1).max(32).exactOptional(),
 });
 export type Problem = z.infer<typeof Problem>;
 

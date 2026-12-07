@@ -43,7 +43,7 @@ function refusing(): Definitions & { calls: number } {
     calls: 0,
     compile(_: WorkflowDocument): Promise<unknown> {
       d.calls++;
-      return Promise.resolve({ runnable: false, problems: [{ message: 'Block Plan uses a field this compiler no longer reads.' }] });
+      return Promise.resolve({ runnable: false, problems: [{ rule: 'F31', level: 'error', message: 'Block Plan uses a field this compiler no longer reads.' }] });
     },
   };
   return d;
@@ -119,9 +119,16 @@ describe('builds (ADR-0058)', () => {
     asBeforeBuilds(path);
 
     const r = rig({ store: new SqliteRegistryStore(path), definitions: refusing() });
-    expect((await r.registry.recordBuilds()).map((d) => d.outcome)).toEqual(['republish']);
+    const records = await r.registry.recordBuilds();
+    expect(records.map((d) => d.outcome)).toEqual(['republish']);
+    // the log says why, with the compiler's first problem
+    expect(records[0]?.problem).toBe('Block Plan uses a field this compiler no longer reads.');
+    if (records[0]) expect(buildRecordLine(records[0])).toContain('(Block Plan uses a field this compiler no longer reads.)');
     const v = await r.must('version.get', { project: 'm', version: 1 });
     expect(v).toMatchObject({ runnable: false, republish: 'build-missing' });
+    // the reason is kept with its rule, so it can be grouped and looked up
+    expect((await r.must('version.get', { project: 'm', version: 1 })).problems).toEqual([{ rule: 'F31', message: 'Block Plan uses a field this compiler no longer reads.' }]);
+    expect(records[0]?.rule).toBe('F31');
     const plan = await r.send('version.plan', { project: 'm', version: 1 });
     expect(plan.ok).toBe(false);
     if (!plan.ok) {

@@ -235,6 +235,9 @@ describe('POST /runs/launch/plan', { timeout: 60_000 }, () => { // real compiles
     // an agent that cannot say is a note, never "ready"; a harness this version does not use stops nothing
     const unknown = await asked([h('claude', { signIn: 'unknown', signInBy: 'none' }), h('codex', { signIn: 'signed-out' })]);
     expect(stage(unknown, 'agents')).toMatchObject({ state: 'done', text: 'Claude Code is set up', note: "FlowBench can't tell if Claude Code is signed in. If it is not, its first step stops. Give it a readiness command in Settings › Runs to check." });
+    // a key it was signed in with is set, not proven: no model call checks it, the first step does
+    const keyed = await asked([h('claude', { signedInWith: ['ANTHROPIC_API_KEY'] })]);
+    expect(stage(keyed, 'agents')).toMatchObject({ state: 'done', text: 'Claude Code is set up', note: "Claude Code has a key set (ANTHROPIC_API_KEY); it's checked when a step first runs." });
     const down = await createLauncher(runs, { start: fakeStart().start, preflight, engine: reader(() => Promise.reject(new Error('The Gateway does not answer.'))) }).plan(body(d));
     expect(stage(down, 'agents')).toMatchObject({ state: 'failed', text: 'FlowBench could not check the machine it runs on: The Gateway does not answer.', fix: { act: 'look' } });
     expect(untouched(d)).toBe(before);

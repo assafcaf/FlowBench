@@ -237,6 +237,51 @@ function deepDoc(): string {
   return JSON.stringify(d);
 }
 
+describe.skipIf(!pw)('a saved version that cannot run', () => {
+  it("says why on its page, in the Registry's words, beside Open as draft, and its row says Won't run", async () => {
+    const browser = await pw!.chromium.launch();
+    const errors: string[] = [];
+    try {
+      const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 }, colorScheme: 'light', deviceScaleFactor: 1 });
+      await registryDoor(ctx);
+      // v1: only an empty Start → Done (not runnable, F31); v2: the example (runnable)
+      const empty = readFileSync(join(ROOT, 'fixtures/invalid/f31-workflow-with-no-step.json'), 'utf8');
+      const example = readFileSync(FIXTURE, 'utf8');
+      await ctx.addInitScript(([v1, v2]: string[]) => {
+        localStorage.clear();
+        localStorage.setItem('flowbench.projects.v1', JSON.stringify({ current: 'q1', items: [{ id: 'q1', name: 'Kept', updatedAt: 5 }] }));
+        localStorage.setItem('flowbench.doc.v1', v2 ?? '');
+        localStorage.setItem('flowbench.history.q1.v1', JSON.stringify([
+          { id: 'b', n: 2, at: 2000, note: 'two', doc: JSON.parse(v2 ?? '') },
+          { id: 'a', n: 1, at: 1000, note: 'one', doc: JSON.parse(v1 ?? '') },
+        ]));
+      }, [empty, example]);
+      const p = await ctx.newPage();
+      p.on('pageerror', (e: Error) => errors.push(String(e)));
+      await p.goto(base + '#/versions/1');
+      const note = p.locator('.fb-ver [data-verdict="not-runnable"]');
+      await note.waitFor();
+      // the Registry's first problem, in the sentence the Run button says
+      expect((await note.textContent())?.trim()).toMatch(/^v1 won't run yet: "Hotfix" has no step between its Trigger and its End/);
+      expect(await p.locator('.fb-ver .fb-phead button:has-text("Open as draft")').count()).toBe(1);
+      // the runnable version shows none
+      await p.goto(base + '#/versions/2');
+      await p.waitForSelector('.fb-ver');
+      expect(await p.locator('.fb-ver [data-verdict]').count()).toBe(0);
+      // the list marks only v1, with the reason as its tooltip
+      await p.goto(base + '#/versions');
+      await p.waitForSelector('.fb-vlist');
+      const marks = p.locator('.fb-vlist [data-verdict="not-runnable"]');
+      expect(await marks.count()).toBe(1);
+      expect(await marks.getAttribute('title')).toMatch(/^v1 won't run yet: /);
+      await ctx.close();
+    } finally {
+      await browser.close();
+    }
+    expect(errors).toEqual([]);
+  });
+});
+
 describe.skipIf(!pw)('sidebar workflow tree', () => {
   it('open on the canvas, folded on Collapse: one Workflows button whose flyout names every workflow once; the breadcrumb is the full path', async () => {
     const browser = await pw!.chromium.launch();
@@ -479,6 +524,8 @@ function runsStub(o: { rid: string; launched: () => Promise<void> }) {
     launchFails: 1,
     /** 'clash': a file of the repo conflicts with the harness's until the plan asks to replace it; 'aside': an uncommitted file, a note. */
     dirty: undefined as 'clash' | 'aside' | undefined,
+    /** A first run: one repository that can run, none used before, and one that cannot. */
+    single: false,
   };
   const { rid } = o;
   const step = (stage: string, state: string, text: string, more: Record<string, unknown> = {}) => ({ stage, state, text, ...more });
@@ -505,6 +552,14 @@ function runsStub(o: { rid: string; launched: () => Promise<void> }) {
     const json = (b: unknown, status = 200) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify(b) });
     // adding a repo is asked of this machine's own server; the stub offers none
     if (path === '/folders/adding') return json({ ok: true });
+    if (path === '/folders' && st.single)
+      return json({
+        ok: true,
+        folders: [
+          { path: '/w/app', name: 'app', dressed: false, commands: [], git: { repo: true, branch: 'main', dirty: 0 } },
+          { path: '/w/notes', name: 'notes', dressed: false, commands: [], git: { repo: false, dirty: 0 } },
+        ],
+      });
     if (path === '/folders')
       return json({
         ok: true,
@@ -575,6 +630,43 @@ async function runsPage(width: number, scheme: 'light' | 'dark', errors: string[
   await p.locator('.fb-toast button[aria-label="Dismiss"]').click();
   return { browser, p, stub, gw, project: () => project };
 }
+
+describe.skipIf(!pw)('A first run and a first project: a single choice is never a click', () => {
+  it('one repository that can run is picked, and the plan goes straight to Check', async () => {
+    const errors: string[] = [];
+    const { browser, p, stub, project } = await runsPage(1440, 'light', errors);
+    try {
+      stub.st.single = true;
+      await p.goto(`${base}#/p/${project()}/workflow/ship`);
+      await p.locator('.fb-head .x-acts .fb-btn.is-primary').click();
+      const dlg = p.locator('.fb-launch');
+      await dlg.locator('.x-stage.is-done', { hasText: 'Check' }).waitFor();
+      expect(stub.st.plans).toHaveLength(1);
+      expect(stub.st.plans[0]).toMatchObject({ folder: '/w/app' });
+      expect(await dlg.locator('footer .fb-btn.is-primary').textContent()).toBe('Run');
+      expect(errors).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  });
+
+  it('New project opens the new project name field, focused', async () => {
+    const errors: string[] = [];
+    const { browser, p, project } = await runsPage(1440, 'light', errors);
+    try {
+      await p.goto(`${base}#/p/${project()}/workflow/ship`);
+      await p.locator('.fb-pswitch button[aria-haspopup="menu"]').click();
+      await p.getByRole('menuitem', { name: 'New project', exact: true }).click();
+      await p.waitForFunction(() => location.hash === '#/projects/new');
+      const field = p.getByRole('textbox', { name: 'New project name' });
+      await field.waitFor();
+      expect(await field.evaluate((el: Element) => el === document.activeElement)).toBe(true);
+      expect(errors).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  });
+});
 
 describe.skipIf(!pw)('Run dialog: a file that conflicts with the harness', () => {
   it('stops Check with its fix and the button that does it; pressing it plans on the workflow\'s version, and the run goes on', async () => {

@@ -93,6 +93,16 @@ describe.skipIf(skip !== undefined)('incident triage: parallel questions, copies
     expect(byCopy(1)).toBe(0);
     expect(byCopy(3)).toBe(0);
     expect(byCopy(2)).toBe(3);
+    // each try a loop sent back names the report of the try that failed, by its path, and the fix note by the try that wrote it (engine/1.11, QA P9)
+    const s2 = fixes.filter((p) => p.prompt.includes('s2-cache'));
+    expect(s2).toHaveLength(4);
+    expect(s2[0]?.prompt).not.toContain('sent this step back');
+    for (const [i, p] of s2.slice(1, 3).entries()) {
+      expect(p.prompt).toMatch(new RegExp(`This is try ${String(i + 2)}: Fixed\\? sent this step back\\.\\nSent back with:\\n- fail \\(report: why a check failed\\): \`\\.work/runs/${run.id}/copies/2/reports/verify-${String(i + 1)}\\.md\`, from its try ${String(i + 1)}`));
+      // every try writes the same words, so the note as it stands is the one try 1 wrote
+      expect(p.prompt).toContain(`- fix (fix: the fix of one suspect): \`.work/runs/${run.id}/copies/2/fix.md\`, written by your try 1`);
+      expect(p.prompt).not.toContain('not-fixed');
+    }
     // nothing else halted, nothing was cancelled, and the halt never stopped copies 1 and 3
     expect(ofType(evs, 'Cancelled')).toEqual([]);
     for (const n of [1, 3]) expect(ofType(evs, 'ScopeEnded').some((e) => e['scope'] === `main/fixes#${String(n)}` && e['result'] === 'success')).toBe(true);

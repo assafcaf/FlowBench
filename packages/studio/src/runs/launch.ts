@@ -273,11 +273,19 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
         fail('agents', `${v}'s agents cannot run on this machine yet`, fixOf('Set it up in Settings › Runs.', 'settings'), { output: said(stops) });
         return finish();
       }
-      const who = runHarnesses(doc, targets).map(harnessName);
+      const used = runHarnesses(doc, targets);
+      const who = used.map(harnessName);
+      // a key the agent was signed in with is only known to be set: proving it costs a model call, which
+      // the platform never spends, so it is checked when a step first runs (AC21; install row 1)
+      const keyed = used.flatMap((h) => {
+        const vars = machine.harnesses.find((x) => x.harness === h)?.signedInWith ?? [];
+        return vars.length > 0 ? [`${harnessName(h)} has a key set (${vars.join(' and ')}); it's checked when a step first runs.`] : [];
+      });
+      const notes = [...keyed, ...onMachine.map((d) => d.message)];
       Object.assign(at('agents'), {
         state: 'done',
-        text: who.length === 0 ? 'No agent steps' : `${listed(who)} ${who.length === 1 ? 'is' : 'are'} set up${onMachine.length > 0 ? '' : ' and signed in'}`,
-        ...(onMachine.length > 0 ? { note: said(onMachine) } : {}),
+        text: who.length === 0 ? 'No agent steps' : `${listed(who)} ${who.length === 1 ? 'is' : 'are'} set up${notes.length > 0 ? '' : ' and signed in'}`,
+        ...(notes.length > 0 ? { note: notes.join('\n') } : {}),
       });
     }
 

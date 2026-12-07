@@ -17,6 +17,7 @@ import {
   RunDeleted,
   RunFilesAnswer,
   RunLookupAnswer,
+  RunFound,
   RepoInstallAnswer,
   RepoReadAnswer,
   StartCheckAnswer,
@@ -150,6 +151,14 @@ export class EngineClient {
     if (!r.ok) return r;
     const a = readAnswer(RunLookupAnswer, r.value);
     return a.ok ? ok(a.value.runs) : this.broken('a lookup', a.error.message);
+  }
+
+  /** One run and the store it is in (engine-api 1.17), or the engine's refusal as it gave it (its reason kept). */
+  async find(run: string): Promise<Result<RunFound>> {
+    const r = await this.call(`/v1/runs/${encodeURIComponent(run)}`, { method: 'GET' });
+    if (!r.ok) return r;
+    const a = readAnswer(RunFound, r.value);
+    return a.ok ? a : this.broken('a run', a.error.message);
   }
 
   async events(run: string, after: number, limit: number): Promise<Result<EventPage>> {

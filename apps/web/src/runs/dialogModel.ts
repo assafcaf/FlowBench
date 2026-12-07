@@ -9,6 +9,7 @@ import { isStarted } from '../shell/wfTree';
 import type { LaunchAct, LaunchPlan, LaunchStage, LaunchStep, RunFolder, StageState } from './api';
 import { nameOf } from '../store/names';
 import type { Verdict } from '../store/persist';
+import { wontRun } from '../store/versions';
 
 /**
  * Why Run cannot run now, in words (undefined: it can). Checked in this order. Whether a saved
@@ -21,10 +22,9 @@ export function runBlocker(o: { offline?: boolean; version?: { n: number; doc: W
   if (!o.version || !wf) return 'Save a version to run it';
   if (!isStarted(o.version.doc, o.workflow)) return 'Add a Trigger to run it';
   const { n, verdict } = o.version;
-  const v = `v${String(n)}`;
-  if (!verdict.runnable) return `${v} won't run yet${verdict.problems[0] ? `: ${verdict.problems[0].message}` : '. Its problems are on the Versions page.'}`;
+  if (!verdict.runnable) return wontRun(n, verdict);
   // Runnable, but not at this workflow (F34: an empty started workflow is left out of the entries).
-  if (!verdict.entries.includes(o.workflow)) return `${v} doesn't start at "${wf.name}": it has no step between its Trigger and its End`;
+  if (!verdict.entries.includes(o.workflow)) return `v${String(n)} doesn't start at "${wf.name}": it has no step between its Trigger and its End`;
   return undefined;
 }
 

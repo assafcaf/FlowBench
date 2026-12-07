@@ -12,7 +12,9 @@ import { Badge } from '../ui/Chip';
 import { Button } from '../ui/controls';
 import { Icon } from '../ui/Icon';
 import { errorText } from '../server/http';
-import { harnessRow, serverRow, readReadiness, readSetup, removeSecret, resetHarness, saveHarness, saveSecret } from './machine';
+import { when } from '../home/bits';
+import { runHref } from '../store/route';
+import { elsewhereLine, harnessRow, serverRow, readElsewhere, readReadiness, readSetup, removeSecret, resetHarness, saveHarness, saveSecret, type ElsewhereRun } from './machine';
 
 const UNREACHABLE = 'The engine does not answer. Check that FlowBench is running, then reload this page.';
 const KNOWN = ['claude', 'codex', 'pi'] as const;
@@ -59,6 +61,60 @@ function HarnessForm({ harness, initial, onSaved, onCancel }: { harness: string;
       </div>
     </div>
   );
+}
+
+/** The line and, when open, the list (QA P6-4): what `ElsewhereRuns` draws once it has asked. */
+export function ElsewhereView({ found, open, onToggle }: { found: { count: number; runs: readonly ElsewhereRun[] } | { error: string }; open: boolean; onToggle: () => void }) {
+  if ('error' in found)
+    return (
+      <p className="x-h" role="status">
+        Could not check for runs kept in another engine store: {found.error}
+      </p>
+    );
+  const line = elsewhereLine(found.count);
+  if (line === null) return null;
+  const more = found.count - found.runs.length;
+  return (
+    <div className="x-elsewhere" role="group" aria-label="Runs in another engine store">
+      <div className="x-acts">
+        <span className="x-h">{line}.</span>
+        <Button small onClick={onToggle} aria-expanded={open} title="The engine running now has none of them: they were written to another engine store">
+          {open ? 'Hide' : 'Look'}
+        </Button>
+      </div>
+      {open ? (
+        <ul className="x-dirs">
+          {found.runs.map((r) => (
+            <li key={r.rid}>
+              <a className="fb-link" href={runHref(r.rid, r.project)}>
+                <code>{r.rid}</code>
+              </a>
+              <span className="x-vendor">
+                {r.project ?? 'imported'} · started {when(Date.parse(r.createdAt))}
+              </span>
+            </li>
+          ))}
+          {more > 0 ? <li className="x-vendor">and {String(more)} older</li> : null}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * QA P6-4: runs of the person's that the engine's store does not have, because they were written to
+ * another engine store (an older volume, another machine). Never silent: one line with their count,
+ * and Look lists them. Nothing when there are none.
+ */
+function ElsewhereRuns() {
+  const [found, setFound] = useState<{ count: number; runs: ElsewhereRun[] } | { error: string } | null>(null);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    void readElsewhere()
+      .then(setFound)
+      .catch((e: unknown) => setFound({ error: errorText(e, UNREACHABLE) }));
+  }, []);
+  return found === null ? null : <ElsewhereView found={found} open={open} onToggle={() => setOpen(!open)} />;
 }
 
 export function RunsSettings() {
@@ -111,6 +167,7 @@ export function RunsSettings() {
     <section className="x-runs" aria-labelledby="fb-runs-h">
       <h3 id="fb-runs-h">Runs</h3>
       <p className="x-h">The agents that run your workflows' steps, on the machine FlowBench runs them on. A run starts only when the agents it uses are here and signed in.</p>
+      <ElsewhereRuns />
       {ready.harnesses.map((h) => {
         const row = harnessRow(h);
         const def = defs.get(h.harness);

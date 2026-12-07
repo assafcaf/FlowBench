@@ -1,0 +1,1 @@
+A start's dress may name the agents whose hooks its harness declares (`dress.hooked`, ADR-0058): admission refuses a step of one whose harness does not run hooks in an engine run (ADR-0046 readiness, the words of compile rule T10).

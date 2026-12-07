@@ -151,6 +151,14 @@ export class GatewayClient {
     return this.call('GET', `/v1/runs${s === '' ? '' : `?${s}`}`, MyRunPage);
   }
 
+  /** gateway/1.14 (QA P6-4): the runs kept in another engine store, newest first, with how many there are in all. */
+  runsElsewhere(before?: string, limit?: number): Promise<Result<MyRunPage>> {
+    const q = new URLSearchParams({ only: 'elsewhere' });
+    if (before !== undefined) q.set('before', before);
+    if (limit !== undefined) q.set('limit', String(limit));
+    return this.call('GET', `/v1/runs?${q.toString()}`, MyRunPage);
+  }
+
   run(runId: string): Promise<Result<MyRun>> {
     return this.call('GET', `/v1/runs/${encodeURIComponent(runId)}`, MyRun);
   }

@@ -76,7 +76,17 @@ export const CommandRequest = z.strictObject({
 export type CommandRequest = z.infer<typeof CommandRequest>;
 
 /** What a command answers when it is done: the run, and the last seq of its log once the command was recorded. */
-export const CommandAnswer = z.strictObject({ runId: RunId, seq: z.number().int().nonnegative() });
+/**
+ * The engine's store (1.17): an id made once, with the time, when its log is made. A store that
+ * already held runs when it learned to name itself takes the time of its earliest line it wrote
+ * itself, never earlier than it was made. "No such run" from a store is true of that store only:
+ * a client's record made before the store existed may belong to another store.
+ */
+export const EngineStore = z.strictObject({ id: z.string().min(1).max(100), createdAt: z.iso.datetime() });
+export type EngineStore = z.infer<typeof EngineStore>;
+
+/** `store` (1.17): the store the run was written to. */
+export const CommandAnswer = z.strictObject({ runId: RunId, seq: z.number().int().nonnegative(), store: z.string().min(1).max(100).optional() });
 export type CommandAnswer = z.infer<typeof CommandAnswer>;
 
 /** Where a run is, as a list shows it: the fold's own words (engine core), never a second guess. */
@@ -111,6 +121,15 @@ export const RunLookup = z.strictObject({ runs: z.array(RunId).min(1).max(ENGINE
 export type RunLookup = z.infer<typeof RunLookup>;
 export const RunLookupAnswer = z.strictObject({ runs: z.array(RunSummary).max(ENGINE_API_LIMITS.page) });
 export type RunLookupAnswer = z.infer<typeof RunLookupAnswer>;
+
+/**
+ * `GET /v1/runs/<id>` (1.17): one run, from the store named. A run the store has no line of, and no
+ * import of, is refused with reason `no-such-run` (`REASONS.noRun`) and the store in `details.store`.
+ */
+export const RunFound = z.strictObject({ run: RunSummary, store: EngineStore });
+export type RunFound = z.infer<typeof RunFound>;
+/** What a `no-such-run` refusal carries in its details. */
+export const NoRunDetails = z.object({ store: EngineStore });
 
 /**
  * `GET /v1/agent` (1.2): what the engine's agents need of a workflow, from the engine's own
@@ -246,7 +265,7 @@ export type RepoInstallAnswer = z.infer<typeof RepoInstallAnswer>;
  * with `bindings` now: the same function a start's admission runs, so the Run dialog and the start
  * refuse for the same reasons. Each problem says what is wrong and how to fix it.
  */
-export const StartCheck = z.strictObject({ repo: z.string().min(1).max(200), plan: RunPlanSchema, bindings: z.array(Binding).default([]) }).meta({ direction: 'command' });
+export const StartCheck = z.strictObject({ repo: z.string().min(1).max(200), plan: RunPlanSchema, bindings: z.array(Binding).default([]), hooked: z.array(z.string().min(1).max(100)).max(500).exactOptional() }).meta({ direction: 'command' });
 export type StartCheck = z.infer<typeof StartCheck>;
 export type StartCheckInput = z.input<typeof StartCheck>;
 /**

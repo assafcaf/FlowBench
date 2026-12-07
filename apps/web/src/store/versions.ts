@@ -3,7 +3,7 @@
 import { createStore } from 'zustand/vanilla';
 import { useStore } from 'zustand';
 import { editor } from './editor';
-import type { SavedVersion } from './persist';
+import type { SavedVersion, Verdict } from './persist';
 
 export const versions = createStore<{ list: SavedVersion[]; set: (list: SavedVersion[]) => void }>()((set) => ({
   list: [],
@@ -11,6 +11,16 @@ export const versions = createStore<{ list: SavedVersion[]; set: (list: SavedVer
 }));
 
 export const useVersions = (): SavedVersion[] => useStore(versions, (s) => s.list);
+
+/**
+ * Why saved version `n` won't run, in the Registry's own words (undefined: it runs). The one
+ * sentence the Run button and the version's page say; never worked out from the document here.
+ */
+export function wontRun(n: number, verdict: Verdict): string | undefined {
+  if (verdict.runnable) return undefined;
+  const first = verdict.problems[0];
+  return `v${String(n)} won't run yet${first ? `: ${first.message}` : ''}`;
+}
 
 /** One version by number (undefined when it is not kept). */
 export const versionOf = (list: SavedVersion[], n: number): SavedVersion | undefined => list.find((v) => v.n === n);

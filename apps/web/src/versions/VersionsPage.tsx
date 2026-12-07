@@ -9,7 +9,7 @@ import { useMemo, useState } from 'react';
 import { useEditor } from '../store/editor';
 import type { SavedVersion } from '../store/persist';
 import { href, versionHref, workflowHref } from '../store/route';
-import { cannotOpenAsDraft, openAsDraft, useVersions, versionBefore, versionOf } from '../store/versions';
+import { cannotOpenAsDraft, openAsDraft, useVersions, versionBefore, versionOf, wontRun } from '../store/versions';
 import { Chip } from '../ui/Chip';
 import { Icon, TypeIcon } from '../ui/Icon';
 import { PageHead } from '../ui/PageHead';
@@ -91,6 +91,7 @@ export function VersionsPage() {
                   {ago(v.at)}
                 </span>
                 {i === 0 && rows.length > 1 ? <span className="x-when">latest</span> : null}
+                <VerdictNote v={v} />
                 <BuildNote v={v} />
               </span>
               {diff ? <ChangeStrip diff={diff} /> : null}
@@ -151,15 +152,8 @@ function ChangeStrip({ diff }: { diff: DocDiff }) {
  * published again to run says that. `full`: the sentence on the version's own page.
  */
 export function BuildNote({ v, full = false }: { v: SavedVersion; full?: boolean }) {
-  if (v.republish === 'build-missing')
-    return full ? (
-      <p className="fb-buildnote is-republish" role="note">
-        This version was published before builds were kept, and today's compiler cannot build it. Publish it again to run it.
-      </p>
-    ) : (
-      <span className="fb-buildnote is-republish">Publish again to run</span>
-    );
-  if (v.rebuilt === undefined) return null;
+  // a build the sweep recorded; one it could not build says so in VerdictNote, the one rule for versions that cannot run
+  if (v.rebuilt === undefined || !v.verdict.runnable) return null;
   const said = `Build recorded on ${v.rebuilt.compiler} at upgrade, ${when(v.rebuilt.at)}`;
   return full ? (
     <p className="fb-buildnote" role="note">
@@ -169,6 +163,40 @@ export function BuildNote({ v, full = false }: { v: SavedVersion; full?: boolean
     <span className="fb-buildnote" title={said}>
       Build recorded at upgrade
     </span>
+  );
+}
+
+/**
+ * A version that cannot run says why, in the Registry's words (QA P13-1 follow-up). One rule for
+ * every such version, whether it never compiled or the build sweep found today's compiler cannot
+ * build it (ADR-0058, `republish`): on its page, a note with every problem the Registry keeps; on
+ * its row, a "Won't run" mark with the reason as its tooltip.
+ */
+export function VerdictNote({ v, full = false }: { v: SavedVersion; full?: boolean }) {
+  const why = wontRun(v.n, v.verdict);
+  if (why === undefined || v.verdict.runnable) return null;
+  if (!full)
+    return (
+      <span className="fb-buildnote is-republish" data-verdict="not-runnable" title={why}>
+        <Icon name="error" size={14} /> Won't run
+      </span>
+    );
+  const rest = v.verdict.problems.slice(1);
+  return (
+    <div className="fb-buildnote is-republish" role="note" data-verdict="not-runnable">
+      <p>
+        <Icon name="error" size={14} /> {why}
+      </p>
+      {v.republish === 'build-missing' ? <p>It was published before builds were kept, and today's compiler cannot build it.</p> : null}
+      {rest.length ? (
+        <ul>
+          {rest.map((p, i) => (
+            <li key={i}>{p.message}</li>
+          ))}
+        </ul>
+      ) : null}
+      <p>Fix it in a draft and save a new version: the same document fails the same way.</p>
+    </div>
   );
 }
 
@@ -214,6 +242,7 @@ export function VersionPage({ n, vs }: { n: number; vs?: number | undefined }) {
           </>
         }
       />
+      <VerdictNote v={v} full />
       <BuildNote v={v} full />
       {installing ? <InstallHarness n={v.n} onClose={() => setInstalling(false)} /> : null}
       {diff ? <DiffView diff={diff} doc={v.doc} /> : <Snapshot doc={v.doc} />}

@@ -109,8 +109,12 @@ an agent to run fb.sh (error F26): agents get no run kit. A script body reads a 
 
 A script gets its arguments exactly as written; a run path (`.work/runs/<run>/…`) names the run's
 file from wherever the step works. Through `bash .flowbench/bin/fb.sh` it may ask `config <name>`,
-`default-branch`, `path <run> <relpath>` (where a run file is) and `put <run> <relpath>` (write
-stdin there). `.work/runs/<run>/run.env` holds the run's `run`, `repo`, `branch` and `base`. The
+`default-branch` (where the work will land), `base` (the commit where this run's work starts;
+`base --branch` the branch it came from, empty when the run started from a commit, such as a past
+run's work), `path <run> <relpath>` (where a run file is) and `put <run> <relpath>` (write
+stdin there). Diff or rebase a run's own work against `base`, not `default-branch`: a run may
+start from another branch or from a past run. `.work/runs/<run>/run.env` holds the run's `run`,
+`repo`, `branch`, `base`, `base_commit` and `base_branch`. The
 engine runs everything else (steps, gates, loops, commits): `fb.sh` refuses those calls.
 An agent never runs `fb.sh` (error F26, ADR-0042): it reads and writes run files by the paths its
 step names, the engine runs a rule's `check` and the validators after its turn, and a setting

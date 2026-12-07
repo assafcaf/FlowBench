@@ -414,7 +414,7 @@ describe('POST /runs/launch', { timeout: 60_000 }, () => {
     expect(calls).toEqual([]);
 
     // the engine starts the published version, in this repository, from its commit, with the inputs
-    expect(started).toEqual([{ dir: d, project: 'p1', version: 4, inputs: { request: 'A note about tea.' }, params: {}, bindings: [], workflow: 'main', base: headOf(d) }]);
+    expect(started).toEqual([{ dir: d, project: 'p1', version: 4, baseRef: 'main', inputs: { request: 'A note about tea.' }, params: {}, bindings: [], workflow: 'main', base: headOf(d) }]);
 
     // launch events in stage order, each stage ending done
     const ls = events.filter((e): e is Extract<RunEvent, { type: 'launch' }> => e.type === 'launch' && e.token === p.token);

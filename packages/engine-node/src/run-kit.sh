@@ -10,7 +10,9 @@
 # its run (docs/fb-sh-contract.md, "In an engine run"):
 #
 #   config <name>          the repository's value from .flowbench/config.env
-#   default-branch         the repository's default branch
+#   default-branch         the repository's default branch: where the work will land
+#   base                   the commit this run started from: where this run's work starts
+#   base --branch          the branch the run started from; empty when it started from a commit
 #   path <run> <relpath>   where a run file is: <checkout>/.work/runs/<run>/<relpath>
 #   put <run> <relpath>    write stdin to that run file → PUT <relpath>
 #
@@ -84,6 +86,21 @@ cmd_default_branch() {
   exit 1
 }
 
+# The run's start, as the engine wrote it into the run's own run.env (ADR-0059): base_commit= is the
+# commit the run started from, base_branch= the branch whose head it was (empty: it started from a
+# commit, such as a past run's work). Missing is an error that says so, never a guess.
+cmd_base() {
+  local f="$RUNS/$RUN/run.env" v
+  case "$#:${1:-}" in
+    0:) v="$(env_value "$f" base_commit)" || die "$f names no base_commit: the FlowBench engine writes it when the run starts."
+        [ -n "$v" ] || die "$f names no base_commit: the FlowBench engine writes it when the run starts."
+        printf '%s\n' "$v" ;;
+    1:--branch) v="$(env_value "$f" base_branch)" || die "$f names no base_branch: the FlowBench engine writes it when the run starts."
+        printf '%s\n' "$v" ;;
+    *) die "usage: fb.sh base [--branch]" ;;
+  esac
+}
+
 cmd_path() {
   [ $# -eq 2 ] || die "usage: fb.sh path <run> <relpath>"
   local rel
@@ -102,13 +119,14 @@ cmd_put() {
   fi
 }
 
-[ $# -ge 1 ] || die "usage: fb.sh config|default-branch|path|put …"
+[ $# -ge 1 ] || die "usage: fb.sh config|default-branch|base|path|put …"
 c="$1"
 shift
 case "$c" in
   config) cmd_config "$@" ;;
   default-branch) cmd_default_branch "$@" ;;
+  base) cmd_base "$@" ;;
   path) cmd_path "$@" ;;
   put) cmd_put "$@" ;;
-  *) die "\"$c\" is not something a step asks of its run: in a FlowBench engine run the engine itself starts steps, records answers, keeps loops and commits. A step may ask: config, default-branch, path, put." ;;
+  *) die "\"$c\" is not something a step asks of its run: in a FlowBench engine run the engine itself starts steps, records answers, keeps loops and commits. A step may ask: config, default-branch, base, path, put." ;;
 esac

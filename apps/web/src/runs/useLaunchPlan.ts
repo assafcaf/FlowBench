@@ -15,7 +15,10 @@ export type LaunchPhase = 'plan' | 'launching' | 'failed';
 /** A line under the dialog; `act` is the button it carries when it asks for something. */
 export type LaunchNote = { text: string; act?: LaunchAct };
 
-export function useLaunchPlan({ project, workflow, version, path, picks = 0, onStarted }: { project: string; workflow: Slug; version: { n: number; doc: WorkflowFile }; path: string | undefined; picks?: number; onStarted: (rid: string) => void }) {
+/** Where the run starts (ADR-0059 item 6): the folder's checked-out branch when absent. */
+export type StartFrom = { branch: string } | { run: string };
+
+export function useLaunchPlan({ project, workflow, version, path, from, picks = 0, onStarted }: { project: string; workflow: Slug; version: { n: number; doc: WorkflowFile }; path: string | undefined; from?: StartFrom | undefined; picks?: number; onStarted: (rid: string) => void }) {
   const [plan, setPlan] = useState<LaunchPlan | undefined>();
   const [planning, setPlanning] = useState(false);
   const [phase, setPhase] = useState<LaunchPhase>('plan');
@@ -34,7 +37,7 @@ export function useLaunchPlan({ project, workflow, version, path, picks = 0, onS
     setFailed(undefined);
     setPhase('plan');
     try {
-      const p = await planLaunch({ project, workflow, version: version.n, doc: version.doc, folder, ...(swap ? { replace: true } : {}) });
+      const p = await planLaunch({ project, workflow, version: version.n, doc: version.doc, folder, ...(from ? { from } : {}), ...(swap ? { replace: true } : {}) });
       if (n === asked.current) setPlan(p);
     } catch (e) {
       if (n !== asked.current) return;
@@ -49,7 +52,7 @@ export function useLaunchPlan({ project, workflow, version, path, picks = 0, onS
     setPlan(undefined);
     setReplace(false);
     void look(path, false);
-  }, [path, picks, project, workflow, version.n]);
+  }, [path, picks, project, workflow, version.n, from === undefined ? '' : 'branch' in from ? `b:${from.branch}` : `r:${from.run}`]);
 
   /** Launches the plan; `body` is what the dialog asked for (inputs, command, settings). */
   const start = async (plan: LaunchPlan, body: { inputs: Record<string, string>; command?: string; settings?: Record<string, string> }) => {

@@ -798,11 +798,11 @@ export const RUN_TOOLS: RunToolDef[] = [
     name: 'continue_run',
     title: 'Continue a run on a newer version',
     description:
-      "Continue an unfinished run on a newer version of its workflow (docs/runs-update.md), the way the app's \"Continue on vN\" does: a new, linked run on a new branch with the old run's committed work and the finished steps that still hold (unchanged, and nothing before them changed); every step after a change runs again. The old run stays as it is and can still resume on its own version. " +
-      "It takes the run's project's newest saved version. Use dryRun first: it lists each step as keep, again (with why), new or gone, and where the new run picks up. `keep` keeps steps that changed themselves (their key from the dry run) when the change does not affect their finished work. The run must not be working: stop_run first.",
+      "Continue a run on a newer version of its workflow (docs/runs-update.md, ADR-0059), the way the app's \"Continue on vN\" does, whether the run stopped or ended (done, failed, cancelled, abandoned): a new, linked run on a new branch, from the old run's last commit, carrying the finished steps that still hold (the compiled step unchanged, and every input it read carried); every step after a change runs again. The old run stays as it is. " +
+      "It takes the run's project's newest saved version. Use dryRun first: it lists each step as keep, again (with why), new or gone, and where the new run picks up. `rerun` runs kept steps again anyway (their key from the dry run), and what follows them; nothing makes a step carry that the rule runs again. The run must not be working: stop_run first.",
     input: {
       run: RID,
-      keep: z.array(z.string()).optional().describe('Step keys to keep although they changed (from the dry run).'),
+      rerun: z.array(z.string()).optional().describe('Step keys of kept steps to run again anyway (from the dry run); what follows them runs again too.'),
       dryRun: z.boolean().optional().describe('Plan only: nothing is written or started.'),
       settings: z.record(z.string(), z.string()).optional().describe("Repo settings the run asks for (dryRun lists them under settings), by name, e.g. {\"use_tracker\": \"jira\"} to pick the Library plugin a step's need uses in this repo. They travel with the run; the repository is not written."),
     },
@@ -813,8 +813,8 @@ export const RUN_TOOLS: RunToolDef[] = [
       // a run is pinned to a published version: it continues on its project's newest one
       const p = v.project ? (await catalog(c)).projects.find((x) => x.id === v.project) : undefined;
       if (!p || p.version === undefined) throw new RunToolError(v.project ? `Project ${v.project} has no saved version the app has sent yet: open it in the app first.` : 'This run belongs to no project, so there is no newer version to continue on.');
-      const keep = Array.isArray(a.keep) ? (a.keep as unknown[]).filter((k): k is string => typeof k === 'string') : [];
-      const body = { project: p.id, version: p.version, workflow: v.workflowId, doc: p.doc, folder: v.folder, continues: rid, ...(keep.length ? { force: keep } : {}) };
+      const rerun = Array.isArray(a.rerun) ? (a.rerun as unknown[]).filter((k): k is string => typeof k === 'string') : [];
+      const body = { project: p.id, version: p.version, workflow: v.workflowId, doc: p.doc, folder: v.folder, continues: rid, ...(rerun.length ? { rerun } : {}) };
       const { plan } = await c.post<{ plan: LaunchPlan }>('/runs/launch/plan', body);
       const u = plan.update;
       const shape = {
@@ -822,7 +822,7 @@ export const RUN_TOOLS: RunToolDef[] = [
         ...(u?.blocked ? { blocked: u.blocked } : {}),
         ...(u?.startsAt ? { picksUpAt: u.startsAt } : {}),
         carried: u?.carried ?? 0,
-        steps: (u?.rows ?? []).filter((r) => r.fate !== 'todo' || r.why).map((r) => `${r.fate} ${r.key} (${r.name})${r.why ? ` · ${r.why}` : ''}${r.own && r.fate === 'again' ? ' · keepable' : ''}`),
+        steps: (u?.rows ?? []).filter((r) => r.fate !== 'todo' || r.why).map((r) => `${r.fate} ${r.key} (${r.name})${r.why ? ` · ${r.why}` : ''}${r.fate === 'keep' ? ' · can run again' : ''}`),
         stages: plan.steps.map((x) => `${x.stage}: ${x.state}${x.text ? ` · ${x.text}` : ''}${x.fix ? ` (fix: ${x.fix.text})` : ''}`),
       };
       if (a.dryRun === true) return { ok: plan.ok, ...shape, ...(plan.settings?.length ? { settings: askedSettings(plan) } : {}) };

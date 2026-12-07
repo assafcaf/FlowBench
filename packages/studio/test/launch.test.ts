@@ -153,7 +153,7 @@ const untouched = (d: string) => sh(d, 'for-each-ref', '--format=%(refname) %(ob
 
 /** QA P5-4: words that tell the person to do something belong in a fix, with its action. */
 const ORDERS = /\b(then (run|look) again|look again|fix (it|them)|set it|pick (a|the)|add it|commit (it|them)|check that|switch to|remove it)\b/i;
-const ACTS = ['look', 'replace', 'workflow', 'settings'];
+const ACTS = ['look', 'replace', 'workflow', 'settings', 'draft', 'republish'];
 /** Every failed stage names its fix and the action that does it; no other words of a stage give orders. */
 function actionable(steps: LaunchStep[]): void {
   for (const s of steps) {
@@ -330,6 +330,21 @@ describe('POST /runs/launch/plan', { timeout: 60_000 }, () => { // real compiles
     // the dress cannot be planned on the branch
     p = await setup([d], { answer: () => ({ blockers: ['.claude/settings.json is not valid JSON.'] }) }).launcher.plan(body(d));
     expect(stage(p, 'check')).toMatchObject({ state: 'failed', text: '.claude/settings.json is not valid JSON.', fix: { act: 'look' } });
+
+    // ADR-0058, P7-2: the Registry refuses the plan of a version that cannot run as it is kept; the reason in its details picks the way on
+    const refused = (republish: string, problems = [{ message: 'v4 keeps a run plan in the format flowbench.runplan/v9.' }]) =>
+      createLauncher(setup([d]).runs, { start: fakeStart().start, preflight: () => Promise.reject(Object.assign(new Error('the Registry\'s own words'), { service: { code: 'refused', message: 'the Registry\'s own words', retryable: false, details: { republish, problems } } })) }).plan(body(d));
+    p = await refused('plan-unreadable');
+    expect(stage(p, 'check')).toMatchObject({ state: 'failed', text: 'v4 keeps a run plan in a format this FlowBench cannot read', fix: { act: 'republish' }, output: 'v4 keeps a run plan in the format flowbench.runplan/v9.' });
+    actionable(p.steps);
+    p = await refused('does-not-compile', [{ message: 'The step "write" names no agent.' }]);
+    expect(stage(p, 'check')).toMatchObject({ state: 'failed', text: 'v4 cannot run as it is kept, and today\'s compiler cannot build it: The step "write" names no agent.', fix: { act: 'draft' } });
+    actionable(p.steps);
+    // an older Registry's word for it
+    expect(stage(await refused('build-missing'), 'check').fix?.act).toBe('draft');
+    // a reason this FlowBench does not know is never read as one it does
+    p = await refused('needs-a-new-thing');
+    expect(stage(p, 'check')).toMatchObject({ state: 'failed', text: expect.stringContaining('update FlowBench') as string, fix: { act: 'look' } });
 
     // the Gateway does not answer
     const down = createLauncher(setup([d]).runs, { start: fakeStart().start, preflight: () => Promise.reject(new Error('The Gateway does not answer.')) });

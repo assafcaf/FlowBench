@@ -15,8 +15,8 @@ import type { Slug, WorkflowFile } from '@flowbench/schema';
 import { Button, Segmented } from '../ui/controls';
 import { Icon } from '../ui/Icon';
 import { currentWorkflow, useEditor } from '../store/editor';
-import { useProjects } from '../store/projects';
-import { useVersions } from '../store/versions';
+import { republishVersion, useProjects } from '../store/projects';
+import { draftToFix, useVersions } from '../store/versions';
 import { href, runHref } from '../store/route';
 import { useDraftChanges } from '../claude/draft';
 import { compileDoc, KIT, shortHash } from '../preview/compile';
@@ -107,8 +107,26 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
   const act = (a: LaunchAct) => {
     if (a === 'look') return void look();
     if (a === 'replace') return void replaceFiles();
+    if (a === 'republish') return void again();
+    // ADR-0058, P7-2: the version opens as a draft to fix (a draft already open stays as it is)
+    if (a === 'draft') draftToFix(version.n);
     onClose();
     location.hash = a === 'settings' ? href({ screen: 'settings' }) : href({ screen: 'workflow', workflow }, project);
+  };
+
+  // ADR-0058, P7-2: the version published again as the next one; the dialog then runs that one, so Check plans again
+  const latest = useVersions()[0]?.n ?? version.n;
+  const [publishing, setPublishing] = useState(false);
+  const again = async () => {
+    setPublishing(true);
+    try {
+      const v = await republishVersion(version.n);
+      setNote({ text: `Published again as v${String(v.n)}, the same workflow built by today's compiler.` });
+    } catch (e) {
+      setNote({ text: e instanceof Error ? e.message : `v${String(version.n)} was not published again.`, act: 'look' });
+    } finally {
+      setPublishing(false);
+    }
   };
 
   const steps = phase === 'launching' ? planned : pendingSteps(planned, waiting);
@@ -348,7 +366,7 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
           ) : (
             <ol className="x-stages">
               {steps.map((s) => (
-                <StageRow key={s.stage} s={s} {...(phase !== 'launching' ? { onAct: act, busy: planning } : {})} />
+                <StageRow key={s.stage} s={s} labels={{ republish: `Publish again as v${String(latest + 1)}` }} {...(phase !== 'launching' ? { onAct: act, busy: planning || publishing } : {})} />
               ))}
             </ol>
           )}

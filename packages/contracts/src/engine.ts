@@ -87,6 +87,9 @@ export type RunLayout = z.infer<typeof RunLayout>;
 export const Binding = z.strictObject({ capability: z.string().min(1), servers: z.array(z.string().min(1)).min(1) });
 export type Binding = z.infer<typeof Binding>;
 
+/** A machine secret's name (machine `SecretName`): what a push grant names, never a value. */
+const PUSH_SECRET = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/, 'a secret name is letters, digits and "_", starting with a letter or "_"');
+
 /** ADR-0055: every command is read strictly (z.strictObject): a field the engine does not know is refused, never dropped. */
 export const StartRun = z.strictObject({
   runId: z.string().min(1),
@@ -121,6 +124,14 @@ export const StartRun = z.strictObject({
    * set by the engine at start; what a client sends here is replaced.
    */
   repository: z.string().regex(/^[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)+$/).max(300).optional(),
+  /**
+   * (ADR-0048 amendment 5) The credential the person granted in the Run dialog for pushes to the
+   * run's origin: the name of the machine secret that holds it, never a value. `origin` is the
+   * engine's own reading of the origin of the repository the run's branch is made in, set at
+   * start; what a client sends there is replaced. Absent: no credential, and a push that needs one
+   * fails in git's own words.
+   */
+  push: z.strictObject({ secret: PUSH_SECRET, origin: z.string().min(1).max(2000).optional() }).optional(),
   /** A run started again from the start: the run it restarts (F6). Nothing of it is carried. */
   restartOf: z.string().min(1).optional(),
   /** A run that goes on from another on a newer version (F6): its steps in `carry` are not run again; each is recorded as carried from `run` at `commit`. */
@@ -464,6 +475,8 @@ export const EngineEventBody = z.discriminatedUnion('type', [
     restartOf: nonEmpty.optional(),
     /** The run's repository (`StartRun.repository`): what `${FLOWBENCH_REPOSITORY}` is filled with. */
     repository: nonEmpty.optional(),
+    /** ADR-0048 amendment 5: where the run's pushes go and the machine secret granted for them, by name (`StartRun.push`). */
+    push: z.strictObject({ secret: nonEmpty, origin: nonEmpty }).optional(),
     continues: z.strictObject({ run: nonEmpty, commit: z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/), carry: z.array(inst).min(1) }).optional(),
     key: nonEmpty.optional(),
     /** ADR-0048: the harness laid down on the run branch, by its hash and size; the effects themselves the engine keeps beside its log, proven against the hash (an overlay, never in the branch's history). */

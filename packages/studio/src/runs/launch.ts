@@ -124,6 +124,8 @@ export type EngineStart = (o: {
   dress?: { set?: Record<string, string>; replace?: boolean };
   /** A run that continues another, carrying `carry` (done in `run`, its work at `commit`, merged by the engine). */
   continues?: { run: string; commit: string; carry: string[] };
+  /** ADR-0048 amendment 5: the machine secret the person granted for pushes to the run's origin, by name. */
+  push?: { secret: string };
 }) => Promise<string>;
 
 /**
@@ -366,6 +368,8 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
     // ADR-0047 amendment 1: what the run's agents will act as, listed before the person starts it
     if (pre.credentials !== undefined && pre.credentials.length > 0) plan.credentials = pre.credentials;
     if (pre.repository !== undefined) plan.repository = pre.repository;
+    // ADR-0048 amendment 5: where the run can push, and what the person can grant for it
+    if (pre.push !== undefined) plan.push = pre.push;
     if (d !== undefined) {
       plan.files = d.files;
       if (d.replaced !== undefined) plan.replaced = d.replaced;
@@ -583,6 +587,9 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
     if (missed) return stop('start', `A step needs a ${missed.capability}, and ${a.plan.folderName} picks none.`, fixOf(`Pick ${missed.choices.length ? missed.choices.join(' or ') : 'a Library plugin that provides it'} as its ${missed.key}.`, 'look'));
     const wrongPick = picks.wrong[0];
     if (wrongPick) return stop('start', `${wrongPick.key}=${wrongPick.value} names no Library plugin with a server that provides a ${wrongPick.need}.`, fixOf(`Pick ${wrongPick.choices.length ? wrongPick.choices.join(' or ') : 'a Library plugin that provides it'} instead.`, 'look'));
+    // ADR-0048 amendment 5: a push credential only as the person picked it, from what the check offered
+    const grant = b.push === undefined || b.push === null || b.push === '' ? undefined : b.push;
+    if (grant !== undefined && (typeof grant !== 'string' || a.plan.push?.host === undefined || !a.plan.push.secrets.some((x) => x.name === grant))) throw new RunError(400, a.plan.push?.host === undefined ? 'This repository takes no push credential. Start without one.' : `Pick the push credential from ${a.plan.push.secrets.map((x) => x.name).join(', ') || 'the secrets in Settings › Runs'}.`);
     const versionSet = Object.fromEntries((kept.body.doc.params ?? []).filter((p) => p.scope === 'target' && p.value !== undefined && p.value !== '').map((p) => [p.name, String(p.value)]));
     let rid: string;
     try {
@@ -597,6 +604,7 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
         base: a.base!,
         ...dressOf({ ...versionSet, ...settings }, kept.body.replace),
         ...(continues ? { continues } : {}),
+        ...(grant !== undefined ? { push: { secret: grant } } : {}),
       });
     } catch (e) {
       return stop('start', (e as Error).message);

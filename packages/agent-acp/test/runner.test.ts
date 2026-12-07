@@ -406,6 +406,13 @@ describe('the tool servers of a turn', () => {
     expect(agentEnv(machine, envRefsOf(defs))).toEqual({ PATH: '/bin', HOME: '/home/x', CLAUDE_CODE_OAUTH_TOKEN: 'agent-own', GIT_TERMINAL_PROMPT: '0' });
   });
 
+  it('a run\'s push credential is withheld from its agents: only git is given it (ADR-0048 amendment 5)', async () => {
+    const f = fake({ prompt: () => Promise.resolve('end_turn') });
+    const env = { HOME: '/home/x', GH_PUSH: 'ghp_push_value' };
+    await acpRunner(options(f, { env, setup: envSetup(agent, {}, env) })).run(call(ctx(), { withheld: ['GH_PUSH'] }));
+    expect(f.log.launches[0]?.env).toEqual({ HOME: '/home/x', GIT_TERMINAL_PROMPT: '0', WHO: 'writer' });
+  });
+
   it('reads steering support from the agent\'s own words only', () => {
     expect(canSteer({ protocolVersion: 1 })).toBe(false);
     expect(canSteer({ protocolVersion: 1, _meta: { steering: { supported: 'yes' } } })).toBe(false);

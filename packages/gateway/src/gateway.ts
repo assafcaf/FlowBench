@@ -321,6 +321,8 @@ export class Gateway {
         ...(req.restartOf !== undefined ? { restartOf: req.restartOf } : {}),
         ...(req.continues !== undefined ? { continues: req.continues } : {}),
         ...(dress !== undefined ? { dress } : {}),
+        // ADR-0048 amendment 5: the grant by its secret's name; the engine reads the origin itself
+        ...(req.push !== undefined ? { push: { secret: req.push.secret } } : {}),
       },
     });
   }
@@ -336,7 +338,7 @@ export class Gateway {
     if (plan.value.plan.workflows[workflow]?.isRoot !== true) return fail('invalid', `${req.project} v${String(req.version)} cannot start "${workflow}" on its own.`);
     const check = (hooked?: string[]) => this.d.engine.check({ repo: req.repo, plan: plan.value.plan, bindings: req.bindings, ...(hooked !== undefined ? { hooked } : {}) });
     // ADR-0047 amendment 1: what the person consents to by starting, as the engine reads it
-    const consent = (a: StartCheckAnswer) => ({ ...(a.credentials !== undefined ? { credentials: a.credentials } : {}), ...(a.repository !== undefined ? { repository: a.repository } : {}) });
+    const consent = (a: StartCheckAnswer) => ({ ...(a.credentials !== undefined ? { credentials: a.credentials } : {}), ...(a.repository !== undefined ? { repository: a.repository } : {}), ...(a.push !== undefined ? { push: a.push } : {}) });
     if (this.d.compiler === undefined) {
       const checked = await check();
       return checked.ok ? ok({ ok: checked.value.problems.length === 0, problems: checked.value.problems, ...consent(checked.value) }) : checked;

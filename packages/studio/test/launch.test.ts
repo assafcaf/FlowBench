@@ -202,6 +202,25 @@ describe('POST /runs/launch/plan', { timeout: 60_000 }, () => { // real compiles
     expect((await setup([d]).launcher.plan(body(d))).credentials).toBeUndefined();
   });
 
+  it('says where the run can push and starts with the push credential the person picked, only one the check offered (ADR-0048 amendment 5)', async () => {
+    const d = repo();
+    const push = { origin: 'https://github.com/acme/shop.git', host: 'https://github.com', secrets: [{ name: 'GH_PUSH' }, { name: 'GITHUB_TOKEN', reach: 'every repository its owner can reach' }] };
+    const { launcher, started } = setup([d], { answer: () => ({ push }) });
+    const p = await launcher.plan(body(d));
+    expect(p.push).toEqual(push);
+    await expect(launcher.launch({ token: p.token, inputs: { request: 'x' }, push: 'OTHER' })).rejects.toThrow('Pick the push credential from GH_PUSH, GITHUB_TOKEN.');
+    expect(await launcher.launch({ token: p.token, inputs: { request: 'x' }, push: 'GH_PUSH' })).toMatchObject({ ok: true });
+    expect(started[0]?.push).toEqual({ secret: 'GH_PUSH' });
+    // none picked: no grant, nothing filled in
+    const q = await launcher.plan(body(d));
+    expect(await launcher.launch({ token: q.token, inputs: { request: 'x' } })).toMatchObject({ ok: true });
+    expect(started[1]?.push).toBeUndefined();
+    // an origin git asks no credential for: nothing can be granted
+    const ssh = setup([d], { answer: () => ({ push: { origin: 'git@github.com:acme/shop.git', secrets: [] } }) });
+    const r = await ssh.launcher.plan(body(d));
+    await expect(ssh.launcher.launch({ token: r.token, inputs: { request: 'x' }, push: 'GH_PUSH' })).rejects.toThrow('This repository takes no push credential. Start without one.');
+  });
+
   it('checks the version against the machine\'s readiness, by the compiler\'s rules (ADR-0046)', async () => {
     const d = repo();
     const { runs, preflight, asked: preAsked } = setup([d]);

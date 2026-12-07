@@ -4,7 +4,7 @@ import { Button, Fold } from '../ui/controls';
 import { Icon } from '../ui/Icon';
 import type { LaunchAct, LaunchStep } from './api';
 import { ACT_LABEL, STAGE_WORD, STATE_SHOW } from './dialogModel';
-import { credentialWords, type RunCredential } from '@flowbench/contracts';
+import { credentialWords, pushWords, type RunCredential, type RunPush } from '@flowbench/contracts';
 
 /** Server words with `code` in backticks: the backticks become code, never raw marks. */
 export function Said({ text }: { text: string }): ReactNode {
@@ -95,6 +95,43 @@ export function CredentialList({ credentials }: { credentials: ReadonlyArray<Run
         })}
       </ul>
       <p className="x-quiet x-cap">Starting the run lets its agents use these. A fine-grained token limited to the repositories runs need keeps them to that (Settings › Runs).</p>
+    </section>
+  );
+}
+
+/**
+ * ADR-0048 amendment 5: where the run can push, beside what its agents act as. A repository with an
+ * origin git asks a credential for offers the machine's secrets to grant; none is picked until the
+ * person picks one, and with none a push fails in git's own words. A wide token is said (M9): the
+ * engine does not limit what a token reaches.
+ */
+export function PushRow({ push, secret, onPick, disabled }: { push: RunPush | undefined; secret: string | undefined; onPick: (secret: string | undefined) => void; disabled?: boolean }) {
+  const reach = secret !== undefined ? push?.secrets.find((s) => s.name === secret)?.reach : undefined;
+  const can = push?.host !== undefined && secret !== undefined;
+  return (
+    <section className="x-creds x-push" aria-label="Where the run can push" data-push={can ? 'granted' : push === undefined ? 'no-origin' : push.host === undefined ? 'no-credential-asked' : 'none'}>
+      <div className="x-l">Where it can push</div>
+      <ul>
+        <li className={reach !== undefined ? 'is-wide' : undefined}>
+          <Icon name={reach !== undefined ? 'warn' : can ? 'key' : 'blocked'} size={14} className="x-g" />
+          <span>{pushWords(push, secret)}</span>
+        </li>
+      </ul>
+      {push?.host !== undefined ? (
+        <label className="x-row">
+          <span className="x-l">Push as</span>
+          <select className="fb-input" value={secret ?? ''} disabled={!!disabled} onChange={(e) => onPick(e.target.value === '' ? undefined : e.target.value)} data-push-pick>
+            <option value="">No credential</option>
+            {push.secrets.map((s) => (
+              <option key={s.name} value={s.name}>
+                the token in {s.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+      {reach !== undefined ? <p className="x-quiet x-cap">{secret} reaches {reach}, and the run&apos;s agents can act on all of it. A fine-grained token limited to the repositories runs need keeps them to that (Settings › Runs).</p> : null}
+      {push?.host !== undefined && push.secrets.length === 0 ? <p className="x-quiet x-cap">This machine holds no secret to grant. Set a token in Settings › Runs, then look again.</p> : null}
     </section>
   );
 }

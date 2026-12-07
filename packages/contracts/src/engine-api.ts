@@ -283,11 +283,27 @@ export const RunCredential = z.strictObject({
   limitedTo: z.string().min(1).max(300).optional(),
 });
 export type RunCredential = z.infer<typeof RunCredential>;
+/**
+ * (ADR-0048 amendment 5) Where a run of this repository can push: the origin of the repository the
+ * run's branch is made in, as the engine's clone is given it (without any sign-in its URL carries),
+ * and the machine's secrets the person can grant for it in the Run dialog. `host`: the
+ * `protocol://host` git asks a credential for; absent where git asks none (a local path, SSH),
+ * and then nothing can be granted. The engine is not a sandbox: a granted token reaches what it
+ * reaches, which `reach` says where its shape tells.
+ */
+export const RunPush = z.strictObject({
+  origin: z.string().min(1).max(2000),
+  host: z.string().min(1).max(300).optional(),
+  secrets: z.array(z.strictObject({ name: z.string().min(1).max(200), reach: z.string().min(1).max(200).optional() })).max(500),
+});
+export type RunPush = z.infer<typeof RunPush>;
 export const StartCheckAnswer = z.strictObject({
   problems: z.array(z.string().min(1)).max(100),
   /** Every credential the run's agents will hold, per tool server. */
   credentials: z.array(RunCredential).max(100).optional(),
   /** The run's repository as its host names it (`owner/name`, from the origin of the repository the run's branch is made in), when it has one. */
   repository: z.string().min(1).max(300).optional(),
+  /** Where the run can push and what can be granted for it; absent when the repository has no origin (a push then has nowhere to go). */
+  push: RunPush.optional(),
 });
 export type StartCheckAnswer = z.infer<typeof StartCheckAnswer>;

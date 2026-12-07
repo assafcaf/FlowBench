@@ -407,6 +407,23 @@ describe("what a run's agents act as, before it starts (ADR-0047 amendment 1)", 
       const pre = await w.call('/v1/runs/preflight', { method: 'POST', session: s, body: { project: 'p4', version: 1, repo: 'demo', at: 'main' } });
       expect(pre.status, JSON.stringify(pre.body)).toBe(200);
       expect(pre.body).toMatchObject({ repository: 'acme/shop', credentials: [{ server: 'github', secrets: [{ name: 'GITHUB_TOKEN' }], limitedTo: 'acme/shop' }] });
+      // ADR-0048 amendment 5: where the run can push, as the engine read it
+      expect(pre.body).toMatchObject({ push: { origin: 'https://github.com/acme/shop.git', host: 'https://github.com' } });
+    } finally {
+      await w.close();
+    }
+  });
+
+  it('a start carries the push grant by name to the engine, which judges it (ADR-0048 amendment 5)', async () => {
+    const repo = clone();
+    git(repo.dir, 'remote', 'add', 'origin', 'https://github.com/acme/shop.git');
+    const w = await world({ hold: true, repo, compiler, registry: registryOf({ p1: mini }) });
+    try {
+      const s = await w.signIn('assaf');
+      const r = await w.call('/v1/runs', { method: 'POST', session: s, key: newKey(), body: { project: 'p1', version: 1, place: { repo: 'demo', base: repo.base, branch: 'flowbench/push' }, inputs: { request: 'tea' }, push: { secret: 'NO_SUCH_TOKEN' } } });
+      expect(r.body).toMatchObject({ code: 'refused', message: expect.stringContaining('This machine has no value for NO_SUCH_TOKEN') as string });
+      const bad = await w.call('/v1/runs', { method: 'POST', session: s, key: newKey(), body: { project: 'p1', version: 1, place: { repo: 'demo', base: repo.base, branch: 'flowbench/push' }, push: { secret: 'not a name' } } });
+      expect(bad.status).toBe(400);
     } finally {
       await w.close();
     }

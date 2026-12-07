@@ -20,6 +20,8 @@ import {
   CHANGES_DIR,
   DEPLOYMENT_SOURCE,
   deploymentIn,
+  engineLimits,
+  infoArgs,
   CODE_FILE,
   VERSIONS_SCRIPT,
   DEV_PID_FILE,
@@ -329,6 +331,14 @@ async function freshness(dev: boolean): Promise<void> {
   const dir = process.cwd();
   const commit = await commitOf(dir);
   if (commit !== undefined) process.env['FLOWBENCH_COMMIT'] = commit;
+  // ADR-0061: the engine's limits, from what docker has, unless the person set them
+  const info = await docker(infoArgs(), false);
+  const env = await readFile(join(dir, '.env'), 'utf8').catch(() => undefined);
+  const limits = info.code === 0 ? engineLimits(info.out, env, process.env) : {};
+  for (const [key, value] of Object.entries(limits)) process.env[key] = value;
+  const cpus = limits['FLOWBENCH_ENGINE_CPUS'];
+  const memory = limits['FLOWBENCH_ENGINE_MEMORY'];
+  if (cpus !== undefined && memory !== undefined) say(`Runs may use ${cpus} cores and ${memory.replace(/m$/u, ' MB')} of memory; the rest stays with the Gateway and the web app (set FLOWBENCH_ENGINE_CPUS and FLOWBENCH_ENGINE_MEMORY in .env to choose).`);
   const compose = await readFile(join(dir, 'compose.yaml'), 'utf8').catch(() => '');
   const ids = await docker(runningArgs(process.env['COMPOSE_PROJECT_NAME'] ?? 'flowbench'), false);
   const found = ids.code === 0 ? idsOf(ids.out) : [];

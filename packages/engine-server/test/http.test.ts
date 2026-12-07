@@ -116,6 +116,19 @@ describe('the engine over HTTP', () => {
     }
   });
 
+  it('keeps the steps at once the person sets, goes back to the derived number on null, and refuses a number out of range (ADR-0061)', async () => {
+    const e = await engine();
+    try {
+      expect((await e.put('/v1/setup/capacity', { slots: 3 })).body).toMatchObject({ capacity: { slots: 3, from: 'setup', derived: { slots: 32 } } });
+      expect((await e.get('/v1/setup')).body).toMatchObject({ capacity: { slots: 3, from: 'setup' } });
+      expect((await e.put('/v1/setup/capacity', { slots: 0 })).status).toBe(400);
+      expect((await e.put('/v1/setup/capacity', { slots: null })).body).toMatchObject({ capacity: { slots: 32, from: 'derived' } });
+      expect((await e.get('/v1/setup/capacity')).status).toBe(405);
+    } finally {
+      await e.close();
+    }
+  });
+
   it('keeps the machine\'s agents and secrets in its own setup, never answers a secret\'s value, and falls back to the environment when one is removed (ADR-0046)', async () => {
     const e = await engine({ env: { GH_TOKEN: 'from-env' } });
     try {
@@ -129,6 +142,7 @@ describe('the engine over HTTP', () => {
             { harness: 'codex', command: 'codex-acp', args: ['--x'], from: 'setup' },
           ],
           secrets: [{ name: 'GH_TOKEN', from: 'setup' }],
+          capacity: { slots: 32, from: 'derived', derived: { slots: 32, cores: 64, memoryMb: 262144 }, memoryFloorMb: 1024, availableMb: 131072, busy: 0, waiting: 0 },
         },
       });
       expect(await e.get('/v1/setup')).toEqual(view);

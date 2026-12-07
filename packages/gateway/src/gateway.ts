@@ -17,6 +17,7 @@ import {
   type MachineReadiness,
   type ReadinessAsk,
   type SecretWrite,
+  type CapacityWrite,
   type SetupHarness,
   type SetupView,
   type OAuthCallback,
@@ -162,6 +163,11 @@ export class Gateway {
   /** GW18: one harness's agent or one secret written or removed, as the person. */
   engineSetupWrite(kind: 'harnesses' | 'secrets', name: string, body: SetupHarness | SecretWrite | undefined): Promise<Result<SetupView>> {
     return this.d.engine.setupWrite(kind, name, body);
+  }
+
+  /** ADR-0061: the steps at once on the machine, as the person sets it (null: the derived number). */
+  engineCapacity(w: CapacityWrite): Promise<Result<SetupView>> {
+    return this.d.engine.setCapacity(w);
   }
 
   /** ADR-0057: a person starts a tool server's sign-in; the engine answers the address they open. */

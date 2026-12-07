@@ -306,6 +306,7 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
     clock: d.clock,
     leaseMs: cfg.leaseMs,
     report: d.report,
+    admission: machine.room,
     onEvents: (id, evs) => {
       hub.publish(id, evs);
     },

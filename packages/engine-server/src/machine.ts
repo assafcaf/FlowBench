@@ -14,10 +14,11 @@ import { chmodSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import Database from 'better-sqlite3';
 import { z } from 'zod';
-import { KeptPick, KeptValue, needKey, SetupHarness, TOKEN_SHAPES, tokenReach, usesRepository, type HarnessReadiness, type MachineReadiness, type PlanServer, type ProgramReadiness, type ReadinessAsk, type SecretReadiness, type ServerFacts, type SetupView, type ToolServerCheck } from '@flowbench/contracts';
+import { type Capacity, KeptPick, KeptValue, needKey, SetupHarness, TOKEN_SHAPES, tokenReach, usesRepository, type HarnessReadiness, type MachineReadiness, type PlanServer, type ProgramReadiness, type ReadinessAsk, type SecretReadiness, type ServerFacts, type SetupView, type ToolServerCheck } from '@flowbench/contracts';
 import { join } from 'node:path';
 import { AgentCommand, SignIns, agentEnv, agentsByHarness, asPlanServer, checkServer, envRefsOf, fillEnv, fillParams, findProgram, harnessOf, probeHarness, serverFacts, specOf, spawnAgent, ToolChecks, type AgentCommands, type MachineSetup, type Probed, type ServerDefs, type ToolCheck, type ToolServerSpec, type KeptToken, type SignInEvent, type SignInStore } from '@flowbench/agent-acp';
 import type { EngineConfig } from './config.js';
+import { availableMb, derivedSlots, machineSize, MachineRoom, MEMORY_FLOOR_MB, type MachineSize } from './room.js';
 
 const SCHEMA_VERSION = '1';
 
@@ -139,6 +140,18 @@ export class SetupStore implements SignInStore {
     return z.array(KeptPick).parse(this.db.prepare('SELECT capability, plugin FROM picks WHERE project = ? AND repo = ? ORDER BY capability').all(project, repo));
   }
 
+  /** ADR-0061: the steps at once the person set on this machine, or undefined (the derived number). */
+  slots(): number | undefined {
+    const v = (this.db.prepare("SELECT v FROM meta WHERE k = 'setting:slots'").get() as { v: string } | undefined)?.v;
+    const n = v === undefined ? NaN : Number(v);
+    return Number.isInteger(n) && n >= 1 ? n : undefined;
+  }
+
+  putSlots(n: number | undefined): void {
+    if (n === undefined) this.db.prepare("DELETE FROM meta WHERE k = 'setting:slots'").run();
+    else this.db.prepare("INSERT INTO meta (k, v) VALUES ('setting:slots', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").run(String(n));
+  }
+
   /** Whether the one-time fix `fix` was done on this store. */
   fixDone(fix: string): boolean {
     return this.db.prepare('SELECT 1 FROM meta WHERE k = ?').get(`fix:${fix}`) !== undefined;
@@ -229,6 +242,10 @@ export interface MachineOptions {
   /** An empty folder of its own the checks start agents in. */
   cwd: string;
   now: () => string;
+  /** ADR-0061: the machine's size as the engine sees it, the memory available now, and the floor under which a step waits. */
+  size?: () => MachineSize;
+  available?: () => number;
+  memoryFloorMb?: number;
   /** (ADR-0057) What happened to an OAuth sign-in, for the engine's log; never a token. */
   signInEvent?: (e: SignInEvent) => void;
   /** (ADR-0057) How the engine reaches authorization servers (tests answer them). */
@@ -249,6 +266,9 @@ export class Machine implements MachineSetup {
   /** Aborted by `close`: ends the checks in flight. */
   private readonly stopping = new AbortController();
 
+  /** ADR-0061: the room every run on this engine shares for its turns and scripts. */
+  readonly room: MachineRoom;
+
   /** (ADR-0057) The OAuth sign-ins of remote tool servers, kept in the setup store. */
   private readonly signIns: SignIns;
 
@@ -256,6 +276,25 @@ export class Machine implements MachineSetup {
     const fetchFn = o.fetchFn;
     const state = o.signInState;
     this.signIns = new SignIns({ store: o.store, now: o.nowMs ?? (() => Date.now()), event: o.signInEvent ?? (() => undefined), ...(fetchFn !== undefined ? { fetchFn } : {}), ...(state !== undefined ? { state } : {}) });
+    this.room = new MachineRoom({ slots: () => this.capacity().slots, floorMb: this.floorMb(), available: () => (this.o.available ?? availableMb)() });
+  }
+
+  /** ADR-0061: the steps at once in force, where it comes from, and the room's load now. */
+  capacity(): Capacity {
+    const size = (this.o.size ?? machineSize)();
+    const derived = derivedSlots(size);
+    const set = this.o.store.slots();
+    return { slots: set ?? derived, from: set !== undefined ? 'setup' : 'derived', derived: { slots: derived, cores: size.cores, memoryMb: size.memoryMb }, memoryFloorMb: this.floorMb(), availableMb: (this.o.available ?? availableMb)(), ...this.room.load() };
+  }
+
+  /** ADR-0061: the person's steps at once, or null to go back to the derived number; waiting steps look again at once. */
+  setSlots(n: number | null): void {
+    this.o.store.putSlots(n ?? undefined);
+    this.room.changed();
+  }
+
+  private floorMb(): number {
+    return this.o.memoryFloorMb ?? MEMORY_FLOOR_MB;
   }
 
   /** (ADR-0057) The definition a server is used with: the machine's own by name, else the one asked about. */
@@ -309,7 +348,7 @@ export class Machine implements MachineSetup {
   view(): SetupView {
     const stored = this.o.store.harnesses();
     const harnesses = [...this.agents()].map(([harness, a]) => ({ harness, command: a.command, args: a.args, ...(a.readiness !== undefined ? { readiness: a.readiness } : {}), ...(a.toolServers !== undefined ? { toolServers: a.toolServers } : {}), ...(a.folderSlots !== undefined ? { folderSlots: a.folderSlots } : {}), from: stored.has(harness) ? ('setup' as const) : ('environment' as const) }));
-    return { harnesses, secrets: this.o.store.secretNames().map((name) => ({ name, from: 'setup' as const })) };
+    return { harnesses, secrets: this.o.store.secretNames().map((name) => ({ name, from: 'setup' as const })), capacity: this.capacity() };
   }
 
   putHarness(harness: string, def: SetupHarness): void {
@@ -407,6 +446,7 @@ export class Machine implements MachineSetup {
   /** Ends every check in flight (its agent process with it) without waiting, then closes the store. */
   close(): void {
     this.stopping.abort();
+    this.room.close();
     if (this.storeClosed) return;
     this.storeClosed = true;
     this.o.store.close();
@@ -508,7 +548,7 @@ export class Machine implements MachineSetup {
  * The machine of a real engine: its store in the data folder, its agents checked with real
  * processes (agent-acp `probeHarness`), its programs looked up on `PATH`.
  */
-export function machineOf(cfg: Pick<EngineConfig, 'dataDir' | 'agent' | 'agents' | 'servers'>, env: Readonly<Record<string, string | undefined>>, platform: NodeJS.Platform, signInEvent?: (e: SignInEvent) => void): Machine {
+export function machineOf(cfg: Pick<EngineConfig, 'dataDir' | 'agent' | 'agents' | 'servers'> & Partial<Pick<EngineConfig, 'memoryFloorMb'>>, env: Readonly<Record<string, string | undefined>>, platform: NodeJS.Platform, signInEvent?: (e: SignInEvent) => void): Machine {
   const found = async (command: string): Promise<boolean> => (await findProgram(command, env, platform)) !== undefined;
   return new Machine({
     agent: cfg.agent,
@@ -522,6 +562,7 @@ export function machineOf(cfg: Pick<EngineConfig, 'dataDir' | 'agent' | 'agents'
     programFound: found,
     cwd: join(cfg.dataDir, 'readiness'),
     now: () => new Date().toISOString(),
+    ...(cfg.memoryFloorMb !== undefined ? { memoryFloorMb: cfg.memoryFloorMb } : {}),
     ...(signInEvent !== undefined ? { signInEvent } : {}),
   });
 }

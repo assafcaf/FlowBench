@@ -7,7 +7,7 @@ import { entityHref } from '../../src/store/route';
 import { defineInLibrary } from '../../src/library/Shared';
 import { RegistryError } from '../../src/registry/client';
 import type { LibraryClient } from '../../src/library/service';
-import { NO_SIGN_IN, OWN_HEADER, elsewhereLine, forgetSignIn, signInReturn, startSignIn, harnessRow, libraryDefOf, serverRow, serviceRows, unlistedRows, readElsewhere, readReadiness, readServices, removeSecret, resetHarness, saveHarness, saveSecret, type MachinePort } from '../../src/settings/machine';
+import { NO_SIGN_IN, OWN_HEADER, capacityLines, elsewhereLine, forgetSignIn, signInReturn, startSignIn, harnessRow, libraryDefOf, serverRow, serviceRows, unlistedRows, readElsewhere, readReadiness, readServices, removeSecret, resetHarness, saveCapacity, saveHarness, saveSecret, type MachinePort } from '../../src/settings/machine';
 
 const at = '2026-12-06T10:00:00.000Z';
 const h = (o: Partial<HarnessReadiness> = {}): HarnessReadiness => ({ harness: 'codex', command: 'codex-acp', found: true, started: true, version: '0.16.0', transports: { http: true, sse: false }, authMethods: [], signIn: 'signed-in', signInBy: 'command', from: 'environment', checkedAt: at, ...o });
@@ -56,6 +56,7 @@ describe('the Runs calls', () => {
       removeHarness: (harness) => okView('remove', harness),
       putSecret: (name, v) => okView('secret', name, v),
       removeSecret: (name) => okView('unset', name),
+      putCapacity: (slots) => okView('capacity', slots),
       runsElsewhere: () => Promise.resolve({ ok: true, value: { runs: [] } }),
       signInStart: (server, def, redirectUri) => {
         calls.push(['sign-in', server, def, redirectUri]);
@@ -92,6 +93,10 @@ describe('the Runs calls', () => {
     ]);
     calls.splice(-2, 2);
     expect(calls.map((c) => c[0])).toEqual(['readiness', 'put', 'remove', 'secret', 'unset']);
+    await saveCapacity(3, port);
+    await saveCapacity(null, port);
+    expect(calls.slice(-2)).toEqual([['capacity', 3], ['capacity', null]]);
+    calls.splice(-2, 2);
     expect(calls[0]).toEqual(['readiness', { fresh: true, secrets: [], programs: [] }]);
     const refused: MachinePort = { ...port, putSecret: () => Promise.resolve({ ok: false, error: { code: 'invalid', message: 'a secret name is letters', retryable: false } }) };
     await expect(saveSecret('bad name', 'x', refused)).rejects.toThrow('a secret name is letters');
@@ -100,7 +105,7 @@ describe('the Runs calls', () => {
 
 describe('runs kept in another engine store (QA P6-4)', () => {
   const port = (page: { runs: Array<{ runId: string; project?: string; createdAt: string; elsewhere: true; engine: null }>; count?: number }): Pick<MachinePort, 'runsElsewhere'> => ({ runsElsewhere: () => Promise.resolve({ ok: true, value: page }) });
-  const full = (p: Pick<MachinePort, 'runsElsewhere'>): MachinePort => ({ ...p, engineReadiness: never, engineSetup: never, putHarness: never, removeHarness: never, putSecret: never, removeSecret: never, signInStart: never, signInForget: never });
+  const full = (p: Pick<MachinePort, 'runsElsewhere'>): MachinePort => ({ ...p, engineReadiness: never, engineSetup: never, putHarness: never, removeHarness: never, putSecret: never, removeSecret: never, signInStart: never, signInForget: never, putCapacity: never });
   const never = (): never => {
     throw new Error('not asked');
   };
@@ -244,6 +249,14 @@ describe('Define it in the Library (P13-2)', () => {
     await defineInLibrary(server, c);
     expect(editor().getState().doc).toBe(before);
     expect(editor().getState().ui.toast?.text).toBe('Not defined in the Library. A plugin called mock-tracker is in the Library.');
+  });
+});
+
+describe('steps at once on the machine (ADR-0061)', () => {
+  const cap = { slots: 4, from: 'derived' as const, derived: { slots: 4, cores: 8, memoryMb: 16 * 1024 }, memoryFloorMb: 1024, availableMb: 9 * 1024, busy: 4, waiting: 1 };
+  it('says the number, where it comes from, and the load now', () => {
+    expect(capacityLines(cap)).toEqual({ steps: '4 steps', why: 'Worked out for this machine: 4 steps from 8 cores and 16 GB. A step also waits while less than 1.0 GB of memory is free.', now: '4 of 4 busy · 1 waiting · 9.0 GB free' });
+    expect(capacityLines({ ...cap, slots: 1, from: 'setup', busy: 0, waiting: 0 })).toMatchObject({ steps: '1 step', why: 'Set by you (this machine would take 4 steps from 8 cores and 16 GB).', now: '0 of 1 busy · 9.0 GB free' });
   });
 });
 

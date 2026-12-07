@@ -151,6 +151,11 @@ export class GatewayClient {
     return this.call('PUT', `/v1/engine/setup/secrets/${encodeURIComponent(name)}`, SetupView, { value });
   }
 
+  /** ADR-0061: how many steps run at once on the machine; null goes back to the number derived from its cores and memory. */
+  putCapacity(slots: number | null): Promise<Result<SetupView>> {
+    return this.call('PUT', '/v1/engine/setup/capacity', SetupView, { slots });
+  }
+
   removeSecret(name: string): Promise<Result<SetupView>> {
     return this.call('DELETE', `/v1/engine/setup/secrets/${encodeURIComponent(name)}`, SetupView);
   }

@@ -131,8 +131,13 @@ describe('the engine as the Gateway reaches it', () => {
       });
       expect((await w.call('/v1/engine/readiness', { session: s, method: 'POST', body: { fresh: 1 } })).status).toBe(400);
       const put = await w.call('/v1/engine/setup/secrets/JIRA_TOKEN', { session: s, method: 'PUT', body: { value: 's3cret' } });
-      expect(put).toEqual({ status: 200, body: { harnesses: [{ harness: 'claude', command: 'agent', args: [], from: 'environment' }], secrets: [{ name: 'JIRA_TOKEN', from: 'setup' }] } });
+      expect(put).toEqual({ status: 200, body: { harnesses: [{ harness: 'claude', command: 'agent', args: [], from: 'environment' }], secrets: [{ name: 'JIRA_TOKEN', from: 'setup' }], capacity: expect.objectContaining({ from: 'derived', busy: 0, waiting: 0 }) as unknown } });
       expect(JSON.stringify(await w.call('/v1/engine/setup', { session: s }))).not.toContain('s3cret');
+      // ADR-0061: the machine's steps at once, set and back to the worked-out number
+      expect((await w.call('/v1/engine/setup/capacity', { method: 'PUT', body: { slots: 3 } })).status).toBe(401);
+      expect((await w.call('/v1/engine/setup/capacity', { session: s, method: 'PUT', body: { slots: 3 } })).body).toMatchObject({ capacity: { slots: 3, from: 'setup' } });
+      expect((await w.call('/v1/engine/setup/capacity', { session: s, method: 'PUT', body: { slots: 0 } })).status).toBe(400);
+      expect((await w.call('/v1/engine/setup/capacity', { session: s, method: 'PUT', body: { slots: null } })).body).toMatchObject({ capacity: { from: 'derived' } });
       expect((await w.call('/v1/engine/readiness', { session: s, method: 'POST', body: { secrets: ['JIRA_TOKEN'] } })).body).toMatchObject({ secrets: [{ name: 'JIRA_TOKEN', present: true, from: 'setup' }] });
       expect((await w.call('/v1/engine/setup/harnesses/codex', { session: s, method: 'PUT', body: { command: 'codex-acp', args: [], env: {}, readiness: { command: 'codex', args: ['login', 'status'] } } })).body).toMatchObject({ harnesses: [{ harness: 'claude' }, { harness: 'codex', from: 'setup', readiness: { command: 'codex' } }] });
       expect(await w.call('/v1/engine/agent', { session: s })).toEqual({ status: 200, body: { target: 'claude', harnesses: ['claude', 'codex'] } });

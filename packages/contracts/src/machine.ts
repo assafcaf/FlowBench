@@ -267,9 +267,33 @@ export const SetupHarness = z.strictObject({
 export type SetupHarness = z.infer<typeof SetupHarness>;
 
 /** `GET /v1/setup`: what the machine is set up with. Secret values are never read back. */
+/**
+ * ADR-0061: how much this machine does at once. A workflow's fan-out is its intent; how many agent
+ * and script steps run at the same time on this machine is the platform's, and the person sets it.
+ * `slots` is the number in force: the person's (`from: 'setup'`), else the one worked out from the
+ * cores and memory the engine sees (`derived`). A step also waits while the memory available is
+ * under `memoryFloorMb`. `busy` and `waiting` are the steps holding and waiting for a slot now.
+ */
+export const Capacity = z.strictObject({
+  slots: z.number().int().min(1).max(256),
+  from: z.enum(['setup', 'derived']),
+  derived: z.strictObject({ slots: z.number().int().min(1).max(256), cores: z.number().int().min(1), memoryMb: z.number().int().nonnegative() }),
+  memoryFloorMb: z.number().int().nonnegative(),
+  availableMb: z.number().int().nonnegative(),
+  busy: z.number().int().nonnegative(),
+  waiting: z.number().int().nonnegative(),
+});
+export type Capacity = z.infer<typeof Capacity>;
+
+/** `PUT /v1/setup/capacity`: the steps at once the person sets, or `null` to go back to the derived number. */
+export const CapacityWrite = z.strictObject({ slots: z.number().int().min(1).max(256).nullable() }).meta({ direction: 'command' });
+export type CapacityWrite = z.infer<typeof CapacityWrite>;
+
 export const SetupView = z.strictObject({
   harnesses: z.array(z.strictObject({ harness: HarnessId, command: name, args: z.array(z.string()), readiness: z.strictObject({ command: name, args: z.array(z.string()) }).optional(), toolServers: ToolServers.optional(), folderSlots: z.array(SecretName).max(20).optional(), from: SetupSource })).max(20),
   secrets: z.array(z.strictObject({ name: SecretName, from: SetupSource })).max(500),
+  /** ADR-0061 (engine-api 1.x): absent from an engine that does not limit steps at once. */
+  capacity: Capacity.optional(),
 });
 export type SetupView = z.infer<typeof SetupView>;
 

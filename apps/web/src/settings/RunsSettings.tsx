@@ -5,7 +5,7 @@
  * sent once and never shown again.
  */
 import { useEffect, useState } from 'react';
-import { harnessName, type MachineReadiness, type SetupView } from '@flowbench/contracts';
+import { harnessName, type Capacity, type MachineReadiness, type SetupView } from '@flowbench/contracts';
 import { libraryServers } from '@flowbench/core';
 import { useEditor } from '../store/editor';
 import { Badge } from '../ui/Chip';
@@ -15,7 +15,7 @@ import { errorText } from '../server/http';
 import { when } from '../home/bits';
 import { runHref } from '../store/route';
 import { defineInLibrary } from '../library/Shared';
-import { elsewhereLine, forgetSignIn, harnessRow, serverRow, startSignIn, unlistedRows, readElsewhere, readReadiness, readServices, readSetup, removeSecret, resetHarness, saveHarness, saveSecret, type ElsewhereRun, type ServiceRow } from './machine';
+import { capacityLines, elsewhereLine, forgetSignIn, harnessRow, serverRow, startSignIn, unlistedRows, readElsewhere, readReadiness, readServices, readSetup, removeSecret, resetHarness, saveCapacity, saveHarness, saveSecret, type ElsewhereRun, type ServiceRow } from './machine';
 
 const UNREACHABLE = 'The engine does not answer. Check that FlowBench is running, then reload this page.';
 const KNOWN = ['claude', 'codex', 'pi'] as const;
@@ -107,6 +107,52 @@ export function ElsewhereView({ found, open, onToggle }: { found: { count: numbe
  * another engine store (an older volume, another machine). Never silent: one line with their count,
  * and Look lists them. Nothing when there are none.
  */
+/**
+ * ADR-0061: how many agent and script steps run at once on this machine. A workflow's fan-out says
+ * how many copies it wants; past this number they wait their turn, so the machine stays usable.
+ */
+function StepsAtOnce({ capacity, onSaved, onError }: { capacity: Capacity; onSaved: (v: SetupView) => void; onError: (text: string) => void }) {
+  const [draft, setDraft] = useState(String(capacity.slots));
+  const [saving, setSaving] = useState(false);
+  useEffect(() => setDraft(String(capacity.slots)), [capacity.slots]);
+  const lines = capacityLines(capacity);
+  const n = Number(draft);
+  const valid = Number.isInteger(n) && n >= 1 && n <= 256;
+  const save = (slots: number | null) => {
+    setSaving(true);
+    void saveCapacity(slots)
+      .then(onSaved)
+      .catch((e: unknown) => onError(`Not changed: ${errorText(e, UNREACHABLE)}`))
+      .finally(() => setSaving(false));
+  };
+  return (
+    <div className="fb-agent x-cap" aria-label="Steps at once">
+      <div className="x-pick">
+        <span className="x-name">Steps at once</span>
+        <span className="x-vendor" data-load="">
+          {lines.now}
+        </span>
+        <Badge tone="neutral" className="x-state">
+          {lines.steps}
+        </Badge>
+      </div>
+      <p className="x-h">{lines.why}</p>
+      <div className="x-acts">
+        <input className="fb-input x-num" type="number" min={1} max={256} value={draft} onChange={(e) => setDraft(e.target.value)} aria-label="Steps at once on this machine" aria-invalid={!valid} />
+        <Button small disabled={!valid || saving || n === capacity.slots} onClick={() => save(n)}>
+          Set
+        </Button>
+        {capacity.from === 'setup' ? (
+          <Button small disabled={saving} onClick={() => save(null)} title="Back to the number worked out from this machine's cores and memory">
+            Use {capacity.derived.slots}
+          </Button>
+        ) : null}
+      </div>
+      <span className="fb-hint">Copies of a workflow beyond this wait their turn, in order. A running step is never stopped for it.</span>
+    </div>
+  );
+}
+
 function ElsewhereRuns() {
   const [found, setFound] = useState<{ count: number; runs: ElsewhereRun[] } | { error: string } | null>(null);
   const [open, setOpen] = useState(false);
@@ -196,6 +242,7 @@ export function RunsSettings() {
       <h3 id="fb-runs-h">Runs</h3>
       <p className="x-h">The agents that run your workflows' steps, on the machine FlowBench runs them on. A run starts only when the agents it uses are here and signed in.</p>
       <ElsewhereRuns />
+      {setup.capacity !== undefined ? <StepsAtOnce capacity={setup.capacity} onSaved={(v) => setLoaded({ ...loaded, setup: v })} onError={setNote} /> : null}
       {ready.harnesses.map((h) => {
         const row = harnessRow(h);
         const def = defs.get(h.harness);

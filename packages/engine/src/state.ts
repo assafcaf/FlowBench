@@ -150,6 +150,8 @@ export interface EffectState {
   abandoned?: boolean;
   /** Handed to its worker (a turn or a script, decision D6): it may have done part of its work. */
   started?: boolean;
+  /** ADR-0061: why it waits for room on this machine before it starts; cleared when it starts. */
+  waiting?: string;
 }
 
 export interface RunState {
@@ -611,6 +613,15 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       if (!STARTED_KINDS.has(ef.input.kind)) broken(s, e, `starts ${b.id}, a ${ef.input.kind}, which is redone safely and never marked started`);
       if (ef.started) broken(s, e, `starts ${b.id} a second time`);
       ef.started = true;
+      delete ef.waiting;
+      break;
+    }
+    case 'EffectWaiting': {
+      const ef = liveEffect(s, e, b.id);
+      if (!ef) break;
+      if (!STARTED_KINDS.has(ef.input.kind)) broken(s, e, `waits for room for ${b.id}, a ${ef.input.kind}, which takes none`);
+      if (ef.started) broken(s, e, `waits for room for ${b.id}, which started already`);
+      ef.waiting = b.why;
       break;
     }
     case 'EffectProgress': {

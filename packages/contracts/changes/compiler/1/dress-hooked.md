@@ -1,0 +1,1 @@
+A dress plan names the agents whose hooks the harness declares (`hooked`, ADR-0058), read from the build in every form a release wrote them, so the engine can refuse a step whose machine harness would not run them.

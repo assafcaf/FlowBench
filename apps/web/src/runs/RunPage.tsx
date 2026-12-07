@@ -25,6 +25,7 @@ import { DeleteDialog, RestartDialog } from './RunActions';
 import { UpdateDialog } from './RunUpdate';
 import { updateOffer } from './updateModel';
 import { useVersions, versionOf } from '../store/versions';
+import { BuildNote } from '../versions/VersionsPage';
 import { Workspace } from './Workspace';
 import { CommitWork } from './CommitWork';
 import { runName } from './history';
@@ -260,7 +261,8 @@ export function RunPage({ rid, item, review }: { rid: string; item?: string; rev
   // The workspace needs the run's workflow (its graph): its saved version, else the definition the
   // run is pinned to (a run started from a workflow file has no saved version); without either the
   // page keeps the step list.
-  const pinnedRaw = ownVersion(run)?.doc ?? pinnedDoc;
+  const savedVersion = ownVersion(run);
+  const pinnedRaw = savedVersion?.doc ?? pinnedDoc;
   // every block named as the run's plan named it when it was compiled (ADR-0052), so the
   // workspace reads `name` and an old run keeps its names
   const doc = pinnedRaw ? asRun(pinnedRaw, run) : undefined;
@@ -317,6 +319,7 @@ export function RunPage({ rid, item, review }: { rid: string; item?: string; rev
                 v{pinned.version}
               </a>
             ) : null}
+            {savedVersion ? <BuildNote v={savedVersion} /> : null}
             {newer ? (
               <button type="button" className="fb-link x-newer" title={`v${newer.n} was saved after this run started. See what carries over before anything changes.`} onClick={() => setHist('update')}>
                 v{newer.n} available · Continue on it

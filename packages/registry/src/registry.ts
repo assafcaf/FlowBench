@@ -490,7 +490,8 @@ export class Registry {
           out.push({ project: v.project, version: v.version, outcome: 'recorded', previous, harness: now.compiled.harness });
         } else {
           await s.rebuild({ project: v.project, version: v.version, compiler: this.o.definitions.compiler, compiled: { ...now.compiled, republish: 'build-missing', rebuilt } });
-          out.push({ project: v.project, version: v.version, outcome: 'republish', previous });
+          const [first] = now.compiled.problems;
+          out.push({ project: v.project, version: v.version, outcome: 'republish', previous, problem: `${first.where === undefined ? '' : `${first.where}: `}${first.message}`, ...(first.rule === undefined ? {} : { rule: first.rule }) });
         }
       }
     }
@@ -658,12 +659,16 @@ export interface BuildRecord {
   outcome: 'recorded' | 'republish';
   previous: string;
   harness?: string;
+  /** Why it must be published again: the compiler's first problem with it, where it is first. */
+  problem?: string;
+  /** The compile rule behind `problem`, for grouping (never in the line). */
+  rule?: string;
 }
 
 /** One line for the service log. */
 export function buildRecordLine(r: BuildRecord): string {
   if (r.outcome === 'recorded') return `Registry: v${String(r.version)} of ${r.project}: build recorded with today's compiler (pin ${r.harness ?? ''}, was ${r.previous}).`;
-  return `Registry: v${String(r.version)} of ${r.project}: today's compiler cannot build it; it must be published again to run.`;
+  return `Registry: v${String(r.version)} of ${r.project}: today's compiler cannot build it (${r.problem ?? 'no problem named'}); it must be published again to run.`;
 }
 
 /** One line for the service log. */

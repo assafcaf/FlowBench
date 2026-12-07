@@ -49,6 +49,21 @@ export function guardRules(p: Perms): { allow: GuardRule[]; ask: GuardRule[]; de
   return { allow: list(p.allow), ask: list(p.ask), deny: list(p.deny) };
 }
 
+/** The guard's fixed lines between its name line and its `export const` lines: platform code (ADR-0058). */
+export const GUARD_HEAD: readonly string[] = [
+  "// Pi has no permission prompts: this extension blocks the harness's deny rules, asks for its ask rules",
+  "// (and blocks them where nobody can be asked: `pi -p`), and runs the agents' hooks for the agent that",
+  '// its launcher started (`--flowbench-agent`, `.pi/flowbench-agents/<agent>`), and gives that agent its',
+  '// tools. Pi loads it only in a trusted project, or with -a.',
+  "import { spawnSync } from 'node:child_process';",
+  "import { join, relative, resolve, sep } from 'node:path';",
+  "import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';",
+  '',
+  'type Rule = { tool: string; arg?: string; tokens?: string[]; exact?: boolean; rule: string };',
+  "type Hook = { agent: string; event: 'PreToolUse' | 'PostToolUse'; matcher?: string; runtime: string; script: string };",
+  '',
+];
+
 /** `.pi/extensions/flowbench-guard.ts`: this head, then the runtime in packages/core/pi-guard/pi-guard.runtime.ts (the
  *  same for every harness; embedded as text by pi-guard.generated.ts). */
 export function emitGuard(m: Model, p: Perms): FileEntry {
@@ -63,17 +78,7 @@ export function emitGuard(m: Model, p: Perms): FileEntry {
       }),
   );
   w.add(`// FlowBench guard for Pi, harness "${m.file.harness.name}" (generated: do not edit; dress again).`, c);
-  w.add('// Pi has no permission prompts: this extension blocks the harness\'s deny rules, asks for its ask rules', c);
-  w.add('// (and blocks them where nobody can be asked: `pi -p`), and runs the agents\' hooks for the agent that', c);
-  w.add('// its launcher started (`--flowbench-agent`, `.pi/flowbench-agents/<agent>`), and gives that agent its', c);
-  w.add('// tools. Pi loads it only in a trusted project, or with -a.', c);
-  w.add("import { spawnSync } from 'node:child_process';", c);
-  w.add("import { join, relative, resolve, sep } from 'node:path';", c);
-  w.add("import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';", c);
-  w.blank(c);
-  w.add('type Rule = { tool: string; arg?: string; tokens?: string[]; exact?: boolean; rule: string };', c);
-  w.add("type Hook = { agent: string; event: 'PreToolUse' | 'PostToolUse'; matcher?: string; runtime: string; script: string };", c);
-  w.blank(c);
+  for (const l of GUARD_HEAD) w.add(l, c);
   w.add(`export const RULES: { allow: Rule[]; ask: Rule[]; deny: Rule[] } = ${JSON.stringify(guardRules(p))};`, O.compiler('permissions'));
   w.add(`export const HOOKS: Hook[] = ${JSON.stringify(hooks)};`, O.compiler('hooks'));
   const tools = Object.fromEntries(m.usedAgents.flatMap((a) => {

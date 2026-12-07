@@ -232,6 +232,31 @@ describe('what the Run dialog asks the engine (engine-api/1.11)', () => {
   });
 });
 
+describe('a stored build’s hooks never silently go unrun (ADR-0058, ADR-0046)', () => {
+  it('refuses a step whose agent’s hooks the build declares on a harness that runs no hooks in an engine run, at the check and at the start alike', async () => {
+    const c = clone();
+    const e = await engine({ clone: c });
+    try {
+      const steps = [{ ...agent('write'), harness: 'codex' }];
+      const plan = startBody(c.base, steps).plan;
+      const who = Object.values(plan.workflows).flatMap((w) => Object.values(w.steps)).flatMap((st) => (st.kind === 'agent' ? [st.agent] : []));
+      const reasons = async (hooked?: string[]) => ((await e.post('/v1/check', { repo: 'demo', plan, bindings: [], ...(hooked ? { hooked } : {}) })).body as { problems: string[] }).problems;
+      const without = await reasons();
+      expect(without.join(' ')).not.toContain('does not run hooks');
+      const hooks = await reasons(who);
+      const said = hooks.filter((x) => !without.includes(x));
+      expect(said).toEqual([expect.stringContaining('on codex, which does not run hooks in an engine run')]);
+      expect(said[0]).toContain('Publish the version again');
+      // a hooked agent on a harness that runs hooks is no reason
+      expect(await reasons(['someone-else'])).toEqual(without);
+      const start = await e.send(command('start', 'r1', startBody(c.base, steps, { place: { repo: 'demo', base: c.base, branch: 'flowbench/r' }, dress: { ...dress(), hooked: who } })));
+      expect(start.body).toMatchObject({ code: 'refused', message: `${hooks.join(' ')} Then start the run again.` });
+    } finally {
+      await e.close();
+    }
+  });
+});
+
 describe('what a run leaves uncommitted is the person\'s to commit (ADR-0048 item 6)', () => {
   it('commitWork after the end commits it on the run branch with their words, shows it in their repository, and reads the checkout again', async () => {
     const c = clone();

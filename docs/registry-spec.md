@@ -1,6 +1,6 @@
 # The Registry (`registry/1`)
 
-The Registry keeps what people design: projects, the one shared draft of each, and the versions they publish. It keeps them in its own database, and nothing else reads that database (ADR-0008). Every client reaches it only through the `registry/1.3` contract (ADR-0003). This file is the contract the code and its tests hold to (rule D1).
+The Registry keeps what people design: projects, the one shared draft of each, and the versions they publish. It keeps them in its own database, and nothing else reads that database (ADR-0008). Every client reaches it only through the `registry/1` contract (ADR-0003). This file is the contract the code and its tests hold to (rule D1).
 
 - **Contract:** `packages/contracts/src/registry.ts`.
 - **Service:** `packages/registry` (`Registry.handle`, `SqliteRegistryStore`, `openRegistry`).
@@ -26,6 +26,7 @@ Every request is an envelope (`RequestEnvelope`), proven first. Its `type` names
 | `project.create` | Makes a project. Its document becomes v1, and its draft starts there. | `ProjectSummary` |
 | `draft.save` | Replaces the draft, from the revision the caller read. | `ProjectSummary` |
 | `version.publish` | Freezes the draft as the next version, with a note. | `VersionSummary` |
+| `version.republish` | Publishes a `plan-unreadable` version again as the next version: its document unchanged, built by today's compiler, with a note that says so. Refused for any other version, naming why (G20, ADR-0058). | `VersionSummary` |
 | `draft.reset` | Sets the draft to what a version holds (discard, or start from an earlier one). | `ProjectSummary` |
 | `project.rename` | Renames the project. | `ProjectSummary` |
 | `project.delete` | Retires the project (G8). | `{project, revision}` |
@@ -36,13 +37,13 @@ Every request is an envelope (`RequestEnvelope`), proven first. Its `type` names
 |---|---|
 | `project.list`, `project.get` | Live projects, a page at a time (`after`, `limit` ≤ 100) |
 | `draft.get` | The draft, its revision, its hash and the version it started from |
-| `version.list`, `version.get` | Versions newest first; one version with its document and problems |
+| `version.list`, `version.get` | Versions newest first; one version with its document and problems; `republish` says why one cannot run as it is kept (G20) |
 | `version.plan` | A runnable version's run plan, proven again, with the hash and root it pins |
 | `version.build` | A runnable version's build (ADR-0058): the harness it was compiled to, kept under its pin, which a run dresses as it is |
 | `catalog.list` | Every live project at its newest version |
 | `events.read` | The events after a seq, in order |
 
-Refusals use the one `ServiceError` shape. `invalid`: the request breaks the contract. `not_found`: no such project or version, or the project was deleted. `conflict`: the project moved on since the caller read it; read again, then decide (not retryable as sent). `refused`: an id is taken, the draft has nothing new to publish, a bound is reached, a key was reused, or a version doesn't compile. `unavailable`: the store or the compiler failed; nothing was changed. `incompatible`: another major, or another body version.
+Refusals use the one `ServiceError` shape. `invalid`: the request breaks the contract. `not_found`: no such project or version, or the project was deleted. `conflict`: the project moved on since the caller read it; read again, then decide (not retryable as sent). `refused`: an id is taken, the draft has nothing new to publish, a bound is reached, a key was reused, a version doesn't compile, or a version asked to be published again is not `plan-unreadable`. `unavailable`: the store or the compiler failed; nothing was changed. `incompatible`: another major, or another body version.
 
 ## 3. States
 
@@ -86,7 +87,7 @@ To start a run from a published version, the caller asks `version.plan {project,
 | `version` | `version` |
 | `workflow` | `root`, or an entry of `plan.entries` the person picked |
 
-A version that doesn't compile is refused (`refused`, with its problems in `details`), so the engine is never handed a plan nobody proved.
+A version that doesn't compile is refused (`refused`, with its problems in `details`), so the engine is never handed a plan nobody proved. A version that cannot run as it is kept is refused with `details.republish` too, and the message names the way on (G20): `does-not-compile`, open it as a draft, fix it and publish; `plan-unreadable`, publish it again as the next version.
 
 ## 6. Cut-over of the web app (for piece P5)
 
@@ -173,6 +174,11 @@ Each browser's storage is imported once with `project.import`, keyed by a hash o
 | REG70 | A version is kept with its build, content-addressed by its pin (the hash of its intent files, ADR-0058); `version.build` gives it to a run with that pin. | `packages/registry/test/builds.test.ts` › keeps the build a version is published with, and gives it to a run with its pin (REG70) | — |
 | REG71 | A version that does not compile has no build: `version.build` refuses it. | `packages/registry/test/builds.test.ts` › a version that does not compile has no build to give (REG71) | — |
 | REG72 | Versions published before builds were kept get theirs once per store, at start (`recordBuilds`, ADR-0058): each runnable one is compiled once by today's compiler, its build kept under its new pin, and `rebuilt {compiler, at, previous}` recorded and shown; from then on it is never compiled again. Versions that never compiled are left. Reads never write: before the upgrade, `version.build` finds nothing and compiles nothing. The fix is recorded in `meta`. | `packages/registry/test/builds.test.ts` › records each older version’s build once, at start, rebuilt with today’s compiler, and a read never writes (REG72) | — |
-| REG73 | A version today's compiler cannot build is marked `republish: 'build-missing'` and nothing else; `version.plan` refuses it saying it must be published again, with `details.republish`. | `packages/registry/test/builds.test.ts` › a version today’s compiler cannot build is marked to publish again, and a run of it is refused saying so (REG73) | — |
+| REG73 | A version today's compiler cannot build is marked `republish: 'does-not-compile'` and nothing else; `version.plan` refuses it saying to open it as a draft, fix it and publish, with `details.republish`. | `packages/registry/test/builds.test.ts` › a version today’s compiler cannot build is marked to publish again, and a run of it is refused saying so (REG73) | — |
+| REG75 | At every start (`judgePlans`, G20), a version kept as runnable whose plan is in a format this FlowBench cannot read is judged once by compiling its document today: one that compiles is marked `plan-unreadable`, and `version.plan` refuses it saying to publish it again as the next version. Before it is judged it reads as not runnable with the format as its problem. What it compiled to is kept as it was, and a judged version is never compiled again. | `packages/registry/test/republish.test.ts` › is judged at start: it compiles today, so it is marked plan-unreadable and a run of it is refused saying to publish it again (REG75) | — |
+| REG76 | `version.republish` publishes a `plan-unreadable` version again as the next version: the same document and hash, today's build and plan, a note that says why, `VersionPublished.republishOf`; a draft that holds that document stands on the new version; the old version is kept as it was. | `packages/registry/test/republish.test.ts` › is published again as the next version, unchanged, with today’s build, and the old one is kept as it was (REG76); `apps/web/test/registry/cutover.test.ts` › Save version with no change publishes it again, unchanged, and then has nothing to publish again | — |
+| REG77 | A version whose unreadable plan does not compile today is marked `does-not-compile` with today's problems; `version.republish` and `version.plan` refuse it, naming the first problem and saying to fix it in a draft. | `packages/registry/test/republish.test.ts` › that does not compile today is marked does-not-compile, and publishing it again is refused, naming the problem (REG77) | — |
+| REG78 | A version an older store marked `build-missing` reads as `does-not-compile`. | `packages/registry/test/republish.test.ts` › a version an older store marked build-missing reads as does-not-compile (REG78) | — |
+| REG79 | `version.republish` is refused for a version that runs as it is, one that never compiled, one that is not there, and at a stale revision. | `packages/registry/test/republish.test.ts` › is refused for a version that never compiled, one that is not there, and at a stale revision (REG79); `packages/registry/test/republish.test.ts` › is published again as the next version, unchanged, with today’s build, and the old one is kept as it was (REG76) | — |
 | REG74 | A compiler that does not answer stops the upgrade unrecorded, so the next start goes on from the versions not done yet. | `packages/registry/test/builds.test.ts` › a compiler that does not answer leaves the upgrade unrecorded, so the next start goes on (REG74) | — |
 | REG57 | A request envelope is strict; its body is left for its type. | `packages/contracts/test/registry.test.ts` › a request envelope is strict, and its body is left for its type (REG57) | — |

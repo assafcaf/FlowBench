@@ -12,6 +12,16 @@ import { fail, issuesText, ok, type Result } from './envelope.js';
 export const RUN_PLAN_FORMAT = 'flowbench.runplan/v1';
 
 /**
+ * Whether a kept plan's `format` is one this FlowBench reads (ADR-0058, P7-2): the same major as
+ * `RUN_PLAN_FORMAT`. Anything else (another major, or no run plan format at all) is not: a version
+ * whose kept plan is in such a format cannot run as it is kept.
+ */
+export function runPlanReadable(format: string): boolean {
+  return majorOf(format) === majorOf(RUN_PLAN_FORMAT);
+}
+const majorOf = (format: string): string | undefined => /^flowbench\.runplan\/v(\d+)$/u.exec(format)?.[1];
+
+/**
  * Upper bounds the engine is proven against (the compiler's own limits are lower or equal).
  * - `items`: the most items one list may hold (assumption B3). A longer list halts its step, naming the limit.
  * - `depth`: the most workflows nested one in another, the root included (assumption B4).

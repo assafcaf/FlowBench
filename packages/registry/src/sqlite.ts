@@ -16,9 +16,9 @@
 import { existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import Database from 'better-sqlite3';
-import { KeptBuild, Problem, Rebuilt, RegistryEvent, Republish, RunPlanSchema, WorkflowDocument, type Probe } from '@flowbench/contracts';
+import { KeptBuild, Problem, Rebuilt, RegistryEvent, Republish, RunPlanSchema, WorkflowDocument, republishReason, runPlanReadable, type Probe } from '@flowbench/contracts';
 import { z } from 'zod';
-import { nameKey, type CatalogRow, type Compiled, type ProjectRow, type Rebuild, type Recalled, type RegistryStore, type VersionHead, type VersionRow, type Write, type WriteOutcome } from './store.js';
+import { nameKey, type CatalogRow, type Compiled, type Judged, unreadablePlan, type ProjectRow, type Rebuild, type Recalled, type RegistryStore, type VersionHead, type VersionRow, type Write, type WriteOutcome } from './store.js';
 
 /** The schema this code writes; a database of another version is refused, never guessed at (G9). */
 export const SCHEMA_VERSION = '2';
@@ -65,17 +65,40 @@ const TextSql = z.strictObject({ text: z.string() });
 const RecallSql = z.strictObject({ request_hash: z.string(), answer: z.string() });
 const SeqSql = z.strictObject({ seq: z.number().int().min(0) });
 const RevisionSql = z.strictObject({ revision: z.number().int().min(1) });
-const Kept = z.discriminatedUnion('runnable', [
+/** A reason as kept: a store before P7-2 wrote `build-missing` for what is now `does-not-compile`. */
+const KeptReason = Republish.transform(republishReason);
+const Problems = z.tuple([Problem], Problem);
+/** What a version compiled to, in a format this FlowBench reads. */
+const Readable = z.discriminatedUnion('runnable', [
   z.strictObject({ runnable: z.literal(true), plan: RunPlanSchema, harness: z.string().regex(/^sha256:[0-9a-f]{64}$/), rebuilt: Rebuilt.exactOptional() }),
-  z.strictObject({ runnable: z.literal(false), problems: z.tuple([Problem], Problem), republish: Republish.exactOptional(), rebuilt: Rebuilt.exactOptional() }),
+  z.strictObject({ runnable: z.literal(false), problems: Problems, republish: KeptReason.exactOptional(), rebuilt: Rebuilt.exactOptional() }),
 ]);
+/**
+ * A kept plan in a format this FlowBench cannot read (P7-2): the version was runnable when it was
+ * published, by a FlowBench with another plan format. Kept as it was; `markRepublish` adds why it
+ * cannot run and the problems that say so, and sets its row not runnable.
+ */
+const Unreadable = z
+  .looseObject({ runnable: z.literal(true), plan: z.looseObject({ format: z.string() }), rebuilt: Rebuilt.optional(), republish: KeptReason.optional(), problems: Problems.optional() })
+  .refine((c) => !runPlanReadable(c.plan.format));
 /** Only what a version list shows of what it compiled to. */
-const KeptMarks = z.looseObject({ rebuilt: Rebuilt.optional(), republish: Republish.optional() });
+const KeptMarks = z.looseObject({ rebuilt: Rebuilt.optional(), republish: KeptReason.optional(), plan: z.looseObject({ format: z.string() }).optional() });
+const KeptFormat = z.strictObject({ project: z.string(), version: z.number().int().min(1), format: z.string().nullable() });
 const BuildSql = z.strictObject({ build: z.string() });
-/** What a head shows of what its version compiled to (ADR-0058). */
-function marksOf(compiled: string, what: string): Pick<VersionHead, 'rebuilt' | 'republish'> {
+
+/** What a version compiled to, as the Registry acts on it; `unjudged`: its plan is unreadable and `markRepublish` has not judged it yet. */
+function keptOf(text: string, what: string): { compiled: Compiled; unjudged: boolean } {
+  const u = Unreadable.safeParse(json(z.unknown(), text, what));
+  if (!u.success) return { compiled: json(Readable, text, what), unjudged: false };
+  const c = u.data;
+  const compiled: Compiled = { runnable: false, problems: c.problems ?? [unreadablePlan(c.plan.format)], ...(c.republish === undefined ? {} : { republish: c.republish }), ...(c.rebuilt === undefined ? {} : { rebuilt: c.rebuilt }) };
+  return { compiled, unjudged: c.republish === undefined };
+}
+
+/** What a head shows of what its version compiled to (ADR-0058); a plan this FlowBench cannot read is not runnable (P7-2). */
+function marksOf(compiled: string, what: string): Pick<VersionHead, 'rebuilt' | 'republish'> & { readable: boolean } {
   const m = json(KeptMarks, compiled, what);
-  return { ...(m.rebuilt === undefined ? {} : { rebuilt: m.rebuilt }), ...(m.republish === undefined ? {} : { republish: m.republish }) };
+  return { readable: m.plan === undefined || runPlanReadable(m.plan.format), ...(m.rebuilt === undefined ? {} : { rebuilt: m.rebuilt }), ...(m.republish === undefined ? {} : { republish: m.republish }) };
 }
 
 function proven<T>(schema: z.ZodType<T>, row: unknown, what: string): T {
@@ -325,9 +348,12 @@ export class SqliteRegistryStore implements RegistryStore {
       if (row === undefined) return undefined;
       const what = `version ${String(version)} of ${project}`;
       const r = proven(VersionSql, row, what);
-      const compiled = json(Kept, r.compiled, `what ${what} compiled to`);
-      if (compiled.runnable !== (r.runnable === 1)) throw new RegistryStoreError(`The Registry database says ${what} is ${r.runnable === 1 ? '' : 'not '}runnable, but keeps ${compiled.runnable ? 'a plan' : 'problems'} for it.`);
-      return { ...headOf(r), ...marksOf(r.compiled, `what ${what} compiled to`), doc: json(WorkflowDocument, r.doc, `the document of ${what}`), compiled };
+      const { compiled, unjudged } = keptOf(r.compiled, `what ${what} compiled to`);
+      // an unjudged unreadable plan is still marked runnable in its row: `markRepublish` sets it
+      if (compiled.runnable !== (r.runnable === 1) && !unjudged) throw new RegistryStoreError(`The Registry database says ${what} is ${r.runnable === 1 ? '' : 'not '}runnable, but keeps ${compiled.runnable ? 'a plan' : 'problems'} for it.`);
+      const { rebuilt } = compiled;
+      const republish = compiled.runnable ? undefined : compiled.republish;
+      return { ...headOf(r), runnable: compiled.runnable, ...(rebuilt === undefined ? {} : { rebuilt }), ...(republish === undefined ? {} : { republish }), doc: json(WorkflowDocument, r.doc, `the document of ${what}`), compiled };
     });
   }
 
@@ -338,7 +364,8 @@ export class SqliteRegistryStore implements RegistryStore {
         .all(project, before ?? Number.MAX_SAFE_INTEGER, limit)
         .map((row) => {
           const r = proven(z.strictObject({ ...HeadSql.shape, compiled: z.string() }), row, `a version of ${project}`);
-          return { ...headOf(r), ...marksOf(r.compiled, `what v${String(r.version)} of ${project} compiled to`) };
+          const { readable, ...marks } = marksOf(r.compiled, `what v${String(r.version)} of ${project} compiled to`);
+          return { ...headOf(r), ...(readable ? {} : { runnable: false }), ...marks };
         }),
     );
   }
@@ -392,6 +419,33 @@ export class SqliteRegistryStore implements RegistryStore {
           .prepare('UPDATE versions SET compiler = ?, runnable = ?, compiled = ? WHERE project = ? AND version = ?')
           .run(r.compiler, r.compiled.runnable ? 1 : 0, JSON.stringify(r.compiled), r.project, r.version).changes;
         if (changed !== 1) throw new RegistryStoreError(`Recording the build of ${what} changed ${String(changed)} rows where one was expected.`);
+      }).immediate();
+    });
+  }
+
+  unreadablePlans(): Promise<Array<{ project: string; version: number; format: string }>> {
+    return settle(() =>
+      this.db
+        .prepare("SELECT project, version, json_extract(compiled, '$.plan.format') AS format FROM versions WHERE runnable = 1 ORDER BY project, version")
+        .all()
+        .map((row) => proven(KeptFormat, row, 'the plan format of a runnable version'))
+        .flatMap((r) => (r.format === null || !runPlanReadable(r.format) ? [{ project: r.project, version: r.version, format: r.format ?? 'none' }] : [])),
+    );
+  }
+
+  markRepublish(j: Judged): Promise<void> {
+    return settle(() => {
+      const what = `version ${String(j.version)} of ${j.project}`;
+      this.db.transaction(() => {
+        const row = this.db.prepare('SELECT compiled FROM versions WHERE project = ? AND version = ? AND runnable = 1').get(j.project, j.version);
+        if (row === undefined) throw new RegistryStoreError(`${what} is not kept as runnable, so it has no unreadable plan to mark.`);
+        const text = proven(z.strictObject({ compiled: z.string() }), row, `what ${what} compiled to`).compiled;
+        const obj = json(z.record(z.string(), z.unknown()), text, `what ${what} compiled to`);
+        const kept = proven(Unreadable, obj, `the unreadable plan of ${what}`);
+        const changed = this.db
+          .prepare('UPDATE versions SET runnable = 0, compiled = ? WHERE project = ? AND version = ? AND runnable = 1')
+          .run(JSON.stringify({ ...obj, republish: j.republish, problems: j.problems }), j.project, j.version).changes;
+        if (changed !== 1) throw new RegistryStoreError(`Marking ${what} (plan ${kept.plan.format}) changed ${String(changed)} rows where one was expected.`);
       }).immediate();
     });
   }

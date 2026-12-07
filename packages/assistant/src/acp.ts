@@ -249,7 +249,7 @@ async function turn(o: AcpTurnOptions, connect: Connect, c: TurnCall): Promise<T
     stopped = true;
     if (sessionId !== undefined) conn.agent.notify(methods.agent.session.cancel, { sessionId }).catch(() => undefined);
     setTimeout(() => {
-      conn.close();
+      conn.close().catch(() => undefined);
     }, STOP_GRACE_MS).unref();
   };
   c.signal.addEventListener('abort', onStop, { once: true });
@@ -319,7 +319,7 @@ async function turn(o: AcpTurnOptions, connect: Connect, c: TurnCall): Promise<T
     throw why instanceof Error ? why : new Error(message(why), { cause: e });
   } finally {
     c.signal.removeEventListener('abort', onStop);
-    if (!isStopped()) conn.close();
+    if (!isStopped()) await conn.close();
   }
 }
 
@@ -375,7 +375,7 @@ export function acpCheck(o: AcpTurnOptions & { cwd: () => Promise<string>; deadl
       return { ok: false, error: text === '' ? 'The agent could not be started.' : text };
     } finally {
       if (timer !== undefined) clearTimeout(timer);
-      conn?.close();
+      await conn?.close();
     }
   };
 }

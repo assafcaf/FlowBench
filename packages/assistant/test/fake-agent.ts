@@ -177,6 +177,7 @@ export function fakeAgent(script: Script = {}): Fake {
         log.closed += 1;
         c.close();
         changed();
+        return Promise.resolve();
       },
     };
   };

@@ -47,7 +47,12 @@ export interface Connection {
   finish(): Promise<string>;
   /** Why a request failed: the process's own end when that is the cause (its stdout closes before it exits), else `e`. */
   explain(e: unknown): Promise<unknown>;
-  close(): void;
+  /**
+   * Ends the agent, and resolves once its process has exited (or after `EXIT_WAIT_MS` when it does
+   * not end): on Windows a process holds its working folder until it exits, so a caller that removes
+   * or reuses that folder waits for this.
+   */
+  close(): Promise<void>;
 }
 
 /** P17: how long a failed request waits for the agent's exit, to name it, before it names the request's own error. */
@@ -138,9 +143,13 @@ export const spawnAgent: Connect = (app, l) => {
       }
       return ended ?? e;
     },
-    close: () => {
+    close: async () => {
       conn.close();
+      if (proc.exitCode !== null || proc.signalCode !== null) return;
       proc.kill();
+      let timer: NodeJS.Timeout | undefined;
+      await Promise.race([exited.catch(() => undefined), new Promise<void>((r) => (timer = setTimeout(r, EXIT_WAIT_MS)))]);
+      clearTimeout(timer);
     },
   };
 };
@@ -241,7 +250,7 @@ export async function probeHarness(o: Pick<AcpRunnerOptions, 'env' | 'servers' |
   } finally {
     if (timer !== undefined) clearTimeout(timer);
     if (onAbort !== undefined) signal?.removeEventListener('abort', onAbort);
-    conn?.close();
+    await conn?.close();
   }
 }
 
@@ -356,7 +365,7 @@ async function turn(o: AcpRunnerOptions, cmd: AgentCommand, connect: Connect, c:
       conn.agent.notify(methods.agent.session.cancel, { sessionId }).catch(() => undefined);
     }
     setTimeout(() => {
-      conn.close();
+      conn.close().catch(() => undefined);
     }, STOP_GRACE_MS).unref();
   };
   c.ctx.signal.addEventListener('abort', onStop, { once: true });
@@ -468,7 +477,7 @@ async function turn(o: AcpRunnerOptions, cmd: AgentCommand, connect: Connect, c:
   } finally {
     ended = true;
     c.ctx.signal.removeEventListener('abort', onStop);
-    if (!isStopped() && !finished) conn.close();
+    if (!isStopped() && !finished) await conn.close();
   }
 }
 

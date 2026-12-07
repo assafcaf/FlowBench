@@ -56,6 +56,19 @@ Accepted. The design keeps every secret in the engine, needs no token in an agen
 5. **Use the MCP SDK's OAuth client helpers where they fit;** write no cryptography of our own. The choice, and why, is recorded here at build time.
 6. **Contract changes go through change files** (ADR-0055 item 7), and the build ships with a test that a refused `state`, a wrong `iss` and an expired token each end in "Needs sign-in" without a turn.
 
+## Provider check (2026-12-07, condition 1)
+
+Checked before any code, from each provider's published metadata and documentation. The Gateway's callback on a local install is `http://127.0.0.1:<port>/v1/engine/oauth/callback`, on the port the browser reaches the Gateway on; with Dynamic Client Registration that exact URI, port included, is what the engine registers, so a provider never has to match a port it was not told.
+
+| Provider (server) | Client ID Metadata Document | Dynamic Client Registration | `127.0.0.1` redirect on any port | Route on a local install |
+|---|---|---|---|---|
+| Atlassian (`mcp.atlassian.com`) | Not advertised (no `client_id_metadata_document_supported` in its metadata) | Yes (`registration_endpoint` `/v1/register`) | Allowed by default: its support page lists `http://localhost:*/**` and `http://127.0.0.1:*/**`. A site admin can remove them; then the sign-in is refused and Settings says so. | Registration |
+| Linear (`mcp.linear.app`) | Advertised (per its authorization server metadata, as reported Oct 2026; the metadata itself was not reachable from the build machine) | Yes ("OAuth 2.1 with dynamic client registration", linear.app/docs/mcp) | Not published. Registration registers the exact URI, and published client examples use `http://127.0.0.1:<port>/callback`. | Registration |
+| Sentry (`mcp.sentry.dev`) | Advertised; a reported "Invalid redirect URI" with a metadata-document client id (Claude Code issue 81643) | Yes (`/oauth/register`) | Not published; registration registers the exact URI. | Registration |
+| Notion (`mcp.notion.com`) | Advertised; it rejects a document whose redirect URI has no port or another port (Claude Code issues 52896, 52961), so a document cannot cover a loopback port it does not list | Yes (`/register`; its guide: "Register once and store the result per issuer") | HTTP allowed for localhost only ("Never use HTTP except for localhost development"); registration registers the exact URI. | Registration |
+
+Result: on a local install every one of the four signs in through Dynamic Client Registration with the Gateway's exact loopback URI; none needs the person to register a client. A metadata document is the route only where the install has a public HTTPS address, and Notion's exact-match rule means that document must list the callback URI exactly. All four require S256 PKCE. A provider that stops offering registration falls to the person-registered client id (decision 2.2.3). The registration is kept per issuer and reused, as Notion asks; registering again would orphan earlier grants.
+
 ## Alternatives considered
 
 - **Sign in in the engine container with a headless browser:** no person to consent, and it would type a person's password where they cannot see it.

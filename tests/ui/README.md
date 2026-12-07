@@ -34,6 +34,7 @@ for `tests/e2e`. Without it the suite skips and says why.
 | `tabs.test.ts` | mini | ADR-0050: 20 tabs of one browser on 20 halted runs read them through one shared stream (no tab opens its own), and Retry is answered within 5 s; without a SharedWorker the tabs elect a leader, and when it closes another takes over. |
 | `overlays.test.ts` | built on screen | ADR-0053: the canvas ⋯ menu and its Keys card open over the Problems drawer (authoring bug 14), the right-click menu over the drawer and the inspector, the quick-add from it, a sidebar menu while the canvas menu is open, Find over the Inbox; each is in the top layer and is what the browser hits; Escape closes only the topmost. |
 | `run-graph.test.ts` | mini | The run graph stretches taller by its bottom edge (pointer and keys), kept after a reload, back on double click; a click on a block opens its panel read only without moving the page; Escape closes it. |
+| `update-pending.test.ts` | mini | QA P16-1/P16-3: while the Gateway's /readyz names a waiting update, the banner shows its line, the Run dialog's Check stops with it and Start stays off; once nothing waits the run starts. |
 | `stress.test.ts` | copies | 3 people start 2 runs each at once on 3 repositories (S08, S11): every run keeps its limit, uses the same tokens, and finishes. |
 
 ## How it is built

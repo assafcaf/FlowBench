@@ -16,6 +16,7 @@ import { KEYS, writeText } from '../storage';
 import type { RunView } from './api';
 import { commitRunWork } from './store';
 import { authorProblem, savedAuthor, type Author } from './author';
+import { usePending } from '../shell/pending';
 
 const plural = (n: number, w: string) => `${String(n)} ${w}${n === 1 ? '' : 's'}`;
 
@@ -39,6 +40,8 @@ export function messageProblem(text: string): string | undefined {
 }
 
 export function CommitWork({ run }: { run: Pick<RunView, 'rid' | 'branch' | 'title' | 'workflow' | 'uncommitted' | 'committed'> }) {
+  // QA P16-3: while an update waits, a button that starts work says so instead of failing on click
+  const waiting = usePending();
   const u = run.uncommitted;
   const [message, setMessage] = useState(() => commitMessageOf(run));
   const [author, setAuthor] = useState<Author>(savedAuthor);
@@ -99,7 +102,7 @@ export function CommitWork({ run }: { run: Pick<RunView, 'rid' | 'branch' | 'tit
           <span className="x-quiet">Commit message</span>
           <input className="fb-input" type="text" value={message} maxLength={DRESS_LIMITS.messageChars} disabled={working} onChange={(e) => setMessage(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void commit()} />
         </label>
-        <Button kind="primary" disabled={working} onClick={() => void commit()} title={`${ask ? 'As the author you name' : `As ${u.author?.name ?? ''} <${u.author?.email ?? ''}>`}, committed by FlowBench${run.branch ? ` on ${run.branch}` : ''}`}>
+        <Button kind="primary" disabled={working || waiting !== undefined} onClick={() => void commit()} title={waiting ?? `${ask ? 'As the author you name' : `As ${u.author?.name ?? ''} <${u.author?.email ?? ''}>`}, committed by FlowBench${run.branch ? ` on ${run.branch}` : ''}`}>
           <Icon name="branch" size={14} /> {working ? 'Committing…' : "Commit to the run's branch"}
         </Button>
       </div>

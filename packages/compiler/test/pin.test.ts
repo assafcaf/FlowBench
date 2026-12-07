@@ -4,11 +4,10 @@
  * harness shown (`harness.compile`) and the Check before a run (`dress.reads`, `dress.plan` with the
  * run's settings) compile one way and answer one hash. Nothing a run picks enters it.
  */
-import type { WorkflowDocument } from '@flowbench/contracts';
+import { NODE_MINIMUM, type WorkflowDocument } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
-import { NODE_MINIMUM } from '@flowbench/contracts';
 import { openCompiler } from '../src/index.js';
-import { ask, compiler, doc, kit, reversed, snapshotOf, tempDir, treeHashOf } from './support.js';
+import { ask, compiler, doc, kit, req, reversed, snapshotOf, tempDir, treeHashOf } from './support.js';
 
 const { compiler: c, errors } = await compiler();
 
@@ -73,10 +72,30 @@ describe('one pinned harness hash per document (QA P13-5)', () => {
     expect(reads.runnable).toBe(true);
   });
 
-  it('reads a pin made before ADR-0058 (the whole tree\'s hash) until the Registry re-pins it', () => {
+  it('refuses a pin made before ADR-0058 (the whole tree\'s hash): the Registry\'s upgrade re-pinned every version that still compiles', () => {
     const shown = ask(c, 'harness.compile', { doc: doc('mini') });
     if (!shown.runnable) throw new Error('did not compile');
-    const reads = ask(c, 'dress.reads', { doc: doc('mini'), harness: treeHashOf(shown.files), locks: [] });
+    const r = c.handle(req('dress.reads', { doc: doc('mini'), harness: treeHashOf(shown.files), locks: [] }));
+    expect(r.ok ? 'answered' : r.error.code).toBe('refused');
+  });
+
+  it('dresses a version\'s build as it is, without compiling: a build that does not hash to the pin, or a file that is not its hash, is refused (ADR-0058)', () => {
+    const published = ask(c, 'plan.compile', { doc: doc('mini') });
+    if (!published.runnable) throw new Error('did not compile');
+    // a document that no longer compiles does not matter: the build is what is dressed
+    const broken = { ...doc('mini'), root: 'nowhere' } as WorkflowDocument;
+    const reads = ask(c, 'dress.reads', { doc: broken, harness: published.harness, build: published.build, locks: [] });
     expect(reads.runnable).toBe(true);
+    const repo = snapshotOf(tempDir(), []);
+    const planned = ask(c, 'dress.plan', { doc: broken, harness: published.harness, build: published.build, repo, options: {} });
+    expect(planned.runnable).toBe(true);
+    const other = { ...published.build, files: published.build.files.filter((f) => !f.path.startsWith('payload/claude/agents/')) };
+    const wrong = c.handle(req('dress.reads', { doc: broken, harness: published.harness, build: other, locks: [] }));
+    expect(wrong.ok ? 'answered' : wrong.error.code).toBe('refused');
+    const [first, ...rest] = published.build.files;
+    if (first === undefined) throw new Error('empty build');
+    const lying = { ...published.build, files: [{ ...first, content: `${first.content}x` }, ...rest] };
+    const bad = c.handle(req('dress.reads', { doc: broken, harness: published.harness, build: lying, locks: [] }));
+    expect(bad.ok ? 'answered' : bad.error.code).toBe('invalid');
   });
 });

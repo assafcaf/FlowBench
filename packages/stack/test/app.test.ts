@@ -20,7 +20,8 @@ git('commit', '-qm', 'one');
 const MOCK = fileURLToPath(new URL('../../testkit/src/acp/mock-agent.mjs', import.meta.url));
 const mini = JSON.parse(readFileSync(fileURLToPath(new URL('../../../examples/dogfood/mini.workflow.json', import.meta.url)), 'utf8')) as unknown;
 const plan = JSON.parse(readFileSync(fileURLToPath(new URL('../../../examples/dogfood/mini.runplan.json', import.meta.url)), 'utf8')) as unknown;
-const definitions = { compiler: 'test (golden mini plan)', compile: () => Promise.resolve({ runnable: true, plan, harness: `sha256:${'1'.repeat(64)}` }) };
+const build = { source: `sha256:${'1'.repeat(64)}`, files: [{ path: 'harness.json', policy: 'harness-only', executable: false, sha256: '44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a', content: '{}' }] };
+const definitions = { compiler: 'test (golden mini plan)', compile: () => Promise.resolve({ runnable: true, plan, harness: `sha256:${'1'.repeat(64)}`, build }) };
 
 // on Windows the engine must be told which bash is Git Bash (the one on PATH may be WSL's)
 const bash: Record<string, string> = process.platform === 'win32' ? { FLOWBENCH_ENGINE_BASH: process.env['FLOWBENCH_BASH'] ?? 'C:\\Program Files\\Git\\bin\\bash.exe' } : {};

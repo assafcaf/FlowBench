@@ -145,7 +145,7 @@ describe('a version', () => {
     const r = rig();
     await create(r, 'f', doc('feature'));
     const p = await r.must('version.plan', { project: 'f', version: 1 });
-    expect(p).toMatchObject({ project: 'f', version: 1, hash: hashOf(doc('feature')), harness: hashText('harness of feature'), root: doc('feature').root });
+    expect(p).toMatchObject({ project: 'f', version: 1, hash: hashOf(doc('feature')), harness: hashText(`harness of feature by ${r.definitions.compiler}`), root: doc('feature').root });
     expect(checkRunPlan(p.plan, p.root).ok).toBe(true);
   });
 

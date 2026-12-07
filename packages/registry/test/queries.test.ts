@@ -26,6 +26,7 @@ describe('queries', () => {
       'version.list': [{ project: 'mini' }, { project: 'nope' }, { project: 'mini', before: 1 }],
       'version.get': [{ project: 'mini', version: 1 }, { project: 'mini', version: 7 }],
       'version.plan': [{ project: 'mini', version: 1 }, { project: 'mini', version: 2 }, { project: 'mini', version: 7 }],
+      'version.build': [{ project: 'mini', version: 1 }, { project: 'mini', version: 2 }, { project: 'mini', version: 7 }],
       'catalog.list': [{}, { limit: 1 }],
       'events.read': [{ after: 0 }, { after: 99 }],
     };

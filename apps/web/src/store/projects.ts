@@ -109,7 +109,17 @@ async function readVersions(id: string): Promise<SavedVersion[]> {
     heads.map(async (h) => {
       const v = await client.getVersion(id, h.version);
       const verdict = await verdictOf(id, h.version, v.runnable, v.problems);
-      return { id: `${id}@v${h.version}`, n: h.version, at: Date.parse(h.publishedAt), note: h.note, hash: h.hash, doc: fromDoc(v.doc), verdict };
+      return {
+        id: `${id}@v${h.version}`,
+        n: h.version,
+        at: Date.parse(h.publishedAt),
+        note: h.note,
+        hash: h.hash,
+        doc: fromDoc(v.doc),
+        verdict,
+        ...(h.rebuilt !== undefined ? { rebuilt: { compiler: h.rebuilt.compiler, at: Date.parse(h.rebuilt.at) } } : {}),
+        ...(h.republish !== undefined ? { republish: h.republish } : {}),
+      };
     }),
   );
 }

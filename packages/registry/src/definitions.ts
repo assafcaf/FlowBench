@@ -7,7 +7,7 @@
  * proven by `checkRunPlan` before the Registry keeps it. A compiler that breaks this contract is a
  * fault, never a version kept with a plan nobody proved.
  */
-import { DocHash, Problem, REGISTRY_LIMITS, checkRunPlan, readAnswer, type WorkflowDocument } from '@flowbench/contracts';
+import { DocHash, KeptBuild, Problem, REGISTRY_LIMITS, checkRunPlan, readAnswer, type WorkflowDocument } from '@flowbench/contracts';
 import { z } from 'zod';
 import type { Compiled } from './store.js';
 
@@ -15,13 +15,14 @@ export interface Definitions {
   /** The compiler's name and version, kept with every version it judges (`@flowbench/core 0.1.0`). */
   readonly compiler: string;
   /**
-   * `{runnable: true, plan, harness}` when `doc` compiles, where `harness` is the content hash of the
-   * compiled harness (`sha256:<hex>`) the plan runs with; else `{runnable: false, problems}` (at least one).
+   * `{runnable: true, plan, harness, build}` when `doc` compiles, where `harness` is the pin (the hash
+   * of the build's intent files, `sha256:<hex>`) and `build` the harness the plan runs with
+   * (ADR-0058); else `{runnable: false, problems}` (at least one).
    */
   compile(doc: WorkflowDocument): Promise<unknown>;
 }
 
-const Answer = z.discriminatedUnion('runnable', [z.strictObject({ runnable: z.literal(true), plan: z.unknown(), harness: DocHash }), z.strictObject({ runnable: z.literal(false), problems: z.tuple([Problem], Problem) })]);
+const Answer = z.discriminatedUnion('runnable', [z.strictObject({ runnable: z.literal(true), plan: z.unknown(), harness: DocHash, build: KeptBuild }), z.strictObject({ runnable: z.literal(false), problems: z.tuple([Problem], Problem) })]);
 
 /** A compiler broke the Definitions contract: what it gave, said plainly. */
 export class DefinitionsFault extends Error {
@@ -35,7 +36,7 @@ export class DefinitionsFault extends Error {
  * Compile `doc` through the port and prove the answer. More problems than the Registry keeps
  * (G6) are kept as the first ones and one more that says how many were left out.
  */
-export async function compileProven(definitions: Definitions, doc: WorkflowDocument): Promise<Compiled> {
+export async function compileProven(definitions: Definitions, doc: WorkflowDocument): Promise<{ compiled: Compiled; build?: KeptBuild }> {
   let raw: unknown;
   try {
     raw = await definitions.compile(doc);
@@ -49,11 +50,11 @@ export async function compileProven(definitions: Definitions, doc: WorkflowDocum
   const a = answer.value;
   if (!a.runnable) {
     const max = REGISTRY_LIMITS.problems;
-    if (a.problems.length <= max) return { runnable: false, problems: a.problems };
+    if (a.problems.length <= max) return { compiled: { runnable: false, problems: a.problems } };
     const [first, ...rest] = a.problems;
-    return { runnable: false, problems: [first, ...rest.slice(0, max - 2), { message: `And ${String(a.problems.length - (max - 1))} more problems.` }] };
+    return { compiled: { runnable: false, problems: [first, ...rest.slice(0, max - 2), { message: `And ${String(a.problems.length - (max - 1))} more problems.` }] } };
   }
   const plan = checkRunPlan(a.plan, doc.root);
   if (!plan.ok) throw new DefinitionsFault(`The compiler ${definitions.compiler} gave a run plan that does not hold: ${plan.error.message}`);
-  return { runnable: true, plan: plan.value, harness: a.harness };
+  return { compiled: { runnable: true, plan: plan.value, harness: a.harness }, build: a.build };
 }

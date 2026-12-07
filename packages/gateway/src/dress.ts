@@ -10,7 +10,7 @@
  * where the harness puts its own is a conflict: the run is refused, naming it, unless the person
  * chose to run on the harness's version for this run (`replace`; theirs stays on their branch).
  */
-import { CompilerAnswers, fail, ok, type DressAnswer, type Effect, type Installed, type RepoReadAnswer, type RepoSnapshot, type RequestEnvelope, type Result, type StartDress, type WorkflowDocument } from '@flowbench/contracts';
+import { CompilerAnswers, fail, ok, type DressAnswer, type Effect, type Installed, type KeptBuild, type RepoReadAnswer, type RepoSnapshot, type RequestEnvelope, type Result, type StartDress, type WorkflowDocument } from '@flowbench/contracts';
 import { fingerprint } from '@flowbench/service-node';
 import type { z } from 'zod';
 import type { EngineClient } from './engine.js';
@@ -33,8 +33,10 @@ export interface DressAsk {
   /** A full commit id, or a branch of the person's (what the engine's clone fetched last). */
   at: string;
   doc: WorkflowDocument;
-  /** The harness the version was published with (`sha256:…`). */
+  /** The version's pin (`sha256:…`). */
   harness: string;
+  /** The version's build (ADR-0058): dressed as it is once it hashes to the pin. */
+  build: KeptBuild;
   /** Repository settings written when the dress makes `.flowbench/config.env`. */
   set?: Readonly<Record<string, string>>;
   /** Run on the harness's version of files of the person's that conflict with it (theirs stay on their branch). */
@@ -129,7 +131,7 @@ export async function planRunDress(d: DressDeps, q: DressAsk): Promise<Result<Pl
   const first = await d.engine.read({ repo: q.repo, at: q.at, paths: [] });
   if (!first.ok) return first;
   const commit = first.value.commit;
-  const pin = { doc: q.doc, harness: q.harness };
+  const pin = { doc: q.doc, harness: q.harness, build: q.build };
   const install = q.install;
   const reading = install === undefined ? ('dress.reads' as const) : ('install.reads' as const);
   const planning = (body: { repo: RepoSnapshot; options: object }) => (install === undefined ? ask(d, 'dress.plan', { ...pin, ...body }) : ask(d, 'install.plan', { ...pin, installed: install, ...body }));

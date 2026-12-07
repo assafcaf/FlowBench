@@ -1,5 +1,5 @@
-import type { EffectInput, EffectResult, Progress, RunPlace } from '@flowbench/contracts';
-import type { WorkerCtx, Workers } from '@flowbench/engine';
+import { EffectResult, STDERR_MAX, type EffectInput, type Progress, type RunPlace } from '@flowbench/contracts';
+import { RunFilesOnBranch, type WorkerCtx, type Workers } from '@flowbench/engine';
 import { describe, expect, it } from 'vitest';
 import { CallSecrets, DeadlineError, guarded, type SecretSource } from '../src/index.js';
 
@@ -39,7 +39,7 @@ describe('what the engine puts around every worker (ES17, ES18)', () => {
         seen = calls.of(c.id);
         c.progress({ kind: 'text', text: 'the token is s3cr3t-value' });
         await c.permission({ title: 'Run curl -H s3cr3t-value', options: [{ id: 'ok', label: 'Allow' }] });
-        return { kind: 'turn', stopReason: 'end_turn', last: 'used s3cr3t-value', hashes: {} };
+        return { kind: 'turn', stopReason: 'end_turn', last: 'used s3cr3t-value', hashes: {}, stderr: 'auth failed for s3cr3t-value' };
       },
     };
     const g = guarded(inner, { turnDeadlineMs: 10_000, effectDeadlineMs: 10_000, secrets: source({ TRACKER: 's3cr3t-value' }), calls });
@@ -48,9 +48,22 @@ describe('what the engine puts around every worker (ES17, ES18)', () => {
     expect(seen).toEqual(new Map([['token', 's3cr3t-value']]));
     expect(c.reports).toEqual([{ kind: 'text', text: 'the token is [secret TRACKER]' }]);
     expect(c.asked).toEqual([{ title: 'Run curl -H [secret TRACKER]', options: [{ id: 'ok', label: 'Allow' }] }]);
-    expect(r).toMatchObject({ last: 'used [secret TRACKER]' });
+    // the agent's stderr is kept as the log keeps everything a worker reports: secrets redacted (ADR-0051)
+    expect(r).toMatchObject({ last: 'used [secret TRACKER]', stderr: 'auth failed for [secret TRACKER]' });
     expect(calls.size).toBe(0);
     expect(calls.of('e1').size).toBe(0);
+  });
+
+  it('a short secret whose mark grows the stderr past its bound: the end is kept within the bound, in whole lines', async () => {
+    const said = 'ab\n'.repeat(Math.floor(STDERR_MAX / 3));
+    const inner: Workers = { perform: () => Promise.resolve({ kind: 'turn', stopReason: 'end_turn', last: '', hashes: {}, stderr: said }) };
+    const g = guarded(inner, { turnDeadlineMs: 10_000, effectDeadlineMs: 10_000, secrets: source({ TRACKER: 'ab' }), calls: new CallSecrets() });
+    const r = await g.perform(turn([{ param: 'token', secret: 'TRACKER' }]), ctx());
+    const lines = r.kind === 'turn' ? (r.stderr ?? '').split('\n') : [];
+    expect(EffectResult.safeParse(r).success).toBe(true);
+    expect(lines.join('\n').length).toBeLessThanOrEqual(STDERR_MAX);
+    expect(lines[0]).toBe('…');
+    expect(new Set(lines.slice(1, -1))).toEqual(new Set(['[secret TRACKER]']));
   });
 
   it('a secret it cannot read fails the effect, naming the secret, before the worker starts', async () => {
@@ -67,6 +80,12 @@ describe('what the engine puts around every worker (ES17, ES18)', () => {
                   throw justWords;
                 }) }, { turnDeadlineMs: 10_000, effectDeadlineMs: 10_000, secrets: source({}), calls: new CallSecrets() });
     await expect(plain.perform({ kind: 'commit', message: 'm' }, ctx())).rejects.toThrow('just words');
+  });
+
+  it('run files on a branch stop the effect as they are, so the step halts naming them (ADR-0049 amendment 2)', async () => {
+    const tracked = { branch: 'flowbench/r1', commit: 'a'.repeat(40), paths: ['.work/engine/fb.sh'] };
+    const g = guarded({ perform: () => Promise.reject(new RunFilesOnBranch(tracked)) }, { turnDeadlineMs: 10_000, effectDeadlineMs: 10_000, secrets: source({}), calls: new CallSecrets() });
+    await expect(g.perform({ kind: 'integrate', inst: 'main:a', branches: ['b'] }, ctx())).rejects.toMatchObject({ tracked });
   });
 
   it('stops a worker that does not answer by its deadline, and fails the effect naming it, whether or not the worker listens', async () => {

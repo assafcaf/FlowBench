@@ -4,14 +4,14 @@ import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
 import { Machine, SetupStore, machineOf } from '../src/index.js';
-import { readyProbe } from './support.js';
+import { readyProbe, testTools } from './support.js';
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'fb-machine-'));
 const AGENT = { command: 'claude-acp', args: [], env: {} };
 
 function machine(o: { store?: SetupStore; probe?: ConstructorParameters<typeof Machine>[0]['probe'] } = {}) {
   const dir = tmp();
-  return new Machine({ agent: AGENT, agents: {}, env: { FROM_ENV: 'e' }, store: o.store ?? new SetupStore(':memory:', false), servers: [], probe: o.probe ?? readyProbe, programFound: () => Promise.resolve(true), cwd: join(dir, 'readiness'), now: () => '2026-12-06T10:00:00.000Z' });
+  return new Machine({ agent: AGENT, agents: {}, env: { FROM_ENV: 'e' }, store: o.store ?? new SetupStore(':memory:', false), servers: [], tools: testTools(), probe: o.probe ?? readyProbe, programFound: () => Promise.resolve(true), cwd: join(dir, 'readiness'), now: () => '2026-12-06T10:00:00.000Z' });
 }
 
 describe('the machine\'s setup store (ADR-0046, ES30)', () => {
@@ -47,7 +47,7 @@ describe('the machine (ADR-0046, ES29)', () => {
     const m = machine({
       probe: (harness, cmd, cwd) => {
         probes += 1;
-        return readyProbe(harness, cmd, cwd);
+        return readyProbe(harness, cmd, cwd, new AbortController().signal);
       },
     });
     await m.readiness();
@@ -78,7 +78,7 @@ describe('the machine (ADR-0046, ES29)', () => {
     const m = machine({
       probe: (harness, cmd, cwd) => {
         probes += 1;
-        return new Promise((r) => (done = () => void readyProbe(harness, cmd, cwd).then(r)));
+        return new Promise((r) => (done = () => void readyProbe(harness, cmd, cwd, new AbortController().signal).then(r)));
       },
     });
     const both = Promise.all([m.readiness({ fresh: true }), m.readiness({ fresh: true })]);
@@ -89,7 +89,7 @@ describe('the machine (ADR-0046, ES29)', () => {
 
   it('a stored agent keeps the environment\'s readiness command unless it names its own, and the view shows which', () => {
     const dir = tmp();
-    const m = new Machine({ agent: { ...AGENT, readiness: { command: 'claude-status', args: [] } }, agents: {}, env: {}, store: new SetupStore(':memory:', false), servers: [], probe: readyProbe, programFound: () => Promise.resolve(true), cwd: join(dir, 'readiness'), now: () => '2026-12-06T10:00:00.000Z' });
+    const m = new Machine({ agent: { ...AGENT, readiness: { command: 'claude-status', args: [] } }, agents: {}, env: {}, store: new SetupStore(':memory:', false), servers: [], tools: testTools(), probe: readyProbe, programFound: () => Promise.resolve(true), cwd: join(dir, 'readiness'), now: () => '2026-12-06T10:00:00.000Z' });
     m.putHarness('claude', { command: 'claude-acp-2', args: [], env: {} });
     m.putHarness('codex', { command: 'codex-acp', args: [], env: {}, readiness: { command: 'codex', args: ['login', 'status'] } });
     expect(m.view().harnesses).toEqual([
@@ -100,7 +100,7 @@ describe('the machine (ADR-0046, ES29)', () => {
 
   it('a stored agent keeps the environment\'s tool servers word unless it declares its own (ADR-0047)', () => {
     const dir = tmp();
-    const m = new Machine({ agent: AGENT, agents: { pi: { command: 'pi-acp', args: [], env: {}, toolServers: 'none', folderSlots: ['PI_DIR'] } }, env: {}, store: new SetupStore(':memory:', false), servers: [], probe: readyProbe, programFound: () => Promise.resolve(true), cwd: join(dir, 'readiness'), now: () => '2026-12-06T10:00:00.000Z' });
+    const m = new Machine({ agent: AGENT, agents: { pi: { command: 'pi-acp', args: [], env: {}, toolServers: 'none', folderSlots: ['PI_DIR'] } }, env: {}, store: new SetupStore(':memory:', false), servers: [], tools: testTools(), probe: readyProbe, programFound: () => Promise.resolve(true), cwd: join(dir, 'readiness'), now: () => '2026-12-06T10:00:00.000Z' });
     m.putHarness('pi', { command: 'pi-acp-2', args: [], env: {} });
     expect(m.agents().get('pi')).toMatchObject({ toolServers: 'none', folderSlots: ['PI_DIR'] });
     m.putHarness('pi', { command: 'pi-acp-3', args: [], env: {}, toolServers: 'stdio', folderSlots: ['STEP'] });
@@ -139,5 +139,54 @@ describe('the machine (ADR-0046, ES29)', () => {
     } finally {
       m.close();
     }
+  });
+
+  it('a stopping engine ends its checks in flight at once: an agent that does not answer cannot keep it alive', async () => {
+    let seen: AbortSignal | undefined;
+    const m = machine({
+      probe: (harness, cmd, _cwd, signal) => {
+        seen = signal;
+        return new Promise((r) => {
+          signal.addEventListener('abort', () => { r({ harness, command: cmd.command, found: true, started: false, authMethods: [], signIn: 'unknown', signInBy: 'none', reason: 'it did not start: the engine is stopping' }); });
+        });
+      },
+    });
+    const checking = m.readiness({ fresh: true });
+    expect(m.closed()).toBe(false);
+    m.close();
+    expect(seen?.aborted).toBe(true);
+    expect(m.closed()).toBe(true);
+    // the check ends; what it would have read from the closed store is refused, never awaited forever
+    await expect(checking).rejects.toThrow();
+    m.close();
+  });
+
+  it('answers tool servers asked about: kept, due or now, as a step is given them; one it cannot fill is left to the step (P7-3)', async () => {
+    let now = 0;
+    let calls = 0;
+    const seen: unknown[] = [];
+    const tools = testTools((spec) => (calls += 1, seen.push(spec), Promise.resolve({ state: 'reachable', tools: calls })), () => now);
+    const dir = tmp();
+    const m = new Machine({ agent: { ...AGENT, folderSlots: ['CLAUDE_PROJECT_DIR'] }, agents: {}, env: { TOKEN: 't' }, store: new SetupStore(':memory:', false), servers: [], tools, probe: readyProbe, programFound: () => Promise.resolve(true), cwd: join(dir, 'readiness'), now: () => '2026-12-06T10:00:00.000Z' });
+    const tracker = { server: 'tracker', def: { transport: 'stdio' as const, command: 'tracker-mcp', args: ['${CLAUDE_PROJECT_DIR}'], env: { T: '${TOKEN}' } } };
+    expect((await m.readiness({ tools: { servers: [tracker], check: 'kept' } })).toolChecks).toEqual([{ server: 'tracker', state: 'unchecked', reason: 'not checked yet: press Check' }]);
+    expect((await m.readiness({ tools: { servers: [tracker], check: 'due' } })).toolChecks).toEqual([{ server: 'tracker', state: 'reachable', tools: 1, checkedAt: new Date(0).toISOString() }]);
+    expect(seen).toEqual([{ name: 'tracker', command: 'tracker-mcp', args: [join(dir, 'readiness')], env: [{ name: 'T', value: 't' }] }]);
+    expect((await m.readiness({ tools: { servers: [tracker], check: 'kept' } })).toolChecks?.[0]).toMatchObject({ state: 'reachable', tools: 1 });
+    expect((await m.readiness({ tools: { servers: [tracker], check: 'due' } })).toolChecks?.[0]).toMatchObject({ tools: 1 });
+    expect((await m.readiness({ tools: { servers: [tracker], check: 'now' } })).toolChecks?.[0]).toMatchObject({ tools: 2 });
+    // older than the window: kept is unchecked again, due checks again
+    now = 11 * 60_000;
+    expect((await m.readiness({ tools: { servers: [tracker], check: 'kept' } })).toolChecks?.[0]).toMatchObject({ state: 'unchecked' });
+    expect((await m.checkTool({ name: 'tracker', command: 'tracker-mcp', args: [join(dir, 'readiness')], env: [{ name: 'T', value: 't' }] })).tools).toBe(3);
+    // a value the machine lacks, or a run's own secret: the step's check, not this one
+    const lacks = { server: 'jira', def: { transport: 'http' as const, url: 'https://j/mcp', headers: { A: '${JIRA}' } } };
+    const param = { server: 'gh', def: { transport: 'http' as const, url: 'https://g/mcp', headers: { A: '{param:gh}' } } };
+    const r = await m.readiness({ tools: { servers: [lacks, param], check: 'now' } });
+    expect(r.toolChecks).toEqual([
+      { server: 'jira', state: 'unchecked', reason: 'it is checked before the step that needs it: The tool server "jira" needs JIRA, and this machine has no value for it. Set JIRA in Settings › Runs.' },
+      { server: 'gh', state: 'unchecked', reason: expect.stringContaining('it is checked before the step that needs it') as string },
+    ]);
+    expect((await m.readiness({})).toolChecks).toBeUndefined();
   });
 });

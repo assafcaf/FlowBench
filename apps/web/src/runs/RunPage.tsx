@@ -26,6 +26,7 @@ import { UpdateDialog } from './RunUpdate';
 import { updateOffer } from './updateModel';
 import { useVersions, versionOf } from '../store/versions';
 import { Workspace } from './Workspace';
+import { CommitWork } from './CommitWork';
 import { runName } from './history';
 import { TalkPanel } from './TalkPanel';
 import { RunReview } from './RunReview';
@@ -134,15 +135,23 @@ function useLinkedRequest(item: string | undefined, run: RunView | undefined) {
       toast(it?.answered ? `Already answered: ${it.answered.label || it.answered.answer}` : 'That request is no longer open.');
       return;
     }
-    const el = document.getElementById(needDomId(item));
-    if (!el) return;
-    el.scrollIntoView({ block: 'center', behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-    el.focus({ preventScroll: true });
-    el.classList.remove('is-linked');
-    void el.offsetWidth;
-    el.classList.add('is-linked');
+    // a link on the open page first moves the page to the request's own place: its card shows on the next draw
+    const t = setTimeout(() => {
+      const el = document.getElementById(needDomId(item));
+      if (el) land(el);
+    }, 0);
+    return () => clearTimeout(t);
     // Once per link (keyed on `ready`, not `run`): a refetch of the same run does not land again.
   }, [item, ready]);
+}
+
+/** Brings a request's card into view and focus, marked as the one the link named. */
+function land(el: HTMLElement): void {
+  el.scrollIntoView({ block: 'center', behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  el.focus({ preventScroll: true });
+  el.classList.remove('is-linked');
+  void el.offsetWidth;
+  el.classList.add('is-linked');
 }
 
 export function RunPage({ rid, item, review }: { rid: string; item?: string; review?: boolean }) {
@@ -347,6 +356,7 @@ export function RunPage({ rid, item, review }: { rid: string; item?: string; rev
         }
       />
       {run.note && !open.length && !review ? <p className="fb-rnote">{run.note}</p> : null}
+      {(run.uncommitted || run.committed) && !run.imported && !review ? <CommitWork key={rid} run={run} /> : null}
       {review ? (
         <RunReview
           run={run}

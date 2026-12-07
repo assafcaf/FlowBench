@@ -66,7 +66,14 @@ export function nodeWorkers(o: NodeWorkersOptions): Workers & { workspace: Works
               ctx.onMessage(take);
             },
           };
-          return runTurn(ws, o.runner, e, own).finally(() => takes.delete(e.inst));
+          return runTurn(ws, o.runner, e, own)
+            .finally(() => takes.delete(e.inst))
+            .then(async (r) => {
+              // ADR-0049 amendment 2: FlowBench's run files on the branch it worked on are named with its result, so its own step halts
+              if (r.kind !== 'turn') return r;
+              const tracked = await ws.runFiles(e.cwd);
+              return tracked === undefined ? r : { ...r, tracked };
+            });
         }
         case 'deliver':
           return settle(() => deliver(ws, takes, e));

@@ -307,6 +307,9 @@ describe('RR9–RR11 what is worth a look, with its evidence', () => {
     expect(r.notes.find((n) => n.kind === 'halt')?.refs[0]).toMatchObject({ text: 'Build could not read its brief', step: 'build' });
     expect(t('ended')).toEqual(['The run was abandoned']);
     expect(r.notes.find((n) => n.kind === 'ended')?.refs[0]?.text).toBe('At Design: Wrong ticket');
+    // what the person committed after the end is no longer uncommitted work
+    const after = reviewOf(handLog(p, [{ type: 'EffectRequested', id: 'w1', input: { kind: 'work' } }, { type: 'EffectDone', id: 'w1', result: { kind: 'work', branch: 'fb/r1', dirty: 3 } }, { type: 'RunEnded', result: 'success', notice: 'Done.' }, { type: 'WorkCommitted', message: 'Keep', by: 'ana', work: { kind: 'work', branch: 'fb/r1', dirty: 0, commit: 'a'.repeat(40) } }]));
+    expect(after.notes.filter((n) => n.kind === 'uncommitted')).toEqual([]);
 
     const waits = handLog(reviewPlan(), [
       { type: 'InstanceReady', inst: 'main:design', attempt: 1 },

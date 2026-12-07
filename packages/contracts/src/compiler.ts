@@ -11,11 +11,11 @@
 import { z } from 'zod';
 import { DocHash, WorkflowDocument } from './registry.js';
 import { RunPlanSchema } from './runplan.js';
+import { VERSIONS } from './versions.gen.js';
 
 /** The contract this file defines (ADR-0003: a minor only adds, a major breaks). */
-// 1.1: a compiled plan pins its tool servers (`plan.servers`) and agent steps name theirs (ADR-0047)
-// 1.2: an agent brief's `again`, what a try a loop sent back is told (engine/1.6, QA P9)
-export const COMPILER_CONTRACT = 'compiler/1.2';
+// The version is worked out from changes/compiler/ (one file per change, ADR-0055 item 7); that folder is its history.
+export const COMPILER_CONTRACT = VERSIONS.compiler;
 /** The service name in a hello. */
 export const COMPILER_SERVICE = 'compiler';
 

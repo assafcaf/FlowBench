@@ -36,8 +36,9 @@ import {
   type ReadinessAsk,
   type SecretWrite,
   type SetupHarness,
-  asServiceError,
-} from '@flowbench/contracts';
+  REASONS,
+  refusedFor,
+  asServiceError, type Build } from '@flowbench/contracts';
 import { z } from 'zod';
 import { probeService } from './probe.js';
 
@@ -142,7 +143,7 @@ export class EngineClient {
     return a.ok ? ok(a.value.runs) : this.broken('a lookup', a.error.message);
   }
 
-  /** One run and the store it is in (engine-api 1.13), or the engine's refusal as it gave it (its reason kept). */
+  /** One run and the store it is in (engine-api 1.15), or the engine's refusal as it gave it (its reason kept). */
   async find(run: string): Promise<Result<RunFound>> {
     const r = await this.call(`/v1/runs/${encodeURIComponent(run)}`, { method: 'GET' });
     if (!r.ok) return r;
@@ -196,7 +197,7 @@ export class EngineClient {
    * updated to another major is named in plain words, with what to restart. `build`: the Gateway's
    * own image commit, which the engine's must equal.
    */
-  async ready(build?: string): Promise<Probe> {
+  async ready(build?: Build): Promise<Probe> {
     return probeService('engine', this.url, [ENGINE_API_CONTRACT, ENGINE_CONTRACT], build);
   }
 
@@ -233,7 +234,7 @@ export class EngineClient {
     const e = readAnswer(ServiceErrorSchema, body);
     if (!e.ok) return this.broken(`HTTP ${String(res.status)}`, e.error.message);
     // the engine refuses the Gateway's token only when the two were given different ones: the Gateway's fault, not the person's
-    if (res.status === 401) return fail('unavailable', 'The engine refused the Gateway\'s service token. The two must read the same token file; restart both after changing it.');
+    if (refusedFor(e.value, REASONS.token)) return fail('unavailable', 'The engine refused the Gateway\'s service token. The two must read the same token file; restart both after changing it.');
     return { ok: false, error: asServiceError(e.value) };
   }
 

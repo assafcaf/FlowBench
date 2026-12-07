@@ -68,7 +68,7 @@ export function routeVariants(plan: RunPlanContract, root: string, r: Rng, o: { 
           s.routes[a] = rewrite(sKey, 'answer', `answer "${a}"`) ?? had;
         }
     }
-    // what a try a loop sent back is told (engine/1.6) stays only for a loop still going back to it, as the compiler would write it
+    // what a try a loop sent back is told (engine/1.11) stays only for a loop still going back to it, as the compiler would write it
     const back = new Set<string>();
     for (const s of Object.values(wf.steps)) {
       const routes = s.kind === 'script' || s.kind === 'check' ? [s.pass, s.fail] : s.kind === 'gate' ? Object.values(s.routes) : [];

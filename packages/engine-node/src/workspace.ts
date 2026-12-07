@@ -15,9 +15,10 @@
 import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, lstatSync, mkdirSync, promises as fsp, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { RUN_LAYOUT, type EffectInput, type EffectResult, type RunLayout } from '@flowbench/contracts';
+import { Author, DRESS_LIMITS, RUN_LAYOUT, type EffectInput, type EffectResult, type RunFilesTracked, type RunLayout } from '@flowbench/contracts';
 import { asError, settle, unlessAbsent } from './fail.js';
 import { git as machineGit, gitOk, gitSaid, type Git } from './git.js';
+import { holdRunFiles, named, runFilesOn } from './runfiles.js';
 
 export interface RunPlace {
   runId: string;
@@ -270,6 +271,22 @@ export function hashOf(abs: string): string | null {
  * Commit everything in a folder (the engine never asks an agent to commit) and say its branch.
  * Commits are the repository's own: its configured identity. With none, git's error is the answer (W3).
  */
+/**
+ * The paths `git status --porcelain -z` names: one entry per path, `XY path`, and a rename or copy
+ * followed by the path it came from, which is not a change of its own.
+ */
+export function changedPaths(z: string): string[] {
+  const parts = z.split('\0');
+  const out: string[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const e = parts[i] ?? '';
+    if (e.length < 4) continue;
+    out.push(e.slice(3));
+    if (e[0] === 'R' || e[0] === 'C') i++;
+  }
+  return out;
+}
+
 export async function commitAll(dir: string, message: string, git: Git = machineGit): Promise<string | null> {
   await gitOk(git, dir, ['add', '-A'], `Could not stage the work in ${dir}`);
   // `.work/` is the platform's own folder in every checkout (the link to the run's files, the run
@@ -287,6 +304,12 @@ export async function commitAll(dir: string, message: string, git: Git = machine
 export const RUN_KIT_SH = join(import.meta.dirname, 'run-kit.sh');
 /** Where the run kit sits in the run checkout: where the harness's entry point looks with FLOWBENCH_ROOT set. */
 export const RUN_KIT_PATH = '.work/engine/fb.sh';
+
+/**
+ * The committer of a person's commit of a run's work: FlowBench, at an address that can never reach
+ * anyone (`.invalid` is reserved, RFC 2606). An empty address is handled badly by git tools and hosts.
+ */
+export const COMMITTER = { name: 'FlowBench', email: 'noreply@flowbench.invalid' } as const;
 
 /** What the run kit is told of its run, in the run's own files (`run.env`): `key=value` lines. */
 export interface RunFacts {
@@ -541,9 +564,17 @@ export class Workspace {
         });
       case 'work':
         return this.one(async () => {
+          // FlowBench's run files taken off a branch, as the person (ADR-0049 amendment 2)
+          if (e.untrack !== undefined) {
+            const made = await this.untrack(e.untrack.branch, e.untrack.author);
+            const read = await this.work();
+            return read.kind === 'work' ? { ...read, commit: made } : read;
+          }
           // the person's own commit of what the run left (ADR-0048 item 6): what is staged is theirs, said in their words
-          if (e.commit !== undefined) await commitAll(this.place.checkout, e.commit.message, this.git);
-          return this.work();
+          if (e.commit === undefined) return this.work();
+          const made = await this.commitAs(e.commit.message, e.commit.author);
+          const read = await this.work();
+          return read.kind === 'work' && made !== undefined ? { ...read, commit: made } : read;
         }, signal);
     }
   }
@@ -569,6 +600,8 @@ export class Workspace {
       return { kind: 'worktree', dir, branch };
     }
     mkdirSync(dirname(dir), { recursive: true });
+    // a worktree of a branch that tracks the run's files would check them out as real files where the link goes (ADR-0049 amendment 2)
+    await holdRunFiles(this.place.checkout, this.place.base, 'HEAD', await this.branchOf(this.place.checkout), this.git);
     await gitOk(this.git, this.place.checkout, ['worktree', 'add', '-b', branch, dir, 'HEAD'], `Could not make a worktree for ${inst}`);
     // the run's harness over this worktree too, hidden from git (ADR-0048 item 2)
     if (this.place.overlay !== undefined) await layOverlay(dir, this.place.overlay, this.git);
@@ -597,6 +630,8 @@ export class Workspace {
     if (await this.merging()) await gitOk(git, co, ['merge', '--abort'], `Could not undo the merge a stopped engine left in ${co}`);
     for (const b of branches) {
       if ((await git(co, ['rev-parse', '--verify', '--quiet', `${b}^{commit}`])).code !== 0) throw new Error(`There is no branch "${b}" to integrate.`);
+      // what it would bring onto the run branch, before it does (ADR-0049 amendment 2)
+      await holdRunFiles(co, this.place.base, b, b, git);
       const m = await git(co, ['merge', '--no-ff', '--no-edit', '-q', '-m', `flowbench ${this.place.runId}: integrate ${b}`, b]);
       if (m.code === 0) continue;
       const files = (await gitOk(git, co, ['diff', '--name-only', '--diff-filter=U'], `Could not list the conflicts of ${b}`)).split(/\r?\n/).filter(Boolean);
@@ -641,15 +676,94 @@ export class Workspace {
     return { kind: 'gather', ok: true };
   }
 
-  /** What the repository holds as the run ends: the branch, commits since the run's base, uncommitted files (W8). */
+  /**
+   * The person's commit of the run's uncommitted work, as GitHub commits from its web page: the
+   * author is the person (as given, else as the repository's own git settings hold them), the
+   * committer is FlowBench (`COMMITTER`). Only the run's files are staged: the harness
+   * overlay is excluded or skip-worktree, so `git add -A` never sees it, and `.work/` is the
+   * platform's. Answers the commit made, or undefined when nothing was staged.
+   */
+  private async commitAs(message: string, given: Author | undefined): Promise<string | undefined> {
+    const co = this.place.checkout;
+    const author = given ?? (await this.author());
+    if (author === undefined) throw new Error("The repository's git settings name no author, and none was given.");
+    await gitOk(this.git, co, ['add', '-A'], `Could not stage the work in ${co}`);
+    await gitOk(this.git, co, ['reset', '-q', '--', '.work'], `Could not keep .work/ out of the commit in ${co}`);
+    const staged = await this.git(co, ['diff', '--cached', '--quiet']);
+    if (staged.code === 0) return undefined;
+    if (staged.code !== 1) throw new Error(`Could not read what is staged in ${co}: ${gitSaid(staged)}`);
+    await gitOk(this.git, co, ['-c', `user.name=${COMMITTER.name}`, '-c', `user.email=${COMMITTER.email}`, '-c', 'user.useConfigOnly=false', 'commit', '-q', '--author', `${author.name} <${author.email}>`, '-m', message], `Could not commit in ${co}`);
+    return (await gitOk(this.git, co, ['rev-parse', 'HEAD'], `Could not read the commit made in ${co}`)).trim();
+  }
+
+  /** The author the repository's own git settings give (copied into the engine's clone from the person's repository), when they hold both a name and an address. */
+  private async author(): Promise<Author | undefined> {
+    const one = async (key: string): Promise<string | undefined> => {
+      const r = await this.git(this.place.checkout, ['config', '--local', '--get', key]);
+      if (r.code === 1) return undefined;
+      if (r.code !== 0) throw new Error(`Could not read ${key} in ${this.place.checkout}: ${gitSaid(r)}`);
+      return r.stdout.trim() || undefined;
+    };
+    const name = await one('user.name');
+    const email = await one('user.email');
+    if (name === undefined || email === undefined) return undefined;
+    const a = Author.safeParse({ name, email });
+    return a.success ? a.data : undefined;
+  }
+
+  /** The branch `dir` is on (`HEAD` when it is on none). */
+  private async branchOf(dir: string): Promise<string> {
+    return (await gitOk(this.git, dir, ['rev-parse', '--abbrev-ref', 'HEAD'], `Could not read the branch of ${dir}`)).trim();
+  }
+
+  /** ADR-0049 amendment 2: FlowBench's run files the branch `dir` works on tracks, or undefined (after a turn). */
+  async runFiles(dir?: string): Promise<RunFilesTracked | undefined> {
+    const d = dir ?? this.place.checkout;
+    const t = await runFilesOn(d, this.place.base, 'HEAD', await this.branchOf(d), this.git);
+    return t === undefined ? undefined : named(t);
+  }
+
+  /**
+   * ADR-0049 amendment 2, the person's way on: a forward commit on `branch` (the run's, or a
+   * worktree's) that stops tracking FlowBench's run files (`git rm --cached`: the files stay on disk,
+   * where `.work/` is ignored). The author is the person, as given or as the repository's own git
+   * settings hold them; the committer is FlowBench. History is never rewritten.
+   */
+  async untrack(branch: string, given: Author | undefined): Promise<string> {
+    const dir = await this.dirOf(branch);
+    const t = await runFilesOn(dir, this.place.base, 'HEAD', branch, this.git);
+    if (t === undefined) throw new Error(`${branch} tracks none of FlowBench's run files now.`);
+    const author = given ?? (await this.author());
+    if (author === undefined) throw new Error("The repository's git settings name no author, and none was given. Give your name and email address for the commit.");
+    await gitOk(this.git, dir, ['rm', '-r', '-q', '--cached', '--', ...t.all], `Could not stop tracking the run files on ${branch}`);
+    const message = `Stop tracking FlowBench's run files (added in ${t.commit.slice(0, 7)})`;
+    await gitOk(this.git, dir, ['-c', `user.name=${COMMITTER.name}`, '-c', `user.email=${COMMITTER.email}`, '-c', 'user.useConfigOnly=false', 'commit', '-q', '--no-verify', '--author', `${author.name} <${author.email}>`, '-m', message], `Could not commit on ${branch}`);
+    return (await gitOk(this.git, dir, ['rev-parse', 'HEAD'], `Could not read the commit made on ${branch}`)).trim();
+  }
+
+  /** The folder of the run where `branch` is checked out: the run checkout, or one of its worktrees. */
+  private async dirOf(branch: string): Promise<string> {
+    const list = await gitOk(this.git, this.place.checkout, ['worktree', 'list', '--porcelain'], `Could not list the worktrees of ${this.place.checkout}`);
+    let at: string | undefined;
+    for (const line of list.split(/\r?\n/)) {
+      if (line.startsWith('worktree ')) at = line.slice('worktree '.length);
+      else if (line === `branch refs/heads/${branch}` && at !== undefined) return at;
+    }
+    throw new Error(`No folder of this run is on ${branch}.`);
+  }
+
+  /** What the repository holds as the run ends: the branch, commits since the run's base, uncommitted files (W8), and the repository's own author. */
   async work(): Promise<EffectResult> {
     const co = this.place.checkout;
-    const dirty = (await gitOk(this.git, co, ['status', '--porcelain', '--untracked-files=all'], `Could not read the state of ${co}`))
-      .split(/\r?\n/)
-      .filter((l) => l.trim() && !/ \.work\//.test(l)).length;
+    // the harness is never uncommitted work: its new files are excluded and its changed ones skip the worktree (ADR-0056), so git does not list them
+    const paths = changedPaths(await gitOk(this.git, co, ['status', '--porcelain', '-z', '--untracked-files=all'], `Could not read the state of ${co}`)).filter((p) => p !== '.work' && !p.startsWith('.work/'));
+    const dirty = paths.length;
+    const files = dirty ? { files: paths.slice(0, DRESS_LIMITS.workFiles) } : {};
+    const who = await this.author();
+    const more = { ...files, ...(who !== undefined ? { author: who } : {}) };
     const b = (await gitOk(this.git, co, ['rev-parse', '--abbrev-ref', 'HEAD'], `Could not read the branch of ${co}`)).trim();
-    if (!b || b === 'HEAD') return { kind: 'work', dirty };
+    if (!b || b === 'HEAD') return { kind: 'work', dirty, ...more };
     const commits = Number((await gitOk(this.git, co, ['rev-list', '--count', `${this.place.base}..HEAD`], `Could not count the commits since ${this.place.base}`)).trim());
-    return { kind: 'work', branch: b, dirty, commits };
+    return { kind: 'work', branch: b, dirty, commits, ...more };
   }
 }

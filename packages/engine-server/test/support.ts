@@ -7,9 +7,9 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ENGINE_API_CONTRACT, RUN_LAYOUT, type CommandRequest, type EngineCommandType, type PlanAgent, type PlanStep, type Probe, type RunPlanContract, type StartRunInput } from '@flowbench/contracts';
+import { ENGINE_API_CONTRACT, RUN_LAYOUT, type Build, type CommandRequest, type EngineCommandType, type PlanAgent, type PlanStep, type Probe, type RunPlanContract, type StartRunInput } from '@flowbench/contracts';
 import { runFolder, type TurnCall, type TurnEnd, type TurnRunner } from '@flowbench/engine-node';
-import { serverFacts } from '@flowbench/agent-acp';
+import { serverFacts, ToolChecks, type CheckServer } from '@flowbench/agent-acp';
 import { afterEach, expect } from 'vitest';
 import { Machine, SetupStore, startEngine, type CallSecrets, type EngineConfig, type MachineOptions, type RunningEngine } from '../src/index.js';
 
@@ -146,14 +146,21 @@ export function config(dataDir: string, repos: Record<string, string>, extra: Pa
 /** A probe that finds every agent started, signed in and taking every transport. */
 export const readyProbe: MachineOptions['probe'] = (harness, cmd) => Promise.resolve({ harness, command: cmd.command, found: true, started: true, transports: { http: true, sse: true }, authMethods: [], signIn: 'signed-in', signInBy: 'agent' });
 
+/** Tool-server checks for tests: every server reachable with one tool, unless `check` says otherwise; the clock is the test's. */
+export function testTools(check: CheckServer = () => Promise.resolve({ state: 'reachable', tools: 1 }), now: () => number = () => 0): ToolChecks {
+  return new ToolChecks({ check, now, cwd: '/tmp', env: {} });
+}
+
 /** A machine for tests: an in-memory store, the probe given (every agent ready by default), programs found unless named missing. */
-export function testMachine(cfg: EngineConfig, o: { env?: Record<string, string>; probe?: MachineOptions['probe']; missing?: readonly string[] } = {}): Machine {
+export function testMachine(cfg: EngineConfig, o: { env?: Record<string, string>; probe?: MachineOptions['probe']; missing?: readonly string[]; tools?: ToolChecks } = {}): Machine {
   return new Machine({
     agent: cfg.agent,
     agents: cfg.agents,
     env: o.env ?? {},
     store: new SetupStore(':memory:', false),
     servers: serverFacts(cfg.servers),
+    defs: cfg.servers,
+    tools: o.tools ?? testTools(),
     probe: o.probe ?? readyProbe,
     programFound: (command) => Promise.resolve(!(o.missing ?? []).includes(command)),
     cwd: join(cfg.dataDir, 'readiness'),
@@ -161,7 +168,7 @@ export function testMachine(cfg: EngineConfig, o: { env?: Record<string, string>
   });
 }
 
-export async function engine(o: { env?: Record<string, string>; runner?: TurnRunner; dataDir?: string; clone?: { dir: string; base: string }; cfg?: Partial<EngineConfig>; ready?: Probe; clock?: TestClock; probe?: MachineOptions['probe']; missing?: readonly string[]; build?: string } = {}): Promise<TestEngine> {
+export async function engine(o: { env?: Record<string, string>; runner?: TurnRunner; dataDir?: string; clone?: { dir: string; base: string }; cfg?: Partial<EngineConfig>; ready?: Probe; clock?: TestClock; probe?: MachineOptions['probe']; missing?: readonly string[]; tools?: ToolChecks; build?: Build } = {}): Promise<TestEngine> {
   const c = o.clone ?? clone();
   const cfg = config(o.dataDir ?? tmp('fb-data-'), { demo: c.dir }, o.cfg);
   const clock = o.clock ?? new TestClock();
@@ -173,7 +180,7 @@ export async function engine(o: { env?: Record<string, string>; runner?: TurnRun
       return o.runner ?? writingRunner();
     },
     runnerReady: () => Promise.resolve(o.ready ?? { name: 'runner', ok: true }),
-    machine: testMachine(cfg, { ...(o.env ? { env: o.env } : {}), ...(o.probe ? { probe: o.probe } : {}), ...(o.missing ? { missing: o.missing } : {}) }),
+    machine: testMachine(cfg, { ...(o.env ? { env: o.env } : {}), ...(o.probe ? { probe: o.probe } : {}), ...(o.missing ? { missing: o.missing } : {}), ...(o.tools ? { tools: o.tools } : {}) }),
     token: TOKEN,
     tools: { platform: process.platform, bash: cfg.bash, python: null },
     clock,
@@ -186,7 +193,7 @@ export async function engine(o: { env?: Record<string, string>; runner?: TurnRun
     },
     posix: process.platform !== 'win32',
     report: (what, error) => reported.push({ what, error }),
-    ...(o.build !== undefined ? { build: o.build } : {}),
+    ...(o.build !== undefined ? { build: () => o.build ?? {} } : {}),
   });
   const headers = { authorization: `Bearer ${TOKEN}`, 'flowbench-contract': ENGINE_API_CONTRACT, 'content-type': 'application/json' };
   const call = async (path: string, init: RequestInit): Promise<{ status: number; body: unknown }> => {

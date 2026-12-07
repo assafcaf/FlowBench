@@ -28,6 +28,7 @@ export function inProcess(): InProcess {
     newId: () => randomUUID(),
     onError: () => {},
     version: '0.0.0',
+    upgrade: () => undefined,
   });
   let off = false;
   const sent: InProcess['sent'] = [];

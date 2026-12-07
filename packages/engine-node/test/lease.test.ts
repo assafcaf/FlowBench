@@ -5,8 +5,15 @@ import { describe, expect, it } from 'vitest';
 import { LeaseLost, SCHEMA_VERSION, SqliteLogStore, StoreError } from '../src/index.js';
 import { tmp } from './support.js';
 
-const ev = (seq: number, type: 'Stopped' | 'RunFaulted' = 'Stopped'): EngineEvent =>
-  type === 'Stopped' ? { type, seq, at: '2026-12-02T00:00:00.000Z' } : { type, why: 'a test', seq, at: '2026-12-02T00:00:00.000Z' };
+const AT = '2026-12-02T00:00:00.000Z';
+const ev = (seq: number, type: 'Stopped' | 'RunFaulted' | 'RunEnded' | 'WorkCommitted' = 'Stopped'): EngineEvent =>
+  type === 'Stopped'
+    ? { type, seq, at: AT }
+    : type === 'RunFaulted'
+      ? { type, why: 'a test', seq, at: AT }
+      : type === 'RunEnded'
+        ? { type, result: 'success', notice: 'Done.', seq, at: AT }
+        : { type, message: 'Keep it', work: { kind: 'work', dirty: 0 }, seq, at: AT };
 
 /** Two processes on one database file: each its own connection, its own owner. */
 function two(): { a: SqliteLogStore; b: SqliteLogStore; path: string } {
@@ -74,6 +81,15 @@ describe('run leases (ES11, ES12)', () => {
     await a.append('r2', [ev(1), ev(2, 'RunFaulted')]);
     await a.append('r3', [ev(1)]);
     expect(await a.unfinished()).toEqual(['r1', 'r3']);
+    // a person's commit after the end is a fact about the branch: the run stays finished (QA P11-1)
+    await a.acquire('r4', 0, 10);
+    await a.append('r4', [ev(1), ev(2, 'RunEnded'), ev(3, 'WorkCommitted')]);
+    expect(await a.unfinished()).toEqual(['r1', 'r3']);
+    expect((await a.headsOf(['r4', 'r1'])).map((h) => [h.run, h.lastType, h.final])).toEqual([
+      ['r1', 'Stopped', undefined],
+      ['r4', 'WorkCommitted', 'RunEnded'],
+    ]);
+    expect(await a.remove('r4')).toEqual({ removed: 3 });
     a.close();
   });
 

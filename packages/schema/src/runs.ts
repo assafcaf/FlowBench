@@ -20,6 +20,7 @@ export interface StepRow {
   gate?: { decision: string; comment?: string };        // from GATE
   outputs?: string[];          // repo-relative paths of the step's manifest outputs, {run} replaced
   made?: string[];             // the outputs this run has written so far (a run-folder file that exists; elsewhere, one changed since the run began)
+  unchanged?: Array<{ path: string; since?: number }>; // made outputs the last try left as they were: since before the step, or since try `since` (ADR-0051 amendment 1)
 }
 
 /** One copy of a nested workflow that a block runs once per item (docs/runs-copies.md). */
@@ -86,6 +87,7 @@ export interface NeedsItem {
   key?: string;                // step key (gate, halt): for showing; links use `at`
   at?: StepRef;                // the step it waits on, by ids
   halt?: 'step' | 'conflict' | 'loop' | 'crash' | 'worker';   // a halt's kind (ADR-0051)
+  stderr?: string;             // a halt after a turn: the end of what the agent's process wrote to stderr in it, as written (ADR-0051)
   step?: string;               // step name
   asks?: string;               // gate: wait.ask; others: "the orchestrator" / the tool's agent
   question: string;            // one line (question: the agent's last message, which may be long; shown in full)
@@ -108,6 +110,8 @@ export interface RunSummary {
   workflow: string;            // manifest workflow name: "Feature"
   branch?: string;
   state: RunState;
+  /** The engine's own status of the run, as its API gives it (one derivation, `runStatus`; QA P11-1). Absent for a run the app reads from elsewhere. */
+  engineStatus?: 'running' | 'halted' | 'stopped' | 'ended' | 'faulted';
   current?: string;            // name of the step with status start (first of them)
   note?: string;               // halt reason · "Interrupted when the server stopped" · abandon reason · last error
   startedAt: string;
@@ -127,6 +131,15 @@ export interface RunSummary {
   restartedAs?: string;        // the rid that restarted this one
   continues?: string;          // the rid this run continues on a newer version (docs/runs-update.md)
   continuedAs?: string;        // the rid that continues this one on a newer version
+  /**
+   * What an ended run left uncommitted in its checkout (ADR-0048 item 6), as the engine last read
+   * it: the count, the first files, the author the repository's own git settings give (absent: the
+   * person is asked), and `committing` while a commit asked as an effect (logs before engine/1.9) is
+   * under way. Absent: nothing is left.
+   */
+  uncommitted?: { n: number; files: string[]; author?: { name: string; email: string }; committing?: true };
+  /** The last commit a person made of what the run left: the commit, who, their words. */
+  committed?: { commit?: string; by?: string; message: string; at: string };
   engineFolder?: string;       // where the engine keeps the run on its own disk (ADR-0049), for an operator; never shown to an agent
   match?: { where: string; text: string };   // on a search: where a word matched, when not on the row
   driver?: 'engine';           // the app walks the run itself (docs/engine.md): each agent step is its own session, no orchestrator
@@ -272,29 +285,37 @@ export type RunEvent =
 
 /* ─────────── Run this workflow (design-2 §1.3, §4.1) ─────────── */
 
-export type LaunchStage = 'compile' | 'check' | 'dress' | 'commit' | 'preflight' | 'start';
+export type LaunchStage = 'compile' | 'agents' | 'check' | 'start';
 export type StageState = 'todo' | 'running' | 'done' | 'skip' | 'failed';
+/**
+ * The one action a stage's fix names, drawn as its button next to the words (QA P5-4): `look`
+ * plans again, `replace` plans again running on the workflow's version of the conflicting files,
+ * `workflow` opens the workflow's editor, `settings` opens Settings › Runs.
+ */
+export type LaunchAct = 'look' | 'replace' | 'workflow' | 'settings';
 export interface LaunchStep {
-  stage: LaunchStage; state: StageState; text: string; fix?: string; output?: string; link?: 'dress';
-  /** A quiet line under the text in any state (an uncommitted file the run leaves out). */
+  stage: LaunchStage; state: StageState; text: string; output?: string;
+  /** What the person does about a failed stage, and the action that does it. */
+  fix?: { text: string; act: LaunchAct };
+  /** A quiet line under the text in any state (uncommitted files the run leaves out). */
   note?: string;
-  /** The uncommitted files the check names: the dialog offers to commit them or set them aside. */
-  dirty?: string[];
-  /** The dress stage's conflicting files that the harness's version can replace: the dialog offers
-   *  to plan again with them in the body's `replace`. */
-  replace?: string[];
 }
 export interface LaunchPlan {
   token: string;
   folder: string; folderName: string; branch?: string;
+  /** The commit the run starts from (ADR-0048): the branch's head, or the continued run's work. */
+  base?: string;
   harness: { name: string; version: string; hash: string };
   command: string; workflowName: string;
   inputs: Array<{ port: string; artifact?: string; path: string; label: string }>;
-  dress: 'same' | 'update' | 'new';
-  files: Array<{ path: string; action: 'create' | 'update' | 'merge' | 'delete' }>;  // what will be written; nothing else
-  commit?: { message: string; branch: string; paths: string[] };                    // absent: nothing to commit
-  /** Repo settings (.flowbench/config.env) the harness checks and this repo leaves empty: the dialog
-   *  asks for each, and the launch writes them there and commits them before preflight. */
+  /** What the harness changes on the run's own branch; the person's repository is never written. */
+  files: Array<{ path: string; action: 'create' | 'update' | 'merge' | 'delete' }>;
+  /** The run uses the workflow's version of the person's files that conflict with it. */
+  replace?: boolean;
+  /** Another harness the base holds, which the run's branch lays this one over. */
+  replaced?: { name: string; version: string };
+  /** Repo settings (.flowbench/config.env) the workflow uses and the base leaves empty: the dialog
+   *  asks for each, and the start carries them (params, bindings, and the config.env the dress makes). */
   settings?: Array<{
     name: string;
     description?: string;
@@ -303,7 +324,7 @@ export interface LaunchPlan {
     choices?: Array<{ name: string; description: string }>;
     hint?: string;
   }>;
-  steps: LaunchStep[];     // the six, in order; one 'failed' = cannot run
+  steps: LaunchStep[];     // the three, in order; one 'failed' = cannot run
   ok: boolean;             // no failed step
   /** Continue a run on this version (docs/runs-update.md): what carries over. */
   update?: UpdatePlan;
@@ -331,6 +352,8 @@ export interface UpdatePlan {
   dirty: number;               // uncommitted files in the old run's checkout: they stay there
   branch?: string;             // the old run's branch, merged into the new one
   blocked?: string;            // why it cannot continue now
+  /** The action `blocked` asks for, drawn as its button (QA P5-4): restart from scratch, stop the run, or look again. */
+  act?: 'restart' | 'stop' | 'look';
 }
 
 /** A repository the app is cloning into the repositories folder, or failed to (ADR-0044); `GET /runs/folders` `clones`. */

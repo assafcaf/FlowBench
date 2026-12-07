@@ -608,7 +608,7 @@ describe('Abandon, Restart and Continue are engine commands (F6)', () => {
     expect(again.events[0]).toMatchObject({ restartOf: 'ct1' });
   });
 
-  it('a carried step a loop sends back is not told a try of this run wrote its output: that line is left out (engine/1.6)', async () => {
+  it('a carried step a loop sends back is not told a try of this run wrote its output: that line is left out (engine/1.11)', async () => {
     const seen: EffectInput[] = [];
     const plan = planOf(
       [

@@ -95,6 +95,13 @@ describe('runs from the Gateway (source.ts)', () => {
     expect(all.find((r) => r.runId === 'run-2')?.continuedAs).toBeUndefined();
     expect((await s.get('run-1')).run.continuedAs).toBe('run-2');
     expect((await s.get('run-2')).run.continuedAs).toBeUndefined();
+    // what a held run shows now, read from its fold with nothing fetched: the row and the page agree
+    const n = s.now('run-1');
+    expect(n?.summary.continuedAs).toBe('run-2');
+    expect(n?.run.continuedAs).toBe('run-2');
+    expect(s.now('run-2')).toMatchObject({ summary: { runId: 'run-2' }, run: { runId: 'run-2' } });
+    expect(s.now('run-2')?.summary.continuedAs).toBeUndefined();
+    expect(s.now('run-9')).toBeUndefined();
   });
 
   it('a run’s page is its fold; one that is not yours is said so', async () => {
@@ -113,12 +120,71 @@ describe('runs from the Gateway (source.ts)', () => {
     expect(s.foldOf('run-1')?.seq).toBe(2);
   });
 
+  it('a run held but not read yet has nothing to show now', async () => {
+    const f = fakeGateway({ 'run-1': { mine: {}, events: log } });
+    const events = f.gw.events.bind(f.gw);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => (release = r));
+    f.gw.events = async (id, after, limit) => {
+      await held;
+      return events(id, after, limit);
+    };
+    const s = new RunsSource(f.gw);
+    const reading = s.get('run-1');
+    await vi.waitFor(() => {
+      expect(s.foldOf('run-1')).toBeDefined();
+    });
+    expect(s.now('run-1')).toBeUndefined();
+    release();
+    await reading;
+    expect(s.now('run-1')).toBeDefined();
+  });
+
+  it('a read of the log that was in flight while the stream folded the same events skips them, and catches up', async () => {
+    const f = fakeGateway({ 'run-1': { mine: {}, events: log } }, 10);
+    const s = new RunsSource(f.gw);
+    await s.get('run-1');
+    // the run moves on: two events, a read of the log on its way while the stream delivers them
+    const grown = [...log, ...logOf([started(plan), { type: 'InstanceReady', inst: 'main:design', attempt: 1 }, { type: 'TurnStarted', inst: 'main:design', turn: 1, at: AT }, { type: 'TurnEnded', inst: 'main:design', turn: 1, at: AT, stop: 'end_turn' }] as EngineEventBody[]).slice(2)];
+    f.grow('run-1', grown);
+    const events = f.gw.events.bind(f.gw);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => (release = r));
+    f.gw.events = async (id, after, limit) => {
+      const page = await events(id, after, limit);
+      await held;
+      return page;
+    };
+    const reading = s.get('run-1');
+    await s.follow('run-1', new AbortController().signal, () => undefined, () => undefined);
+    expect(s.foldOf('run-1')?.seq).toBe(4);
+    release();
+    await expect(reading).resolves.toBeDefined();
+    expect(s.foldOf('run-1')?.seq).toBe(4);
+  });
+
   it('commands go to the run; a refusal is thrown in the Gateway’s words', async () => {
     const f = fakeGateway({ 'run-1': { mine: {}, events: log } });
     const s = new RunsSource(f.gw);
     await s.command('run-1', 'resume', {});
     await expect(s.command('run-1', 'stop', {})).rejects.toThrow('It already stopped.');
     expect(f.commands.map((c) => c.type)).toEqual(['resume', 'stop']);
+  });
+
+  it('a command whose answer never came is sent again with the same key, so the engine does it once; a new one gets a new key (QA P15-3)', async () => {
+    const f = fakeGateway({ 'run-1': { mine: {}, events: log } });
+    const keys: string[] = [];
+    const answers = [fail('unavailable', 'The Gateway did not answer within 30 s.'), ok({ runId: 'run-1', seq: 9 }), ok({ runId: 'run-1', seq: 10 })];
+    f.gw.command = (_runId, key) => {
+      keys.push(key);
+      return Promise.resolve(answers.shift() ?? ok({ runId: 'run-1', seq: 11 }));
+    };
+    const s = new RunsSource(f.gw);
+    await expect(s.command('run-1', 'retry', { inst: 'main:write' })).rejects.toThrow('did not answer');
+    await s.command('run-1', 'retry', { inst: 'main:write' });
+    await s.command('run-1', 'retry', { inst: 'main:write' });
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[0]);
   });
 
   it('Restart starts the same version, place and inputs again, linked to the old run', async () => {
@@ -160,6 +226,53 @@ describe('runs from the Gateway (source.ts)', () => {
     expect(s.foldOf('run-9')).toBeUndefined();
   });
 
+  it('a person\'s commit of a finished run is drawn from its own event: over the stream, else from the log (QA P10-1)', async () => {
+    const ended = [...log.map(({ seq: _s, at: _a, ...b }) => b), { type: 'RunEnded', result: 'success', notice: 'Done.' } as EngineEventBody];
+    const fact: EngineEventBody = { type: 'WorkCommitted', message: 'Keep it', by: 'ana', work: { kind: 'work', dirty: 0, commit: 'a'.repeat(40) } };
+    const f = fakeGateway({ 'run-1': { mine: {}, events: logOf(ended) } }, 10);
+    const s = new RunsSource(f.gw);
+    await s.get('run-1');
+    f.grow('run-1', logOf([...ended, fact]));
+    f.gw.command = (runId) => Promise.resolve(ok({ runId, seq: 4 }));
+    const seq = await s.commandAt('run-1', 'commitWork', { message: 'Keep it' });
+    let drawn = 0;
+    await s.followTo('run-1', seq, () => drawn++);
+    expect(drawn).toBe(1);
+    expect(s.foldOf('run-1')?.summary()).toMatchObject({ state: 'done', engineStatus: 'ended', committed: { by: 'ana', message: 'Keep it' } });
+    // caught up already: nothing to read
+    await s.followTo('run-1', seq, () => drawn++);
+    expect(drawn).toBe(1);
+
+    // an engine that no longer holds the run refuses the stream: the fact is read from the log
+    const g = fakeGateway({ 'run-2': { mine: {}, events: logOf(ended) } }, 10);
+    const t = new RunsSource(g.gw);
+    await t.get('run-2');
+    g.grow('run-2', logOf([...ended, fact]));
+    g.gw.stream = async function* (_id, _after, _signal, _link, wait): AsyncGenerator<EngineEvent, Result<null>> {
+      yield* [];
+      await wait?.(1);
+      return Promise.resolve(ok(null));
+    };
+    let again = 0;
+    await t.followTo('run-2', 4, () => again++);
+    expect(again).toBe(1);
+    expect(t.foldOf('run-2')?.seq).toBe(4);
+
+    // a run not read yet is found first; a line of a type a newer engine added keeps its place and draws nothing
+    const h = fakeGateway({ 'run-3': { mine: {}, events: logOf([...ended, fact]) } }, 10);
+    h.gw.stream = async function* (_id, after, _signal, link): AsyncGenerator<EngineEvent, Result<null>> {
+      link?.('open');
+      for (const e of logOf([...ended, fact])) if (e.seq > after) yield e.seq === 3 ? ({ unknownType: 'Future', seq: 3, at: e.at } as unknown as EngineEvent) : e;
+      return Promise.resolve(ok(null));
+    };
+    const u = new RunsSource(h.gw);
+    let drawn3 = 0;
+    await u.followTo('run-3', 4, () => drawn3++);
+    expect(u.foldOf('run-3')?.seq).toBe(4);
+    // the run's start, its first step and the commit are drawn; the newer line is not
+    expect(drawn3).toBe(3);
+  });
+
   it('a long run opens whole the first time, even from an engine whose last named only its page', async () => {
     const bodies: EngineEventBody[] = [started(plan, { request: 'Add CSV export' }), { type: 'InstanceReady', inst: 'main:design', attempt: 1 }];
     for (let i = 0; i < 1100; i++) bodies.push(i % 2 ? { type: 'Resumed' } : { type: 'Stopped' });
@@ -196,6 +309,18 @@ describe('runs from the Gateway (source.ts)', () => {
     await expect(new RunsSource(f.gw).answer('run-9', 'x', 'y')).rejects.toThrow(/not one of yours/);
   });
 
+  it("taking run files off the branch sends the person's author with the halt's way on (ADR-0049 amendment 2)", async () => {
+    const tracked = { branch: 'flowbench/run-1', commit: 'a'.repeat(40), paths: ['.work/engine/fb.sh'] };
+    const halt = { type: 'Halted' as const, inst: 'main:design', kind: 'worker' as const, why: 'files', tracked };
+    const f = fakeGateway({ 'run-1': { mine: {}, events: logOf([...log.map(({ seq: _s, at: _a, ...b }) => b), halt]) } }, 1000);
+    const s = new RunsSource(f.gw);
+    const { run } = await s.get('run-1');
+    const item = run.items.find((i) => i.kind === 'halt' && !i.answered);
+    const dana = { name: 'Dana Q', email: 'dana@example.com' };
+    await s.answer('run-1', item?.id ?? '', 'untrack', undefined, dana);
+    expect(f.commands[0]).toMatchObject({ type: 'resumeHalt', body: { halt: item?.id, action: 'untrack', author: dana } });
+  });
+
   it('words go to the lane’s agent while it works, else to the first working; none working is refused', async () => {
     const turn = { type: 'EffectRequested' as const, id: 'e1', inst: 'main:design', input: { kind: 'turn' as const, inst: 'main:design', agent: 'a-design', step: 'design', fresh: true, prompt: 'Do design.', outputs: ['.work/runs/r1/design.md'] } };
     const working = logOf([...log.map(({ seq: _s, at: _a, ...b }) => b), turn, { type: 'EffectStarted', id: 'e1' }]);
@@ -229,6 +354,7 @@ describe('runs from the Gateway (source.ts)', () => {
     const all = await s.list('p1');
     expect(all.map((r) => [r.runId, r.state]).sort()).toEqual([['old-1', 'done'], ['r1', 'running']]);
     expect((await s.get('old-1')).run).toMatchObject({ runId: 'old-1', imported: { from: 'studio', plan: 'gone' } });
+    expect(s.now('old-1')).toMatchObject({ summary: { runId: 'old-1' }, run: { runId: 'old-1' } });
     await s.follow('old-1', new AbortController().signal, () => undefined, () => undefined);
     await expect(s.restart('old-1')).rejects.toThrow(READ_ONLY);
     await expect(s.answer('old-1', 'x', 'y')).rejects.toThrow(READ_ONLY);

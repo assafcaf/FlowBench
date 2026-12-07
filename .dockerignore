@@ -19,3 +19,5 @@ tests/ui/screenshots
 # the engine's tool servers are mounted at run time, never built in (docs/docker.md "Tool servers")
 docker/tools
 docker/tools.env
+# dev mode's record of the checkout's commit (packages/.flowbench-code): synced, never built in
+packages/.flowbench-code

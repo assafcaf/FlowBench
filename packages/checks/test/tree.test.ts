@@ -75,7 +75,7 @@ function run(args: string[], root: string): { code: number; out: string; err: st
 describe('the checks on a whole tree', () => {
   it('pass a clean tree and say so', () => {
     const r = run([], cleanRepo());
-    expect(r).toEqual({ code: 0, out: 'architecture: clean\ncontracts: clean\ndecisions: clean\ndeployment: clean\nstack: clean\noverlays: clean\nwaiting for assaf: 0 decisions and 0 assumptions.\n', err: '' });
+    expect(r).toEqual({ code: 0, out: 'architecture: clean\ncontracts: clean\ndecisions: clean\ndeployment: clean\nstack: clean\noverlays: clean\nreasons: clean\nwaiting for assaf: 0 decisions and 0 assumptions.\n', err: '' });
   });
 
   it('report findings and exit 1', () => {
@@ -94,7 +94,7 @@ describe('the checks on a whole tree', () => {
     let written = '';
     const code = main(['contracts', '--write'], cleanRepo(), { out: () => undefined, err: () => undefined, writeShapes: (t) => (written = t) });
     expect(code).toBe(0);
-    expect(written).toMatch(/^\{\n {2}"assistant-api\.ts": \{\n {4}"version": "assistant-api\/1\./);
+    expect(written).toMatch(/^\{\n {2}"assistant-api\.ts": \{\n {4}"version": "assistant-api\/1",/);
     expect(run(['contracts', '--write'], cleanRepo())).toMatchObject({ code: 2, err: expect.stringMatching(/needs a place to write/) as unknown });
   });
 

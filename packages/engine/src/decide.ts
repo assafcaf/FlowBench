@@ -10,11 +10,11 @@
  * The engine runs the workflow as defined: it never retries, redoes or reorders what the workflow
  * did not ask for. When an agent falls short it follows the run plan's policy (defaults below).
  */
-import { PLAN_LIMITS, type EffectInput, type EngineEventBody, type InstanceId, type PlanAgent, type PlanEnd, type PlanGate, type PlanItems, type PlanLoop, type PlanRoute, type PlanScript, type PlanStep, type PlanWf, type PlanWorkflow, type ScopeId } from '@flowbench/contracts';
+import { PLAN_LIMITS, type EffectInput, type EngineEventBody, type InstanceId, type PlanAgent, type PlanEnd, type PlanGate, type PlanItems, type PlanLoop, type PlanRoute, type PlanScript, type PlanStep, type PlanWf, type PlanWorkflow, type RunFilesTracked, type ScopeId } from '@flowbench/contracts';
 import { must } from './fault.js';
 import { childScope, instId, label, parseInst } from './ids.js';
-import { TERMINAL, idleScope, type InstState, type RunState, type ScopeState } from './state.js';
-import { STOP_WORDS, expand, lastLines, times } from './text.js';
+import { TERMINAL, idleScope, toolCalls, type InstState, type RunState, type ScopeState } from './state.js';
+import { STOP_WORDS, endedWithout, expand, lastLines, times } from './text.js';
 
 /**
  * Every tool server a turn of `p` is given (ADR-0047): each bound need's servers, named in the
@@ -155,8 +155,18 @@ function startInputs(s: RunState, sc: ScopeState, wf: PlanWf): Ev[] | undefined 
  */
 function broke(st: InstState, otherwise = 'It could not be done.'): Ev[] | undefined {
   if (st.phase === 'crashed') return [{ type: 'Halted', inst: st.id, kind: 'crash', why: st.error ?? otherwise }];
-  if (st.phase === 'failed') return [{ type: 'Halted', inst: st.id, kind: 'worker', why: st.error ?? otherwise }];
+  if (st.phase === 'failed') return [{ type: 'Halted', inst: st.id, kind: 'worker', ...(st.tracked !== undefined ? { why: trackedWhy(st.tracked), tracked: st.tracked } : { why: st.error ?? otherwise }) }];
   return undefined;
+}
+
+/**
+ * ADR-0049 amendment 2: the words of a halt on FlowBench's run files committed to a branch of the
+ * run: who did it (when a step's turn did), the commit, and the files as git names them.
+ */
+export function trackedWhy(t: RunFilesTracked, who?: string): string {
+  const files = `${t.paths.slice(0, 3).join(', ')}${t.paths.length > 3 || t.more !== undefined ? ', …' : ''}`;
+  const at = `(commit ${t.commit.slice(0, 7)}: ${files})`;
+  return who !== undefined ? `${who} committed FlowBench's run files to the run's branch ${at}.` : `FlowBench's run files are committed to ${t.branch} ${at}, so the run cannot go on there.`;
 }
 
 function ready(s: RunState, id: InstanceId, line?: string): Ev {
@@ -278,14 +288,14 @@ function filled(s: RunState, sc: ScopeState, t: string, more: { item?: number; l
  * agent only where the brief names them (`{item}`, `{line}`, or the copy's own files). The engine
  * adds no words of its own (finding F1).
  */
-/** The `again` the step a loop goes back to has for it (engine/1.6), if any. */
+/** The `again` the step a loop goes back to has for it (engine/1.11), if any. */
 function againOf(wf: PlanWf, l: PlanLoop): string | undefined {
   const to = wf.steps[l.to];
   return to?.kind === 'agent' ? to.brief.again?.[l.key] : undefined;
 }
 
 /**
- * A brief's `again`, filled (engine/1.6): `{back}` is the try that sent the step back, `{wrote:<i>}`
+ * A brief's `again`, filled (engine/1.11): `{back}` is the try that sent the step back, `{wrote:<i>}`
  * the try that last wrote output i. A line naming an output no try of the run wrote is left out,
  * so nothing is said that is not so; the rest is filled as the brief is.
  */
@@ -422,7 +432,7 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
     // a session goes on only when there is one and words to tell it; else a fresh one starts from the brief
     const fresh = session === undefined || say === undefined;
     const feedback = fresh ? (s.feedback.get(instId(sc.id, p.id)) ?? '') : '';
-    // a try a loop sent back is told what the plan says it is told (engine/1.6), nothing of the engine's
+    // a try a loop sent back is told what the plan says it is told (engine/1.11), nothing of the engine's
     const sent = s.sentBack.get(st.id) ?? s.sentBack.get(instId(sc.id, p.id));
     const told = fresh && sent !== undefined ? p.brief.again?.[sent.loop] : undefined;
     const again = told !== undefined && sent !== undefined ? againText(s, sc, told, outputs, sent.back, st, n, line) : '';
@@ -459,6 +469,8 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
   }
   if (t.stopReason !== 'end_turn') return [{ type: 'Halted', inst: st.id, kind: 'step', why: `${who} ${STOP_WORDS[t.stopReason] ?? `stopped (${t.stopReason})`}` }];
   if (t.error) return [{ type: 'Halted', inst: st.id, kind: 'step', why: t.error }];
+  // FlowBench's run files on its branch: the step whose turn put them there halts, before anything reads its work
+  if (t.tracked !== undefined && st.untracked !== true) return [{ type: 'Halted', inst: st.id, kind: 'worker', why: trackedWhy(t.tracked, who), tracked: t.tracked }];
   // its messages first (ADR-0019): each note it wrote anew goes to its receiver if that one works now
   const sent = st.sending;
   if (sent && st.last?.kind === 'deliver') {
@@ -479,12 +491,9 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
   // asked, so a file left as it was after an answer, or after a Retry, is not asked again.
   const qhash = qfile !== undefined ? (t.hashes[qfile] ?? null) : null;
   const asks = qfile !== undefined && qhash !== null && qhash !== (baseline[qfile] ?? null) && `question:${qhash}` !== st.lastQuestion;
-  // a try a loop sent back keeps what it wrote before when it finds nothing to change
-  const keep = (s.rerun.has(st.id) || s.rerun.has(instId(sc.id, p.id))) && !asks;
-  const missing = outputs.filter((o) => {
-    const now = t.hashes[o] ?? null;
-    return now === null || (!keep && now === (baseline[o] ?? null));
-  });
+  // an output is delivered when its file exists at the end of the turn (ADR-0051 amendment 1): whether
+  // its content changed is a fact the run page shows, never the engine's reason to halt
+  const missing = outputs.filter((o) => (t.hashes[o] ?? null) === null);
   if (asks) {
     // the question is the file it wrote, shown to the person as written (a question asked once is never asked again, so it cannot go round in circles)
     const cause = `question:${qhash}`;
@@ -493,7 +502,9 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
   if (missing.length) {
     // it neither wrote its work nor asked: the step halts, and the person decides: Retry from the brief, or Continue in its session with a note (ADR-0051)
     const names = missing.map((x) => x.split('/').pop() ?? x).join(', ');
-    return [{ type: 'Halted', inst: st.id, kind: 'step', why: `${who} ended without writing ${names}.${last ? `\n\n${last}` : ''}` }];
+    const f = st.turnFacts;
+    const facts = f ? { tools: toolCalls(f), ...(f.to !== undefined ? { ms: Date.parse(f.to) - Date.parse(f.from) } : {}) } : undefined;
+    return [{ type: 'Halted', inst: st.id, kind: 'step', why: endedWithout(who, names, facts, last) }];
   }
   // the checks that prove the outputs, run where it worked, by the engine
   const ci = st.check ?? 0;
@@ -547,7 +558,7 @@ function script(s: RunState, sc: ScopeState, wf: PlanWf, p: PlanScript, st: Inst
   if (r.passed) return route(s, sc, wf, p.pass, st.id, undefined, `${p.name} passed, and the workflow stops here`);
   const why = lastLines(r.output) || `${p.script} failed`;
   if (p.kind === 'script') return [{ type: 'Halted', inst: st.id, kind: 'step', why }];
-  // a loop whose step is told the report by its path (engine/1.6) sends it that one way, never pasted as well
+  // a loop whose step is told the report by its path (engine/1.11) sends it that one way, never pasted as well
   const named = p.failReport !== undefined && 'loop' in p.fail && againOf(wf, p.fail.loop) !== undefined;
   return route(s, sc, wf, p.fail, st.id, named ? undefined : (r.report ?? why), why);
 }

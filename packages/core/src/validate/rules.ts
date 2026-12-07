@@ -69,12 +69,14 @@ export const RULES: Readonly<Record<RuleId, RuleInfo>> = Object.fromEntries(
     r('F31', 'A workflow has a step between its Trigger and its End, so a run of it does some work'),
     r('F32', 'An agent step has a task: what its agent is told to do'),
     r('F33', 'An agent some block runs has a role prompt', 'warning'),
+    r('F34', 'A started workflow with no step cannot be started, while another started workflow of the version has steps; runs start at those (per entry, ADR-0048 amendment)', 'warning'),
     r('M1', 'The machine it runs on runs an agent for every harness the workflow uses, and that agent\'s program is there'),
     r('M2', 'Every harness the workflow uses is signed in where it runs, when its agent can say'),
     r('M3', 'FlowBench can tell whether each harness the workflow uses is signed in (it can\'t when the agent does not say and no readiness command is set)', 'warning'),
     r('M4', 'Every agent given a remote tool server runs on a harness that takes remote servers'),
     r('M5', 'Every secret a bound tool server reads (${NAME}) has a value on the machine'),
     r('M6', 'Every tool server a run binds is defined, and a local one\'s program is on the machine'),
+    r('M7', 'Every tool server a run binds, where it was checked, can serve: it lists its tools, needs no sign-in, and can be reached'),
   ].map((x) => [x.id, x]),
 );
 

@@ -8,7 +8,7 @@
  * are only which `Run` objects are open now.
  */
 import { ContractError, EngineCommands, REASONS, StartRun, checkEvent, check, fail, ok, refuse, type CommandRequest, type EngineStore, type RunFound, type EngineCommandType, type EngineEvent, type Probe, type ImportAnswer, type ImportPart, type Result, type RunDeleted, type RunLayout, type RunSummary, type StartDress, RunImported, checkImported } from '@flowbench/contracts';
-import { EngineFault, Run, type Workers } from '@flowbench/engine';
+import { EngineFault, Run, inFlight, runStatus, statusOf, type Workers } from '@flowbench/engine';
 import { LeaseLost, type RunHead, type SqliteLogStore } from '@flowbench/engine-node';
 import type { CommandResult } from './commands.js';
 import type { z } from 'zod';
@@ -382,13 +382,13 @@ export class RunHost {
     return (await this.o.store.headsOf(runIds)).map((h) => this.summary(h));
   }
 
-  /** Which store this engine writes (engine-api 1.13). */
+  /** Which store this engine writes (engine-api 1.15). */
   store(): EngineStore {
     return this.o.store.identity;
   }
 
   /**
-   * One run (engine-api 1.13), or why not. Only a store with no line of the run and no part of an
+   * One run (engine-api 1.15), or why not. Only a store with no line of the run and no part of an
    * import of it answers "no such run", by its reason and naming itself: what a client makes of that
    * depends on whether this store existed when the client recorded the run.
    */
@@ -409,10 +409,12 @@ export class RunHost {
     const first = checkEvent(h.first);
     if (!first.ok || first.value.type !== 'RunStarted') throw new EngineFault(h.run, `the first line of its log is not a valid RunStarted: ${first.ok ? first.value.type : first.error.message}`);
     const held = this.runs.get(h.run);
-    // halted (1.3): a step halted and waits on the person's Retry or Abandon; the held state says so
-    // whatever came after, a run held elsewhere only by its last event
-    const halted = held !== undefined ? [...held.state.insts.values()].some((st) => st.status === 'halted') : h.lastType === 'Halted';
-    const status = h.lastType === 'RunEnded' ? 'ended' : h.lastType === 'RunFaulted' ? 'faulted' : held?.state.stopped === true || h.lastType === 'Stopped' ? 'stopped' : halted ? 'halted' : 'running';
+    // one derivation of a run's status (QA P11-1), the run view's too: the held state when this
+    // engine holds the run, else the store's facts (the line that finished it, wherever it is; a run
+    // held elsewhere is halted or stopped by its last line)
+    const status = held !== undefined && held.state.runId !== ''
+      ? runStatus(held.state)
+      : statusOf({ faulted: h.final === 'RunFaulted', ended: h.final === 'RunEnded', stopped: h.lastType === 'Stopped', halted: h.lastType === 'Halted' });
     return { runId: h.run, status, seq: h.seq, workflow: first.value.workflow, project: first.value.project, startedAt: first.value.at, folder: this.o.folderOf(h.run, first.value.layout) };
   }
 
@@ -434,6 +436,13 @@ export class RunHost {
   /** The `Run` itself, for tests and the stream's last seq. */
   get(runId: string): Run | undefined {
     return this.runs.get(runId);
+  }
+
+  /** The steps with work in flight (a turn, a script…) in the runs this process holds: a restart would halt them. */
+  working(): number {
+    let n = 0;
+    for (const run of this.runs.values()) n += new Set(inFlight(run.state).map((ef) => ef.inst ?? ef.id)).size;
+    return n;
   }
 
   /** ES4: the `store` and `runs` readiness checks. */
@@ -532,9 +541,9 @@ function apply(run: Run, c: Proven, by: string, key: string): Promise<void> {
     case 'answer':
       return run.answer({ ...c.body, by, key });
     case 'resumeHalt':
-      return run.resumeHalt({ ...c.body, key });
+      return run.resumeHalt({ ...c.body, by, key });
     case 'retry':
-      return run.retry({ ...c.body, key });
+      return run.retry({ ...c.body, by, key });
     case 'message':
       return run.message({ ...c.body, by, key });
     case 'abandon':

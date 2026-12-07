@@ -23,7 +23,7 @@ import { laneSays, laneTime, proofName, tallyWords, voiceName } from './activity
 import { blockWord, progressWord, type BlockRun, type BlockState } from './graph';
 import { judgedBy } from './progress';
 import { NeedsCard } from './NeedsCard';
-import { outputsOf, OUT_WORD } from './outputs';
+import { outputsOf, OUT_WORD, unchangedWord } from './outputs';
 import { RunBand } from './RunBand';
 import './workspace.css';
 import { Frame, Lines, Story, TaskHead } from './Transcript';
@@ -46,6 +46,7 @@ import {
   levelWords,
   listedSteps,
   nextOf,
+  openHalt,
   placeOf,
   scopeAt,
   settlePath,
@@ -129,6 +130,15 @@ export function Workspace(p: WorkspaceProps) {
     setPicked({ step: at.step, ...(at.lane ? { lane: at.lane } : {}) });
     return true;
   };
+  // A request link that comes while the page is open (the Inbox, a notification, another link) opens
+  // that request's own place, found by its id: the place the page had picked is no answer to it.
+  const linkedTo = useRef(p.item);
+  useEffect(() => {
+    if (p.item === undefined || p.item === linkedTo.current) return;
+    linkedTo.current = p.item;
+    openPlace(p.item);
+    // only a new link moves the page: the run changing under it does not
+  }, [p.item]);
   // Ask: a side talk, in the middle like any agent. About the request you were looking at, if any.
   const ask = (o: { tid?: string; item?: NeedsItem }) => {
     const back = 'talk' in sel ? sel.back : sel;
@@ -608,7 +618,7 @@ function Middle(p: MiddleProps) {
           </div>
         </div>
       )}
-      <Compose run={run} to={to} onParent={(l) => p.onLane(l.id)} onAsk={() => p.onAsk({})} />
+      <Compose run={run} to={step && openHalt(items) ? { kind: 'halted' } : to} onParent={(l) => p.onLane(l.id)} onRun={() => p.onSel({ voice: 'run' })} onAsk={() => p.onAsk({})} />
     </section>
   );
 }
@@ -741,7 +751,7 @@ function EndView({ scope, step }: { scope: Scope; step: Step }) {
 
 /* ─────────── the one message box ─────────── */
 
-type Recipient = { kind: 'run'; why?: string } | { kind: 'lane'; lane: Lane; name: string } | { kind: 'view'; parent: Lane; name: string };
+type Recipient = { kind: 'run'; why?: string } | { kind: 'lane'; lane: Lane; name: string } | { kind: 'view'; parent: Lane; name: string } | { kind: 'halted' };
 
 /** Message or Ask: the two ways to talk from the one box. Ask opens a side question that has its own context and never interrupts the run. */
 function Mode({ ask, who, onMessage, onAsk }: { ask: boolean; who?: string | undefined; onMessage?: (() => void) | undefined; onAsk?: (() => void) | undefined }) {
@@ -759,7 +769,7 @@ function Mode({ ask, who, onMessage, onAsk }: { ask: boolean; who?: string | und
   );
 }
 
-function Compose({ run, to, onParent, onAsk }: { run: RunView; to: Recipient; onParent: (l: Lane) => void; onAsk: () => void }) {
+function Compose({ run, to, onParent, onRun, onAsk }: { run: RunView; to: Recipient; onParent: (l: Lane) => void; onRun: () => void; onAsk: () => void }) {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [receipt, setReceipt] = useState<{ tone: 'ok' | 'wait' | 'failed'; text: string; at: string } | undefined>();
@@ -777,6 +787,19 @@ function Compose({ run, to, onParent, onAsk }: { run: RunView; to: Recipient; on
         <span className="x-acts">
           <Button size="md" onClick={() => onParent(to.parent)}>
             Message {to.name}
+          </Button>
+          <Mode ask={false} onAsk={onAsk} />
+        </span>
+      </div>
+    );
+  // A halt's card holds the one text field, the note that goes with the way on you pick; its label
+  // says so, so the space under it only leads elsewhere.
+  if (to.kind === 'halted')
+    return (
+      <div className="x-tcompose is-view">
+        <span className="x-acts">
+          <Button kind="quiet" size="md" onClick={onRun} title="The run's conversation">
+            Conversation
           </Button>
           <Mode ask={false} onAsk={onAsk} />
         </span>
@@ -1037,6 +1060,7 @@ function Status({ scope, step, now, onFile, onPick }: { scope: Scope; step: Step
                 {f.state === 'made' ? (
                   <button type="button" className="fb-link x-file" onClick={() => onFile(f.path)} title={f.path}>
                     <Icon name="file" size={14} /> {f.path.split('/').pop()}
+                    {f.unchanged ? <span className="x-w">{unchangedWord(f.unchanged)}</span> : null}
                   </button>
                 ) : (
                   <span className="x-file" title={f.path}>

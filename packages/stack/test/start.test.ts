@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { engineStart, readRepos, sessionPerson } from '../src/start.js';
+import { enginePreflight, engineStart, readRepos, sessionPerson } from '../src/start.js';
 import { sessionKeeper } from '../src/door.js';
 
 const AT = '2026-12-02T10:00:00.000Z';
@@ -77,6 +77,19 @@ describe('starting a run through the Gateway (engineStart)', () => {
     const baseRef = git(dir, 'symbolic-ref', '--short', 'HEAD');
     expect(call?.body).toEqual({ project: 'p1', version: 3, place: { repo: 'shop', base: head, baseRef, branch: 'flowbench/run-abcdef012345' }, inputs: { request: 'tea' }, params: { lang: 'ts' }, bindings: [{ capability: 'tracker', servers: ['jira'] }], workflow: 'main' });
     expect(call?.headers).toMatchObject({ authorization: 'Bearer s1', 'idempotency-key': 'k1' });
+  });
+
+  it('ADR-0048: starts from the commit the plan checked, with the dress the person chose', async () => {
+    const { dir, head } = repo('planned');
+    git(dir, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'two');
+    const g = gateway([{ status: 200, json: { runId: 'run-3', seq: 1 } }]);
+    const keeper = sessionKeeper({ gateway: 'http://gw', token: () => Promise.resolve('t'), fetch: g.fetch });
+    const start = engineStart({ gateway: 'http://gw', keeper, repos: { planned: dir }, random: () => 'abcdef012345', key: () => 'k6', fetch: g.fetch });
+    expect(await start({ ...spec(dir), base: head, dress: { set: { use_tracker: 'jira' }, replace: true } })).toBe('run-3');
+    const body = g.calls.find((c) => c.url === 'http://gw/v1/runs')?.body as { place: { base: string }; dress: unknown };
+    // the head moved since the plan: the run starts from the commit the plan checked, not from HEAD
+    expect(body.place.base).toBe(head);
+    expect(body.dress).toEqual({ set: { use_tracker: 'jira' }, replace: true });
   });
 
   it('on a detached HEAD the base names no branch', async () => {
@@ -157,5 +170,30 @@ describe('who this server acts as (sessionPerson, ADR-0033)', () => {
     expect(await person()).toBe('ana');
     expect(await person()).toBe('ana');
     expect(asked.filter((u) => u.endsWith('/v1/me'))).toHaveLength(2);
+  });
+});
+
+describe('the Gateway preflight (enginePreflight)', () => {
+  const answer = { ok: true, commit: 'a'.repeat(40), problems: [], dress: { harness: { name: 'mini', version: '0.1.0', hash: 'h' }, files: [], conflicts: [], blockers: [] } };
+  it('asks about the commit of the folder\'s repository, named as the engine knows it; writes nothing', async () => {
+    const { dir, head } = repo('pre');
+    const g = gateway([{ status: 200, json: answer }]);
+    const keeper = sessionKeeper({ gateway: 'http://gw', token: () => Promise.resolve('t'), fetch: g.fetch });
+    const preflight = enginePreflight({ gateway: 'http://gw', keeper, repos: { pre: dir }, fetch: g.fetch });
+    expect(await preflight({ dir, project: 'p1', version: 3, workflow: 'main', at: head, bindings: [], dress: { replace: true } })).toEqual(answer);
+    expect(g.calls.find((c) => c.url === 'http://gw/v1/runs/preflight')?.body).toEqual({ project: 'p1', version: 3, repo: 'pre', at: head, bindings: [], workflow: 'main', dress: { replace: true } });
+    // no workflow and no dress: neither is sent
+    const h = gateway([{ status: 200, json: answer }]);
+    const bare = enginePreflight({ gateway: 'http://gw', keeper: sessionKeeper({ gateway: 'http://gw', token: () => Promise.resolve('t'), fetch: h.fetch }), repos: { pre: dir }, fetch: h.fetch });
+    await bare({ dir, project: 'p1', version: 3, at: head, bindings: [] });
+    expect(h.calls.find((c) => c.url === 'http://gw/v1/runs/preflight')?.body).toEqual({ project: 'p1', version: 3, repo: 'pre', at: head, bindings: [] });
+  });
+
+  it('a folder the engine does not know, or a refusal, is said in words', async () => {
+    const { dir, head } = repo('pre-unknown');
+    const g = gateway([{ status: 404, json: { code: 'not_found', message: 'p1 has no version 9.', retryable: false } }]);
+    const keeper = sessionKeeper({ gateway: 'http://gw', token: () => Promise.resolve('t'), fetch: g.fetch });
+    await expect(enginePreflight({ gateway: 'http://gw', keeper, repos: {}, fetch: g.fetch })({ dir, project: 'p1', version: 9, at: head, bindings: [] })).rejects.toThrow(/The engine does not know/);
+    await expect(enginePreflight({ gateway: 'http://gw', keeper, repos: { x: dir }, fetch: g.fetch })({ dir, project: 'p1', version: 9, at: head, bindings: [] })).rejects.toThrow('p1 has no version 9.');
   });
 });

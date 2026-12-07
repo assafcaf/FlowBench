@@ -12,9 +12,9 @@
     "src"
   ],
   "scripts": {
-    "test": "vitest run",
-    "typecheck": "tsc -p tsconfig.json",
-    "coverage": "vitest run --coverage"
+    "test": "node versions.mjs && vitest run",
+    "typecheck": "node versions.mjs && tsc -p tsconfig.json",
+    "coverage": "node versions.mjs && vitest run --coverage"
   },
   "dependencies": {
     "zod": "4.6.7"

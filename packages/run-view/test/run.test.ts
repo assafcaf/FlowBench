@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 import type { EngineEvent, PlanGate, PlanRoute, PlanScript, PlanStep, PlanWf, RunPlanContract } from '@flowbench/contracts';
 import type { NeedsItem, RunView } from '@flowbench/schema/runs';
 import type { RunFold} from '../src/index.js';
-import { endState } from '../src/index.js';
+import { ReviewFold, endState } from '../src/index.js';
+import { runStatus } from '@flowbench/engine';
 import { agent, askingAgent, askOnce, drive, foldAll, logOf, planOf, present, started, type Answer, type Driven } from './support.js';
 
 const go: PlanRoute = { go: { skip: [] } };
@@ -91,6 +92,68 @@ describe('RV6 the run state is worked out from its events', () => {
     expect(v.open).toBe(0);
   });
 
+  it('an ended run says what it left uncommitted, while a person commits it and after (ADR-0048 item 6)', async () => {
+    let left = 2;
+    const author = { name: 'Dana Q', email: 'dana@example.com' };
+    const answer: Answer = (i) => {
+      if (i.kind !== 'work') return undefined;
+      if (i.commit) {
+        left = 0;
+        return { kind: 'work', branch: 'flowbench/r1', commits: 3, dirty: 0, commit: 'cccccccccccccccccccccccccccccccccccccccc', author };
+      }
+      return { kind: 'work', branch: 'flowbench/r1', commits: 2, dirty: left, ...(left ? { files: ['src/a.ts', 'notes.md'] } : {}), author };
+    };
+    const d = await drive(planOf([agent('design'), agent('build')], [['design'], ['build']]), { answer });
+    expect(viewOf(d).run).toMatchObject({ state: 'done', engineStatus: 'ended', uncommitted: { n: 2, files: ['src/a.ts', 'notes.md'], author } });
+    await d.run.commitWork({ message: 'Add CSV export', by: 'dana' });
+    const v = viewOf(d);
+    // a fact about the branch: the run is as it ended, by the one derivation the engine API uses too (QA P11-1)
+    expect(v.run).toMatchObject({ state: 'done', engineStatus: 'ended', committed: { commit: 'cccccccccccccccccccccccccccccccccccccccc', by: 'dana', message: 'Add CSV export' } });
+    expect(v.run.engineStatus).toBe(runStatus(d.run.state));
+    expect(v.run.uncommitted).toBeUndefined();
+    expect(v.lines.at(-1)).toMatchObject({ kind: 'milestone', verb: 'commit', text: 'Committed ccccccc by dana: "Add CSV export"' });
+  });
+
+  it('a log from before engine/1.9, whose commit was an effect after the end, still reads: committing while it works, then committed', () => {
+    const p = planOf([agent('design')], [['design']]);
+    const log = logOf([
+      started(p),
+      { type: 'RunEnded', result: 'success', notice: 'Done.' },
+      { type: 'EffectRequested', id: 'w1', input: { kind: 'work' } },
+      { type: 'EffectDone', id: 'w1', result: { kind: 'work', branch: 'flowbench/r1', dirty: 1, files: ['a.md'] } },
+      { type: 'EffectRequested', id: 'w2', input: { kind: 'work', commit: { message: 'Keep', by: 'dana' } } },
+    ]);
+    expect(foldAll(log).view().run).toMatchObject({ uncommitted: { n: 1, files: ['a.md'], committing: true } });
+    const done = foldAll([...log, ...logOf([{ type: 'EffectDone', id: 'w2', result: { kind: 'work', branch: 'flowbench/r1', dirty: 0 } }]).map((e) => ({ ...e, seq: log.length + 1 }))]).view();
+    expect(done.run.uncommitted).toBeUndefined();
+    expect(done.run.committed).toMatchObject({ by: 'dana', message: 'Keep' });
+    expect(done.lines.at(-1)).toMatchObject({ text: 'commit "Keep" by dana' });
+  });
+
+  it('a commit that found nothing staged says so, and what is still left stays to commit', () => {
+    const p = planOf([agent('design')], [['design']]);
+    const log = logOf([
+      started(p),
+      { type: 'RunEnded', result: 'success', notice: 'Done.' },
+      { type: 'EffectRequested', id: 'w1', input: { kind: 'work' } },
+      { type: 'EffectDone', id: 'w1', result: { kind: 'work', dirty: 2, files: ['a.md', 'b.md'] } },
+      { type: 'WorkCommitted', message: 'Keep', work: { kind: 'work', dirty: 1 } },
+    ]);
+    const v = foldAll(log).view();
+    expect(v.lines.at(-1)).toMatchObject({ text: 'Nothing to commit: the files were committed already' });
+    expect(v.run.committed).toEqual({ message: 'Keep', at: log.at(-1)?.at });
+    expect(v.run.uncommitted).toEqual({ n: 1, files: [] });
+    const r = new ReviewFold();
+    for (const e of log) r.apply(e);
+    expect(r.review().notes.find((n) => n.kind === 'uncommitted')?.title).toBe('The run ended with 1 changed file not committed');
+  });
+
+  it('a running run shows nothing to commit, whatever it has changed so far', async () => {
+    const d = await drive(planOf([askingAgent('design')], [['design']]), { answer: askOnce() });
+    expect(viewOf(d).run.state).toBe('needs-you');
+    expect(viewOf(d).run.uncommitted).toBeUndefined();
+  });
+
   it('RV6: failed when the root ended with a failure result', async () => {
     const p = planOf([agent('design')], [['design']]);
     const main = present(p.workflows['main'], 'main');
@@ -150,13 +213,41 @@ describe('RV7 a halt is the run note while it waits', () => {
     // the halted script's lane needs you, as its step does: never "failed" while you can retry it (runs (r))
     expect(v.lanes[0]).toMatchObject({ kind: 'script', who: 'run-tests', title: 'run-tests --all', state: 'waiting', result: 'failed' });
     fail = false;
-    await d.run.resumeHalt({ halt: halt.id, action: 'retry' });
+    await d.run.resumeHalt({ halt: halt.id, action: 'retry', by: 'ana' });
     await d.settle();
-    const after = viewOf(d).run;
+    const after = viewOf(d, 'ana').run;
     expect(after.state).toBe('done');
-    expect(after.items[0]?.answered).toMatchObject({ answer: 'retry', label: 'Retry', by: 'elsewhere' });
+    // the person who resumed it reads it as theirs; anyone else, or a log that names nobody, as elsewhere
+    expect(after.items[0]?.answered).toMatchObject({ answer: 'retry', label: 'Retry', by: 'you' });
+    expect(viewOf(d, 'ben').run.items[0]?.answered).toMatchObject({ by: 'elsewhere' });
+    expect(viewOf(d).run.items[0]?.answered).toMatchObject({ by: 'elsewhere' });
     expect(after.lanes).toHaveLength(1);
     expect(after.lanes[0]).toMatchObject({ state: 'done', result: 'passed' });
+  });
+});
+
+describe('what the agent said on its way out (ADR-0051)', () => {
+  it('RV21: a halt after a turn shows what the agent wrote to stderr, as written; a new try starts without it', async () => {
+    let quiet = true;
+    const p = planOf([agent('design')], [['design']]);
+    const d = await drive(p, {
+      answer: (i) => (i.kind === 'turn' && quiet ? { kind: 'turn', stopReason: 'end_turn', last: '', session: 's', hashes: {}, stderr: 'pi v0.9\nYou have no credits remaining.' } : undefined),
+    });
+    await d.settle();
+    const halt = openItem(viewOf(d).run, 'halt');
+    expect(halt.stderr).toBe('pi v0.9\nYou have no credits remaining.');
+    quiet = false;
+    await d.run.resumeHalt({ halt: halt.id, action: 'retry' });
+    await d.settle();
+    const after = viewOf(d, 'ana').run;
+    expect(after.state).toBe('done');
+    expect(after.items.find((i) => i.id === halt.id)?.stderr).toBe('pi v0.9\nYou have no credits remaining.');
+  });
+
+  it('a halt after a turn that wrote nothing to stderr has none', async () => {
+    const d = await drive(planOf([agent('design')], [['design']]), { answer: (i) => (i.kind === 'turn' ? { kind: 'turn', stopReason: 'end_turn', last: '', session: 's', hashes: {} } : undefined) });
+    await d.settle();
+    expect(openItem(viewOf(d).run, 'halt')).not.toHaveProperty('stderr');
   });
 });
 
@@ -170,6 +261,43 @@ describe('the files a step wrote, and a script\'s log', () => {
     expect(row(v, 'main.tests').made).toEqual([`.work/runs/${id}/out/tests.log`]);
     expect(v.lanes.find((l) => l.key === 'main.tests')?.log).toBe(`.work/runs/${id}/out/tests.log`);
     expect(v.lanes.find((l) => l.key === 'main.lint')?.log).toBe(`.work/runs/${id}/reports/lint.md`);
+  });
+
+  it('an output a pass-through step left as it was is made and shown unchanged since before the step; one it changed is not (ADR-0051 amendment 1)', async () => {
+    const p = planOf([agent('design'), agent('build')], [['design'], ['build']]);
+    const d = await drive(p, {
+      answer: (i) =>
+        i.kind === 'snapshot'
+          ? { kind: 'snapshot', hashes: Object.fromEntries(i.paths.map((x) => [x, 'h1'])) }
+          : i.kind === 'turn'
+            ? { kind: 'turn', stopReason: 'end_turn', last: '', session: 's', hashes: Object.fromEntries(i.outputs.map((x) => [x, i.inst === 'main:design' ? 'h1' : 'h2'])) }
+            : undefined,
+    });
+    await d.settle();
+    const v = viewOf(d).run;
+    expect(v.state).toBe('done');
+    const out = `.work/runs/${v.runId}/design.md`;
+    expect(row(v, 'main.design')).toMatchObject({ made: [out], unchanged: [{ path: out }] });
+    expect(row(v, 'main.build').made).toHaveLength(1);
+    expect(row(v, 'main.build')).not.toHaveProperty('unchanged');
+  });
+
+  it('an output a loop try left as the try before wrote it is shown unchanged since that try', async () => {
+    let n = 0;
+    const d = await drive(reviewPlan(), {
+      answer: (i) =>
+        i.kind === 'snapshot'
+          ? { kind: 'snapshot', hashes: Object.fromEntries(i.paths.map((x) => [x, n ? 'h2' : null])) }
+          : i.kind === 'turn' && i.inst === 'main:design'
+            ? (n++, { kind: 'turn', stopReason: 'end_turn', last: '', session: 's', hashes: Object.fromEntries(i.outputs.map((x) => [x, 'h2'])) })
+            : undefined,
+    });
+    const out = `.work/runs/${viewOf(d).run.runId}/design.md`;
+    // its first try wrote the file: nothing unchanged
+    expect(row(viewOf(d).run, 'main.design')).not.toHaveProperty('unchanged');
+    await d.run.answer({ item: openItem(viewOf(d).run, 'gate').id, answer: 'needs-work', comment: 'More' });
+    await d.settle();
+    expect(row(viewOf(d).run, 'main.design').unchanged).toEqual([{ path: out, since: 1 }]);
   });
 });
 

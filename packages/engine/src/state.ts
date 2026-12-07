@@ -3,7 +3,7 @@
  * it is pure: the same events always give the same state. Every reader (the scheduler, the run
  * page, the terminal, MCP) reads this, so none can disagree (docs/engine-spec.md §State).
  */
-import { EMPTY_PLAN, type Binding, type RunLayout, type RunPlace, type EffectInput, type EffectResult, type EngineEvent, type EngineEventBody, type HaltAction, type HaltKind, type InstanceId, type PlanLoop, type PlanRoute, type PlanStep, type RunPlanContract, type ScopeId } from '@flowbench/contracts';
+import { EMPTY_PLAN, type Binding, type RunLayout, type RunPlace, type EffectInput, type EffectResult, type EngineEvent, type EngineEventBody, type HaltAction, type HaltKind, type InstanceId, type PlanLoop, type PlanRoute, type PlanStep, type RunPlanContract, type RunFilesTracked, type RunStatus, type ScopeId, type WorkReading } from '@flowbench/contracts';
 import { EngineFault, must } from './fault.js';
 import { childScope, instId, opened, openerOf, parseInst, scopeChain, within } from './ids.js';
 
@@ -62,6 +62,15 @@ export interface InstState {
   saved?: boolean;
   baseline?: Record<string, string | null>;
   turn?: Extract<EffectResult, { kind: 'turn' }>;
+  /** ADR-0049 amendment 2: the run files its last turn's branch tracked were taken off by the person (`untrack`); that turn goes on. */
+  untracked?: boolean;
+  /** ADR-0049 amendment 2: its effect stopped because a branch of the run tracks FlowBench's run files. */
+  tracked?: RunFilesTracked;
+  /**
+   * What its last turn did, from the log's own facts (QA P12-1): when it was asked for and when it
+   * answered, and its tool calls (each call id once; a 1.0 report without one is one finished call).
+   */
+  turnFacts?: TurnFacts;
   check?: number;
   checkTries: number;
   /** What the next turn tells its session (the person's answer). */
@@ -83,6 +92,18 @@ export interface InstState {
   halt?: Halt;
 }
 
+/** What one turn did, as its log tells it: from request to answer, and how many tool calls it made. */
+export interface TurnFacts {
+  from: string;
+  to?: string;
+  calls: Set<string>;
+  /** Tool reports that named no call (1.0): each is one finished call. */
+  bare: number;
+}
+
+/** How many tool calls a turn made. */
+export const toolCalls = (f: TurnFacts): number => f.calls.size + f.bare;
+
 /** A halt (ADR-0051): `loop` is the loop out of tries (`<scope>|<key>`), `redo` the item a conflict does again. */
 export interface Halt {
   id: string;
@@ -90,6 +111,8 @@ export interface Halt {
   why: string;
   loop?: string;
   redo?: InstanceId;
+  /** ADR-0049 amendment 2: the run files a branch of the run tracks; `untrack` takes them off. */
+  tracked?: RunFilesTracked;
 }
 
 /** A halt's id: `halt` and the seq of its `Halted` event, so a replay names it the same. */
@@ -170,14 +193,12 @@ export interface RunState {
   feedback: Map<InstanceId, string>;
   /** Steps an exhausted loop sends the run to, run outside their stage's turn. */
   forced: Set<InstanceId>;
-  /** Instances a loop sent back: a try that finds nothing to change keeps what it wrote before. */
-  rerun: Set<InstanceId>;
   /**
-   * engine/1.6 (QA P9): the step a loop sent back, the loop (its plan key) and the try of the step
+   * engine/1.11 (QA P9): the step a loop sent back, the loop (its plan key) and the try of the step
    * that sent it, for the brief's `again`. Dropped when the step is reset any other way.
    */
   sentBack: Map<InstanceId, { loop: string; back: number }>;
-  /** engine/1.6: the try that last wrote each file an agent's turn watched (by its filled path), for `{wrote:<i>}`. A file kept as it was keeps its try. */
+  /** engine/1.11: the try that last wrote each file an agent's turn watched (by its filled path), for `{wrote:<i>}`. A file kept as it was keeps its try. */
   wrote: Map<string, number>;
   /** Instances by the scope they are in (an index of `insts`, kept by putInst/dropInst). */
   inScope: Map<ScopeId, Set<InstanceId>>;
@@ -187,6 +208,8 @@ export interface RunState {
   /** The engine broke one of its own rules: what it found. The run moves no further. */
   faulted?: string;
   ended?: { result: string; notice: string; by?: string; why?: string };
+  /** The engine's last reading of the run's checkout: a `work` effect's result, or the one a person's commit made (`WorkCommitted`). */
+  work?: WorkReading;
   /** The run this one restarts, if any (F6). */
   restartOf?: string;
   /** The run this one goes on from (F6): its steps in `carry` are recorded as carried, not run. */
@@ -224,7 +247,6 @@ export function emptyState(): RunState {
     notes: new Map(),
     feedback: new Map(),
     forced: new Set(),
-    rerun: new Set(),
     sentBack: new Map(),
     wrote: new Map(),
     inScope: new Map(),
@@ -507,6 +529,7 @@ export function apply(s: RunState, e: EngineEvent): RunState {
           delete st.turn;
           delete st.check;
           delete st.saved;
+          st.turnFacts = { from: e.at, calls: new Set(), bare: 0 };
         }
       }
       break;
@@ -516,6 +539,7 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       if (!ef) break;
       ef.result = b.result;
       expire(s, b.id);
+      if (b.result.kind === 'work') s.work = b.result;
       const st = ef.inst !== undefined ? waiter(s, e, ef) : undefined;
       if (!st) break;
       delete st.effect;
@@ -532,6 +556,8 @@ export function apply(s: RunState, e: EngineEvent): RunState {
         if (r.session) st.session = r.session;
         else delete st.session;
         st.turn = r;
+        delete st.untracked;
+        if (st.turnFacts) st.turnFacts.to = e.at;
         // what this try changed against what was there before it began
         for (const [path, hash] of Object.entries(r.hashes)) if (hash !== null && hash !== (st.baseline?.[path] ?? null)) s.wrote.set(path, st.attempt);
       }
@@ -563,6 +589,8 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       delete st.effect;
       st.phase = 'failed';
       st.error = b.error;
+      if (b.tracked !== undefined) st.tracked = b.tracked;
+      else delete st.tracked;
       break;
     }
     case 'MessageDelivered':
@@ -588,6 +616,10 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       const pr = b.progress;
       const st = ef.inst !== undefined ? waiter(s, e, ef) : undefined;
       if (pr.kind === 'session' && st) st.session = pr.session;
+      if (pr.kind === 'tool' && st?.turnFacts && ef.input.kind === 'turn') {
+        if (pr.call !== undefined) st.turnFacts.calls.add(pr.call);
+        else st.turnFacts.bare++;
+      }
       if (pr.kind === 'permission') {
         if (!st) broken(s, e, `asks a permission inside ${ef.id}, which no step does`);
         if (s.items.has(pr.item)) broken(s, e, `asks ${pr.item}, which was asked already`);
@@ -647,8 +679,6 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       if (back !== undefined) s.sentBack.set(b.to, { loop: b.loop.slice(b.loop.lastIndexOf('|') + 1), back });
       s.loops.set(b.loop, b.count);
       s.loopFrom.set(b.loop, b.from);
-      for (const r of b.resets) s.rerun.add(r);
-      s.rerun.add(b.to);
       if (b.feedback !== undefined) s.feedback.set(b.to, b.feedback);
       else s.feedback.delete(b.to);
       break;
@@ -674,7 +704,7 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       st.status = 'halted';
       // a 1.0 log names no kind: its conflict and loop halts say so by what they carry
       const kind: HaltKind = b.kind ?? (b.redo !== undefined ? 'conflict' : b.loop !== undefined ? 'loop' : 'step');
-      st.halt = { id: haltId(e.seq), kind, why: b.why, ...(b.loop ? { loop: b.loop } : {}), ...(b.redo ? { redo: b.redo } : {}) };
+      st.halt = { id: haltId(e.seq), kind, why: b.why, ...(b.loop ? { loop: b.loop } : {}), ...(b.redo ? { redo: b.redo } : {}), ...(b.tracked ? { tracked: b.tracked } : {}) };
       putInst(s, st);
       break;
     }
@@ -751,6 +781,11 @@ export function apply(s: RunState, e: EngineEvent): RunState {
     case 'RunFaulted':
       s.faulted = b.why;
       break;
+    case 'WorkCommitted':
+      // a fact about the run's branch, never a move of the run: it stays as it ended (QA P11-1)
+      if (!s.ended) broken(s, e, 'commits the work of a run that has not ended');
+      s.work = b.work;
+      break;
   }
   return s;
 }
@@ -769,6 +804,8 @@ export interface HaltOption {
 export function haltActions(s: RunState, st: InstState): HaltOption[] {
   const h = st.halt;
   if (st.status !== 'halted' || !h) return [];
+  // run files committed to a branch of the run: taken off, the step goes on where it stood (ADR-0049 amendment 2)
+  if (h.tracked !== undefined) return [{ action: 'untrack', note: 'none' }];
   const out: HaltOption[] = [{ action: 'retry', note: takesTurns(s, haltTarget(s, st, h)) ? 'optional' : 'none' }];
   if ((h.kind === 'step' || h.kind === 'crash' || h.kind === 'worker') && st.session !== undefined && takesTurns(s, st.id)) out.push({ action: 'continue', note: 'required' });
   return out;
@@ -824,11 +861,16 @@ function resume(s: RunState, st: InstState, action: HaltAction, note: string | u
   }
   delete st.halt;
   delete st.error;
+  delete st.tracked;
   st.status = 'ready';
   st.phase = 'retried';
   st.checkTries = 0;
   delete st.lastCause;
-  if (action === 'continue') {
+  if (action === 'untrack') {
+    // the files are off the branch: what the step did stands, and it goes on from there (its turn
+    // is not asked again; an effect that stopped on them is asked again)
+    if (st.turn !== undefined) st.untracked = true;
+  } else if (action === 'continue') {
     // its session is told the note: what it did stays as it is
     if (note !== undefined) st.say = note;
   } else {
@@ -871,4 +913,17 @@ function waiter(s: RunState, e: EngineEvent, ef: EffectState): InstState {
 /** Effects asked for and not answered yet (what the runtime must have a worker doing). */
 export function inFlight(s: RunState): EffectState[] {
   return [...s.effects.values()].filter((e) => !e.result && !e.error && !e.abandoned);
+}
+
+/**
+ * The run's status, worked out in one place (QA P11-1): the engine API's run list and the run view
+ * both read it. What came after the end (a person's commit) never changes it.
+ */
+export function statusOf(r: { faulted: boolean; ended: boolean; stopped: boolean; halted: boolean }): RunStatus {
+  return r.faulted ? 'faulted' : r.ended ? 'ended' : r.stopped ? 'stopped' : r.halted ? 'halted' : 'running';
+}
+
+/** `statusOf` a run's folded state. */
+export function runStatus(s: RunState): RunStatus {
+  return statusOf({ faulted: s.faulted !== undefined, ended: s.ended !== undefined, stopped: s.stopped, halted: [...s.insts.values()].some((st) => st.status === 'halted') });
 }

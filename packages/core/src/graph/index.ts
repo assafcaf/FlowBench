@@ -29,4 +29,6 @@ export {
   type PortSource,
   type StepPorts,
 } from './ports.js';
+export { adoptDerivedDocument } from './upgrade.js';
 export { adoptDerived, baseName, namesIn, stepName, shownName, stepNames, withStepNames } from './names.js';
+export { hasWork, isStarted } from './work.js';

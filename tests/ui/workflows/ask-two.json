@@ -1,0 +1,174 @@
+{
+  "format": "flowbench.workflow/v1",
+  "harness": {
+    "name": "ask-two",
+    "version": "0.1.0",
+    "description": "Two writers that each may ask the person, side by side."
+  },
+  "params": [],
+  "library": {
+    "agents": [
+      {
+        "name": "writer",
+        "description": "Writes a short note",
+        "system": "You write one short note of two sentences. Nothing else.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      }
+    ],
+    "skills": [],
+    "rules": [],
+    "artifacts": [
+      {
+        "name": "request",
+        "description": "What the note is about",
+        "format": "markdown"
+      },
+      {
+        "name": "logs-note",
+        "description": "What the logs say",
+        "format": "markdown",
+        "path": ".work/runs/{run}/logs.md"
+      },
+      {
+        "name": "metrics-note",
+        "description": "What the metrics say",
+        "format": "markdown",
+        "path": ".work/runs/{run}/metrics.md"
+      }
+    ],
+    "scripts": []
+  },
+  "workflows": [
+    {
+      "id": "main",
+      "name": "Ask twice",
+      "description": "Two agents that each ask the person, in parallel.",
+      "steps": [
+        {
+          "id": "start",
+          "name": "Start",
+          "outputs": [
+            {
+              "name": "request",
+              "artifact": "request"
+            }
+          ],
+          "kind": "trigger",
+          "on": "manual",
+          "command": "ask-two"
+        },
+        {
+          "id": "logs",
+          "name": "Read logs",
+          "inputs": [
+            {
+              "name": "request",
+              "artifact": "request"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "logs-note",
+              "artifact": "logs-note"
+            }
+          ],
+          "kind": "agent",
+          "agent": "writer",
+          "task": "Summarise the logs in one note.",
+          "canAskHuman": true
+        },
+        {
+          "id": "metrics",
+          "name": "Read metrics",
+          "inputs": [
+            {
+              "name": "request",
+              "artifact": "request"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "metrics-note",
+              "artifact": "metrics-note"
+            }
+          ],
+          "kind": "agent",
+          "agent": "writer",
+          "task": "Summarise the metrics in one note.",
+          "canAskHuman": true
+        },
+        {
+          "id": "done",
+          "name": "Done",
+          "inputs": [
+            {
+              "name": "logs-note",
+              "artifact": "logs-note"
+            },
+            {
+              "name": "metrics-note",
+              "artifact": "metrics-note"
+            }
+          ],
+          "kind": "end",
+          "result": "success"
+        }
+      ],
+      "connections": [
+        {
+          "id": "c1",
+          "kind": "handoff",
+          "from": {
+            "step": "start",
+            "port": "request"
+          },
+          "to": {
+            "step": "logs",
+            "port": "request"
+          }
+        },
+        {
+          "id": "c2",
+          "kind": "handoff",
+          "from": {
+            "step": "start",
+            "port": "request"
+          },
+          "to": {
+            "step": "metrics",
+            "port": "request"
+          }
+        },
+        {
+          "id": "c3",
+          "kind": "handoff",
+          "from": {
+            "step": "logs",
+            "port": "logs-note"
+          },
+          "to": {
+            "step": "done",
+            "port": "logs-note"
+          }
+        },
+        {
+          "id": "c4",
+          "kind": "handoff",
+          "from": {
+            "step": "metrics",
+            "port": "metrics-note"
+          },
+          "to": {
+            "step": "done",
+            "port": "metrics-note"
+          }
+        }
+      ]
+    }
+  ],
+  "root": "main"
+}

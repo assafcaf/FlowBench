@@ -135,6 +135,8 @@ export function registryClient(transport: Transport = fetchTransport(), newKey: 
     publish: (project: string, expectedRevision: number, note: string) => ask('version.publish', { project, expectedRevision, note }),
     listVersions: (project: string) => all<RegistryAnswer<'version.list'>['items'][number], number>((before) => ask('version.list', { project, limit: 100, ...(before ? { before } : {}) })),
     getVersion: (project: string, version: number) => ask('version.get', { project, version }),
+    /** A runnable version's plan (its entries are the workflows a run may start at). */
+    getPlan: (project: string, version: number) => ask('version.plan', { project, version }),
     catalog: () => all<RegistryAnswer<'catalog.list'>['items'][number], string>((after) => ask('catalog.list', { limit: 100, ...(after ? { after } : {}) })),
   };
 }

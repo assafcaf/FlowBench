@@ -74,7 +74,7 @@ describe.skipIf(skip !== undefined)('release review: routes, loops, order, as de
 
     // what the agents were sent: the planner's second session has note one word for word; the
     // coder's second session names the check's report by its path for the try that failed, and its
-    // own change by the try that wrote it, and never pastes the report (engine/1.6, QA P9)
+    // own change by the try that wrote it, and never pastes the report (engine/1.11, QA P9)
     const prompts = s.mock.prompts();
     const plans = prompts.filter((p) => p.prompt.includes('RELEASE-PLAN'));
     expect(plans).toHaveLength(2);

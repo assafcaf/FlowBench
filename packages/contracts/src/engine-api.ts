@@ -12,17 +12,10 @@ import { Actor, type ErrorCode } from './envelope.js';
 import { RepoPath, RepoSnapshot } from './compiler.js';
 import { Binding, EngineCommands } from './engine.js';
 import { RunPlanSchema } from './runplan.js';
+import { VERSIONS } from './versions.gen.js';
 
-// 1.7: RunStarted carries the run folder's layout (ADR-0049)
-// 1.8: readiness and the machine's setup (ADR-0046)
-// 1.9: `resumeHalt`, one way on from every halt (ADR-0051); `retry` stays as its deprecated alias.
-// 1.10: a harness's readiness says what tool servers it takes and its folder slots; plans pin tool servers (ADR-0047)
-// 1.11: /v1/repos/read, /v1/check and a start's dress (ADR-0048, ADR-0056)
-// 1.12: a run's folder on the engine's disk (`RunSummary.folder`, ADR-0049 amendment 1).
-// 1.13: the engine's store names itself (`EngineStore`: on /readyz, a start's answer and `GET /v1/runs/<id>`),
-//       and `GET /v1/runs/<id>` answers one run, or refuses with reason `no-such-run` (QA P6-4);
-//       a plan's agent brief may carry `again` (engine/1.6, QA P9).
-export const ENGINE_API_CONTRACT = 'engine-api/1.13';
+// The version is worked out from changes/engine-api/ (one file per change, ADR-0055 item 7); that folder is its history.
+export const ENGINE_API_CONTRACT = VERSIONS['engine-api'];
 export const ENGINE_API_SERVICE = 'engine-api';
 
 /** The header every request names its contract in, and the one that carries the service token. */
@@ -84,7 +77,7 @@ export type CommandRequest = z.infer<typeof CommandRequest>;
 
 /** What a command answers when it is done: the run, and the last seq of its log once the command was recorded. */
 /**
- * The engine's store (1.13): an id made once, with the time, when its log is made. A store that
+ * The engine's store (1.15): an id made once, with the time, when its log is made. A store that
  * already held runs when it learned to name itself takes the time of its earliest line it wrote
  * itself, never earlier than it was made. "No such run" from a store is true of that store only:
  * a client's record made before the store existed may belong to another store.
@@ -92,7 +85,7 @@ export type CommandRequest = z.infer<typeof CommandRequest>;
 export const EngineStore = z.strictObject({ id: z.string().min(1).max(100), createdAt: z.iso.datetime() });
 export type EngineStore = z.infer<typeof EngineStore>;
 
-/** `store` (1.13): the store the run was written to. */
+/** `store` (1.15): the store the run was written to. */
 export const CommandAnswer = z.strictObject({ runId: RunId, seq: z.number().int().nonnegative(), store: z.string().min(1).max(100).optional() });
 export type CommandAnswer = z.infer<typeof CommandAnswer>;
 
@@ -130,7 +123,7 @@ export const RunLookupAnswer = z.strictObject({ runs: z.array(RunSummary).max(EN
 export type RunLookupAnswer = z.infer<typeof RunLookupAnswer>;
 
 /**
- * `GET /v1/runs/<id>` (1.13): one run, from the store named. A run the store has no line of, and no
+ * `GET /v1/runs/<id>` (1.15): one run, from the store named. A run the store has no line of, and no
  * import of, is refused with reason `no-such-run` (`REASONS.noRun`) and the store in `details.store`.
  */
 export const RunFound = z.strictObject({ run: RunSummary, store: EngineStore });

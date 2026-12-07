@@ -29,7 +29,7 @@ export interface PlanBrief {
   params: Array<{ name: string; optional?: boolean; secret?: boolean }>;
   /** Where the step writes a question for the person (decision E3); only a step that may ask has one. */
   question?: string;
-  /** What a try each loop sends back is told, by the loop's key (engine/1.6, QA P9): what its edge carries and the step's own outputs. */
+  /** What a try each loop sends back is told, by the loop's key (engine/1.11, QA P9): what its edge carries and the step's own outputs. */
   again?: Record<string, string>;
 }
 

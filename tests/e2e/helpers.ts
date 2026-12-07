@@ -108,13 +108,21 @@ export const actionsOf = (plan: { steps: Array<{ path: string; action: string }>
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function registryDoor(ctx: any): Promise<void> {
   const { Registry, SqliteRegistryStore } = await import('@flowbench/registry');
+  const { runPlan } = await import('@flowbench/core');
+  const judge = (doc: unknown): unknown => {
+    const p = runPlan(doc);
+    if (p.ok) return { runnable: true, plan: p.plan, harness: `sha256:${'0'.repeat(64)}` };
+    return { runnable: false, problems: p.diagnostics.filter((d) => d.level === 'error').map((d) => ({ message: d.message })) };
+  };
   const registry = new Registry({
     store: new SqliteRegistryStore(':memory:'),
-    definitions: { compiler: 'e2e (never compiles)', compile: () => Promise.resolve({ runnable: false, problems: [{ message: 'Not compiled in the e2e tests.' }] }) },
+    // judged by core's run plan, as the Compiler does (QA P13-1: Run reads the Registry's verdict); the harness hash is a placeholder
+    definitions: { compiler: 'e2e (core run plan, no kit)', compile: (doc: unknown) => Promise.resolve(judge(doc)) },
     now: () => new Date().toISOString(),
     newId: () => randomUUID(),
     onError: () => {},
     version: '0.0.0',
+    upgrade: () => undefined,
   });
   const status: Record<string, number> = { invalid: 400, not_found: 404, conflict: 409, refused: 422, incompatible: 426, unavailable: 503 };
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

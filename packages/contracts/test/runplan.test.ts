@@ -148,14 +148,14 @@ describe('checkRunPlan: placeholders (finding F13)', () => {
     // braces in prose that name no placeholder are the author's text
     expect(refused(withAgent({}, { text: 'Write JSON like {"a": 1} and {name}.' }))).toBe('');
   });
-  /** The check's loop goes back to the agent step, which says what that try is told (engine/1.6). */
+  /** The check's loop goes back to the agent step, which says what that try is told (engine/1.11). */
   const sentBack = (again: Record<string, string>, outputs: string[] = ['o.md']) => {
     const p = withAgent({}, { outputs, again });
     const c = p.workflows['main']?.steps['check'];
     if (c?.kind === 'check' && 'loop' in c.fail) c.fail.loop.to = 'a';
     return p;
   };
-  it('passes what a try a loop sent back is told, with {back} and {wrote:<i>} (engine/1.6)', () => {
+  it('passes what a try a loop sent back is told, with {back} and {wrote:<i>} (engine/1.11)', () => {
     expect(refused(sentBack({ 'main.c1': 'Try {attempt} of {run}: `r-{back}.md`; `o.md` by try {wrote:0}.' }))).toBe('');
   });
   const broken: Array<[string, () => RunPlanContract, RegExp]> = [

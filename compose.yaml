@@ -26,7 +26,7 @@ x-image: &build
 # DEPLOYMENT_VERSION in packages/service-node/src/deployment.ts: change this file or .env*.example
 # and bump both (npm run check:standard says so). A service whose code expects another refuses to
 # serve and says to run npm run docker:dev (or docker:up) again.
-x-deployment: &deployment "2"
+x-deployment: &deployment "3"
 
 # The ACP agent the engine and the Assistant start (ADR-0026) is Claude Code's ACP adapter unless
 # .env names another; it is installed in the images from the lockfile. It signs in with

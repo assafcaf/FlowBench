@@ -13,9 +13,9 @@
 import { chmodSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import Database from 'better-sqlite3';
-import { SetupHarness, type HarnessReadiness, type MachineReadiness, type ProgramReadiness, type ReadinessAsk, type SecretReadiness, type ServerFacts, type SetupView } from '@flowbench/contracts';
+import { SetupHarness, type HarnessReadiness, type MachineReadiness, type PlanServer, type ProgramReadiness, type ReadinessAsk, type SecretReadiness, type ServerFacts, type SetupView, type ToolServerCheck } from '@flowbench/contracts';
 import { join } from 'node:path';
-import { AgentCommand, agentsByHarness, findProgram, harnessOf, probeHarness, serverFacts, spawnAgent, type AgentCommands, type MachineSetup, type Probed } from '@flowbench/agent-acp';
+import { AgentCommand, agentEnv, agentsByHarness, asPlanServer, checkServer, envRefsOf, fillEnv, fillParams, findProgram, harnessOf, probeHarness, serverFacts, specOf, spawnAgent, ToolChecks, type AgentCommands, type MachineSetup, type Probed, type ServerDefs, type ToolCheck, type ToolServerSpec } from '@flowbench/agent-acp';
 import type { EngineConfig } from './config.js';
 
 const SCHEMA_VERSION = '1';
@@ -30,12 +30,13 @@ export class SetupStore {
     try {
       this.db.pragma('journal_mode = WAL');
       this.db.pragma('synchronous = FULL');
-      this.db.exec(`
+      // one transaction: one sync to disk, not one per statement (each would wait on the disk, slow on Windows)
+      this.db.transaction(() => this.db.exec(`
         CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
         INSERT OR IGNORE INTO meta (k, v) VALUES ('schema', '${SCHEMA_VERSION}');
         CREATE TABLE IF NOT EXISTS harnesses (harness TEXT PRIMARY KEY, def TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS secrets (name TEXT PRIMARY KEY, value TEXT NOT NULL);
-      `);
+      `))();
       const v = (this.db.prepare("SELECT v FROM meta WHERE k = 'schema'").get() as { v: string } | undefined)?.v;
       if (v !== SCHEMA_VERSION) throw new Error(`The setup store ${path} has schema ${String(v)}; this engine reads schema ${SCHEMA_VERSION}.`);
       // the secrets' values live here: only the engine's own user reads the file (ADR-0023)
@@ -98,8 +99,12 @@ export interface MachineOptions {
   store: SetupStore;
   /** The tool servers this machine defines (FLOWBENCH_ENGINE_SERVERS), as facts. */
   servers: readonly ServerFacts[];
-  /** Checks one harness's agent now (agent-acp `probeHarness`), started in `cwd`. */
-  probe: (harness: string, cmd: AgentCommand, cwd: string) => Promise<Probed>;
+  /** The same servers as defined: one asked about by name is checked as the machine defines it (ADR-0047). */
+  defs?: ServerDefs;
+  /** The tool-server checks (P7-3), kept and shared; the runner asks the same before a turn. */
+  tools: ToolChecks;
+  /** Checks one harness's agent now (agent-acp `probeHarness`), started in `cwd`; `signal` ends it at once. */
+  probe: (harness: string, cmd: AgentCommand, cwd: string, signal: AbortSignal) => Promise<Probed>;
   /** Whether a program is on this machine. */
   programFound: (command: string) => Promise<boolean>;
   /** An empty folder of its own the checks start agents in. */
@@ -111,6 +116,8 @@ export interface MachineOptions {
 export class Machine implements MachineSetup {
   private readonly checked = new Map<string, HarnessReadiness>();
   private readonly checking = new Map<string, Promise<HarnessReadiness>>();
+  /** Aborted by `close`: ends the checks in flight. */
+  private readonly stopping = new AbortController();
 
   constructor(private readonly o: MachineOptions) {}
 
@@ -161,7 +168,18 @@ export class Machine implements MachineSetup {
     return this.o.store.removeSecret(name);
   }
 
+  /**
+   * Ends every check in flight (its agent process with it), then closes the store. A stopping engine
+   * never waits on a check's deadline: an agent that does not answer would keep it alive for as long.
+   */
+  /** Whether `close` ran. */
+  closed(): boolean {
+    return this.stopping.signal.aborted;
+  }
+
   close(): void {
+    if (this.stopping.signal.aborted) return;
+    this.stopping.abort();
     this.o.store.close();
   }
 
@@ -171,7 +189,7 @@ export class Machine implements MachineSetup {
     if (running !== undefined) return running;
     const from = this.o.store.harnesses().has(harness) ? ('setup' as const) : ('environment' as const);
     const p = this.o
-      .probe(harness, cmd, this.o.cwd)
+      .probe(harness, cmd, this.o.cwd, this.stopping.signal)
       .then((r): HarnessReadiness => ({ ...r, from, checkedAt: this.o.now() }))
       .finally(() => this.checking.delete(harness));
     this.checking.set(harness, p);
@@ -202,7 +220,36 @@ export class Machine implements MachineSetup {
       return { name, present, ...(present ? { from: inStore ? ('setup' as const) : ('environment' as const) } : {}) };
     });
     const programs: ProgramReadiness[] = await Promise.all([...new Set([...(ask.programs ?? []), ...this.o.servers.flatMap((x) => (x.program === undefined ? [] : [x.program]))])].map(async (command) => ({ command, found: await this.o.programFound(command) })));
-    return { harnesses, secrets, programs, servers: [...this.o.servers], checkedAt: this.o.now() };
+    const toolChecks = ask.tools === undefined ? undefined : await Promise.all(ask.tools.servers.map((x) => this.toolCheck(x.server, x.def, ask.tools?.check ?? 'kept')));
+    return { harnesses, secrets, programs, servers: [...this.o.servers], ...(toolChecks !== undefined ? { toolChecks } : {}), checkedAt: this.o.now() };
+  }
+
+  /**
+   * One tool server, as it would be given to a step (P7-3): the machine's own definition by name,
+   * else the one asked about, filled with the machine's values and the checks' folder as the step's.
+   * A server that reads a run's own secret (`{param:…}`) or a value the machine lacks is not checked
+   * here: the step that needs it is (the runner), and the missing value is its own gap (M5).
+   */
+  private async toolCheck(server: string, def: PlanServer, check: 'kept' | 'due' | 'now'): Promise<ToolServerCheck> {
+    const tools = this.o.tools;
+    const own = this.o.defs?.[server];
+    let spec: ToolServerSpec;
+    try {
+      spec = specOf(server, own !== undefined ? asPlanServer(own) : def, (v) => fillParams(fillEnv(v, (n) => this.value(n), server, { cwd: this.o.cwd, slots: this.folderSlots() }), new Map(), true));
+    } catch (e) {
+      return { server, state: 'unchecked', reason: `it is checked before the step that needs it: ${e instanceof Error ? e.message : String(e)}` };
+    }
+    const kept = check === 'kept' ? tools.keptFor(spec) : await tools.check(spec, check === 'now');
+    return kept === undefined ? { server, state: 'unchecked', reason: 'not checked yet: press Check' } : checkView(server, kept);
+  }
+
+  /** Whether a server, as a step is given it, can serve: the runner's check before a turn (P7-3). */
+  checkTool(spec: ToolServerSpec): Promise<ToolCheck> {
+    return this.o.tools.check(spec);
+  }
+
+  private folderSlots(): string[] {
+    return [...new Set([...this.agents().values()].flatMap((a) => a.folderSlots ?? []))];
   }
 }
 
@@ -218,11 +265,18 @@ export function machineOf(cfg: Pick<EngineConfig, 'dataDir' | 'agent' | 'agents'
     env,
     store: new SetupStore(join(cfg.dataDir, 'setup.db'), platform !== 'win32'),
     servers: serverFacts(cfg.servers),
-    probe: (harness, cmd, cwd) => probeHarness({ env, servers: cfg.servers, installed: (a) => found(a.command) }, harness, cmd, spawnAgent, cwd),
+    defs: cfg.servers,
+    tools: new ToolChecks({ check: checkServer, now: () => Date.now(), cwd: join(cfg.dataDir, 'readiness'), env: agentEnv(env, envRefsOf(cfg.servers)) }),
+    probe: (harness, cmd, cwd, signal) => probeHarness({ env, servers: cfg.servers, installed: (a) => found(a.command) }, harness, cmd, spawnAgent, cwd, undefined, undefined, signal),
     programFound: found,
     cwd: join(cfg.dataDir, 'readiness'),
     now: () => new Date().toISOString(),
   });
 }
 
-export { harnessOf };
+/** A kept check as readiness answers it. */
+function checkView(server: string, c: ToolCheck): ToolServerCheck {
+  return { server, state: c.state, ...(c.tools !== undefined ? { tools: c.tools } : {}), ...(c.reason !== undefined ? { reason: c.reason } : {}), checkedAt: new Date(c.at).toISOString() };
+}
+
+export { harnessOf, ToolChecks };

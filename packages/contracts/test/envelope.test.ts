@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EMPTY_PLAN, ContractError, ENGINE_CONTRACT, EngineCommands, check, compatibility, parseVersion, welcome, type Result } from '../src/index.js';
+import { REASONS, ServiceErrorSchema, asServiceError, refuse, refusedFor, EMPTY_PLAN, ContractError, ENGINE_CONTRACT, EngineCommands, check, compatibility, parseVersion, welcome, type Result } from '../src/index.js';
 
 describe('handshake', () => {
   const hello = (contract: string, service = 'engine') => ({ service, contract, client: 'web', capabilities: [] });
@@ -62,5 +62,23 @@ describe('errors and checks at the boundary', () => {
     expect(JSON.parse(JSON.stringify(new ContractError('conflict', 'Answered already.')))).toEqual({ code: 'conflict', message: 'Answered already.', retryable: false });
     expect(new ContractError('unavailable', 'Down.').toJSON().retryable).toBe(true);
     expect(new ContractError('invalid', 'Bad.', { field: 'x' }).toJSON()).toEqual({ code: 'invalid', message: 'Bad.', retryable: false, details: { field: 'x' } });
+  });
+});
+
+describe('refusal reasons (ADR-0055 item 6)', () => {
+  it('carries the reason on a refusal, and reads it from the body', () => {
+    const r = refuse(REASONS.token, 'refused', 'Sign in again.', { at: 'gateway' });
+    expect(r.error).toEqual({ code: 'refused', message: 'Sign in again.', retryable: false, reason: 'token', details: { at: 'gateway' } });
+    expect(ServiceErrorSchema.parse(r.error)).toEqual(r.error);
+    expect(refusedFor(r.error, REASONS.token)).toBe(true);
+    expect(refusedFor(r.error, REASONS.session)).toBe(false);
+    expect(refusedFor(undefined, REASONS.token)).toBe(false);
+    expect(refusedFor({}, REASONS.token)).toBe(false);
+  });
+
+  it('reads a refusal as one ServiceError shape, leaving out absent fields', () => {
+    expect(asServiceError({ code: 'invalid', message: 'Bad.', retryable: false })).toEqual({ code: 'invalid', message: 'Bad.', retryable: false });
+    expect(asServiceError({ code: 'invalid', message: 'Bad.', retryable: false, reason: 'deployment', details: { a: 1 } })).toEqual({ code: 'invalid', message: 'Bad.', retryable: false, reason: 'deployment', details: { a: 1 } });
+    expect(ServiceErrorSchema.safeParse({ code: 'invalid', message: 'Bad.', retryable: false, reason: '' }).success).toBe(false);
   });
 });

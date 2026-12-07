@@ -2,7 +2,7 @@ import { ENGINE_API_CONTRACT, ENGINE_API_LIMITS, ENGINE_CONTRACT, checkEvent, ty
 import type { TurnCall } from '@flowbench/engine-node';
 import { existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { TOKEN, agent, clone, command, engine, placeOf, settled, startBody, writingRunner } from './support.js';
+import { TOKEN, agent, clone, command, engine, placeOf, settled, startBody, testTools, writingRunner } from './support.js';
 
 const types = (events: unknown): string[] =>
   (events as unknown[]).map((l) => {
@@ -165,6 +165,33 @@ describe('the engine over HTTP', () => {
     }
   });
 
+  it('refuses a start whose tool server, checked as an MCP client, needs a sign-in, naming it; a young check is not made again (P7-3)', async () => {
+    const c = clone();
+    const needs = [{ ...agent('write'), needs: [{ capability: 'tracker', optional: false }] }];
+    const bound = startBody(c.base, needs, { bindings: [{ capability: 'tracker', servers: ['jira-mcp'] }] });
+    const servers = { 'jira-mcp': { type: 'http' as const, url: 'https://jira.example/mcp', headers: { Authorization: 'Bearer ${JIRA_TOKEN}' } } };
+    const asked: unknown[] = [];
+    let state: 'needs-sign-in' | 'reachable' = 'needs-sign-in';
+    const tools = testTools((spec) => (asked.push(spec), Promise.resolve(state === 'reachable' ? { state, tools: 2 } : { state, reason: 'it answers HTTP 401 without a sign-in it takes' })));
+    const e = await engine({ clone: c, cfg: { servers }, env: { JIRA_TOKEN: 'old' }, tools });
+    try {
+      const refused = await e.send(command('start', 'r1', bound));
+      expect(refused.body).toMatchObject({ code: 'refused', message: 'The tool server "jira-mcp" (the run\'s tracker) needs a sign-in: it answers HTTP 401 without a sign-in it takes. Set its token in Settings › Runs, then check again. Then start the run again.' });
+      // checked exactly as a step would be given it: the machine's definition, its value filled
+      expect(asked).toEqual([{ type: 'http', name: 'jira-mcp', url: 'https://jira.example/mcp', headers: [{ name: 'Authorization', value: 'Bearer old' }] }]);
+      expect((await e.get('/v1/runs')).body).toEqual({ runs: [] });
+      // Check in Settings: checked now, then a start reads the young check
+      state = 'reachable';
+      const fresh = await e.post('/v1/readiness', { tools: { servers: [{ server: 'jira-mcp', def: { transport: 'http', url: 'https://other.example/mcp', headers: {} } }], check: 'now' } });
+      expect(fresh.body).toMatchObject({ toolChecks: [{ server: 'jira-mcp', state: 'reachable', tools: 2 }] });
+      expect((await e.send(command('start', 'r2', bound))).status).toBe(200);
+      expect(asked).toHaveLength(2);
+      await settled(e, 'r2');
+    } finally {
+      await e.close();
+    }
+  });
+
   it('gives a turn its agent\'s own plugins\' servers as the version pins them, filling only ${NAME}, and refuses a start without the value (ADR-0047)', async () => {
     const c = clone();
     const jira = { transport: 'http' as const, url: 'https://jira.example/mcp', headers: { Authorization: 'Bearer ${JIRA_TOKEN}' } };
@@ -214,7 +241,7 @@ describe('the engine over HTTP', () => {
       expect(r.status).toBe(503);
       // ADR-0055: every answer names the contract it is in
       expect(r.headers.get('flowbench-contract')).toBe(ENGINE_API_CONTRACT);
-      expect(await r.json()).toEqual({ service: 'engine', version: '0.1.0', ready: false, checks: [{ name: 'store', ok: true }, { name: 'runs', ok: true }, { name: 'runner', ok: false, reason: 'No agent is installed.' }], contracts: [ENGINE_API_CONTRACT, ENGINE_CONTRACT], store: { id: expect.any(String) as string, createdAt: expect.any(String) as string } });
+      expect(await r.json()).toEqual({ service: 'engine', version: '0.1.0', ready: false, checks: [{ name: 'store', ok: true }, { name: 'runs', ok: true }, { name: 'runner', ok: false, reason: 'No agent is installed.' }], contracts: [ENGINE_API_CONTRACT, ENGINE_CONTRACT], store: { id: expect.any(String) as string, createdAt: expect.any(String) as string }, working: 0 });
     } finally {
       await e.close();
     }
@@ -328,7 +355,7 @@ describe('the engine over HTTP', () => {
     }
   });
 
-  it('answers one run with the store it is in, or refuses by its reason, naming the store; a start\'s answer and /readyz name the store too (engine-api 1.13)', async () => {
+  it('answers one run with the store it is in, or refuses by its reason, naming the store; a start\'s answer and /readyz name the store too (engine-api 1.15)', async () => {
     const e = await engine();
     try {
       const ready = (await fetch(`${e.url}/readyz`).then((r) => r.json())) as { store: { id: string; createdAt: string } };

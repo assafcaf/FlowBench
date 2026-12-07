@@ -52,6 +52,8 @@ export interface TurnEnd {
   tokens?: { input: number; output: number; cacheRead?: number; cacheWrite?: number };
   /** The model that answered, as the harness reports it. */
   model?: string;
+  /** The end of what the agent process wrote to stderr during the turn (ADR-0051), at most `STDERR_MAX` characters. */
+  stderr?: string;
 }
 
 export type TurnRunner = (c: TurnCall) => Promise<TurnEnd>;
@@ -128,6 +130,7 @@ export async function runTurn(ws: Workspace, runner: TurnRunner, e: Extract<Effe
     ...(end.error !== undefined ? { error: end.error } : {}),
     ...(end.tokens !== undefined ? { tokens: end.tokens } : {}),
     ...(end.model !== undefined ? { model: end.model } : {}),
+    ...(end.stderr !== undefined ? { stderr: end.stderr } : {}),
     // what its outputs hold now, where it worked
     hashes: ws.hashes(e.outputs, e.cwd),
   };

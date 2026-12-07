@@ -105,8 +105,10 @@ describe('editing without breaking the flow', () => {
     const a = spliceOwn(doc, wf, wfOf(doc, wf)!.connections[0]!, 'agent', { agent: writer })!.id;
     expect(removeStepJoining(doc, wf, a)).toEqual({ from: 'Start', to: 'Done' });
     expect(wires(doc, wf)).toEqual(['handoff start.request->done.request']);
-    // back to Start → Done: nothing broken, only no step yet (F31)
-    expect(errors(doc).map((x) => x.rule)).toEqual(['F31']);
+    // back to Start → Done: nothing broken, only no step yet. Another started workflow of this
+    // project has steps, so runs start there: a warning (F34), not F31 (QA P13-1).
+    expect(errors(doc).map((x) => x.rule)).toEqual([]);
+    expect(here(doc).filter((x) => x.rule === 'F34' || x.rule === 'F31').map((x) => [x.rule, x.level])).toEqual([['F34', 'warning']]);
   });
 
   it('a block with two ways out is removed as it is: nothing is guessed', () => {

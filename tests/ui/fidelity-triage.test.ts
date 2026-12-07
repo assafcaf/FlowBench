@@ -93,7 +93,7 @@ describe.skipIf(skip !== undefined)('incident triage: parallel questions, copies
     expect(byCopy(1)).toBe(0);
     expect(byCopy(3)).toBe(0);
     expect(byCopy(2)).toBe(3);
-    // each try a loop sent back names the report of the try that failed, by its path, and the fix note by the try that wrote it (engine/1.6, QA P9)
+    // each try a loop sent back names the report of the try that failed, by its path, and the fix note by the try that wrote it (engine/1.11, QA P9)
     const s2 = fixes.filter((p) => p.prompt.includes('s2-cache'));
     expect(s2).toHaveLength(4);
     expect(s2[0]?.prompt).not.toContain('sent this step back');

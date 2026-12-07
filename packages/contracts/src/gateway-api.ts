@@ -1,5 +1,5 @@
 /**
- * The Gateway's API, `gateway/1.8` (docs/engine-service-spec.md §6, ADR-0024): how a person's
+ * The Gateway's API, `gateway/1.10` (docs/engine-service-spec.md §6, ADR-0024): how a person's
  * client (the web app, the CLI, MCP) reaches FlowBench. A person signs in with an access token
  * issued to them and gets a session; every request after that carries the session. The Gateway
  * fills who acts, keeps each person to their own runs, starts a run from a published version,
@@ -15,13 +15,10 @@ import { z } from 'zod';
 import { Binding, EngineCommands, RunPlace, StartRun } from './engine.js';
 import { RepoAt, RunId, RunSummary, type EngineCommandType } from './engine-api.js';
 import { DressOptions } from './compiler.js';
+import { VERSIONS } from './versions.gen.js';
 
-// 1.7: the run command `resumeHalt` (ADR-0051); `retry` stays as its deprecated alias.
-// 1.8: `POST /v1/runs/preflight` and a start's `dress` (ADR-0048, ADR-0056, GW19).
-// 1.9: a run's engine summary names its folder on the engine's disk (ADR-0049 amendment 1).
-// 1.10: a run kept in another engine store says so (`MyRun.elsewhere`), and `GET /v1/runs?only=elsewhere`
-// lists them all with their count (QA P6-4, GW5, Settings › Runs).
-export const GATEWAY_CONTRACT = 'gateway/1.10';
+// The version is worked out from changes/gateway/ (one file per change, ADR-0055 item 7); that folder is its history.
+export const GATEWAY_CONTRACT = VERSIONS.gateway;
 export const GATEWAY_SERVICE = 'gateway';
 
 /** The header a request names its idempotency key in (every POST but sign-in, GW6). */

@@ -8,12 +8,13 @@ import { GatewayClient, type Subscribe } from '@flowbench/gateway-client';
 import { LAUNCH_TOPIC } from '@flowbench/contracts';
 import { onLive } from '../live';
 import { RunsSource, runPath } from '@flowbench/runs-client';
-import type { RunReview } from '@flowbench/run-view';
+import { HALT_UNTRACK, type RunReview } from '@flowbench/run-view';
+import { givenAuthor } from './author';
 import * as talks from './talks';
 
 /* ───────── the server's shapes: one definition, in @flowbench/schema (runs.ts) ───────── */
 
-export type { Tokens, RunState, StepStatus, StepRef, CopyRow, CopyMerge, CopyPass, CopySet, AnswerOption, NeedsItem, RunSummary, Lane, Tally, TranscriptLine, TalkAction, TalkLine, TalkPermission, Talk, RunEvent, LaunchStage, StageState, LaunchStep, LaunchPlan, CarryRow, UpdatePlan, FolderInfo, FolderCommand, FolderInput, FileListing, DeletePlan, RepoClone } from '@flowbench/schema';
+export type { Tokens, RunState, StepStatus, StepRef, CopyRow, CopyMerge, CopyPass, CopySet, AnswerOption, NeedsItem, RunSummary, Lane, Tally, TranscriptLine, TalkAction, TalkLine, TalkPermission, Talk, RunEvent, LaunchAct, LaunchStage, StageState, LaunchStep, LaunchPlan, CarryRow, UpdatePlan, FolderInfo, FolderCommand, FolderInput, FileListing, DeletePlan, RepoClone } from '@flowbench/schema';
 
 /** A step row as the page holds it: the server's, plus what the page works out itself. */
 export type StepRow = WireStepRow & {
@@ -48,7 +49,8 @@ export { ServerError as RunsError } from '../server/http';
 const NO_ANSWER = 'The FlowBench server does not answer. Check that FlowBench is running, then try again.';
 const RUNS_CALL: CallOptions = {
   unreachable: NO_ANSWER,
-  notJson: (status) => (status === 404 || (status >= 200 && status < 300) ? 'This server does not prepare repositories for runs. Open FlowBench where it runs its services.' : `The server answered ${status}.`),
+  // an answer that is not JSON carries no reason: say what came, never a cause guessed from its status (A10)
+  notJson: (status) => `The server answered ${status} without a FlowBench answer: it may not be the server that runs FlowBench's services. Open FlowBench where it runs them.`,
 };
 /** A call to this machine's server (adding a folder). */
 const call = <T>(path: string, init: RequestInit | undefined, fetchFn: Fetch): Promise<T> => serverCall<T>(`${RUNS}${path}`, init, fetchFn, RUNS_CALL);
@@ -124,11 +126,8 @@ export const answerTalkPermission = (_rid: string, tid: string, option: string, 
 /** Proposals (Retry with a note, Send to the run, Resume) were the studio's; the Assistant makes none, so there is nothing to apply. */
 export const applyTalkAction = (_rid: string, _tid: string, _action: string, _f: Fetch = fetch): Promise<void> => Promise.reject(new ServerError('This talk proposes nothing to apply.', 501));
 export const stopTalk = (_rid: string, tid: string, _f: Fetch = fetch): Promise<void> => talks.stopTalk(tid);
-/** A repo row's fix in the Run dialog: `switch` checks out the default branch, `undress` removes the other harness and commits that. */
-export const fixFolder = async (folder: string, action: 'switch' | 'undress' | 'init' | 'commit' | 'stash', f: Fetch = fetch, paths?: string[]): Promise<string> =>
-  (await launchCall<{ text: string }>('/folders/fix', post({ folder, action, ...(paths ? { paths } : {}) }), f)).text;
 /** The dry run (design-2 §1.2 step 4): writes nothing; a failed stage is `plan.ok: false`, not an error. */
-export const planLaunch = async (body: { project: string; workflow: string; version: number; doc: unknown; folder: string; continues?: string; force?: string[]; replace?: string[] }, f: Fetch = fetch): Promise<LaunchPlan> =>
+export const planLaunch = async (body: { project: string; workflow: string; version: number; doc: unknown; folder: string; continues?: string; force?: string[]; replace?: boolean }, f: Fetch = fetch): Promise<LaunchPlan> =>
   (await launchCall<{ plan: LaunchPlan }>('/launch/plan', post(body), f)).plan;
 
 /** What `POST /runs/launch` answered: started, stopped at a stage, or the repo changed (409, a new plan). */
@@ -144,11 +143,12 @@ export async function launch(body: { token: string; inputs: Record<string, strin
   }
   if (!j) throw new ServerError(`The server answered ${r.status}.`, r.status);
   if (r.ok && j.ok !== false && j.rid) return { ok: true, rid: j.rid };
-  return { ok: false, error: j.error ?? j.message ?? (r.status === 409 ? 'The repo changed since you looked. Look again.' : `The server answered ${r.status}.`), ...(j.steps ? { steps: j.steps } : {}), ...(j.plan ? { plan: j.plan } : {}) };
+  return { ok: false, error: j.error ?? j.message ?? `The server answered ${r.status} and gave no reason.`, ...(j.steps ? { steps: j.steps } : {}), ...(j.plan ? { plan: j.plan } : {}) };
 }
 
 /** The answer to an item, as the engine command its kind takes. */
-export const answerItem = (rid: string, body: { item: string; answer: string; comment?: string }, _f: Fetch = fetch): Promise<void> => runsSource().answer(rid, body.item, body.answer, body.comment);
+// taking FlowBench's run files off a branch is a commit by the person (ADR-0049 amendment 2): by the author this browser was given, if any
+export const answerItem = (rid: string, body: { item: string; answer: string; comment?: string }, _f: Fetch = fetch): Promise<void> => runsSource().answer(rid, body.item, body.answer, body.comment, body.answer === HALT_UNTRACK ? givenAuthor() : undefined);
 /** Words for a working agent (the lane's, else the first that works now). */
 export const messageRun = async (rid: string, text: string, _now = false, lane?: string, _f: Fetch = fetch): Promise<'sent' | 'delivered' | 'queued' | 'interrupted'> => {
   await runsSource().message(rid, text, lane);

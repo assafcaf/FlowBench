@@ -9,12 +9,20 @@
  * tries a loop has gone back) is kept here, every list bounded (R5).
  */
 import { isImportedStart, isSkipped, readEngineEvent, checkRunPlan, type EffectInput, type EngineEvent, type InstanceId, type PlanStep, type PlanWf, type RunPlanContract, type ScopeId } from '@flowbench/contracts';
-import { EngineFault, apply as applyCore, childScope, emptyState, haltActions, haltTarget, inFlight, instId, label, parseInst, planStep, type HaltOption, type InstState, type RunState as CoreState } from '@flowbench/engine';
+import { EngineFault, runStatus, apply as applyCore, childScope, emptyState, haltActions, haltTarget, inFlight, instId, label, parseInst, planStep, type HaltOption, type InstState, type RunState as CoreState } from '@flowbench/engine';
 import type { AnswerOption, CopyMerge, CopyPass, CopyRow, CopySet, Lane, NeedsItem, PlanEntry, RunState, RunSummary, RunView, StepRef, StepRow, StepStatus, TranscriptLine } from '@flowbench/schema/runs';
 import { endState } from './end.js';
 import { SHOWN } from './states.js';
 import { LIMIT_NAMES, RunViewFault, VIEW_LIMITS, need, room, type ViewLimits } from './fault.js';
 import { answerLabel, copyLabel, firstLine, itemTitle, outputPaths, short, shown, sumTokens, type RawTokens } from './words.js';
+
+/** A file's content hash by path; null: no such file. */
+type Hashes = Record<string, string | null>;
+/** What an instance's files held before its step and after each try's last turn. */
+interface Held {
+  before?: Hashes;
+  tries: Array<{ attempt: number; after?: Hashes }>;
+}
 
 /** Who reads the view: their answers say "you", everyone else's "elsewhere". */
 export interface RunFoldOptions {
@@ -29,6 +37,8 @@ export interface RunFoldOptions {
  */
 export const HALT_RETRY = 'retry';
 export const HALT_CONTINUE = 'continue';
+/** ADR-0049 amendment 2: take FlowBench's run files off the branch, and go on. */
+export const HALT_UNTRACK = 'untrack';
 export const HALT_ABANDON = 'abandon';
 /** A question's one answer, Answer: the person's words. */
 export const REPLY = 'reply';
@@ -40,7 +50,7 @@ const ABANDONED = 'abandoned';
 /** The engine command a person's answer on the run page becomes (`commandFor`). */
 export type EngineCommandFor =
   | { type: 'answer'; body: { item: string; answer: string; comment?: string } }
-  | { type: 'resumeHalt'; body: { halt: string; action: 'retry' | 'continue'; note?: string } }
+  | { type: 'resumeHalt'; body: { halt: string; action: 'retry' | 'continue' | 'untrack'; note?: string; author?: { name: string; email: string } } }
   | { type: 'abandon'; body: { why: string } };
 
 interface ScopeRec {
@@ -55,6 +65,8 @@ interface InstRec {
   startedAt?: string;
   endedAt?: string;
   line?: string;
+  /** Its try's last turn's stderr (ADR-0051): shown on a halt that follows it; a new try's record has none. */
+  stderr?: string;
 }
 
 interface LaneRec {
@@ -115,6 +127,12 @@ export class RunFold {
   private readonly effectLane = new Map<string, string>();
   /** The files each instance has written so far, as its effects answered (a turn's hashes, a script's stdout and report). */
   private readonly made = new Map<InstanceId, Set<string>>();
+  /**
+   * What an agent step's files held, by instance (ADR-0051 amendment 1): before the step (its first
+   * snapshot), and after each try's last turn, by try. Unchanged content is a fact the row shows,
+   * never a reason to halt.
+   */
+  private readonly held = new Map<InstanceId, Held>();
   private readonly items = new Map<string, ItemRec>();
   /** The latest halt item of each instance (its id is the engine's halt id). */
   private readonly haltOf = new Map<InstanceId, string>();
@@ -127,6 +145,8 @@ export class RunFold {
   private readonly mergeAsked = new Map<string, string>();
   /** The copy each worktree branch was made for (branch → copy id). */
   private readonly branchCopy = new Map<string, string>();
+  /** The commits people made of what the run left, oldest first (ADR-0048 item 6). */
+  private readonly committedBy: Array<{ commit?: string; by?: string; message: string; at: string }> = [];
   /** The merges of each copy's work into the run's branch (copy id → merges, in order). */
   private readonly merges = new Map<string, CopyMerge[]>();
   private passCount = 0;
@@ -230,6 +250,7 @@ export class RunFold {
       }
       case 'InstanceReady': {
         this.putInst(e.inst, { startedAt: e.at, ...(e.line !== undefined ? { line: e.line } : {}) });
+        this.newTry(e.inst, e.attempt);
         this.rejected.delete(e.inst);
         this.jumpedFrom.delete(e.inst);
         const p = parseInst(e.inst);
@@ -276,6 +297,7 @@ export class RunFold {
         if (lane) lane.lastAt = e.at;
         const st = need(this.core.insts.get(e.inst), `The halted step ${e.inst}`);
         const h = need(st.halt, `The halt of ${e.inst}`);
+        const said = this.insts.get(e.inst)?.stderr;
         const ways = haltActions(this.core, st);
         this.haltWays.set(h.id, ways);
         this.putItem(h.id, e, {
@@ -288,6 +310,8 @@ export class RunFold {
           step: this.stepName(e.inst),
           asks: 'the run',
           question: e.why,
+          // what the agent said on its way out, when a turn of this try left words on stderr (ADR-0051)
+          ...(said !== undefined ? { stderr: said } : {}),
           answers: [...ways.map((w) => this.wayOn(st, w)), { id: HALT_ABANDON, label: 'Abandon…', needsComment: true, consequence: 'Ends the run for good' }],
           show: [],
           since: e.at,
@@ -302,8 +326,9 @@ export class RunFold {
         const it = h !== undefined ? this.items.get(h) : undefined;
         const action = e.type === 'HaltResumed' ? e.action : HALT_RETRY;
         const label = it?.item.answers.find((a) => a.id === action)?.label ?? 'Retry';
-        if (it && !it.answered) it.answered = { answer: action, label, ...(e.note !== undefined ? { comment: e.note } : {}), at: e.at, by: 'elsewhere' };
-        this.milestone(e.at, action === HALT_CONTINUE ? 'continue' : 'retry', e.inst, e.note !== undefined ? [e.note] : []);
+        // the person who resumed it reads it as theirs; a 1.0 RetryPressed or a 1.2 HaltResumed names nobody
+        if (it && !it.answered) it.answered = { answer: action, label, ...(e.note !== undefined ? { comment: e.note } : {}), at: e.at, by: this.byOf(e.type === 'HaltResumed' ? e.by : undefined) };
+        this.milestone(e.at, action === HALT_CONTINUE || action === HALT_UNTRACK ? 'continue' : 'retry', e.inst, action === HALT_UNTRACK && e.type === 'HaltResumed' && e.commit !== undefined ? [`Removed FlowBench's run files from the branch in ${e.commit.slice(0, 7)}`] : e.note !== undefined ? [e.note] : []);
         break;
       }
       case 'LoopWentBack': {
@@ -324,6 +349,7 @@ export class RunFold {
         break;
       case 'EffectDone':
         this.closeCalls(e.at, e.id);
+        this.keepStderr(e.id, e.result);
         if (live) this.effectDone(e);
         break;
       case 'EffectFailed':
@@ -368,6 +394,15 @@ export class RunFold {
         this.endedAt ??= e.at;
         this.push({ at: e.at, kind: 'notice', text: `The engine stopped the run on a fault: ${e.why}` });
         break;
+      case 'WorkCommitted': {
+        // a person's commit of an ended run's work: a fact about its branch; the run stays as it ended
+        const sha = e.work.commit !== undefined ? ` ${e.work.commit.slice(0, 7)}` : '';
+        const who = e.by !== undefined ? ` by ${e.by}` : '';
+        this.push({ at: e.at, kind: 'milestone', text: e.work.commit !== undefined ? `Committed${sha}${who}: "${e.message}"` : `Nothing to commit${who}: the files were committed already`, verb: 'commit', fields: [e.message], ok: true });
+        room(this.committedBy.length, this.limits.events, 'The commits of the run');
+        this.committedBy.push({ ...(e.work.commit !== undefined ? { commit: e.work.commit } : {}), ...(e.by !== undefined ? { by: e.by } : {}), message: e.message, at: e.at });
+        break;
+      }
       case 'EffectStarted':
       case 'WaitingForSlot':
       case 'SlotTaken':
@@ -481,9 +516,19 @@ export class RunFold {
   private effectDone(e: Extract<EngineEvent, { type: 'EffectDone' }>): void {
     const r = e.result;
     this.wrote(e.id, r);
+    this.keepHeld(e.id, r);
     if (r.kind === 'commit') {
       const ef = this.core.effects.get(e.id);
       if (ef?.input.kind === 'commit') this.push({ at: e.at, kind: 'milestone', text: `commit "${ef.input.message}"`, verb: 'commit', fields: [ef.input.message], ok: true });
+    }
+    if (r.kind === 'work') {
+      // a person's commit of what the run left: theirs in the log, in their words (ADR-0048 item 6)
+      const ef = this.core.effects.get(e.id);
+      const c = ef?.input.kind === 'work' ? ef.input.commit : undefined;
+      if (c) {
+        this.push({ at: e.at, kind: 'milestone', text: `commit "${c.message}"${c.by !== undefined ? ` by ${c.by}` : ''}`, verb: 'commit', fields: [c.message], ok: true });
+        this.committedBy.push({ ...(r.commit !== undefined ? { commit: r.commit } : {}), ...(c.by !== undefined ? { by: c.by } : {}), message: c.message, at: e.at });
+      }
     }
     if (r.kind === 'integrate') {
       const ef = this.core.effects.get(e.id);
@@ -544,6 +589,67 @@ export class RunFold {
       }
       if (!ok) return;
     }
+  }
+
+  /** A turn's stderr, kept on its instance's record for this try (the last turn's wins); a new try's record starts without it. */
+  private keepStderr(id: string, r: Extract<EngineEvent, { type: 'EffectDone' }>['result']): void {
+    const input = this.core.effects.get(id)?.input;
+    if (input?.kind !== 'turn' || r.kind !== 'turn') return;
+    // a turn runs only in a try that InstanceReady opened, so its record is there
+    const rec = need(this.insts.get(input.inst), `The instance ${input.inst} of a turn`);
+    if (r.stderr === undefined) delete rec.stderr;
+    else rec.stderr = r.stderr;
+  }
+
+  private heldBy(inst: InstanceId): Held {
+    let h = this.held.get(inst);
+    if (!h) {
+      room(this.held.size, this.limits.places, 'The instances whose files the view compares');
+      this.held.set(inst, (h = { tries: [] }));
+    }
+    return h;
+  }
+
+  private newTry(inst: InstanceId, attempt: number): void {
+    const h = this.heldBy(inst);
+    room(h.tries.length, this.limits.lanes, `The tries of ${inst}`);
+    h.tries.push({ attempt });
+  }
+
+  /** What the files held before the step (its first snapshot) and after each try's last turn. */
+  private keepHeld(id: string, r: Extract<EngineEvent, { type: 'EffectDone' }>['result']): void {
+    const input = this.core.effects.get(id)?.input;
+    if (input?.kind === 'snapshot' && r.kind === 'snapshot') {
+      const h = this.heldBy(input.inst);
+      h.before ??= { ...r.hashes };
+    }
+    if (input?.kind === 'turn' && r.kind === 'turn') {
+      // a turn runs only in a try that InstanceReady opened
+      const t = need(this.held.get(input.inst)?.tries.at(-1), `The try of ${input.inst} a turn ran in`);
+      t.after = { ...r.hashes };
+    }
+  }
+
+  /**
+   * The outputs whose content the last try left as it was: since before the step (no `since`), or
+   * since the earliest try in an unbroken run of tries that left it the same.
+   */
+  private unchangedOf(inst: InstanceId, outs: readonly string[]): Array<{ path: string; since?: number }> {
+    const h = this.held.get(inst);
+    const done = h ? h.tries.filter((t) => t.after !== undefined) : [];
+    const last = done.at(-1);
+    if (!h || !last) return [];
+    const found: Array<{ path: string; since?: number }> = [];
+    for (const path of outs) {
+      const now = last.after?.[path] ?? null;
+      if (now === null) continue;
+      let i = done.length - 1;
+      while (i > 0 && (done[i - 1]?.after?.[path] ?? null) === now) i--;
+      const first = done[i];
+      if (i === 0 && (h.before?.[path] ?? null) === now) found.push({ path });
+      else if (first && first !== last) found.push({ path, since: first.attempt });
+    }
+    return found;
   }
 
   private wrote(id: string, r: Extract<EngineEvent, { type: 'EffectDone' }>['result']): void {
@@ -764,6 +870,7 @@ export class RunFold {
   private wayOn(st: InstState, w: HaltOption): AnswerOption {
     const h = need(st.halt, `The halt of ${st.id}`);
     const step = this.stepName(st.id);
+    if (w.action === HALT_UNTRACK) return { id: HALT_UNTRACK, label: 'Remove them from the branch and continue', consequence: `Commits their removal from ${h.tracked?.branch ?? "the run's branch"} as you (the files stay on disk), then ${step} goes on` };
     const note = w.note === 'required' ? { needsComment: true } : w.note === 'optional' ? { takesNote: true as const } : {};
     if (w.action === HALT_CONTINUE) {
       const p = planStep(this.core, st.id);
@@ -852,13 +959,15 @@ export class RunFold {
    * comment as its note), its Abandon is `abandon` (the comment as why). Undefined for an item the
    * run never had, an answer the item does not offer, or an Abandon with no reason.
    */
-  commandFor(itemId: string, answerId: string, comment?: string): EngineCommandFor | undefined {
+  commandFor(itemId: string, answerId: string, comment?: string, author?: { name: string; email: string }): EngineCommandFor | undefined {
     this.check();
     const it = this.items.get(itemId);
     if (!it) return undefined;
     const said = comment !== undefined ? { comment } : {};
     switch (it.item.kind) {
       case 'halt':
+        // the person's commit that takes the run files off the branch: by them, as their repository or they name them
+        if (answerId === HALT_UNTRACK) return this.haltWays.get(itemId)?.some((w) => w.action === HALT_UNTRACK) === true ? { type: 'resumeHalt', body: { halt: itemId, action: HALT_UNTRACK, ...(author !== undefined ? { author } : {}) } } : undefined;
         if (answerId === HALT_RETRY || answerId === HALT_CONTINUE) {
           // the same rule the engine holds: a way that takes no note gets none, one that needs a note has one
           const way = this.haltWays.get(itemId)?.find((w) => w.action === answerId);
@@ -918,13 +1027,20 @@ export class RunFold {
     const root = this.wf(this.core.workflow);
     const open = items.filter((x) => x.open);
     const halt = open.find((x) => x.item.kind === 'halt');
-    let state: RunState;
-    if (this.core.faulted !== undefined) state = 'failed';
-    else if (this.core.ended?.result === ABANDONED) state = 'abandoned';
-    else if (this.core.ended) state = endState(this.core.ended.result);
-    else if (this.core.stopped) state = 'stopped';
-    else if (open.length) state = 'needs-you';
-    else state = 'running';
+    // the engine's own status, worked out where the engine API works it out (QA P11-1); the page's words follow from it
+    const status = runStatus(this.core);
+    const state: RunState =
+      status === 'faulted'
+        ? 'failed'
+        : status === 'ended'
+          ? this.core.ended?.result === ABANDONED
+            ? 'abandoned'
+            : endState(this.core.ended?.result ?? '')
+          : status === 'stopped'
+            ? 'stopped'
+            : open.length
+              ? 'needs-you'
+              : 'running';
     const finished = state === 'done' || state === 'failed' || state === 'cancelled' || state === 'abandoned';
     const note = this.core.faulted ?? (state === 'abandoned' ? this.core.ended?.why : undefined) ?? (finished ? undefined : halt?.item.question);
     const current = finished ? undefined : steps.find((s) => s.status === 'start')?.name;
@@ -942,6 +1058,7 @@ export class RunFold {
       workflow: root.name,
       ...(place ? { branch: place.branch } : {}),
       state,
+      engineStatus: status,
       ...(current !== undefined ? { current } : {}),
       ...(note !== undefined ? { note } : {}),
       startedAt: started.at,
@@ -955,6 +1072,7 @@ export class RunFold {
       ...(title !== undefined ? { title } : {}),
       ...(this.core.restartOf !== undefined ? { restartOf: this.core.restartOf } : {}),
       ...(this.core.continues !== undefined ? { continues: this.core.continues.run } : {}),
+      ...(finished ? this.uncommitted() : {}),
       driver: 'engine',
     };
   }
@@ -968,6 +1086,21 @@ export class RunFold {
     }
     out.sort((a, b) => Number(b.open) - Number(a.open) || b.item.since.localeCompare(a.item.since) || b.seq - a.seq);
     return out.map(({ item, open }) => ({ item, open }));
+  }
+
+  /**
+   * What the engine's last reading of the checkout found uncommitted (ADR-0048 item 6), the author
+   * a commit would take from the repository's own settings, and the last commit a person made of
+   * it. A commit asked as an effect (logs before engine/1.9) that is not done yet is `committing`.
+   */
+  private uncommitted(): Pick<RunSummary, 'uncommitted' | 'committed'> {
+    const read = this.core.work;
+    const facts = this.committedBy;
+    const committed = facts.at(-1);
+    const out: Pick<RunSummary, 'uncommitted' | 'committed'> = committed !== undefined ? { committed: { ...committed } } : {};
+    if (read === undefined || read.dirty === 0) return out;
+    const committing = [...this.core.effects.values()].some((e) => e.input.kind === 'work' && e.input.commit !== undefined && e.result === undefined && e.error === undefined && !e.abandoned);
+    return { ...out, uncommitted: { n: read.dirty, files: [...(read.files ?? [])], ...(read.author !== undefined ? { author: { ...read.author } } : {}), ...(committing ? { committing: true as const } : {}) } };
   }
 
   /** Oldest first. */
@@ -1071,6 +1204,7 @@ export class RunFold {
     const outs = outputPaths(outputs, { run: this.core.runId, ...(n !== undefined ? { item: n } : {}), ...(copy !== undefined ? { copy } : {}) });
     const wrote = this.made.get(inst);
     const made = wrote ? outs.filter((o) => wrote.has(o)) : [];
+    const same = this.unchangedOf(inst, made);
     return {
       key,
       name: p.name,
@@ -1084,6 +1218,7 @@ export class RunFold {
       ...(st?.answer ? { gate: { decision: st.answer.answer, ...(st.answer.comment !== undefined ? { comment: st.answer.comment } : {}) } } : {}),
       ...(outs.length ? { outputs: outs } : {}),
       ...(made.length ? { made } : {}),
+      ...(same.length ? { unchanged: same } : {}),
     };
   }
 

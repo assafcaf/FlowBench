@@ -15,7 +15,7 @@ const s = useSuite('nested', {
     rules: [
       { match: 'List exactly three', turns: [{ write: 'outputs', text: '- red\n- blue\n' }] },
       { match: 'Write a short note', turns: [{ write: 'outputs', text: 'Draft\n', usage: { inputTokens: 100, outputTokens: 10 } }] },
-      // the polish loop: the second try is told the check sent it back, naming its report by path (engine/1.6)
+      // the polish loop: the second try is told the check sent it back, naming its report by path (engine/1.11)
       { match: 'sent this step back', turns: [{ write: 'outputs', text: 'One. Two. Three.\n', usage: { inputTokens: 200, outputTokens: 20 } }] },
       { match: 'Edit the draft note', turns: [{ write: 'outputs', text: 'Still a draft\n', usage: { inputTokens: 150, outputTokens: 15 } }] },
     ],

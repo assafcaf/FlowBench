@@ -88,6 +88,29 @@ const put = (path: string, text: string): void => {
   compose(['exec', '-T', '-u', 'node', 'engine', 'sh', '-c', 'mkdir -p "$(dirname "$1")" && cat > "$1"', 'put', path], text);
 };
 
+/** ACP's `authRequired` code (agent-acp AUTH_REQUIRED_CODE). */
+const AUTH_REQUIRED_CODE = -32000;
+/** Starts codex-acp, initializes it, asks for a session in /tmp, and prints the error code it answers (or "ok"). Raw ACP, no FlowBench code. */
+const ACP_NEW_SESSION = `
+const { spawn } = require('node:child_process');
+const p = spawn('codex-acp', [], { stdio: ['pipe', 'pipe', 'ignore'] });
+let buf = '';
+const send = (id, method, params) => p.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\\n');
+const end = (out) => { console.log(out); p.kill(); process.exit(0); };
+p.on('exit', (code) => end('codex-acp exited ' + String(code)));
+setTimeout(() => end('no answer'), 60000).unref();
+p.stdout.on('data', (d) => {
+  buf += d;
+  for (let i = buf.indexOf('\\n'); i >= 0; i = buf.indexOf('\\n')) {
+    const m = JSON.parse(buf.slice(0, i));
+    buf = buf.slice(i + 1);
+    if (m.id === 1) send(2, 'session/new', { cwd: '/tmp', mcpServers: [] });
+    if (m.id === 2) end(m.error ? String(m.error.code) : 'ok');
+  }
+});
+send(1, 'initialize', { protocolVersion: 1, clientCapabilities: {} });
+`;
+
 const CODEX_CONFIG = `model = "fake-model"
 model_provider = "fake"
 [model_providers.fake]
@@ -174,6 +197,17 @@ async function dialog(method: 'GET' | 'POST', route: string, body?: unknown): Pr
   return { status: r.status, json: (await r.json()) as Record<string, unknown> };
 }
 
+/** Run inside the engine container: the effective uid of each `node` process running the engine's bundle. */
+const FIND_ENGINE = `
+const fs = require('node:fs');
+for (const pid of fs.readdirSync('/proc').filter((d) => /^[0-9]+$/.test(d))) {
+  let argv, status;
+  try { argv = fs.readFileSync('/proc/' + pid + '/cmdline', 'utf8').split('\\0'); status = fs.readFileSync('/proc/' + pid + '/status', 'utf8'); } catch { continue; }
+  if (!/(^|\\/)node$/.test(argv[0] ?? '') || !(argv[1] ?? '').endsWith('stack/dist/engine.mjs')) continue;
+  const uid = /^Uid:\\s+\\d+\\s+(\\d+)/m.exec(status);
+  if (uid) console.log(uid[1]);
+}`;
+
 /** One logged request to the fake model. */
 type Sent = { url: string; body: { model?: string; tools?: Array<{ name?: string; function?: { name?: string } }> } | null };
 
@@ -182,6 +216,33 @@ async function main(): Promise<void> {
     step('2. docker compose up --build --wait; the agents pointed at the fake model');
     compose(['up', '-d', '--build', '--wait', '--wait-timeout', '600']);
     check(true, 'every service is healthy (the engine found codex-acp and pi-acp)');
+
+    step('2a. the tool-server launchers run as the user the engine became (AC22)');
+    // the engine starts as root and drops to its user in-process (ADR-0054): read that user from the
+    // running engine process, a `node` whose script is the engine's bundle (compose's init, pid 1,
+    // names the same script but stays root), not from the image, and run each launcher as it
+    const uids = [...new Set(compose(['exec', '-T', 'engine', 'node', '-e', FIND_ENGINE]).split('\n').map((l) => l.trim()).filter((l) => l !== ''))];
+    check(uids.length === 1, `one user runs the engine process (${uids.join(', ') || 'none found'})`);
+    const uid = uids[0] ?? '';
+    check(/^[1-9][0-9]*$/.test(uid), `the engine runs as a user that is not root (uid ${uid})`);
+    for (const launcher of ['uvx', 'npx']) {
+      const version = compose(['exec', '-T', '-u', uid, 'engine', launcher, '--version']).trim();
+      check(version.length > 0, `${launcher} --version runs as uid ${uid} (${version})`);
+    }
+
+    step('2b. Codex signs in with the key in .env, as docs/docker.md says (AC21)');
+    // the premise, in the image's own codex-acp: a set key signs nothing in until the client asks
+    const bare = compose(['exec', '-T', '-u', 'node', '-e', 'CODEX_HOME=/tmp/codex-bare', 'engine', 'sh', '-c', 'mkdir -p "$CODEX_HOME" && exec env -u OPENAI_API_KEY -u CODEX_API_KEY node -e "$1"', 'bare', ACP_NEW_SESSION]).trim();
+    check(bare === String(AUTH_REQUIRED_CODE), `without a key, Codex refuses a session for want of a sign-in (${bare})`);
+    const c0 = await signedIn();
+    const kept = await c0.engineReadiness({});
+    const codexKept = kept.ok ? kept.value.harnesses.find((h) => h.harness === 'codex') : undefined;
+    check(codexKept?.signIn === 'signed-in' && codexKept.signedInWith?.join() === 'OPENAI_API_KEY', `Settings › Runs says Codex is signed in with OPENAI_API_KEY (${JSON.stringify(kept.ok ? codexKept : kept.error)})`);
+    const auth = compose(['exec', '-T', '-u', 'node', 'engine', 'cat', '/home/node/.codex/auth.json']);
+    check(auth.includes('"apikey"'), 'that check signed Codex in the way a turn would, kept in codex-home');
+    const fresh = await c0.engineReadiness({ fresh: true });
+    const codexFresh = fresh.ok ? fresh.value.harnesses.find((h) => h.harness === 'codex') : undefined;
+    check(codexFresh?.signIn === 'signed-in', `checked again, Codex is signed in (${JSON.stringify(fresh.ok ? codexFresh : fresh.error)})`);
     put('/home/node/.codex/config.toml', CODEX_CONFIG);
     put('/home/node/.pi/agent/models.json', JSON.stringify(PI_MODELS));
     put('/home/node/.pi/agent/settings.json', JSON.stringify(PI_SETTINGS));

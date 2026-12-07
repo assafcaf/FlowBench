@@ -10,9 +10,10 @@
 import { existsSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { dirname, join } from 'node:path';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { DRESS_BASE_DIRS, DRESS_STATE_PATHS, RUN_LAYOUT, checkEvent, factsOfServer, fail, machineGaps, ok, type Binding, type EngineEventBody, type MachineDemand, type Probe, type RepoRead, type RepoReadAnswer, type Result, type RunLayout, type RunPlace as RunPin, type RunPlanContract, type StartDress, type StartRun } from '@flowbench/contracts';
-import { factsOf, harnessOf, type ServerDefs } from '@flowbench/agent-acp';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { DRESS_BASE_DIRS, DRESS_STATE_PATHS, RUN_LAYOUT, checkEvent, factsOfServer, fail, machineGaps, ok, type Binding, type EngineEventBody, type MachineDemand, type PlanServer, type Probe, type RepoRead, type RepoReadAnswer, type Result, type RunLayout, type RunPlace as RunPin, type RunPlanContract, type StartDress, type StartRun, type Build } from '@flowbench/contracts';
+import { asPlanServer, harnessOf, type ServerDefs } from '@flowbench/agent-acp';
 import { fingerprint, repoFolder, urlOf } from '@flowbench/service-node';
 import type { Workers } from '@flowbench/engine';
 import { SqliteLogStore, cloneIn, commitIn, readAt, dropMirror, makeRunPlace, mirrorBranch, nodeWorkers, removeRunPlace, runFolder, runPlaceIn, syncClone, type DressEffect, type MachineTools, type TurnRunner } from '@flowbench/engine-node';
@@ -30,7 +31,7 @@ const ADD_IT = 'Add it from the Run dialog, put it in the repositories folder (F
 
 export interface EngineDeps {
   /** The commit this process's image was built from (`FLOWBENCH_COMMIT`), named in `/readyz`. */
-  build?: string;
+  build?: () => Build;
   /** Runs agent turns. It reads the secret values of its call from `calls`. */
   runner: (calls: CallSecrets) => TurnRunner;
   /** Whether the runner can start an agent now (the `runner` readiness check). */
@@ -62,6 +63,26 @@ export interface RunningEngine {
 }
 
 const HOUR = 60 * 60 * 1000;
+
+/**
+ * Keeps a run's harness file (ADR-0056). It is named by the hash of its text, so it is written once:
+ * one that exists is never written again (the runs of one version share it, and a rewrite in place
+ * once gave a run's reader an empty file: "Unexpected end of JSON input"). The first write goes to
+ * another name and is renamed into place; a rename that loses to a racing first write (EPERM or
+ * EEXIST on Windows, where the file is held open) is that write, once the file is there.
+ */
+export async function keepWhole(file: string, text: string, move: (from: string, to: string) => Promise<void> = rename): Promise<void> {
+  if (existsSync(file)) return;
+  await mkdir(dirname(file), { recursive: true });
+  const tmp = `${file}.${String(process.pid)}.${randomUUID()}.tmp`;
+  await writeFile(tmp, text);
+  try {
+    await move(tmp, file);
+  } catch (e) {
+    await rm(tmp, { force: true });
+    if (!existsSync(file)) throw e;
+  }
+}
 
 export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<RunningEngine> {
   // a run's own folder (ADR-0022): its files, its checkout and its worktrees
@@ -96,8 +117,10 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
   const startProblems = async (repo: string, plan: RunPlanContract, bindings: readonly Binding[]): Promise<string[]> => {
     if (repoOf(repo) === undefined) return [`This engine has no clone of the repository "${repo}". ${ADD_IT}`];
     // ADR-0046: the machine checked now for what this run asks, by the one function every screen uses
-    const { demand, undefinedServers } = runDemand(plan, bindings, cfg.servers, harnessOf(cfg.agent));
-    const ready = await machine.readiness({ harnesses: [...demand.harnesses], secrets: demand.servers.flatMap((x) => [...x.secrets]), programs: demand.servers.flatMap((x) => (x.program === undefined ? [] : [x.program])) });
+    const { demand, undefinedServers, defs } = runDemand(plan, bindings, cfg.servers, harnessOf(cfg.agent));
+    // P7-3: each server checked as a step would be given it, unless a check young enough is kept
+    const tools = [...defs].map(([server, def]) => ({ server, def }));
+    const ready = await machine.readiness({ harnesses: [...demand.harnesses], secrets: demand.servers.flatMap((x) => [...x.secrets]), programs: demand.servers.flatMap((x) => (x.program === undefined ? [] : [x.program])), tools: { servers: tools, check: 'due' } });
     return [...undefinedServers, ...machineGaps(demand, ready).filter((g) => g.level === 'error').map((g) => g.message)];
   };
 
@@ -160,8 +183,7 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
     // a new run: its folder in the layout it records (ADR-0049 amendment 1)
     const dir = runDir(runId, RUN_LAYOUT);
     try {
-      await mkdir(dirname(overlayFile(hash)), { recursive: true });
-      await writeFile(overlayFile(hash), JSON.stringify(dress.effects));
+      await keepWhole(overlayFile(hash), JSON.stringify(dress.effects));
       // a start cut short before its log was written left a folder and a branch: they go, and it is made again
       await removeRunPlace(clone, dir, [branch]);
       await makeRunPlace(clone, dir, runId, { base: start.place.base, branch, layout: RUN_LAYOUT, overlay: dress.effects });
@@ -187,7 +209,7 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
         const ours = overlay !== undefined;
         const clone = ours ? cloneIn(cfg.dataDir, pin.repo) : source;
         const place = await makeRunPlace(clone, runDir(runId, layout), runId, { base: pin.base, branch: pin.branch, layout, overlay });
-        const mirror = ours ? () => mirrorBranch(clone, source, pin.branch) : undefined;
+        const mirror = ours ? () => mirrorBranch(clone, source, pin.branch, undefined, pin.base) : undefined;
         return guarded(nodeWorkers({ place, runner, tools: d.tools, ...(mirror !== undefined ? { mirror } : {}) }), { turnDeadlineMs: cfg.turnDeadlineMs, effectDeadlineMs: cfg.effectDeadlineMs, secrets, calls });
       })());
     return {
@@ -257,7 +279,8 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
 
   // ADR-0046 §4: the machine is checked when the engine starts; screens and admit read it from here on
   machine.readiness({ fresh: true }).catch((e: unknown) => {
-    d.report('the first readiness check', e);
+    // a check the engine's own stop ended is no news
+    if (!machine.closed()) d.report('the first readiness check', e);
   });
   const agent = () => Promise.resolve({ target: harnessOf(cfg.agent), harnesses: [...machine.agents().keys()] });
   const server: Server = createServer(engineApi({ host, hub, idempotent, read: readRepo, check: (c) => startProblems(c.repo, c.plan, c.bindings), filesOf: async (runId) => {
@@ -302,6 +325,8 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
         server.closeAllConnections();
         await stopped;
         await host.close();
+        // its checks in flight end with it: an agent that does not answer must not keep the engine alive
+        machine.close();
         commands.close();
         store.close();
       })()),
@@ -313,21 +338,23 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
  * (the default agent's for a step that names none), and each bound server with the harnesses of
  * the steps that need it.
  */
-export function runDemand(plan: RunPlanContract, bindings: ReadonlyArray<{ capability: string; servers: readonly string[] }>, defs: ServerDefs, defaultHarness: string): { demand: MachineDemand; undefinedServers: string[] } {
+export function runDemand(plan: RunPlanContract, bindings: ReadonlyArray<{ capability: string; servers: readonly string[] }>, defs: ServerDefs, defaultHarness: string): { demand: MachineDemand; undefinedServers: string[]; defs: Map<string, PlanServer> } {
   const agents = Object.values(plan.workflows).flatMap((w) => Object.values(w.steps)).flatMap((st) => (st.kind === 'agent' ? [st] : []));
   const harnessOfStep = (st: (typeof agents)[number]): string => st.harness ?? defaultHarness;
   const harnesses = [...new Set(agents.map(harnessOfStep))];
   const servers: Array<MachineDemand['servers'][number]> = [];
   const undefinedServers: string[] = [];
+  const used = new Map<string, PlanServer>();
   // ADR-0047: a server is the plan's pinned definition, unless this machine overrides it by name
   const one = (server: string, usedBy: string, on: readonly string[]) => {
     const own = defs[server];
-    const pinned = plan.servers?.[server];
-    const f = own !== undefined ? factsOf(server, own) : pinned !== undefined ? factsOfServer(server, pinned) : undefined;
-    if (f === undefined) {
+    const def = own !== undefined ? asPlanServer(own) : plan.servers?.[server];
+    if (def === undefined) {
       undefinedServers.push(`${usedBy.charAt(0).toUpperCase()}${usedBy.slice(1)} is the tool server "${server}", and neither the workflow version nor this machine defines it. Publish the version again, or add "${server}" to FLOWBENCH_ENGINE_SERVERS.`);
       return;
     }
+    used.set(server, def);
+    const f = factsOfServer(server, def);
     servers.push({ server, usedBy, transport: f.transport, harnesses: [...on], secrets: f.secrets, ...(f.program !== undefined ? { program: f.program } : {}) });
   };
   for (const b of bindings) {
@@ -338,7 +365,7 @@ export function runDemand(plan: RunPlanContract, bindings: ReadonlyArray<{ capab
   const own = new Map<string, Set<string>>();
   for (const st of agents) for (const server of st.servers ?? []) own.set(server, (own.get(server) ?? new Set()).add(harnessOfStep(st)));
   for (const [server, on] of own) one(server, `a plugin of the run's agents`, [...on]);
-  return { demand: { harnesses, servers }, undefinedServers };
+  return { demand: { harnesses, servers }, undefinedServers, defs: used };
 }
 
 /** What a thrown value says. */

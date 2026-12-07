@@ -59,7 +59,7 @@ const Brief = z.strictObject({
    */
   question: z.string().min(1).optional(),
   /**
-   * engine/1.6 (QA P9): what a try a loop sent back is told, by the loop's key (`PlanLoop.key`). The
+   * engine/1.11 (QA P9): what a try a loop sent back is told, by the loop's key (`PlanLoop.key`). The
    * compiler writes it from the plan: the artifact the loop's edge carries, by its path for the try
    * that sent it back (`{back}`), and the step's own outputs with the try that last wrote each
    * (`{wrote:<i>}`, i an index of `outputs`). The engine adds it after the brief on the first turn of
@@ -298,13 +298,13 @@ function nesting(plan: RunPlanContract, root: string): string[] {
  * - `{param:<name>}`: a repository value. Only in an agent brief's text, naming a declared param.
  * - `{n}`: a copy's number in a gather template, filled by the worker that merges.
  * - `{back}`: the try of the step that sent a loop back; `{wrote:<i>}`: the try that last wrote the
- *   brief's output i. Only in an agent brief's `again` (engine/1.6), for a loop the plan has.
+ *   brief's output i. Only in an agent brief's `again` (engine/1.11), for a loop the plan has.
  *
  * A path field (everything but the brief's text) holds no other `{…}`. The brief's text is prose
  * written by people, so only the names above are placeholders there.
  */
 export const PLACEHOLDER = /\{(run|item|line|copy|attempt|n|param:[A-Za-z0-9_-]+)\}/g;
-/** The placeholders of a brief's `again` (engine/1.6): the brief's own, `{back}`, and `{wrote:<i>}`. */
+/** The placeholders of a brief's `again` (engine/1.11): the brief's own, `{back}`, and `{wrote:<i>}`. */
 export const AGAIN_PLACEHOLDER = /\{(run|item|line|copy|attempt|back|wrote:[0-9]+|param:[A-Za-z0-9_-]+)\}/g;
 const ANY_BRACES = /\{[^{}\s]*\}/g;
 

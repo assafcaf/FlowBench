@@ -16,8 +16,8 @@ import type { Slug, WorkflowFile } from '@flowbench/schema';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import { useStore } from 'zustand';
 import { editor, type Draft, type EditorState } from './editor';
-import { changeSummary, exampleDoc, layoutOnly, type SavedVersion } from './persist';
-import { newWorkflow } from '@flowbench/core';
+import { changeSummary, exampleDoc, layoutOnly, type SavedVersion, type Verdict } from './persist';
+import { adoptDerived, newWorkflow } from '@flowbench/core';
 import { newLayout, slugify } from './ops';
 import { projectNameKey } from '@flowbench/contracts';
 import { versions } from './versions';
@@ -26,7 +26,6 @@ import { fromDoc, registryClient, RegistryError, type RegistryClient } from '../
 import { importLegacy, type ImportReport, type KeyStore } from '../registry/legacy';
 import { KEYS, readText, writeText } from '../storage';
 import { versionWord } from '../ui/stateWords';
-import { notRunnableReason } from '../validate/diagnostics';
 
 export interface ProjectMeta {
   id: string;
@@ -97,12 +96,20 @@ export async function readVersionDoc(project: string, version: number): Promise<
   return fromDoc((await client.getVersion(project, version)).doc);
 }
 
+/** A version's verdict as the Registry keeps it: a runnable one's entries come from its plan. */
+async function verdictOf(id: string, version: number, runnable: boolean, problems: readonly { message: string }[]): Promise<Verdict> {
+  if (!runnable) return { runnable: false, problems: [...problems] };
+  const p = await client.getPlan(id, version);
+  return { runnable: true, entries: p.plan.entries.map((e) => e.workflow) };
+}
+
 async function readVersions(id: string): Promise<SavedVersion[]> {
   const heads = await client.listVersions(id);
   return Promise.all(
     heads.map(async (h) => {
       const v = await client.getVersion(id, h.version);
-      return { id: `${id}@v${h.version}`, n: h.version, at: Date.parse(h.publishedAt), note: h.note, hash: h.hash, doc: fromDoc(v.doc) };
+      const verdict = await verdictOf(id, h.version, v.runnable, v.problems);
+      return { id: `${id}@v${h.version}`, n: h.version, at: Date.parse(h.publishedAt), note: h.note, hash: h.hash, doc: fromDoc(v.doc), verdict };
     }),
   );
 }
@@ -128,9 +135,18 @@ export async function refreshProjects(): Promise<void> {
   });
 }
 
-/** Make a project named `name` as typed; the Registry makes its id (ADR-0052). */
+/**
+ * Make a project named `name` as typed; the Registry makes its id (ADR-0052). This is where a
+ * document enters the Registry from the app, so it is the one place a file saved in an older
+ * format is upgraded (ADR-0052's derived names and ports), and v1's note says so (QA P13-4).
+ * Opening a document in the editor never changes it.
+ */
 async function makeProject(name: string, doc: WorkflowFile): Promise<string> {
-  return (await client.createProject(undefined, name.trim(), doc, 'Starting point')).project;
+  const upgraded = structuredClone(doc);
+  const r = adoptDerived(upgraded);
+  const dropped = r.names + r.ports;
+  const note = dropped ? `Starting point. Upgraded to the current format: ${String(r.names)} block name${r.names === 1 ? '' : 's'} and ${String(r.ports)} port list${r.ports === 1 ? '' : 's'} the app now works out were dropped.` : 'Starting point';
+  return (await client.createProject(undefined, name.trim(), dropped ? upgraded : doc, note)).project;
 }
 
 /** The free name the Registry suggests when a name is in use (G17), if that is why it refused. */
@@ -140,15 +156,15 @@ export function suggestedName(e: unknown): string | undefined {
   return typeof s === 'string' ? s : undefined;
 }
 
-/** Why a rename was refused, said under the name field (it keeps what was typed), with the Registry's free name when it has one. */
-export interface RenameRefusal {
+/** Why a name was refused (create or rename), said under the name field (it keeps what was typed), with the Registry's free name when it has one. */
+export interface NameRefusal {
   message: string;
   suggestion?: string;
 }
 
 /** Renames the open project (ADR-0052: free text). A name another project uses is refused: the
  *  refusal comes back, with the Registry's suggestion, for the field to say under what was typed. */
-export async function renameProject(name: string): Promise<RenameRefusal | undefined> {
+export async function renameProject(name: string): Promise<NameRefusal | undefined> {
   const p = open;
   const st = editor().getState();
   if (!p) return { message: 'No project is open.' };
@@ -274,10 +290,12 @@ async function publish(doc: WorkflowFile, note: string): Promise<void> {
   }
   const v = await client.publish(p.id, p.revision, note.slice(0, 2000));
   p.revision += 1;
-  versions.getState().set([{ id: `${p.id}@v${v.version}`, n: v.version, at: Date.parse(v.publishedAt), note: v.note, hash: v.hash, doc }, ...versions.getState().list]);
+  // The verdict is the Registry's (the compiler judged it at publish), never worked out here.
+  const verdict = await verdictOf(p.id, v.version, v.runnable, v.runnable ? [] : (await client.getVersion(p.id, v.version)).problems);
+  versions.getState().set([{ id: `${p.id}@v${v.version}`, n: v.version, at: Date.parse(v.publishedAt), note: v.note, hash: v.hash, doc, verdict }, ...versions.getState().list]);
   // The number is the Registry's (another tab may have saved meanwhile): said only now that it is known.
   // A version saves even when it would not compile (it is kept as not runnable): say so plainly.
-  const why = v.runnable ? undefined : notRunnableReason(doc);
+  const why = verdict.runnable ? undefined : verdict.problems[0]?.message;
   editor().getState().toast(v.runnable ? `Saved ${versionWord(v.version)}` : `Saved ${versionWord(v.version)}. It won't run yet${why ? `: ${why}` : '. Its problems are on the Versions page.'}`);
   void refreshProjects().catch(() => {});
 }
@@ -424,6 +442,14 @@ export async function openProject(id: string, route: Route = { screen: 'home' })
 }
 
 
+/** Make a project with the name the person typed and open it; answers why when it was not made (the name field says it). */
+export async function createTyped(name: string): Promise<NameRefusal | undefined> {
+  let why: NameRefusal | undefined;
+  const id = await createProject(name, blankProject(name), { onRefused: (w) => (why = w) });
+  // Made but not opened (that is said on its own): nothing to say under the field.
+  return id === undefined ? why : undefined;
+}
+
 /** How many names one free-name create tries before it gives up and says so (every loop bounded). */
 export const FREE_NAME_TRIES = 10;
 
@@ -432,8 +458,11 @@ export const FREE_NAME_TRIES = 10;
  * use (G17) is said, with the Registry's free one offered; with `freeName` (a name nobody typed:
  * the example, a file's name) that free one is taken at once. The open draft is kept (`keepDraft`).
  */
-export async function createProject(name: string, doc: WorkflowFile = blankProject(name), o: { freeName?: boolean; tried?: number } = {}): Promise<string | undefined> {
-  if (!(await keepDraft())) return undefined;
+export async function createProject(name: string, doc: WorkflowFile = blankProject(name), o: { freeName?: boolean; tried?: number; onRefused?: (why: NameRefusal) => void } = {}): Promise<string | undefined> {
+  if (!(await keepDraft())) {
+    o.onRefused?.({ message: 'The project was not made: the open draft could not be saved. Try again in a moment.' });
+    return undefined;
+  }
   let id: string;
   try {
     id = await makeProject(o.freeName ? freeName(name) : name, doc);
@@ -446,6 +475,11 @@ export async function createProject(name: string, doc: WorkflowFile = blankProje
     if (other && o.freeName && tried < FREE_NAME_TRIES) return createProject(other, doc, { ...o, tried });
     if (other && o.freeName) {
       editor().getState().toast(`The project was not made: ${String(FREE_NAME_TRIES)} free names in a row were taken by others meanwhile. Try again.`);
+      return undefined;
+    }
+    // A typed name that was refused: said where it was typed (the name field), with the free one (QA P8-3).
+    if (o.onRefused) {
+      o.onRefused({ message: `The project was not made. ${said(e)}`, ...(other ? { suggestion: other } : {}) });
       return undefined;
     }
     // A name in use: say so, and offer the free one the Registry suggests (G17).

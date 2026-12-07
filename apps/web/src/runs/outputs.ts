@@ -10,7 +10,12 @@ export interface Output {
   path: string;
   state: OutState;
   step: string; // the step's name
+  /** Made, and its last try left its content as it was (ADR-0051 amendment 1): a fact, not a failure. */
+  unchanged?: { since?: number };
 }
+
+/** "unchanged since before this step", "unchanged since try 2". */
+export const unchangedWord = (u: { since?: number }): string => (u.since === undefined ? 'unchanged since before this step' : `unchanged since try ${String(u.since)}`);
 
 export const OUT_WORD: Record<Exclude<OutState, 'made'>, string> = { 'to-come': 'to come', writing: 'being written', missing: 'missing' };
 
@@ -32,7 +37,9 @@ export function outputsOf(rows: StepRow[]): Output[] {
     for (const path of r.outputs ?? []) {
       // a check writes its report when it fails: a check that passed owes nothing
       if (r.kind === 'check' && r.status === 'done' && !r.made?.includes(path)) continue;
-      const o = { path, state: stateOf(r, path), step: r.name };
+      const state = stateOf(r, path);
+      const same = state === 'made' ? r.unchanged?.find((u) => u.path === path) : undefined;
+      const o: Output = { path, state, step: r.name, ...(same ? { unchanged: same.since !== undefined ? { since: same.since } : {} } : {}) };
       const had = out.get(path);
       if (!had || rank[o.state] > rank[had.state]) out.set(path, o);
     }

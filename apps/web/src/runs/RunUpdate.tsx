@@ -12,12 +12,13 @@ import type { WorkflowFile } from '@flowbench/schema';
 import { Button, Fold } from '../ui/controls';
 import { Icon } from '../ui/Icon';
 import type { IconName } from '../ui/icons';
-import { runHref } from '../store/route';
+import { href, runHref } from '../store/route';
 import { editor } from '../store/editor';
 import { Dialog } from './FileViewer';
 import { errorText } from '../server/http';
-import { launch, planLaunch, type CarryRow, type LaunchPlan, type LaunchStep, type RunSummary } from './api';
-import { Confirm, StageRow } from './LaunchRows';
+import { launch, planLaunch, stopRun, type CarryRow, type LaunchAct, type LaunchPlan, type LaunchStep, type RunSummary, type UpdatePlan } from './api';
+import { RestartDialog } from './RunActions';
+import { StageRow } from './LaunchRows';
 import { liveSteps, settingsMissing } from './dialogModel';
 import { carryLines } from './updateModel';
 import { runName } from './history';
@@ -25,6 +26,9 @@ import { loadRuns, useRuns } from './store';
 import './launch.css';
 import { SettingField, settingValue } from './SettingField';
 
+
+/** The button a refusal to continue carries (QA P5-4). */
+export const BLOCKED_LABEL: Record<NonNullable<UpdatePlan['act']>, string> = { restart: 'Restart from scratch', stop: 'Stop the run', look: 'Compare again' };
 
 export const FATE: Record<CarryRow['fate'], { icon: IconName; word: string }> = {
   keep: { icon: 'check', word: 'Kept' },
@@ -47,11 +51,13 @@ export function UpdateDialog({ run, to, onClose }: { run: RunSummary; to: { n: n
   const heard = useRuns((s) => (plan ? s.launches[plan.token] : undefined));
   const asked = useRef(0);
 
+  /** The person chose to run on the workflow's version of the files that conflict with it. */
+  const swap = useRef(false);
   const look = async (keep: string[]) => {
     const n = ++asked.current;
     setNote(undefined);
     try {
-      const p = await planLaunch({ project: run.project!, workflow: run.workflowId, version: to.n, doc: to.doc, folder: run.folder, continues: run.rid, ...(keep.length ? { force: keep } : {}) });
+      const p = await planLaunch({ project: run.project!, workflow: run.workflowId, version: to.n, doc: to.doc, folder: run.folder, continues: run.rid, ...(keep.length ? { force: keep } : {}), ...(swap.current ? { replace: true } : {}) });
       if (n === asked.current) {
         setPlan(p);
         setPhase('plan');
@@ -96,6 +102,30 @@ export function UpdateDialog({ run, to, onClose }: { run: RunSummary; to: { n: n
     }
   };
 
+  /** The action a stage's fix names (QA P5-4): plan again, or open where it is fixed. */
+  const act = (a: LaunchAct) => {
+    if (a === 'replace') swap.current = true;
+    if (a === 'look' || a === 'replace') return void look(force);
+    onClose();
+    location.hash = a === 'settings' ? href({ screen: 'settings' }) : href({ screen: 'workflow', workflow: run.workflowId }, run.project);
+  };
+
+  /** The action a refusal names (QA P5-4): restart from scratch, stop the run then compare again, or compare again. */
+  const [restarting, setRestarting] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const blockedAct = async (a: NonNullable<UpdatePlan['act']>) => {
+    if (a === 'restart') return setRestarting(true);
+    setBusy(true);
+    try {
+      if (a === 'stop') await stopRun(run.rid);
+      await look(force);
+    } catch (e) {
+      setNote(errorText(e, 'That did not work.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const steps = !plan ? [] : phase === 'launching' ? liveSteps(plan.steps, heard) : phase === 'failed' ? (failed ?? plan.steps) : plan.steps;
   const { shown, todo } = carryLines(u?.rows ?? []);
   const toggle = (key: string) => setForce((f) => (f.includes(key) ? f.filter((k) => k !== key) : [...f, key].sort()));
@@ -129,8 +159,17 @@ export function UpdateDialog({ run, to, onClose }: { run: RunSummary; to: { n: n
       {u?.blocked ? (
         <p className="x-err" role="alert">
           <Icon name="warn" size={14} /> {u.blocked}
+          {u.act ? (
+            <>
+              {' '}
+              <Button size="md" data-act={u.act} disabled={busy} onClick={() => void blockedAct(u.act!)}>
+                {BLOCKED_LABEL[u.act]}
+              </Button>
+            </>
+          ) : null}
         </p>
       ) : null}
+      {restarting ? <RestartDialog run={run} onClose={() => setRestarting(false)} /> : null}
       {u && !u.blocked ? (
         <section className="x-carry" aria-label="What carries over">
           <p className="x-lead">
@@ -180,13 +219,12 @@ export function UpdateDialog({ run, to, onClose }: { run: RunSummary; to: { n: n
         </fieldset>
       ) : null}
       {plan && !u?.blocked && phase === 'plan' ? (
-        <Fold title={`How: dress ${plan.folderName} with v${to.n}, then start the new run`}>
+        <Fold title={`How: start a new run from the old run's work, with v${to.n}`}>
           <ol className="x-stages">
             {steps.map((s) => (
-              <StageRow key={s.stage} s={s} />
+              <StageRow key={s.stage} s={s} onAct={act} />
             ))}
           </ol>
-          {plan.ok && (plan.files.length > 0 || plan.commit) ? <Confirm plan={plan} /> : null}
         </Fold>
       ) : null}
       {plan && phase !== 'plan' ? (

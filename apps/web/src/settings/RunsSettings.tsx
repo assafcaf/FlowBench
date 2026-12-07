@@ -180,6 +180,7 @@ export function RunsSettings() {
                 {row.state}
               </Badge>
             </div>
+            {row.note ? <p className="x-h">{row.note}</p> : null}
             {row.todo ? <p className="x-h">{row.todo}</p> : null}
             {editing === h.harness ? (
               <HarnessForm harness={h.harness} {...(def ? { initial: def } : {})} onSaved={changed} onCancel={() => setEditing(null)} />
@@ -240,6 +241,7 @@ export function RunsSettings() {
                     <code>{row.program.command}</code> {row.program.found ? 'found' : 'not on this machine'}
                   </span>
                 ) : null}
+                {row.note ? <span className="x-h">{row.note}</span> : null}
               </li>
             );
           })}

@@ -11,8 +11,9 @@ import { chmodSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from '
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { envValue, runBindings } from '@flowbench/core';
+import { RunFold } from '@flowbench/run-view';
 import type { WorkflowFile } from '@flowbench/schema';
-import { mockScript, MOCK_AGENT } from '@flowbench/testkit';
+import { mockScript, MOCK_AGENT, MOCK_MCP, startMockMcp } from '@flowbench/testkit';
 import { app } from './app-process.js';
 import { ROOT, commit, fb, git, sh, tmp } from './helpers.js';
 
@@ -98,18 +99,20 @@ describe('a dressed harness runs end to end on the engine', { timeout: 180_000 }
         },
         {
           match: 'Write the code',
-          turns: [{ run: ['test -s "$(bash .flowbench/bin/fb.sh path "$FLOWBENCH_RUN" build.md)"', 'test "$(git rev-parse --abbrev-ref HEAD)" != main'], write: 'outputs', text: 'export const flag = true;\n' }],
+          // it also leaves a note it never commits: the person commits it from the run page (ADR-0048 item 6)
+          turns: [{ run: ['test -s "$(bash .flowbench/bin/fb.sh path "$FLOWBENCH_RUN" build.md)"', 'test "$(git rev-parse --abbrev-ref HEAD)" != main', 'echo left > "$FLOWBENCH_ROOT/left-note.md"'], write: 'outputs', text: 'export const flag = true;\n' }],
         },
       ],
       default: [{ say: 'No rule for this step.', write: false }],
     });
 
     const data = tmp('engine-run-data');
-    // the picked plugin's server program, on this machine: the engine admits a run only when it is (ADR-0046); the mock agent never starts it
+    // the picked plugin's server program, on this machine: the engine admits a run only when it is
+    // there (ADR-0046) and lists its tools when the engine connects to it (P7-3); the mock agent never starts it
     const bin = join(data, 'bin');
     mkdirSync(bin, { recursive: true });
     const server = join(bin, process.platform === 'win32' ? 'tickets-b-mcp.cmd' : 'tickets-b-mcp');
-    writeFileSync(server, process.platform === 'win32' ? '@exit /b 0\r\n' : '#!/bin/sh\nexit 0\n');
+    writeFileSync(server, process.platform === 'win32' ? `@"${process.execPath}" "${MOCK_MCP}" %*\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${MOCK_MCP}" "$@"\n`);
     chmodSync(server, 0o755);
     const bash: Record<string, string> = process.platform === 'win32' ? { FLOWBENCH_ENGINE_BASH: process.env['FLOWBENCH_BASH'] ?? 'C:\\Program Files\\Git\\bin\\bash.exe' } : {};
     const running = await app({
@@ -191,12 +194,36 @@ describe('a dressed harness runs end to end on the engine', { timeout: 180_000 }
     // ADR-0048: the run never wrote the person's repository: main where it was, nothing staged or changed
     expect(git(repo, 'rev-parse', 'main').trim()).toBe(base);
     expect(git(repo, 'status', '--porcelain=v1', '--untracked-files=all')).toBe('');
+
+    // the note the run left is the person's to commit: one fact after the end, and the run stays ended (QA P10-1, P11-1)
+    const reading = evs.filter((e) => e.type === 'EffectDone' && (e['result'] as { kind: string }).kind === 'work').map((e) => e['result'] as { files?: string[]; author?: unknown }).at(-1);
+    expect(reading?.files).toEqual(['left-note.md']);
+    expect(reading?.author).toEqual({ name: 'e2e', email: 'e2e@example.invalid' });
+    const committed = await fetch(`${web}/__flowbench/gateway/v1/runs/${runId}/commands`, { method: 'POST', headers: { ...headers, 'idempotency-key': 'k-commit' }, body: JSON.stringify({ type: 'commitWork', body: { message: REQUEST } }) });
+    expect(committed.status, await committed.clone().text()).toBe(200);
+    // the author is the person, as their repository names them; the committer is FlowBench, with no address made up
+    expect(git(repo, 'log', '-1', '--format=%an <%ae>|%cn <%ce>|%s', 'flowbench/run-e2e').trim()).toBe(`e2e <e2e@example.invalid>|FlowBench <noreply@flowbench.invalid>|${REQUEST}`);
+    expect(git(repo, 'show', '--name-only', '--format=', 'flowbench/run-e2e').trim()).toBe('left-note.md');
+    // one status, from the engine's API and from the page's fold of the same log
+    const after = (await (await fetch(`${web}/__flowbench/gateway/v1/runs/${runId}`, { headers })).json()) as { engine: { status: string } | null };
+    expect(after.engine?.status).toBe('ended');
+    const log = (await (await fetch(`${web}/__flowbench/gateway/v1/runs/${runId}/events?after=0&limit=1000`, { headers })).json()) as { events: unknown[] };
+    const fold = new RunFold();
+    for (const line of log.events) fold.apply(line);
+    const run = fold.summary();
+    expect(run.engineStatus).toBe(after.engine?.status);
+    expect(run.state).toBe('done');
+    expect(run.uncommitted).toBeUndefined();
+    expect(run.committed).toMatchObject({ message: REQUEST });
+    expect(log.events.at(-1)).toMatchObject({ type: 'WorkCommitted', message: REQUEST });
   });
 
-  it('a Library plugin\'s server needs no engine configuration: the plan names its missing secret, and once it is set the turn gets the server (ADR-0047, QA P5-6)', async () => {
+  it('a Library plugin\'s server needs no engine configuration: the plan names its missing secret, a wrong token is refused before the run, and once it is right the turn gets the server (ADR-0047, QA P5-6, P7-3)', async () => {
     // the picked tracker is an HTTP server with a token, defined only in the workflow's Library
     const doc = JSON.parse(readFileSync(WF, 'utf8')) as WorkflowFile;
-    const URL_ = 'http://127.0.0.1:9/mcp';
+    const tracker = await startMockMcp({ token: 's3cr3t-token' });
+    stops.push(tracker.stop);
+    const URL_ = tracker.url;
     for (const p of doc.library.plugins ?? []) if (p.name === TRACKER) p.servers = [{ name: 'tickets-b-mcp', transport: 'http', url: URL_, headers: { Authorization: 'Bearer ${TICKETS_TOKEN}' } }];
     const wf = join(tmp('library-server-wf'), 'workflow.json');
     writeFileSync(wf, JSON.stringify(doc));
@@ -248,9 +275,20 @@ describe('a dressed harness runs end to end on the engine', { timeout: 180_000 }
     expect(before.ok).toBe(false);
     expect(before.steps.filter((x) => x.state === 'failed').map((x) => `${x.text}\n${x.output ?? ''}`).join('\n')).toContain('TICKETS_TOKEN');
 
-    // the person sets it in Settings › Runs; the next plan is clear, and the run starts
-    const put = await fetch(`${web}/__flowbench/gateway/v1/engine/setup/secrets/TICKETS_TOKEN`, { method: 'PUT', headers, body: JSON.stringify({ value: 's3cr3t-token' }) });
-    expect(put.status, await put.clone().text()).toBe(200);
+    const setToken = async (value: string): Promise<void> => {
+      const put = await fetch(`${web}/__flowbench/gateway/v1/engine/setup/secrets/TICKETS_TOKEN`, { method: 'PUT', headers, body: JSON.stringify({ value }) });
+      expect(put.status, await put.clone().text()).toBe(200);
+    };
+    // a wrong token: the server answers 401 when the engine connects to it, so the run is refused before it starts (P7-3)
+    await setToken('old-token');
+    const stale = await planOf();
+    const refused = await fetch(`${web}/__flowbench/gateway/v1/launch/launch`, { method: 'POST', headers, body: JSON.stringify({ token: stale.token, inputs: { request: REQUEST } }) });
+    const no = (await refused.json()) as { ok: boolean; error?: string };
+    expect(no.ok).toBe(false);
+    expect(no.error).toContain('The tool server "tickets-b-mcp" (the run\'s tracker) needs a sign-in: it answers HTTP 401');
+
+    // the person sets it right in Settings › Runs; the next plan is clear, and the run starts
+    await setToken('s3cr3t-token');
     const after = await planOf();
     expect(after.steps.filter((x) => x.state === 'failed')).toEqual([]);
     expect(after.ok).toBe(true);

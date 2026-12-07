@@ -162,3 +162,21 @@ export function fileOnMain(root: string, path: string, base: string): { text: st
     return { absent: true };
   }
 }
+
+/** The files under `dir` (relative to it) at the commit this tree branched from `base`; undefined when git cannot say. */
+export function filesOnMain(root: string, dir: string, base: string): string[] | undefined {
+  const git = (args: string[]): string => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 32 * 1024 * 1024 });
+  try {
+    const at = git(['merge-base', 'HEAD', base]).trim();
+    return git(['ls-tree', '-r', '--name-only', at, '--', dir]).split('\n').filter((l) => l !== '').map((l) => l.slice(dir.length + 1)).sort();
+  } catch {
+    return undefined;
+  }
+}
+
+/** Every file under `dir`, relative to it, sorted; none when it does not exist. */
+export function filesUnder(root: string, dir: string): string[] {
+  const full = join(root, dir);
+  if (!existsSync(full)) return [];
+  return (readdirSync(full, { recursive: true, withFileTypes: true })).filter((d) => d.isFile()).map((d) => relative(full, join(d.parentPath, d.name)).split('\\').join('/')).sort();
+}

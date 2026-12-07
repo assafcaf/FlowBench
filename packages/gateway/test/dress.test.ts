@@ -102,6 +102,26 @@ describe('the dress of a run (ADR-0056, GW19)', () => {
     }
   });
 
+  it('a version published with a tool server an agent uses passes the Check with its bindings and settings: one pinned hash (QA P13-5)', async () => {
+    const tracked = structuredClone(mini) as WorkflowDocument & { library: { agents: Array<{ plugins?: string[] }>; plugins?: unknown[] } };
+    tracked.library.plugins = [{ name: 'mock-tracker', description: 'A tracker for tests', provides: ['tracker'], servers: [{ name: 'tracker', transport: 'stdio', command: 'node', args: ['tracker.mjs'] }] }];
+    (tracked.library.agents[0] ?? { plugins: [] }).plugins = ['mock-tracker'];
+    const repo = clone();
+    const w = await world({ repo, compiler, registry: registryOf({ p1: tracked }) });
+    try {
+      const s = await w.signIn('assaf');
+      const body = { project: 'p1', version: 1, repo: 'demo', at: 'main', bindings: [{ capability: 'tracker', servers: ['tracker'] }], dress: { set: { test_command: 'npm run gate' } } };
+      const pre = await w.call('/v1/runs/preflight', { method: 'POST', session: s, body });
+      expect(pre.status, JSON.stringify(pre.body)).toBe(200);
+      const p = pre.body as Preflight;
+      expect(p.problems.filter((x) => x.includes('pinned'))).toEqual([]);
+      expect(p.dress?.harness.name).toBe('mini');
+      expect(p.dress?.files.map((f) => f.path).filter((x) => x.endsWith('.mcp.json'))).toEqual([]);
+    } finally {
+      await w.close();
+    }
+  });
+
   it('a file of the person’s in the harness’s place refuses the start naming it, unless they run on the harness’s version; theirs stays on their branch', async () => {
     const repo = clone();
     const w = await world({ hold: true, repo, compiler, registry: registryOf({ p1: mini }) });

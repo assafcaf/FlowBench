@@ -7,7 +7,7 @@
  *   door (`/__flowbench/gateway`) signs in as the person and holds the session, so this server holds
  *   no credential. A run's page is the same fold of its event log the app draws (@flowbench/runs-client).
  * - Repositories, workflow files and starting a run go through the app's own routes
- *   (`/__flowbench/claude/runs…`), which dress, commit and preflight, then start through the Gateway.
+ *   (`/__flowbench/claude/runs…`), which check the repository through the Gateway's preflight, then start there; the repository itself is never written (ADR-0048).
  *
  * - The app must be running on this machine: FLOWBENCH_URL, else the first app answering on
  *   localhost:5173–5179 (Vite's default port and the next ones it picks).
@@ -336,7 +336,7 @@ function settingsFor(plan: LaunchPlan, given: unknown): Record<string, string> {
     if (x.need ? names.includes(v) : v !== '' && !v.includes('\n')) out[x.name] = v;
     else wrong.push(x.need ? `${x.name} (the ${x.need} this repo uses: ${names.join(' or ') || 'no Library plugin provides one'}${x.hint ? `; it points at ${x.hint}` : ''})` : `${x.name}${x.description ? ` (${x.description})` : ''}`);
   }
-  if (wrong.length) throw new RunToolError(`The repo leaves settings empty that the run needs. Pass settings with ${wrong.join(', ')}; they are saved to the repo's .flowbench/config.env and committed with the run.`, { settings: askedSettings(plan) });
+  if (wrong.length) throw new RunToolError(`The repo leaves settings empty that the run needs. Pass settings with ${wrong.join(', ')}; they travel with the run, and the repository is not written.`, { settings: askedSettings(plan) });
   return out;
 }
 
@@ -540,18 +540,18 @@ export const RUN_TOOLS: RunToolDef[] = [
       'Start a workflow run, the same way the app does; the run shows in the app at once. Two ways:\n' +
       '- In a dressed repo (list_repos): pass `repo` and, when it has more than one workflow, `command`.\n' +
       '- From an app project (find_workflow names them): pass `repo`, `project` and `workflow`; it runs that project\'s newest saved version, the way the app\'s Run does.\n' +
-      '- From a workflow file: pass `repo`, `file` (a flowbench.workflow/v1 workflow.json, e.g. one you built with the authoring tools) and dryRun: the app compiles it, checks the repo and lists the six stages and the files a dress would write. A run itself starts only from a saved version of an app project.\n' +
+      '- From a workflow file: pass `repo`, `file` (a flowbench.workflow/v1 workflow.json, e.g. one you built with the authoring tools) and dryRun: the app compiles it, checks the repo and lists the four stages (compile, agents ready, check, start) and the files the harness lays on the run\'s own branch. A run itself starts only from a saved version of an app project.\n' +
       "`inputs` fills the Trigger's inputs by port (list_repos names them); `input` is enough when it has one. Each run works in its own git worktree on its own branch.",
     input: {
       repo: z.string().describe('The repo: a name or a path from list_repos.'),
       command: z.string().optional().describe('The workflow command, e.g. /feature.'),
       input: z.string().optional().describe("The text for the Trigger's only input (the ticket, the request)."),
       inputs: z.record(z.string(), z.string()).optional().describe('Input text by port, when the Trigger has several.'),
-      file: z.string().optional().describe('A workflow.json to compile, dress into the repo and run (relative to the server folder or absolute).'),
+      file: z.string().optional().describe('A workflow.json to compile and check against the repo (relative to the server folder or absolute).'),
       workflow: z.string().optional().describe('With file or project: the workflow id (find_workflow gives it).'),
       project: z.string().optional().describe("The app's project id: with workflow, run that project's newest saved version; with file, the run shows under that project only."),
       dryRun: z.boolean().optional().describe('Check and plan only: nothing is written or started.'),
-      settings: z.record(z.string(), z.string()).optional().describe("Repo settings the run asks for (dryRun lists them under settings), by name, e.g. {\"use_tracker\": \"jira\"} to pick the Library plugin a step's need uses in this repo. Saved to its .flowbench/config.env."),
+      settings: z.record(z.string(), z.string()).optional().describe("Repo settings the run asks for (dryRun lists them under settings), by name, e.g. {\"use_tracker\": \"jira\"} to pick the Library plugin a step's need uses in this repo. They travel with the run; the repository is not written."),
     },
     readOnly: false,
     run: async (c, ctx, a) => {
@@ -583,7 +583,7 @@ export const RUN_TOOLS: RunToolDef[] = [
         const { rid } = await c.post<{ rid: string }>('/runs', { folder: repo.path, command: cmd.command, inputs });
         return { rid, started: `${cmd.command} in ${repo.name}`, app: `${await c.url()}`, next: 'wait_for_run follows it until it needs someone or ends.' };
       }
-      // From a workflow file: plan (compile, check, dress, commit, preflight, start), then launch.
+      // From a workflow file or a project: plan (compile, check, start), then launch.
       let doc: WorkflowFile;
       let version: number | undefined;
       const source = file ?? `project ${fromProject}`;
@@ -599,17 +599,17 @@ export const RUN_TOOLS: RunToolDef[] = [
       if (!wfId) throw new RunToolError(`${source} has ${withCommand.length} workflows with a command: pass workflow.`, { workflows: withCommand.map((w) => w.id) });
       const body = { workflow: wfId, doc, folder: repo.path, ...(s(a, 'project') ? { project: s(a, 'project') } : {}), ...(version !== undefined ? { version } : {}) };
       const { plan } = await c.post<{ plan: LaunchPlan }>('/runs/launch/plan', body);
-      const stages = plan.steps.map((x) => `${x.stage}: ${x.state}${x.text ? ` · ${x.text}` : ''}${x.fix ? ` (fix: ${x.fix})` : ''}${x.output ? `\n${cut(x.output, 1500)}` : ''}${x.note ? `\nnote: ${cut(x.note, 1500)}` : ''}`);
+      const stages = plan.steps.map((x) => `${x.stage}: ${x.state}${x.text ? ` · ${x.text}` : ''}${x.fix ? ` (fix: ${x.fix.text})` : ''}${x.output ? `\n${cut(x.output, 1500)}` : ''}${x.note ? `\nnote: ${cut(x.note, 1500)}` : ''}`);
       const inputs = fill(plan.inputs);
       const missing = plan.inputs.filter((p) => !inputs[p.port]?.trim()).map((p) => `${p.port} (${p.label})`);
-      const shape = { command: plan.command, workflow: plan.workflowName, harness: `${plan.harness.name} ${plan.harness.version} #${plan.harness.hash.slice(0, 8)}`, dress: plan.dress, files: plan.files.map((x) => `${x.action} ${x.path}`), ...(plan.commit ? { commit: `${plan.commit.message} on ${plan.commit.branch}` } : {}), stages };
+      const shape = { command: plan.command, workflow: plan.workflowName, harness: `${plan.harness.name} ${plan.harness.version} #${plan.harness.hash.slice(0, 8)}`, files: plan.files.map((x) => `${x.action} ${x.path}`), ...(plan.base ? { base: plan.base } : {}), stages };
       if (a.dryRun === true) return { ok: plan.ok, ...shape, inputs: plan.inputs.map((p) => ({ port: p.port, label: p.label })), ...(missing.length ? { missing } : {}), ...(plan.settings?.length ? { settings: askedSettings(plan) } : {}) };
       if (!plan.ok) throw new RunToolError('The run cannot start.', shape);
       if (missing.length) throw new RunToolError(`Give the input first: ${missing.join(', ')}.`);
       const settings = settingsFor(plan, a.settings);
       const r = await c.post<{ ok: boolean; rid?: string; error?: string; steps?: LaunchStep[] }>('/runs/launch', { token: plan.token, command: plan.command, inputs, ...(Object.keys(settings).length ? { settings } : {}) });
       if (!r.rid) throw new RunToolError(r.error ?? 'The run did not start.', { stages: (r.steps ?? []).map((x) => `${x.stage}: ${x.state} · ${x.text}`) });
-      return { rid: r.rid, started: `${plan.command} in ${repo.name}`, dress: plan.dress, files: plan.files.length, next: 'wait_for_run follows it until it needs someone or ends.' };
+      return { rid: r.rid, started: `${plan.command} in ${repo.name}`, files: plan.files.length, next: 'wait_for_run follows it until it needs someone or ends.' };
     },
   },
   {
@@ -804,7 +804,7 @@ export const RUN_TOOLS: RunToolDef[] = [
       run: RID,
       keep: z.array(z.string()).optional().describe('Step keys to keep although they changed (from the dry run).'),
       dryRun: z.boolean().optional().describe('Plan only: nothing is written or started.'),
-      settings: z.record(z.string(), z.string()).optional().describe("Repo settings the run asks for (dryRun lists them under settings), by name, e.g. {\"use_tracker\": \"jira\"} to pick the Library plugin a step's need uses in this repo. Saved to its .flowbench/config.env."),
+      settings: z.record(z.string(), z.string()).optional().describe("Repo settings the run asks for (dryRun lists them under settings), by name, e.g. {\"use_tracker\": \"jira\"} to pick the Library plugin a step's need uses in this repo. They travel with the run; the repository is not written."),
     },
     readOnly: false,
     run: async (c, _ctx, a) => {
@@ -823,7 +823,7 @@ export const RUN_TOOLS: RunToolDef[] = [
         ...(u?.startsAt ? { picksUpAt: u.startsAt } : {}),
         carried: u?.carried ?? 0,
         steps: (u?.rows ?? []).filter((r) => r.fate !== 'todo' || r.why).map((r) => `${r.fate} ${r.key} (${r.name})${r.why ? ` · ${r.why}` : ''}${r.own && r.fate === 'again' ? ' · keepable' : ''}`),
-        stages: plan.steps.map((x) => `${x.stage}: ${x.state}${x.text ? ` · ${x.text}` : ''}${x.fix ? ` (fix: ${x.fix})` : ''}`),
+        stages: plan.steps.map((x) => `${x.stage}: ${x.state}${x.text ? ` · ${x.text}` : ''}${x.fix ? ` (fix: ${x.fix.text})` : ''}`),
       };
       if (a.dryRun === true) return { ok: plan.ok, ...shape, ...(plan.settings?.length ? { settings: askedSettings(plan) } : {}) };
       if (!plan.ok) throw new RunToolError(u?.blocked ?? 'The run cannot continue.', shape);

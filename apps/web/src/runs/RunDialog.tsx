@@ -1,11 +1,11 @@
 /**
- * Run a workflow (design-2 §1): the Run button in the workflow page's header and its one dialog.
- * The dialog runs the saved version, never the draft: pick a repository, and the server dry-runs
- * the six stages (compile, check, dress, commit, preflight, start) and writes nothing. When the run
- * would write to the repo, the files, the branch and the commit message are listed under the
- * stages, and the primary says what pressing it does ("Dress, commit and run"). Pressing it is the
- * confirm; the same rows then move live from the stream. A failure stops at its stage with the fix,
- * and the primary becomes Look again. The pure parts (labels, folds, row states) are in dialogModel.ts.
+ * Run a workflow (design-2 §1, ADR-0048): the Run button in the workflow page's header and its one
+ * dialog. The dialog runs the saved version, never the draft: pick a repository, and the server
+ * plans the four stages (compile, agents ready, check through the Gateway's preflight, start). Nothing is ever
+ * written to the repository: the run starts from its branch's commit on a branch of its own, with
+ * the harness laid there. Pressing Run is the confirm; the same rows then move live from the stream.
+ * A failure stops at its stage with its fix and the button that does it (QA P5-4), and the primary
+ * becomes Look again. The pure parts (labels, row states) are in dialogModel.ts.
  */
 import { useEffect, useMemo, useState } from 'react';
 import { resolveTargets } from '@flowbench/core';
@@ -15,15 +15,14 @@ import { Icon } from '../ui/Icon';
 import { currentWorkflow, useEditor } from '../store/editor';
 import { useProjects } from '../store/projects';
 import { useVersions } from '../store/versions';
-import { runHref } from '../store/route';
+import { href, runHref } from '../store/route';
 import { useDraftChanges } from '../claude/draft';
 import { compileDoc, KIT, shortHash } from '../preview/compile';
 import { wfOf } from '../store/ops';
 import { Dialog } from './FileViewer';
-import { commandsOf, primaryLabel, repoNameProblem, runBlocker, runTitle, settingsMissing } from './dialogModel';
-import { Confirm, Said, StageRow, type SaveAction } from './LaunchRows';
-import { fixFolder } from './api';
-import { errorText } from '../server/http';
+import { ACT_LABEL, commandsOf, primaryLabel, repoNameProblem, runBlocker, runTitle, settingsMissing } from './dialogModel';
+import { DialogNote, Said, StageRow } from './LaunchRows';
+import type { LaunchAct } from './api';
 import { useFolders } from './useFolders';
 import { AddInFolder } from './AddInFolder';
 import { useLaunchPlan } from './useLaunchPlan';
@@ -59,7 +58,7 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
   const project = useProjects((r) => r.current);
   const doc = version.doc;
   const name = wfOf(doc, workflow)?.name ?? workflow;
-  // The hash the folder rows compare with (the server compiles the same call itself to launch).
+  // The version's harness hash, shown in the title before the plan answers (the server compiles the same call).
   const hash = useMemo(() => {
     try {
       return compileDoc(doc, KIT, resolveTargets(doc).map((t) => t.id)).tree?.hash;
@@ -71,7 +70,7 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [cmd, setCmd] = useState(commands[0]?.command);
   const [inputs, setInputs] = useState<Record<string, string>>({});
-  const { folders, canAdd, addHow, place, creating, setCreating, adding, addNote, loadErr, path, setPath, fixing, fixNote, stateOf, fix, addExisting, changePlace, create, into, clones, adder, setAdder, addIn, dismiss } = useFolders({ project, harness: { name: doc.harness.name, ...(hash ? { hash } : {}) }, ...(folder ? { folder } : {}) });
+  const { lookAgain, picks, folders, canAdd, addHow, place, creating, setCreating, adding, addNote, loadErr, path, setPath, fixing, fixNote, stateOf, fix, addExisting, changePlace, create, into, clones, adder, setAdder, addIn, dismiss } = useFolders({ project, ...(folder ? { folder } : {}) });
   // the server's name rule for a new repository, checked as you type
   const taken = useMemo(() => (folders ?? []).map((f) => f.name), [folders]);
   const creatingTyped = creating?.name.trim() ? repoNameProblem(creating.name, taken) : undefined;
@@ -81,6 +80,7 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
     workflow,
     version,
     path,
+    picks,
     onStarted: (rid) => {
       void loadRuns();
       onClose();
@@ -88,23 +88,13 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
     },
   });
 
-  /** The check's uncommitted files, committed or set aside in place; then the plan is made again. */
-  const [saving, setSaving] = useState<SaveAction | undefined>();
-  const [saved, setSaved] = useState<string | undefined>();
-  const save = async (action: SaveAction, paths: string[]) => {
-    if (!path) return;
-    setSaving(action);
-    setSaved(undefined);
-    try {
-      setSaved(await fixFolder(path, action, fetch, paths));
-      await look();
-    } catch (e) {
-      setNote(errorText(e, 'That did not work.'));
-    } finally {
-      setSaving(undefined);
-    }
+  /** The action a fix or a note names (QA P5-4): plan again, plan on the workflow's files, or open where it is fixed. */
+  const act = (a: LaunchAct) => {
+    if (a === 'look') return void look();
+    if (a === 'replace') return void replaceFiles();
+    onClose();
+    location.hash = a === 'settings' ? href({ screen: 'settings' }) : href({ screen: 'workflow', workflow }, project);
   };
-  useEffect(() => setSaved(undefined), [path]);
 
   const command = commands.find((c) => c.command === cmd) ?? commands[0];
   const fields = plan && (!command || command.command === plan.command) ? plan.inputs.map((i) => ({ port: i.port, label: i.label })) : (command?.inputs ?? []);
@@ -113,14 +103,14 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
 
   const go = async () => {
     if (!plan || !plan.ok || phase === 'failed') return void look();
-    if (missing.length) return setNote(`Write ${missing.map((m) => m.label).join(', ')} first.`);
-    if (unset.length) return setNote(`Fill in ${unset.join(', ')} first.`);
+    // the fields to fill are right above: the note names them, they are the action
+    if (missing.length) return setNote({ text: `Write ${missing.map((m) => m.label).join(', ')} first.` });
+    if (unset.length) return setNote({ text: `Fill in ${unset.join(', ')} first.` });
     const given = Object.fromEntries((plan.settings ?? []).map((x) => [x.name, settingValue(x, settings)]));
     await start(plan, { inputs, ...(command ? { command: command.command } : {}), ...(plan.settings?.length ? { settings: given } : {}) });
   };
 
   const label = phase === 'failed' || !plan ? 'Look again' : primaryLabel(plan);
-  const writes = !!plan && plan.ok && phase === 'plan' && (plan.files.length > 0 || !!plan.commit);
   const sub = [`v${version.n}`, `${doc.harness.name} ${doc.harness.version}`, plan?.harness.hash ? `#${shortHash(plan.harness.hash)}` : hash ? `#${shortHash(hash)}` : ''].filter(Boolean).join(' · ');
 
   return (
@@ -166,7 +156,7 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
                 const said = fixNote?.path === f.path ? fixNote : undefined;
                 return (
                   <div key={f.path} className="x-fwrap" data-folder={f.path}>
-                    <button type="button" role="radio" aria-checked={on} disabled={!st.ok || phase === 'launching'} className={`x-folder${on ? ' is-on' : ''}${st.ok ? '' : ' is-no'}`} onClick={() => on || setPath(f.path)} title={f.shown ?? f.path}>
+                    <button type="button" role="radio" aria-checked={on} disabled={!st.ok || phase === 'launching'} className={`x-folder${on ? ' is-on' : ''}${st.ok ? '' : ' is-no'}`} onClick={() => (on ? void look() : setPath(f.path))} title={f.shown ?? f.path}>
                       <span className="x-n">
                         {f.name}
                         {f.recent ? <span className="x-rec">Recent</span> : null}
@@ -176,19 +166,20 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
                         {st.text}
                       </span>
                     </button>
-                    {st.fix || (f.added && (on || !st.ok)) ? (
+                    {f.added && (on || !st.ok) ? (
                       <div className="x-ffix">
-                        {st.fix ? (
-                          <Button size="md" disabled={!!fixing || phase === 'launching'} onClick={() => void fix(f, st.fix!.action)}>
-                            {fixing === f.path ? 'Working…' : st.fix.label}
-                          </Button>
-                        ) : null}
-                        {f.added && (on || !st.ok) ? (
-                          <Button kind="quiet" size="md" className="x-rm" disabled={!!fixing || phase === 'launching'} aria-label={`Remove ${f.name} from this list`} title={`Take ${f.name} off this list. Its folder stays as it is.`} onClick={() => void fix(f, 'remove')}>
-                            <Icon name="close" size={14} />
-                          </Button>
-                        ) : null}
+                        <Button kind="quiet" size="md" className="x-rm" disabled={!!fixing || phase === 'launching'} aria-label={`Remove ${f.name} from this list`} title={`Take ${f.name} off this list. Its folder stays as it is.`} onClick={() => void fix(f)}>
+                          <Icon name="close" size={14} />
+                        </Button>
                       </div>
+                    ) : null}
+                    {st.fix ? (
+                      <p className="x-said x-quiet" data-act={st.fix.act}>
+                        {st.fix.text}{' '}
+                        <Button size="md" data-act={st.fix.act} disabled={phase === 'launching'} onClick={() => void lookAgain()}>
+                          {ACT_LABEL[st.fix.act]}
+                        </Button>
+                      </p>
                     ) : null}
                     {said ? (
                       <p className={`x-said ${said.error ? 'x-err' : 'x-quiet'}`} role={said.error ? 'alert' : 'status'}>
@@ -304,7 +295,7 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
         <fieldset className="x-settings" disabled={phase === 'launching'}>
           <legend className="x-l">Repo settings</legend>
           <p className="x-quiet x-cap">
-            The harness needs {plan.settings.length === 1 ? 'this value' : 'these values'} for {plan.folderName}. Saved in <code>.flowbench/config.env</code> and committed before the run.
+            The workflow needs {plan.settings.length === 1 ? 'this value' : 'these values'} for {plan.folderName}. {plan.settings.length === 1 ? 'It goes' : 'They go'} with the run; your repository is not changed.
           </p>
           {plan.settings.map((x) => (
             <SettingField key={x.name} x={x} value={settings} onChange={(v) => setSettings({ ...settings, [x.name]: v })} />
@@ -319,28 +310,13 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
           ) : (
             <ol className="x-stages">
               {steps.map((s) => (
-                <StageRow
-                  key={s.stage}
-                  s={s}
-                  {...(s.stage === 'check' && phase === 'plan' ? { onSave: (a: SaveAction, ps: string[]) => void save(a, ps), ...(saving ? { saving } : {}) } : {})}
-                  {...(s.stage === 'dress' && phase === 'plan' ? { onReplace: (ps: string[]) => void replaceFiles(ps), replacing: planning } : {})}
-                />
+                <StageRow key={s.stage} s={s} {...(phase !== 'launching' ? { onAct: act, busy: planning } : {})} />
               ))}
             </ol>
           )}
-          {saved ? (
-            <p className="x-quiet x-cap" role="status">
-              <Said text={saved} />
-            </p>
-          ) : null}
         </section>
       ) : null}
-      {writes && plan ? <Confirm plan={plan} /> : null}
-      {note ? (
-        <p className="x-err" role="alert">
-          <Icon name="error" size={14} /> {note}
-        </p>
-      ) : null}
+      {note ? <DialogNote note={note} onAct={act} busy={planning} /> : null}
     </Dialog>
   );
 }

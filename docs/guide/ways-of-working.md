@@ -8,7 +8,7 @@
 - Other labels: `assaf-action` (waits on the owner), `blocked`, `pc` (needs the owner's PC).
 - Dependencies are Blocks links. Follow-ups become To Do tickets.
 - Before starting work, check the [open work](https://assafcaf-s-workspace.atlassian.net/issues/?filter=10035) so nothing is done twice.
-- **Every PR names its ticket** in the first line of its body (`**Jira:** FLOW-n`, from the PR template) and says why in one line. The ticket's description lists its PRs. So any PR leads to its ticket, and any ticket to its PRs. [pr-map.md](pr-map.md) holds the mapping for PRs merged before this rule.
+- **Every PR names its ticket** in the first line of its body (`**Jira:** FLOW-n`, from the PR template) and says why in one line. The ticket's description lists its PRs. So any PR leads to its ticket, and any ticket to its PRs.
 - The grill run's own tracker tickets (the "Spec: Resources" epic and its slices) belong to that run. Leave them alone.
 
 ## Threads

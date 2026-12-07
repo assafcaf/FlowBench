@@ -9,7 +9,7 @@ records gate decisions. The compiler is deterministic
 (same workflow, same bytes, same hash). It **dresses** a repository with the harness safely: your
 own files are merged, never silently overwritten, and `undress` puts the repo back as it was.
 
-**Development status and plan:** start at [docs/status/README.md](docs/status/README.md) (live tracking is in Jira project FLOW).
+**Contributing:** [docs/guide/README.md](docs/guide/README.md) takes you from a ticket (Jira project FLOW) to the code, the decisions behind it and how to ship.
 
 **How the platform is built:** [docs/services.md](docs/services.md) is a one-page map of the services, what each owns, how they talk, and the principles they follow.
 

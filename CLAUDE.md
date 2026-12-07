@@ -1,6 +1,6 @@
 # FlowBench: context for Claude sessions
 
-Read [docs/status/README.md](docs/status/README.md) first. It says where development stands, where status is tracked (Jira project FLOW), the product principles, and how work is organised.
+Working on a ticket? Read [docs/guide/README.md](docs/guide/README.md) first. It takes you from a Jira FLOW ticket to the code: what is built in each domain and why, the decisions behind it, the principles, and how to build, test and ship here.
 
-- Work from a FLOW ticket (label `dev`, under its domain epic), and keep its status current ([docs/status/ways-of-working.md](docs/status/ways-of-working.md)).
-- The quality bar is [docs/engineering-standard.md](docs/engineering-standard.md); run `npm run gate` before a PR.
+- Status, bugs and who has what live only in Jira project FLOW, not in the repo.
+- Every PR body starts with `**Jira:** FLOW-n` and the why ([docs/guide/ways-of-working.md](docs/guide/ways-of-working.md)).

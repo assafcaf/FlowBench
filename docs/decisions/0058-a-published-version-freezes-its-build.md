@@ -108,6 +108,10 @@ Old pins hashed plumbing, so today's compiler reproduces almost none of them. A 
   - The upgrade records a build for every version that compiles, with its compiler and date, and marks only one that does not compile.
   - The inventory test: every emitted file is classed as intent or plumbing.
 
+## Known debt
+
+- **Two hashes over intent.** The pin is the intent hash of the build as stored. After a dress lays today's plumbing over it, the Compiler checks a second hash, `meaningHash`, so that laying never changes what the workflow says. That hash is the intent view with Claude's agent hooks compared by meaning (agent, event, matcher, runtime and script), however they are wired: frontmatter or `claude-hook.mjs` calls in settings. It is a second hash because folding it into the pin would re-pin every stored build with hooks, hours after the one-time upgrade. The next time the intent view has to change for any other reason, `meaningHash` is folded into the pin in that same recorded re-pin, and only one hash is kept after that (tech lead, 2026-12-07).
+
 ## Alternatives considered
 
 - **Keep recompiling, pin only the intent subset.** Smaller change: no stored builds. But a compiler change that alters an agent's emitted text, a permission's spelling, or a settings merge still breaks every version. The person still pays for platform work. Rejected: it narrows the blast radius and keeps the cause.

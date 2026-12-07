@@ -75,4 +75,7 @@
 /* ADR-0058: a build recorded by the one-time upgrade, or a version to publish again */
 .fb-buildnote { color: var(--fg-3); font-size: var(--fs-sm); }
 p.fb-buildnote { margin: 0 0 var(--sp-2); }
+div.fb-buildnote { margin: 0 0 var(--sp-2); }
+div.fb-buildnote p, div.fb-buildnote ul { margin: 0; }
+div.fb-buildnote ul { padding-left: var(--sp-5); }
 .fb-buildnote.is-republish { color: var(--fg); }

@@ -1,8 +1,8 @@
 # ADR-0058: A published version freezes its build; platform plumbing stays out of the pin
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-07
-- **Decided by:** proposed by the "Run without writing to the person's repository" thread on the tech lead's direction (QA P16-2, 2026-12-07). The tech lead approved it on 2026-12-07 with one change, to the one-time upgrade (item 4, below). The status is set by whoever holds that authority.
+- **Decided by:** proposed by the "Run without writing to the person's repository" thread on the tech lead's direction (QA P16-2, 2026-12-07). The tech lead approved it on 2026-12-07 with one change, to the one-time upgrade (item 4, below). Accepted by the tech lead on assaf's delegation of 2026-12-06.
 - **Builds on:**
   - ADR-0048: a run never writes the person's repository.
   - ADR-0056: the engine lays the dress effects; the Gateway asks the Compiler.

@@ -15,7 +15,7 @@
 import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, lstatSync, mkdirSync, promises as fsp, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { Author, DRESS_LIMITS, RUN_LAYOUT, type EffectInput, type EffectResult, type Head, type OffBranch, type RunFilesTracked, type RunLayout } from '@flowbench/contracts';
+import { Author, DRESS_LIMITS, RUN_LAYOUT, type EffectInput, type EffectResult, type Head, type OffBranch, type RunFilesTracked, type RunLayout, type WorktreeStand } from '@flowbench/contracts';
 import { asError, settle, unlessAbsent } from './fail.js';
 import { git as machineGit, gitOk, gitSaid, type Git } from './git.js';
 import { holdBranch, holdRunFiles, named, offBranchOf, runFilesOn } from './runfiles.js';
@@ -621,8 +621,8 @@ export class Workspace {
     const dir = join(this.place.worktrees, slug);
     const branch = `flowbench/${this.place.runId}-${slug}`;
     if (existsSync(dir)) {
-      const on = (await gitOk(this.git, dir, ['rev-parse', '--abbrev-ref', 'HEAD'], `Could not read the branch of ${dir}`)).trim();
-      if (on !== branch) throw new Error(`${dir} is there but is not the worktree of ${inst} (attempt ${String(attempt)}): it is on ${on}, not ${branch}.`);
+      // this attempt's worktree, switched by its agent: named like any checkout of the run off its branch, so the halt offers to put it back (FLOW-133)
+      await holdBranch(dir, branch, this.git, 'worktree');
       this.linkRunFiles(dir);
       return { kind: 'worktree', dir, branch };
     }
@@ -653,12 +653,28 @@ export class Workspace {
 
   /** ADR-0059 amendment 1: where the run checkout stands: the commit HEAD names, and its branch (absent: detached). */
   head(): Promise<Head> {
-    const co = this.place.checkout;
     // in the queue of git moves, so it never reads a checkout half way through one
+    return this.one(() => this.headAt(this.place.checkout));
+  }
+
+  private async headAt(dir: string): Promise<Head> {
+    const commit = (await gitOk(this.git, dir, ['rev-parse', '--verify', 'HEAD^{commit}'], `Could not read the commit ${dir} is at`)).trim();
+    const b = (await gitOk(this.git, dir, ['rev-parse', '--abbrev-ref', 'HEAD'], `Could not read the branch of ${dir}`)).trim();
+    return { commit, ...(b && b !== 'HEAD' ? { branch: b } : {}) };
+  }
+
+  /**
+   * FLOW-133 (ADR-0049 amendment 3): where the worktree of the run at `dir` stands after a turn or
+   * a check that ran there: its HEAD, and `offBranch` when it is not on its own branch. Undefined
+   * for the run checkout (`head` and `offBranch` say that) or a folder that is no worktree of the run.
+   */
+  standsAt(dir: string): Promise<WorktreeStand | undefined> {
+    const b = this.branchFor(dir);
+    if (b === undefined || resolve(dir) === resolve(this.place.checkout)) return Promise.resolve(undefined);
     return this.one(async () => {
-      const commit = (await gitOk(this.git, co, ['rev-parse', '--verify', 'HEAD^{commit}'], `Could not read the commit ${co} is at`)).trim();
-      const b = (await gitOk(this.git, co, ['rev-parse', '--abbrev-ref', 'HEAD'], `Could not read the branch of ${co}`)).trim();
-      return { commit, ...(b && b !== 'HEAD' ? { branch: b } : {}) };
+      const head = await this.headAt(dir);
+      const off = await offBranchOf(dir, b, this.git);
+      return { head, ...(off !== undefined ? { offBranch: off } : {}) };
     });
   }
 
@@ -711,7 +727,9 @@ export class Workspace {
     if (paths.length) {
       // the first few, as a halt's words name run files (trackedWhy)
       const shown = `${paths.slice(0, SAID_FILES).join(', ')}${paths.length > SAID_FILES ? ` and ${String(paths.length - SAID_FILES)} more` : ''}`;
-      throw new Error(`The checkout has uncommitted changes (${shown}). Commit or remove them on the branch it is on, then try again.`);
+      // a worktree is named by its folder, so the person knows where to look (FLOW-133)
+      const which = resolve(dir) === resolve(this.place.checkout) ? 'The checkout' : `The worktree ${dir}`;
+      throw new Error(`${which} has uncommitted changes (${shown}). Commit or remove them on the branch it is on, then try again.`);
     }
     await gitOk(this.git, dir, ['switch', '-q', '--no-guess', branch], `Could not switch the checkout back to ${branch}`);
   }

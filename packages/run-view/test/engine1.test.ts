@@ -229,6 +229,29 @@ describe('RV31 where the page commands go', () => {
     expect(fold(g).commandFor(open(run(g), 'halt').id, 'rebranch')).toBeUndefined();
   });
 
+  it('RV31: a step whose own worktree was left off its branch: Put the worktree back on its branch and run <step> again, and Abandon… (FLOW-133)', async () => {
+    let turns = 0;
+    const d = await drive(planOf([agent('a', { worktree: true })], [['a']]), {
+      answer: (i, _ctx, files) => {
+        if (i.kind === 'work' && i.rebranch) return { kind: 'work', dirty: 0 };
+        if (i.kind !== 'turn') return undefined;
+        turns++;
+        for (const o of i.outputs) files.set(o, 1);
+        return { kind: 'turn', stopReason: 'end_turn', last: 'Done.', hashes: Object.fromEntries(i.outputs.map((o) => [o, '1'])), ...(turns === 1 ? { worktree: { head: { commit: 'c'.repeat(40), branch: 'tests/w' } } } : {}) };
+      },
+    });
+    const f = fold(d);
+    const h = open(f.view().run, 'halt');
+    expect(h.answers.map((a) => [a.id, a.label])).toEqual([
+      ['rebranch', 'Put the worktree back on its branch and run A again'],
+      ['abandon', 'Abandon…'],
+    ]);
+    expect(h.answers[0]?.consequence).toMatch(/^Switches A's worktree back to \S+ \(never forced; tests\/w is left as it is\), then runs A again from the start$/u);
+    await d.run.resumeHalt({ halt: h.id, action: 'rebranch', by: 'ana' });
+    await d.settle();
+    expect(turns).toBe(2);
+  });
+
   it("RV21: the run's own halt (its end could not read the checkout) is a halt item with no step: Retry, or Put back when off the branch, and Abandon…; answered by its way on or by giving up (ADR-0051 amendment 2)", async () => {
     const reading = (fail: () => Error) => {
       let reads = 0;

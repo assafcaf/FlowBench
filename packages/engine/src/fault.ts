@@ -32,14 +32,17 @@ export class RunFilesOnBranch extends Error {
 
 /**
  * ADR-0049 amendment 3: the words of a checkout of the run left on another branch than its own.
- * `who`: the step whose turn, script or check ended so (the run checkout); else `folder` says which
- * checkout an effect met so. The other branch is named with the commits it holds, never touched.
+ * `who`: the step whose turn, script or check ended so, in the checkout `folder` names (the run
+ * checkout, or its own worktree, FLOW-133); else `folder` says which checkout an effect met so. The
+ * other branch is named with the commits it holds, never touched.
  */
 export function offBranchWhy(o: OffBranch, who?: string, folder: 'checkout' | 'worktree' = 'checkout'): string {
   const on = o.on ?? 'no branch';
   const head =
     who !== undefined
-      ? `${who} ended with the run checkout on ${on}, not on the run branch ${o.expected}.`
+      ? folder === 'checkout'
+        ? `${who} ended with the run checkout on ${on}, not on the run branch ${o.expected}.`
+        : `${who} ended with its worktree on ${on}, not on its branch ${o.expected}.`
       : folder === 'checkout'
         ? `The run checkout is on ${on}, not on the run branch ${o.expected}.`
         : `A worktree of the run is on ${on}, not on its branch ${o.expected}.`;

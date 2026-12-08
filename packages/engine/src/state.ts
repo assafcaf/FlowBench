@@ -309,6 +309,12 @@ export interface RunState {
   inScope: Map<ScopeId, Set<InstanceId>>;
   /** Scopes by the scope their opener is in (an index of `scopes`, kept by putScope/dropScope). */
   kids: Map<ScopeId, Set<ScopeId>>;
+  /**
+   * ADR-0061 amendment 1: scopes at work since their last halt: a turn or a script inside began
+   * (`EffectStarted`), and no halt inside has left them with none at work since; dropped when they end.
+   * A cap on a copies step counts the copies among them (`openCopies`).
+   */
+  copiesOpen: Set<ScopeId>;
   stopped: boolean;
   /** The engine broke one of its own rules: what it found. The run moves no further. */
   faulted?: string;
@@ -360,6 +366,7 @@ export function emptyState(): RunState {
     loops: new Map(),
     loopFrom: new Map(),
     redo: new Set(),
+    copiesOpen: new Set(),
     notes: new Map(),
     feedback: new Map(),
     forced: new Set(),
@@ -399,6 +406,7 @@ function putScope(s: RunState, sc: ScopeState): void {
 function dropScope(s: RunState, id: ScopeId): void {
   const sc = s.scopes.get(id);
   s.scopes.delete(id);
+  s.copiesOpen.delete(id);
   if (sc?.opener !== undefined) s.kids.get(parseInst(sc.opener).scope)?.delete(id);
 }
 
@@ -731,6 +739,7 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       if (ef.started) broken(s, e, `starts ${b.id} a second time`);
       ef.started = true;
       delete ef.waiting;
+      if (ef.inst !== undefined) for (const sc of scopeChain(parseInst(ef.inst).scope)) s.copiesOpen.add(sc);
       break;
     }
     case 'EffectWaiting': {
@@ -838,6 +847,8 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       const kind: HaltKind = b.kind ?? (b.redo !== undefined ? 'conflict' : b.loop !== undefined ? 'loop' : 'step');
       st.halt = { id: haltId(e.seq), kind, why: b.why, ...(b.loop ? { loop: b.loop } : {}), ...(b.redo ? { redo: b.redo } : {}), ...(b.tracked ? { tracked: b.tracked } : {}), ...(b.offBranch ? { offBranch: b.offBranch } : {}) };
       putInst(s, st);
+      // a scope this halt leaves with no turn or script at work holds no worker: its next start is a new one (ADR-0061 amendment 1)
+      for (const sc of scopeChain(parseInst(b.inst).scope)) if (!atWork(s, sc)) s.copiesOpen.delete(sc);
       break;
     }
     case 'HaltResumed': {
@@ -864,6 +875,7 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       if (sc.ended !== undefined) broken(s, e, `ends ${b.scope}, which ended already`);
       sc.ended = b.result;
       if (b.scope === s.workflow) s.rootEnd = b.result;
+      s.copiesOpen.delete(b.scope);
       break;
     }
     case 'Stopped':
@@ -1084,6 +1096,12 @@ function waiter(s: RunState, e: EngineEvent, ef: EffectState): InstState {
 }
 
 /** Effects asked for and not answered yet (what the runtime must have a worker doing). */
+/** Whether a turn or a script inside `scope` began and is not answered or given up. */
+function atWork(s: RunState, scope: ScopeId): boolean {
+  for (const ef of s.effects.values()) if (ef.started === true && ef.inst !== undefined && !ef.result && !ef.error && !ef.abandoned && within(ef.inst, scope)) return true;
+  return false;
+}
+
 export function inFlight(s: RunState): EffectState[] {
   return [...s.effects.values()].filter((e) => !e.result && !e.error && !e.abandoned);
 }

@@ -1,31 +1,56 @@
 /** ADR-0061: room on the machine. A fan-out larger than the machine's slots waits, in order, and completes. */
-import type { EffectInput, EffectResult, EngineEvent } from '@flowbench/contracts';
+import type { EffectInput, EffectResult, EngineEvent, PlanStep, PlanWf } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
-import { Run, fold, inFlight, type Admission, type StepAsk } from '../src/index.js';
+import { Run, apply, emptyState, fold, inFlight, openCopies, type Admission, type RunState, type StepAsk, type WorkerCtx } from '../src/index.js';
 import { MemLog, PIN, clock, plainResult, reported } from './support.js';
 import { agent, planOf } from './plans.js';
 
-/** A room of `n` slots, first come first served, whose memory the test turns off and on. */
+/**
+ * A room of `n` slots that applies the machine room's rules to the controls each ask carries
+ * (engine-server `room.ts`, ADR-0061 and its amendment 1): held, paused, the run's cap, a step's
+ * cap, each copies cap (open copies ∪ the copies of the run's busy asks), then priority and first
+ * ask. The test turns its memory off and on, and counts `changed()`.
+ */
 function room(n: number) {
-  const busy = new Set<string>();
-  let queue: string[] = [];
+  const busy = new Map<string, StepAsk>();
+  let queue: StepAsk[] = [];
   let listeners = new Set<() => void>();
-  const o = { lowMemory: false, dropped: [] as string[] };
+  const o = { lowMemory: false, dropped: [] as string[], changed: 0 };
   const asks: StepAsk[] = [];
   const tell = () => {
     const ls = [...listeners];
     listeners = new Set();
     for (const f of ls) f();
   };
+  const ctl = (ask: StepAsk): string | undefined => {
+    const c = ask.controls;
+    if (c.held === true) return 'Waiting: this copy is held';
+    if (c.paused === true) return 'Waiting: the run is paused';
+    const mine = [...busy.values()].filter((b) => b.run === ask.run);
+    if (c.cap !== undefined && mine.length >= c.cap) return `Waiting: this run runs at most ${String(c.cap)} at once`;
+    if (c.stepCap !== undefined && mine.filter((b) => b.step === ask.step).length >= c.stepCap) return `Waiting: this step runs at most ${String(c.stepCap)} at once`;
+    for (const cc of c.copyCaps ?? []) {
+      const counted = new Set([...cc.open, ...mine.flatMap((b) => (b.controls.copyCaps ?? []).filter((x) => x.key === cc.key).map((x) => x.copy))]);
+      if (!counted.has(cc.copy) && counted.size >= cc.at) return `Waiting: ${cc.name} runs at most ${String(cc.at)} copies at once`;
+    }
+    return undefined;
+  };
   const adm: Admission = {
     take(ask) {
       const t = ask.ticket;
       asks.push(ask);
-      if (!queue.includes(t)) queue.push(t);
-      if (queue.indexOf(t) >= n - busy.size) return { wait: `Waiting for a slot on this machine (${String(busy.size)} of ${String(n)} busy)` };
+      const at = queue.findIndex((q) => q.ticket === t);
+      if (at < 0) queue.push(ask);
+      else queue[at] = ask;
+      const why = ctl(ask);
+      if (why !== undefined) return { wait: why };
+      const mine = ask.controls.priority ?? 0;
+      const order = (q: StepAsk) => queue.findIndex((x) => x.ticket === q.ticket);
+      const ahead = queue.filter((q) => q.ticket !== t && ctl(q) === undefined && ((q.controls.priority ?? 0) > mine || ((q.controls.priority ?? 0) === mine && order(q) < order(ask)))).length;
+      if (ahead >= n - busy.size) return { wait: `Waiting for a slot on this machine (${String(busy.size)} of ${String(n)} busy)` };
       if (o.lowMemory) return { wait: 'Waiting for memory on this machine' };
-      queue = queue.filter((x) => x !== t);
-      busy.add(t);
+      queue = queue.filter((x) => x.ticket !== t);
+      busy.set(t, ask);
       return {
         release: () => {
           busy.delete(t);
@@ -35,38 +60,100 @@ function room(n: number) {
     },
     drop(t) {
       o.dropped.push(t);
-      queue = queue.filter((x) => x !== t);
+      queue = queue.filter((x) => x.ticket !== t);
     },
     onRoom(f) {
       listeners.add(f);
       return () => listeners.delete(f);
     },
     changed: () => {
+      o.changed++;
       tell();
     },
   };
-  return Object.assign(o, { adm, asks, busy, tell, queue: () => queue });
+  return Object.assign(o, { adm, asks, busy, tell, queue: () => queue.map((q) => q.ticket) });
 }
 
-/** A run whose turns each wait for the test to let them end; at most how many worked at once. */
-function held(adm: Admission) {
+/** One turn at work: its instance, and how the test ends it (`fail`: its worker throws). */
+interface Turn {
+  inst: string;
+  end(fail?: boolean): void;
+  signal: AbortSignal;
+}
+
+/**
+ * A run whose turns each wait for the test to end them; at most how many worked at once. A list
+ * answers from `lists` by its file; the one named `gate` answers only when the test opens it.
+ */
+function held(adm: Admission, o: { id?: string; lists?: Record<string, string[]>; gate?: string } = {}) {
   let atOnce = 0;
   let most = 0;
   const order: string[] = [];
-  const ends: Array<() => void> = [];
+  const turns: Turn[] = [];
+  let open = (): void => undefined;
+  const gate = new Promise<void>((r) => (open = r));
   const workers = {
-    perform: async (i: EffectInput): Promise<EffectResult> => {
+    perform: async (i: EffectInput, ctx: WorkerCtx): Promise<EffectResult> => {
+      if (i.kind === 'list') {
+        if (i.list === o.gate) await gate;
+        return { kind: 'list', lines: o.lists?.[i.list] ?? [] };
+      }
       if (i.kind !== 'turn') return plainResult(i);
       order.push(i.inst);
       most = Math.max(most, ++atOnce);
-      await new Promise<void>((r) => ends.push(r));
+      const failed = await new Promise<boolean>((r) => {
+        turns.push({
+          inst: i.inst,
+          end: (fail = false) => {
+            r(fail);
+          },
+          signal: ctx.signal,
+        });
+      });
       atOnce--;
+      if (failed) throw new Error('The agent could not go on.');
       return { kind: 'turn', stopReason: 'end_turn', last: 'Done.', session: `s-${i.inst}`, hashes: Object.fromEntries(i.outputs.map((p) => [p, '1'])) };
     },
   };
   const log = new MemLog();
-  const run = new Run('r1', { log, workers, admission: adm, now: clock(), onError: (_r, e) => reported.push(e) });
-  return { run, log, order, ends, most: () => most };
+  const run = new Run(o.id ?? 'r1', { log, workers, admission: adm, now: clock(), onError: (_r, e) => reported.push(e) });
+  const ended = new Set<Turn>();
+  const stop = (x: Turn, fail = false) => {
+    if (ended.has(x)) return;
+    ended.add(x);
+    x.end(fail);
+  };
+  /** Ends the `n`th turn that began (from 0), as the earlier tests count them. */
+  const ends = {
+    get length() {
+      return turns.length;
+    },
+    at: (n: number) => () => {
+      const x = turns[n];
+      if (x) stop(x);
+    },
+  };
+  /** The turns at work now. */
+  const working = () => turns.filter((x) => !ended.has(x));
+  /** Ends the turn at work of `inst`. */
+  const finish = (inst: string, fail = false) => {
+    const x = working().find((y) => y.inst === inst);
+    if (!x) throw new Error(`no turn of ${inst} at work`);
+    stop(x, fail);
+  };
+  return {
+    run,
+    log,
+    order,
+    ends,
+    turns,
+    working,
+    finish,
+    openList: () => {
+      open();
+    },
+    most: () => most,
+  };
 }
 
 /** Lets the engine's promises run until `done` holds (a bounded number of turns of the loop). */
@@ -91,7 +178,7 @@ describe('room on the machine (ADR-0061)', () => {
     expect(waiting.map((e) => e.started)).toEqual([undefined, undefined]);
     for (let n = 1; n <= 3; n++) {
       await until(() => h.ends.length >= n);
-      h.ends[n - 1]?.();
+      h.ends.at(n - 1)();
     }
     await until(() => h.run.state.ended !== undefined);
     expect(h.run.state.ended?.result).toBe('success');
@@ -101,9 +188,9 @@ describe('room on the machine (ADR-0061)', () => {
     expect(waits(h.run.events)).toHaveLength(2);
     expect([...h.run.state.effects.values()].every((e) => e.waiting === undefined)).toBe(true);
     expect(r.busy.size).toBe(0);
-    // each ask names its run and step, and carries the run's own controls (ADR-0060: none yet)
-    expect(r.asks[0]).toEqual({ ticket: expect.stringMatching(/^r1\//u) as unknown, run: 'r1', step: 'a', controls: {} });
-    expect(new Set(r.asks.map((x) => x.step))).toEqual(new Set(['a', 'b', 'c']));
+    // each ask names its run and its step as a step cap names it (`<workflow>.<step>`), and carries the run's own controls: none set, none sent
+    expect(r.asks[0]).toEqual({ ticket: expect.stringMatching(/^r1\//u) as unknown, run: 'r1', step: 'main.a', controls: {} });
+    expect(new Set(r.asks.map((x) => x.step))).toEqual(new Set(['main.a', 'main.b', 'main.c']));
   });
 
   it('a step waits while memory is low, with a new reason, and starts when memory comes back', async () => {
@@ -118,7 +205,7 @@ describe('room on the machine (ADR-0061)', () => {
     r.lowMemory = false;
     r.tell();
     await until(() => h.ends.length === 1);
-    h.ends[0]?.();
+    h.ends.at(0)();
     await until(() => h.run.state.ended !== undefined);
     expect(h.run.state.ended?.result).toBe('success');
   });
@@ -132,7 +219,7 @@ describe('room on the machine (ADR-0061)', () => {
     h.run.close();
     expect(r.dropped).toEqual([`r1/${[...h.run.state.effects.values()].find((e) => e.waiting !== undefined)?.id ?? ''}`]);
     expect(r.queue()).toEqual([]);
-    h.ends[0]?.();
+    h.ends.at(0)();
     await until(() => r.busy.size === 0);
   });
 });
@@ -154,7 +241,7 @@ describe('a stopped run counts no work it will never do (FLOW-128)', () => {
     // a began: its worker was told to stop, and it counts until it lets go; its late answer is not recorded
     expect(h.run.working()).toBe(1);
     const seq = h.run.state.seq;
-    h.ends[0]?.();
+    h.ends.at(0)();
     await until(() => h.run.working() === 0);
     expect(h.run.state.seq).toBe(seq);
     expect(h.run.state.stopped).toBe(true);
@@ -166,7 +253,7 @@ describe('a stopped run counts no work it will never do (FLOW-128)', () => {
     await h.run.resume();
     for (let n = 2; n <= 4; n++) {
       await until(() => h.ends.length >= n);
-      h.ends[n - 1]?.();
+      h.ends.at(n - 1)();
     }
     await until(() => h.run.state.ended !== undefined);
     expect(h.run.state.ended?.result).toBe('success');
@@ -181,7 +268,7 @@ describe('a stopped run counts no work it will never do (FLOW-128)', () => {
     await h.run.start({ plan: planOf([agent('a'), agent('b')], [['a', 'b']]), ...PIN, workflow: 'main', params: {} });
     await until(() => h.ends.length === 1 && waits(h.run.events).length === 1);
     await h.run.stop();
-    h.ends[0]?.();
+    h.ends.at(0)();
     await until(() => h.run.working() === 0);
     h.run.close();
     expect(h.run.working()).toBe(0);
@@ -199,9 +286,231 @@ describe('a stopped run counts no work it will never do (FLOW-128)', () => {
     await again.run.resume();
     for (let n = 1; n <= 2; n++) {
       await until(() => again.ends.length >= n);
-      again.ends[n - 1]?.();
+      again.ends.at(n - 1)();
     }
     await until(() => again.run.state.ended !== undefined);
     expect(again.run.state.ended?.result).toBe('success');
+  });
+});
+
+/** One slice: a nested workflow of two turns (`plan`, then `build`), so a copy has a time between turns. */
+const sliceWf = (inner?: 'items'): PlanWf => {
+  const out = (f: string) => ({ checks: [], params: [], outputs: [`.work/runs/{run}/copies/{copy}/${f}`] });
+  const steps: Record<string, PlanStep> =
+    inner === 'items'
+      ? { part: { ...agent('part', { items: { list: 'parts.md', max: 2, first: false } }), key: 'slice.part', brief: { text: 'Do {line}.', ...out('part-{item}.md') } } }
+      : { plan: { ...agent('plan'), key: 'slice.plan', brief: { text: 'Plan.', ...out('plan.md') } }, build: { ...agent('build'), key: 'slice.build', brief: { text: 'Build.', ...out('build.md') } } };
+  return {
+    id: 'slice',
+    name: 'Slice',
+    stages: [['in'], ...Object.keys(steps).map((k) => [k]), ['fin']],
+    steps: { in: { id: 'in', key: 'slice.in', name: 'In', kind: 'trigger' }, ...steps, fin: { id: 'fin', key: 'slice.fin', name: 'Fin', kind: 'end', result: 'success' } },
+    isRoot: false,
+  };
+};
+/** Five slices, as many at once as the workflow allows (5): the QA grill run's shape (2026-12-07). */
+const slices = (inner?: 'items') =>
+  planOf(
+    [{ id: 'each', key: 'main.each', name: 'Slice', kind: 'workflow', workflow: 'slice', copyIn: [], copies: { runner: 'r', me: 'each-<n>', skill: 'slice', items: { list: 'slices.md', max: 5, first: false }, own: '.work/runs/{run}/copies/{copy}/slice.md', max: 5, first: false, gather: [] } }],
+    [['each']],
+    { slice: sliceWf(inner) },
+  );
+const FIVE = ['- one', '- two', '- three', '- four', '- five'];
+const copyOfTurn = (inst: string) => inst.slice(0, inst.indexOf(':'));
+/** The most copies of `main.each` the run's fold ever showed open, event by event. */
+function mostOpen(lines: readonly EngineEvent[]): number {
+  let s: RunState = emptyState();
+  let most = 0;
+  for (const e of lines) {
+    s = apply(s, e);
+    most = Math.max(most, openCopies(s).get('main.each')?.length ?? 0);
+  }
+  return most;
+}
+/** Copies whose turns have begun, in the order they began. */
+const copiesBegun = (order: readonly string[]) => [...new Set(order.map(copyOfTurn))];
+
+/** A run of five slices, its list held until the test has set its controls; `cap` caps the copies step before any copy opens. */
+async function slicesRun(o: { slots?: number; cap?: number; inner?: 'items'; more?: (run: Run) => Promise<void> } = {}) {
+  const r = room(o.slots ?? 10);
+  const h = held(r.adm, { lists: { 'slices.md': FIVE, 'parts.md': ['- p1', '- p2'] }, gate: 'slices.md' });
+  await h.run.open();
+  await h.run.start({ plan: slices(o.inner), ...PIN, workflow: 'main', params: {} });
+  if (o.cap !== undefined) await h.run.control({ change: { what: 'cap', step: 'main.each', at: o.cap } });
+  await o.more?.(h.run);
+  h.openList();
+  return { r, h };
+}
+
+describe("a run's controls reach the machine's room (ADR-0060, ADR-0061 amendment 1)", () => {
+  it('a cap of 2 on 5 copies: one pass of five first asks lets 2 copies in, at most 2 are ever open, and the third begins only after a copy ends', async () => {
+    const { r, h } = await slicesRun({ cap: 2 });
+    // the race: the five copies ask for their first turn in one pump, before any EffectStarted is folded
+    await until(() => h.turns.length === 2 && waits(h.run.events).length === 3);
+    expect(waits(h.run.events)).toEqual(Array.from({ length: 3 }, () => 'Waiting: Slice runs at most 2 copies at once'));
+    const firstTwo = copiesBegun(h.order);
+    expect(firstTwo).toHaveLength(2);
+    // every ask names the copy it lies in, and the cap of the copies step above it
+    expect(r.asks[0]?.controls.copyCaps).toEqual([{ key: 'main.each', name: 'Slice', at: 2, copy: copyOfTurn(h.order[0] ?? ''), open: [] }]);
+    const over = () => h.run.state.ended !== undefined;
+    for (let i = 0; i < 40 && !over(); i++) {
+      await until(() => h.working().length > 0 || over());
+      const x = h.working()[0];
+      if (x) h.finish(x.inst);
+      await until(() => h.working().length > 0 || over());
+    }
+    expect(h.run.state.ended?.result).toBe('success');
+    expect(copiesBegun(h.order)).toHaveLength(5);
+    expect(mostOpen(h.run.events)).toBe(2);
+    // the third copy's first turn starts only after one of the first two ended
+    const third = copiesBegun(h.order)[2] ?? '';
+    const effOf = new Map(h.run.events.flatMap((e) => (e.type === 'EffectRequested' && e.inst !== undefined ? [[e.id, e.inst] as const] : [])));
+    const began = h.run.events.findIndex((e) => e.type === 'EffectStarted' && copyOfTurn(effOf.get(e.id) ?? '') === third);
+    const firstEnd = h.run.events.findIndex((e) => e.type === 'ScopeEnded' && firstTwo.includes(e.scope));
+    expect(firstEnd).toBeGreaterThan(0);
+    expect(began).toBeGreaterThan(firstEnd);
+  });
+
+  it('a copy between its turns keeps its place: no third copy slips in while it goes from plan to build', async () => {
+    const { h } = await slicesRun({ cap: 2 });
+    await until(() => h.turns.length === 2);
+    const [a = '', b = ''] = copiesBegun(h.order);
+    h.finish(`${a}:plan`);
+    // its build begins; between the two turns the copy held no worker, and still its place
+    await until(() => h.working().some((x) => x.inst === `${a}:build`));
+    expect(copiesBegun(h.order)).toEqual([a, b]);
+    expect(h.working().map((x) => x.inst).sort()).toEqual([`${a}:build`, `${b}:plan`]);
+    expect(mostOpen(h.run.events)).toBe(2);
+  });
+
+  it('raising the cap mid-run lets the next copy begin, and other runs on the machine are told (changed)', async () => {
+    const { r, h } = await slicesRun({ cap: 2 });
+    await until(() => h.turns.length === 2);
+    const told = r.changed;
+    await h.run.control({ change: { what: 'cap', step: 'main.each', at: 3 } });
+    expect(r.changed).toBe(told + 1);
+    await until(() => copiesBegun(h.order).length === 3);
+    expect(waits(h.run.events).at(-1)).toBe('Waiting: Slice runs at most 3 copies at once');
+  });
+
+  it('a halted copy frees its place: the next copy begins, and the halted one waits like a new one after its Retry', async () => {
+    const { h } = await slicesRun({ cap: 2 });
+    await until(() => h.turns.length === 2);
+    const [a = '', b = ''] = copiesBegun(h.order);
+    h.finish(`${a}:plan`, true);
+    await until(() => copiesBegun(h.order).length === 3);
+    expect(h.run.state.insts.get(`${a}:plan`)?.status).toBe('halted');
+    expect(openCopies(h.run.state).get('main.each')?.sort()).toEqual([b, copiesBegun(h.order)[2]].sort());
+    // Retry: two copies are open, so its next start waits, with its reason
+    const halt = h.run.state.insts.get(`${a}:plan`)?.halt?.id ?? '';
+    await h.run.resumeHalt({ halt, action: 'retry' });
+    await until(() => waits(h.run.events).filter((w) => w === 'Waiting: Slice runs at most 2 copies at once').length >= 4);
+    expect(h.working().map((x) => copyOfTurn(x.inst))).not.toContain(a);
+  });
+
+  it('every cap on the chain binds: an item cap of 1 inside copies capped at 2', async () => {
+    const { r, h } = await slicesRun({ cap: 2, inner: 'items', more: (run) => run.control({ change: { what: 'cap', step: 'slice.part', at: 1 } }) });
+    const over = () => h.run.state.ended !== undefined;
+    for (let i = 0; i < 40 && !over(); i++) {
+      await until(() => h.working().length > 0 || over());
+      if (over()) break;
+      expect(h.working()).toHaveLength(1);
+      const x = h.working()[0];
+      if (x) h.finish(x.inst);
+    }
+    await until(over);
+    expect(h.run.state.ended?.result).toBe('success');
+    expect(h.most()).toBe(1);
+    expect(mostOpen(h.run.events)).toBeLessThanOrEqual(2);
+    expect(waits(h.run.events)).toContain('Waiting: this step runs at most 1 at once');
+    // each ask of an item carries both caps, its own step's and its copies step's: the room applies every one
+    expect(r.asks.filter((q) => q.step === 'slice.part').every((q) => q.controls.stepCap === 1 && q.controls.copyCaps?.[0]?.at === 2)).toBe(true);
+  });
+
+  it('pause: nothing new starts, what works goes on; resume: the waiting step starts', async () => {
+    const r = room(10);
+    const h = held(r.adm, { lists: { 'l.md': ['- one', '- two', '- three', '- four'] } });
+    await h.run.open();
+    await h.run.start({ plan: planOf([agent('a', { items: { list: 'l.md', max: 3, first: false } })], [['a']]), ...PIN, workflow: 'main', params: {} });
+    await until(() => h.turns.length === 3);
+    await h.run.control({ change: { what: 'pause', paused: true } });
+    h.finish('main:a#1');
+    await until(() => waits(h.run.events).includes('Waiting: the run is paused'));
+    expect(h.turns).toHaveLength(3);
+    expect(h.working().every((x) => !x.signal.aborted)).toBe(true);
+    const started = h.run.events.filter((e) => e.type === 'EffectStarted').length;
+    await h.run.control({ change: { what: 'pause', paused: false } });
+    await until(() => h.turns.length === 4);
+    expect(h.run.events.filter((e) => e.type === 'EffectStarted')).toHaveLength(started + 1);
+  });
+
+  it('Undo of a pause restores the run: the waiting step starts', async () => {
+    const r = room(10);
+    const h = held(r.adm, { lists: { 'l.md': ['- one', '- two'] } });
+    await h.run.open();
+    await h.run.start({ plan: planOf([agent('a', { items: { list: 'l.md', max: 1, first: false } })], [['a']]), ...PIN, workflow: 'main', params: {} });
+    await until(() => h.turns.length === 1);
+    await h.run.control({ change: { what: 'pause', paused: true } });
+    const seq = h.run.state.seq;
+    h.finish('main:a#1');
+    await until(() => waits(h.run.events).includes('Waiting: the run is paused'));
+    await h.run.control({ undo: seq });
+    await until(() => h.turns.length === 2);
+    expect(h.turns[1]?.inst).toBe('main:a#2');
+  });
+
+  it('a held item waits while its siblings go; Undo of the hold lets it go', async () => {
+    const r = room(10);
+    const h = held(r.adm, { lists: { 'l.md': ['- one', '- two', '- three', '- four'] } });
+    await h.run.open();
+    await h.run.start({ plan: planOf([agent('a', { items: { list: 'l.md', max: 2, first: false } })], [['a']]), ...PIN, workflow: 'main', params: {} });
+    await until(() => h.turns.length === 2);
+    await h.run.control({ change: { what: 'hold', copy: 'main:a#3', held: true } });
+    const seq = h.run.state.seq;
+    h.finish('main:a#1');
+    // item 3 takes the free place and waits there, held; item 4 goes once item 2 ends
+    await until(() => waits(h.run.events).includes('Waiting: this copy is held'));
+    h.finish('main:a#2');
+    await until(() => h.turns.length === 3);
+    expect(h.turns[2]?.inst).toBe('main:a#4');
+    await h.run.control({ undo: seq });
+    await until(() => h.turns.length === 4);
+    expect(h.turns[3]?.inst).toBe('main:a#3');
+  });
+
+  it("a hold on a copy's scope holds the steps inside it; its siblings go on; release lets it go", async () => {
+    const { h } = await slicesRun();
+    await until(() => h.turns.length === 5);
+    await h.run.control({ change: { what: 'hold', copy: 'main/each#2', held: true } });
+    h.finish('main/each#2:plan');
+    h.finish('main/each#1:plan');
+    await until(() => h.working().some((x) => x.inst === 'main/each#1:build') && waits(h.run.events).includes('Waiting: this copy is held'));
+    expect(h.working().map((x) => x.inst)).not.toContain('main/each#2:build');
+    await h.run.control({ change: { what: 'hold', copy: 'main/each#2', held: false } });
+    await until(() => h.working().some((x) => x.inst === 'main/each#2:build'));
+  });
+
+  it("priority: two runs share one room, and the high run's waiting step starts first once a slot frees", async () => {
+    const r = room(1);
+    const x = held(r.adm, { id: 'rx' });
+    const a = held(r.adm, { id: 'ra' });
+    const b = held(r.adm, { id: 'rb' });
+    const one = (id: string) => ({ plan: planOf([agent(id)], [[id]]), ...PIN, workflow: 'main', params: {} });
+    for (const [h, id] of [[x, 'x'], [a, 'a'], [b, 'b']] as const) {
+      await h.run.open();
+      await h.run.start(one(id));
+    }
+    await until(() => x.turns.length === 1 && waits(a.run.events).length === 1 && waits(b.run.events).length === 1);
+    // b asked after a; it is made high: the room orders it first, and every waiting run looks again
+    await b.run.control({ change: { what: 'priority', priority: 'high' } });
+    expect(r.changed).toBe(1);
+    expect(r.asks.filter((q) => q.run === 'rb').at(-1)?.controls).toEqual({ priority: 1 });
+    x.finish('main:x');
+    await until(() => b.turns.length === 1);
+    expect(a.turns).toHaveLength(0);
+    b.finish('main:b');
+    await until(() => a.turns.length === 1);
+    await a.run.control({ change: { what: 'priority', priority: 'low' } });
+    expect(r.asks.filter((q) => q.run === 'ra').at(-1)?.controls).toEqual({});
   });
 });

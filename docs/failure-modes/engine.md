@@ -40,6 +40,7 @@ What is written here is what the code does today (`packages/engine`, PR #81, and
 | Duplicated with an idempotency key | The engine process answers a repeated key and request with the first answer (refusals too) without doing it again; the same key for another request is `conflict`; two at once share one execution (ES7). After a crash between the append and the answer, the retried key is found in the run's log and answers ok, writing nothing. | `engine-server/test/idempotency.test.ts` › "after a crash between the log and the keys database…" |
 | Late (the item expired, the run ended or faulted) | Refused as `not_found` or `conflict`, naming why. | `commands.test.ts` |
 | Out of order (`resume` on a running run, `message` to a step not working) | Refused as `conflict`. | `commands.test.ts` |
+| A run control while steps work (pause, a cap, a hold, priority, and their Undo) | It changes only what starts next: a step at work is never stopped. A paused run, a held copy, or a step or copies step at its cap waits with its reason ("Waiting: Slice runs at most 2 copies at once"); a copies cap waits a new copy, never stops a running one. The run's waiting asks are asked again with the new controls, and other runs on the machine look again (`Admission.changed`). | `admission.test.ts` › "a run's controls reach the machine's room…"; `engine-server/test/room.test.ts` |
 
 ### Log lines read back (`open`)
 

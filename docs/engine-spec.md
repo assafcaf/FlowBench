@@ -78,6 +78,7 @@ any (reset by a loop) ──LoopWentBack──▶ pending
 - **Gate:** asks the person, then follows the route of the answer, with the comment as feedback. A comment is asked for only on an answer that sends the run back through a loop with a try left: out of tries, nothing goes back, so no words are asked for.
 - **Loops:** a loop's counter is kept per scope. It starts again when the step it was sent from is reset by another loop, or when its scope is run again. So an inner loop gets its full tries on every pass of an outer one. A loop that goes back resets the steps the plan lists, plus the step that sent it back. A loop out of tries either halts or jumps to the step the plan names. Retry on a loop that ran out of tries gives one more try.
 - **Integrate conflict:** halts and names the files. Retry does the work again from the run branch.
+- **A failed effect:** a step, item or copy whose effect failed (`EffectFailed`: the worker threw, broke its contract, or its place could not be made) halts once, `kind: worker`, in the worker's words, with Retry as its way on. The scheduler reads the failure before anything else of that instance, so nothing is asked for it again until the person acts: no retry, no back-off of the engine's own (ADR-0018, ADR-0051). Its sibling items and copies go on; the person has Pause (ADR-0060). A copy's own start (its `files`) is no exception (FLOW-126: it was asked again at once, 341 times in 10 s, after a restart whose run place could not be made). (`engine/test/failing-start.test.ts`; simulator I16)
 - **End:** ends its scope with its result. At the root, the engine reads what the repository holds, then ends the run with a notice built from that, never a guess.
 
 ### Policy (from the plan, never the engine's)
@@ -149,6 +150,7 @@ A refusal is a `ContractError` with one of these codes: `conflict`, `not_found`,
 | I13 | Every line of the log is one the event contract reads back. |
 | I14 | While the run is stopped no instance is working, and while it runs none is stopped. |
 | I15 | A turn or a script is answered only after it was recorded as started (decision D6). |
+| I16 | After an instance's effect fails, the next thing the scheduler does to it is its halt: nothing is asked for it again with no halt between (FLOW-126). |
 | Termination | With nothing in flight, nothing asked and nothing halted, the run has ended. Anything else is "stuck" and fails. |
 
 The simulator drives real fixtures (`fixtures/pad-like`, `examples/dogfood/*`) and generated plans (`test/gen.ts`). Generated plans cover agents per item and in worktrees, checks, scripts and gates whose every branch takes every kind of route (go, loop, halt), loops that halt or jump, scripts, and nested workflows in place or as copies (with `join: first` and gather). The fake workers and the fake person answer in a random order. The simulator also presses Stop, Resume and every way on from a halt, and crashes the engine. Every choice comes from one seed, so a failure replays exactly.

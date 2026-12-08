@@ -283,6 +283,12 @@ export function check(run: Run, log: MemLog, pending: Pending[]): void {
       const st = s.insts.get(e.inst)?.status;
       if ((st === 'waiting-person' || st === 'halted') && e.type !== 'StepSkipped' && e.type !== 'Cancelled') fail(`I9: ${e.type} on ${e.inst} while it is ${st}`);
     }
+    // I16 an effect that failed halts its step once (FLOW-126): the next thing the scheduler does to
+    // that step is its halt; nothing is asked for it again until the person acts (or `join: first` ends it)
+    if ('inst' in e && e.inst && e.type !== 'Halted' && e.type !== 'StepSkipped' && e.type !== 'Cancelled') {
+      const st = s.insts.get(e.inst);
+      if (st?.phase === 'failed' && st.status !== 'halted') fail(`I16: ${e.type} on ${e.inst} after its effect failed, with no halt between`);
+    }
     // I3 a loop never goes round more often than the workflow allows
     if (e.type === 'LoopWentBack' && e.count > e.max) fail(`I3: ${e.loop} went back ${e.count} times, max ${e.max}`);
     apply(s, e);

@@ -49,6 +49,7 @@ Runs a published version on a repository. Each run is an append-only event log. 
 - The engine runs exactly what the plan says. Never add a retry, a redo, a reorder or a prompt word of its own.
 - A new event type or field is additive only (ADR-0012), and the log names its contract version.
 - Every command takes an idempotency key. A turn that may have half-run is never redone on its own: it halts.
+- A failed effect halts its step, item or copy once. Any new path in `decide.ts` that asks an effect for an instance reads `broke()` first, or a failure that changes nothing is asked again at once, forever (FLOW-126; simulator I16).
 - `packages/engine` is pure (no fs, no clock). Side effects belong in `engine-node`.
 - Windows: a named pipe drops an answer on a half-closed connection, so answer on the newline. Closing an agent waits for its process to exit (EPERM otherwise).
 

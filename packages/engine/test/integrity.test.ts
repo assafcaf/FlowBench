@@ -63,6 +63,12 @@ describe('the fold places every event, or faults (F10)', () => {
     ['a halt resumed on a step that is not halted', [started, ready, { type: 'HaltResumed', halt: 'halt3', inst: 'main:a', action: 'retry' }], /resumes halt3 of main:a, which is ready/],
     ['a halt resumed by another id', [started, ready, { type: 'Halted', inst: 'main:a', kind: 'step', why: 'x' }, { type: 'HaltResumed', halt: 'halt9', inst: 'main:a', action: 'retry' }], /resumes halt9 of main:a, which waits on halt3/],
     ['a halt continued with no session to go on in', [started, ready, { type: 'Halted', inst: 'main:a', kind: 'step', why: 'x' }, { type: 'HaltResumed', halt: 'halt3', inst: 'main:a', action: 'continue', note: 'Go on.' }], /resumes halt3 by continue, which that halt does not allow/],
+    ['a new worktree for a halt that names no worktree of its step', [started, ready, { type: 'Halted', inst: 'main:a', kind: 'step', why: 'x' }, { type: 'HaltResumed', halt: 'halt3', inst: 'main:a', action: 'newWorktree' }], /resumes halt3 by newWorktree, which that halt does not allow/],
+    [
+      'a new worktree for the run checkout off its branch',
+      [started, ready, { type: 'Halted', inst: 'main:a', kind: 'worker', why: 'x', offBranch: { expected: 'run/1', on: 'x' } }, { type: 'HaltResumed', halt: 'halt3', inst: 'main:a', action: 'newWorktree' }],
+      /resumes halt3 by newWorktree, which that halt does not allow/,
+    ],
     ['an end of a scope that is not open', [started, { type: 'ScopeEnded', scope: 'main/x', result: 'done' }], /ends main\/x, which is not open/],
     ['a scope ended twice', [started, { type: 'ScopeEnded', scope: 'main', result: 'done' }, { type: 'ScopeEnded', scope: 'main', result: 'done' }], /ends main, which ended already/],
     ['a Stop of a stopped run', [started, { type: 'Stopped' }, { type: 'Stopped' }], /stops a run that is stopped/],

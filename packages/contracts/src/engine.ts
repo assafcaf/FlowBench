@@ -225,9 +225,12 @@ export type HaltKind = z.infer<typeof HaltKind>;
  * history is never rewritten), its author the person, then goes on where the step stood;
  * `rebranch` (a halt with `offBranch` only, ADR-0049 amendment 3) switches the checkout back to its
  * branch (`git switch`, never forced; a checkout with uncommitted changes is refused, naming them),
- * then does the step's work again as `retry` does. Which a halt allows is `haltActions` (@flowbench/engine).
+ * then does the step's work again as `retry` does;
+ * `newWorktree` (a halt with `offBranch` that names the step's own worktree, ADR-0049 amendment 4) leaves that
+ * worktree as it is and does the step's work again as `retry` does, in a new worktree of the next attempt from the run branch.
+ * Which a halt allows is `haltActions` (@flowbench/engine).
  */
-export const HaltAction = mustUnderstand(['retry', 'continue', 'untrack', 'rebranch'], (v) => `This run went on from a halt by "${v}", which a newer engine does: update FlowBench.`);
+export const HaltAction = mustUnderstand(['retry', 'continue', 'untrack', 'rebranch', 'newWorktree'], (v) => `This run went on from a halt by "${v}", which a newer engine does: update FlowBench.`);
 export type HaltAction = z.infer<typeof HaltAction>;
 
 /** The one way on from a halt (ADR-0051): the halt's id, how, and the person's note for the next turn. */

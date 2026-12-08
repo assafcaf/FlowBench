@@ -41,6 +41,8 @@ export const HALT_CONTINUE = 'continue';
 export const HALT_UNTRACK = 'untrack';
 /** ADR-0049 amendment 3: put the checkout back on its branch, and do the step's work again. */
 export const HALT_REBRANCH = 'rebranch';
+/** ADR-0049 amendment 4: leave the step's own worktree as it is, and do the step's work again in a new one. */
+export const HALT_NEW_WORKTREE = 'newWorktree';
 export const HALT_ABANDON = 'abandon';
 /** A question's one answer, Answer: the person's words. */
 export const REPLY = 'reply';
@@ -52,7 +54,7 @@ const ABANDONED = 'abandoned';
 /** The engine command a person's answer on the run page becomes (`commandFor`). */
 export type EngineCommandFor =
   | { type: 'answer'; body: { item: string; answer: string; comment?: string } }
-  | { type: 'resumeHalt'; body: { halt: string; action: 'retry' | 'continue' | 'untrack' | 'rebranch'; note?: string; author?: { name: string; email: string } } }
+  | { type: 'resumeHalt'; body: { halt: string; action: 'retry' | 'continue' | 'untrack' | 'rebranch' | 'newWorktree'; note?: string; author?: { name: string; email: string } } }
   | { type: 'abandon'; body: { why: string } };
 
 interface ScopeRec {
@@ -937,6 +939,10 @@ export class RunFold {
       }
       return { id: HALT_REBRANCH, label: `Put the checkout back on the run branch and run ${step} again`, consequence: `Switches the checkout back to ${off?.expected ?? 'its branch'} (never forced${left}), then runs ${step} again from the start` };
     }
+    if (w.action === HALT_NEW_WORKTREE) {
+      const on = h.offBranch?.on !== undefined ? `on ${h.offBranch.on}, ` : '';
+      return { id: HALT_NEW_WORKTREE, label: `Start ${step} again in a new worktree`, consequence: `Leaves try ${String(st.attempt)}'s worktree as it is (${on}with any uncommitted changes, never merged into the run), then runs ${step} again from the start in a new worktree from the run branch`, ...(w.note === 'optional' ? { takesNote: true as const } : {}) };
+    }
     if (w.action === HALT_UNTRACK) return { id: HALT_UNTRACK, label: 'Remove them from the branch and continue', consequence: `Commits their removal from ${h.tracked?.branch ?? "the run's branch"} as you (the files stay on disk), then ${step} goes on` };
     const note = w.note === 'required' ? { needsComment: true } : w.note === 'optional' ? { takesNote: true as const } : {};
     if (w.action === HALT_CONTINUE) {
@@ -1047,7 +1053,7 @@ export class RunFold {
         if (answerId === HALT_UNTRACK) return this.haltWays.get(itemId)?.some((w) => w.action === HALT_UNTRACK) === true ? { type: 'resumeHalt', body: { halt: itemId, action: HALT_UNTRACK, ...(author !== undefined ? { author } : {}) } } : undefined;
         // the checkout back on its branch, then the step again: no note, no author (ADR-0049 amendment 3)
         if (answerId === HALT_REBRANCH) return this.haltWays.get(itemId)?.some((w) => w.action === HALT_REBRANCH) === true ? { type: 'resumeHalt', body: { halt: itemId, action: HALT_REBRANCH } } : undefined;
-        if (answerId === HALT_RETRY || answerId === HALT_CONTINUE) {
+        if (answerId === HALT_RETRY || answerId === HALT_CONTINUE || answerId === HALT_NEW_WORKTREE) {
           // the same rule the engine holds: a way that takes no note gets none, one that needs a note has one
           const way = this.haltWays.get(itemId)?.find((w) => w.action === answerId);
           if (way === undefined) return undefined;

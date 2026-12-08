@@ -1,6 +1,6 @@
 /** What engine/1 added: abandon, cancel, carry, messages, restart and continue, and where the page's commands go (RV5, RV18, RV27–RV31). */
 import { describe, expect, it } from 'vitest';
-import type { PlanGate, PlanRoute, RunPlanContract } from '@flowbench/contracts';
+import type { EffectInput, PlanGate, PlanRoute, RunPlanContract } from '@flowbench/contracts';
 import type { NeedsItem, RunView } from '@flowbench/schema/runs';
 import { CheckoutOffBranch } from '@flowbench/engine';
 import type { RunFold } from '../src/index.js';
@@ -217,6 +217,8 @@ describe('RV31 where the page commands go', () => {
     expect(f.commandFor(h.id, 'rebranch')).toEqual({ type: 'resumeHalt', body: { halt: h.id, action: 'rebranch' } });
     expect(f.commandFor(h.id, 'rebranch', 'ignored')).toEqual({ type: 'resumeHalt', body: { halt: h.id, action: 'rebranch' } });
     expect(f.commandFor(h.id, 'retry')).toBeUndefined();
+    // the run checkout is not a step's own worktree: no new one instead (ADR-0049 amendment 4)
+    expect(f.commandFor(h.id, 'newWorktree')).toBeUndefined();
     await d.run.resumeHalt({ halt: h.id, action: 'rebranch', by: 'ana' });
     await d.settle();
     const v = fold(d, 'ana').view();
@@ -229,27 +231,62 @@ describe('RV31 where the page commands go', () => {
     expect(fold(g).commandFor(open(run(g), 'halt').id, 'rebranch')).toBeUndefined();
   });
 
-  it('RV31: a step whose own worktree was left off its branch: Put the worktree back on its branch and run <step> again, and Abandon… (FLOW-133)', async () => {
-    let turns = 0;
-    const d = await drive(planOf([agent('a', { worktree: true })], [['a']]), {
-      answer: (i, _ctx, files) => {
-        if (i.kind === 'work' && i.rebranch) return { kind: 'work', dirty: 0 };
-        if (i.kind !== 'turn') return undefined;
-        turns++;
-        for (const o of i.outputs) files.set(o, 1);
-        return { kind: 'turn', stopReason: 'end_turn', last: 'Done.', hashes: Object.fromEntries(i.outputs.map((o) => [o, '1'])), ...(turns === 1 ? { worktree: { head: { commit: 'c'.repeat(40), branch: 'tests/w' } } } : {}) };
-      },
-    });
+  /** A run whose step a, in its own worktree, left that worktree on tests/w in its first turn. */
+  const switchedWorktree = () => {
+    const turns: Array<Extract<EffectInput, { kind: 'turn' }>> = [];
+    return {
+      turns,
+      d: drive(planOf([agent('a', { worktree: true })], [['a']]), {
+        answer: (i, _ctx, files) => {
+          if (i.kind === 'work' && i.rebranch) return { kind: 'work', dirty: 0 };
+          if (i.kind !== 'turn') return undefined;
+          turns.push(i);
+          for (const o of i.outputs) files.set(o, 1);
+          return { kind: 'turn', stopReason: 'end_turn', last: 'Done.', hashes: Object.fromEntries(i.outputs.map((o) => [o, '1'])), ...(turns.length === 1 ? { worktree: { head: { commit: 'c'.repeat(40), branch: 'tests/w' } } } : {}) };
+        },
+      }),
+    };
+  };
+
+  it('RV31: a step whose own worktree was left off its branch: Put the worktree back on its branch and run <step> again, Start <step> again in a new worktree, and Abandon… (FLOW-133, FLOW-136)', async () => {
+    const { d: driving, turns } = switchedWorktree();
+    const d = await driving;
     const f = fold(d);
     const h = open(f.view().run, 'halt');
     expect(h.answers.map((a) => [a.id, a.label])).toEqual([
       ['rebranch', 'Put the worktree back on its branch and run A again'],
+      ['newWorktree', 'Start A again in a new worktree'],
       ['abandon', 'Abandon…'],
     ]);
     expect(h.answers[0]?.consequence).toMatch(/^Switches A's worktree back to \S+ \(never forced; tests\/w is left as it is\), then runs A again from the start$/u);
     await d.run.resumeHalt({ halt: h.id, action: 'rebranch', by: 'ana' });
     await d.settle();
-    expect(turns).toBe(2);
+    expect(turns).toHaveLength(2);
+  });
+
+  it('RV31: Start <step> again in a new worktree says what it leaves and takes an optional note; it is sent as resumeHalt newWorktree (ADR-0049 amendment 4, FLOW-136)', async () => {
+    const { d: driving, turns } = switchedWorktree();
+    const d = await driving;
+    const f = fold(d);
+    const h = open(f.view().run, 'halt');
+    const way = present(h.answers.find((a) => a.id === 'newWorktree'), 'the new worktree way on');
+    expect(way.consequence).toBe("Leaves try 1's worktree as it is (on tests/w, with any uncommitted changes, never merged into the run), then runs A again from the start in a new worktree from the run branch");
+    expect(way.takesNote).toBe(true);
+    expect(way.needsComment).toBeUndefined();
+    expect(f.commandFor(h.id, 'newWorktree')).toEqual({ type: 'resumeHalt', body: { halt: h.id, action: 'newWorktree' } });
+    expect(f.commandFor(h.id, 'newWorktree', '  ')).toEqual({ type: 'resumeHalt', body: { halt: h.id, action: 'newWorktree' } });
+    expect(f.commandFor(h.id, 'newWorktree', 'Stay on your branch.')).toEqual({ type: 'resumeHalt', body: { halt: h.id, action: 'newWorktree', note: 'Stay on your branch.' } });
+    // put back stays note-less
+    expect(f.commandFor(h.id, 'rebranch', 'Stay on your branch.')).toEqual({ type: 'resumeHalt', body: { halt: h.id, action: 'rebranch' } });
+    await d.run.resumeHalt({ halt: h.id, action: 'newWorktree', note: 'Stay on your branch.', by: 'ana' });
+    await d.settle();
+    const v = fold(d, 'ana').view();
+    expect(v.run.items.find((i) => i.id === h.id)?.answered).toMatchObject({ answer: 'newWorktree', label: 'Start A again in a new worktree', comment: 'Stay on your branch.', by: 'you' });
+    expect(v.run.state).toBe('done');
+    // a fresh turn from its brief, told the note
+    expect(turns).toHaveLength(2);
+    expect(turns[1]).not.toHaveProperty('session');
+    expect(present(turns[1], 'try 2').prompt).toMatch(/Stay on your branch\.$/u);
   });
 
   it("RV21: the run's own halt (its end could not read the checkout) is a halt item with no step: Retry, or Put back when off the branch, and Abandon…; answered by its way on or by giving up (ADR-0051 amendment 2)", async () => {

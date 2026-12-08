@@ -1035,9 +1035,15 @@ export function haltActions(s: RunState, st: InstState): HaltOption[] {
   if (st.status !== 'halted' || !h) return [];
   // run files committed to a branch of the run: taken off, the step goes on where it stood (ADR-0049 amendment 2)
   if (h.tracked !== undefined) return [{ action: 'untrack', note: 'none' }];
-  // a checkout of the run left on another branch: put back, the step's work is done again (ADR-0049 amendment 3); a plain retry would meet it again
-  if (h.offBranch !== undefined) return [{ action: 'rebranch', note: 'none' }];
-  const out: HaltOption[] = [{ action: 'retry', note: takesTurns(s, haltTarget(s, st, h)) ? 'optional' : 'none' }];
+  const fromBrief: HaltOption['note'] = takesTurns(s, haltTarget(s, st, h)) ? 'optional' : 'none';
+  if (h.offBranch !== undefined) {
+    // a checkout of the run left on another branch: put back, the step's work is done again (ADR-0049 amendment 3); a plain retry would meet it again
+    const back: HaltOption = { action: 'rebranch', note: 'none' };
+    // the step's own worktree (not the run checkout, nor an item's worktree its parent integrates): or left as it is, and
+    // the step done again in a new one from the run branch, which a worktree with uncommitted changes needs (ADR-0049 amendment 4)
+    return st.branch !== undefined && h.offBranch.expected === st.branch ? [back, { action: 'newWorktree', note: fromBrief }] : [back];
+  }
+  const out: HaltOption[] = [{ action: 'retry', note: fromBrief }];
   if ((h.kind === 'step' || h.kind === 'crash' || h.kind === 'worker') && st.session !== undefined && takesTurns(s, st.id)) out.push({ action: 'continue', note: 'required' });
   return out;
 }
@@ -1120,6 +1126,13 @@ function resume(s: RunState, st: InstState, action: HaltAction, note: string | u
   } else {
     // retry, and rebranch (ADR-0049 amendment 3): the checkout is back on its branch, and the work
     // done off it is not on that branch, so it is done again from the start
+    if (action === 'newWorktree') {
+      // ADR-0049 amendment 4: the next attempt, so its worktree is a new one from the run branch; the
+      // old one and its branch are left as they are, and its branch is never integrated
+      st.attempt = (s.attempts.get(st.id) ?? st.attempt) + 1;
+      s.attempts.set(st.id, st.attempt);
+      delete st.branch;
+    }
     delete st.session;
     delete st.cwd;
     delete st.baseline;

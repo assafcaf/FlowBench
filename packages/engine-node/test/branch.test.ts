@@ -153,8 +153,11 @@ describe('the run checkout stays on the run branch (ADR-0049 amendment 3)', () =
     const h = present(run.state.insts.get('main:a')?.halt, 'step a to halt');
     expect(h).toMatchObject({ kind: 'worker', offBranch: { expected: own, on: 'tests/w', commits: 1 } });
     expect(h.why).toBe(`a ended with its worktree on tests/w, not on its branch ${own}. tests/w holds 1 commit ${own} does not; it is left as it is.`);
-    expect(haltActions(run.state, present(run.state.insts.get('main:a'), 'step a'))).toEqual([{ action: 'rebranch', note: 'none' }]);
-    await expect(run.resumeHalt({ halt: h.id, action: 'retry' })).rejects.toThrow(/goes on by rebranch/);
+    expect(haltActions(run.state, present(run.state.insts.get('main:a'), 'step a'))).toEqual([
+      { action: 'rebranch', note: 'none' },
+      { action: 'newWorktree', note: 'optional' },
+    ]);
+    await expect(run.resumeHalt({ halt: h.id, action: 'retry' })).rejects.toThrow(/goes on by rebranch or newWorktree/);
 
     // what the turn left uncommitted in the worktree is never carried over: refused, naming the files and the folder
     await expect(run.resumeHalt({ halt: h.id, action: 'rebranch' })).rejects.toMatchObject({ code: 'refused', message: `The checkout was not put back on ${own}: The worktree ${wt} has uncommitted changes (a.md). Commit or remove them on the branch it is on, then try again.` });
@@ -171,6 +174,52 @@ describe('the run checkout stays on the run branch (ADR-0049 amendment 3)', () =
     expect(sh(dir, 'log', '-1', '--format=%s', 'tests/w').trim()).toBe('on my own branch');
     expect(sh(dir, 'ls-tree', '--name-only', 'run-1', '--', 'stray.md').trim()).toBe('');
     expect(sh(dir, 'show', 'run-1:a.md')).toBe('a 2\n');
+  });
+
+  it('or the step starts again in a new worktree from the run branch; the switched, dirty one is left exactly as it was and never merged (ADR-0049 amendment 4, FLOW-136)', async () => {
+    const place = repo();
+    const { dir } = place;
+    const at: string[] = [];
+    const runner: TurnRunner = (c) => {
+      at.push(c.cwd);
+      writeFileSync(join(c.cwd, 'a.md'), `a ${String(at.length)}\n`);
+      if (at.length === 1) {
+        strays(c.cwd, 'tests/w');
+        writeFileSync(join(c.cwd, 'half.md'), 'not saved\n');
+      }
+      return Promise.resolve({ stopReason: 'end_turn', last: 'Done.', session: `s-${c.inst}` });
+    };
+    const p = plan([agent('a', { worktree: true, brief: { text: 'Write a.', outputs: ['a.md'], checks: [], params: [] } })], [['a']]);
+    const run = runWith('r1', { log: new SqliteLogStore(':memory:'), workers: nodeWorkers({ place, runner, tools: TOOLS }) });
+    await run.open();
+    await run.start({ plan: p, ...pinOf(place), versionHash: 'h', workflow: 'main', inputs: {} });
+    await run.settled();
+    const one = present(at[0], 'try 1');
+    const own = 'flowbench/r1-main-a-a1';
+    const h = present(run.state.insts.get('main:a')?.halt, 'step a to halt');
+    const head1 = sh(one, 'rev-parse', 'HEAD').trim();
+    // put back is refused while try 1 has uncommitted changes: the new worktree is the way on
+    await expect(run.resumeHalt({ halt: h.id, action: 'rebranch' })).rejects.toMatchObject({ code: 'refused' });
+
+    await run.resumeHalt({ halt: h.id, action: 'newWorktree', note: 'Stay on your own branch.' });
+    await run.settled();
+    expect(halted(run)).toEqual([]);
+    expect(run.state.ended?.result).toBe('success');
+    // try 2 ran in a new worktree on a new branch, made from the run branch
+    const two = present(at[1], 'try 2');
+    expect(two).not.toBe(one);
+    expect(branchOf(two)).toBe('flowbench/r1-main-a-a2');
+    expect(sh(dir, 'merge-base', '--is-ancestor', 'flowbench/r1-main-a-a2', 'run-1').length).toBe(0);
+    expect(sh(dir, 'show', 'run-1:a.md')).toBe('a 2\n');
+    // try 1's worktree is as the agent left it: its branch, its HEAD, its uncommitted files; none of it reached the run branch
+    expect(branchOf(one)).toBe('tests/w');
+    expect(sh(one, 'rev-parse', 'HEAD').trim()).toBe(head1);
+    expect(sh(one, 'status', '--porcelain').split('\n').filter(Boolean).sort()).toEqual(['?? a.md', '?? half.md']);
+    expect(sh(dir, 'rev-parse', '--verify', '-q', own).trim()).not.toBe('');
+    expect(sh(dir, 'ls-tree', '--name-only', 'run-1', '--', 'stray.md', 'half.md').trim()).toBe('');
+    // and putting it back is still refused, naming its files
+    await expect(new Workspace(place).perform({ kind: 'work', rebranch: { branch: own } })).rejects.toThrow(/uncommitted changes \(a\.md, half\.md\)/);
+    expect(branchOf(one)).toBe('tests/w');
   });
 
   it("a check that switches its step's worktree halts the step; a detached worktree is off too; a turn in the run checkout names no worktree (FLOW-133)", async () => {

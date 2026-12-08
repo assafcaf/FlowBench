@@ -413,10 +413,29 @@ export interface FolderInfo {
   dressed: boolean;
   recent?: true;               // in runs.recent[project]
   added?: true;                // added in the app (config.json runs.repos), so it can be taken off the list there
-  git: { repo: boolean; branch?: string; dirty: number; base?: string; outside?: string }; // base: the default branch, when on a run branch; outside: `.git` points outside the folder (a worktree or submodule) and git can't follow it: can't run here
+  git: FolderGit;
   harness?: { name: string; version: string; hash?: string };   // hash from .flowbench/lock.json
   open?: { rid: string; runId: string; state: RunState; count: number };  // the newest unfinished run here, and how many there are (a new run still starts: each has its own worktree)
   commands: FolderCommand[];
+}
+
+/** A folder's git state: a `FolderInfo`'s `git`, and what `GET /runs/folders/state?folder=` answers for one folder (FLOW-76). */
+export interface FolderGit {
+  repo: boolean;
+  branch?: string;
+  dirty: number;
+  base?: string;               // the default branch, when on a run branch
+  outside?: string;            // `.git` points outside the folder (a worktree or submodule) and git can't follow it: can't run here
+}
+
+/** `GET /runs/folders?git=later` rows (FLOW-76): a `FolderInfo` with no git asked, so the list answers at once; each row's git comes from `/runs/folders/state`. */
+export type FolderRow = Omit<FolderInfo, 'git'>;
+
+/** `GET /runs/folders/state?folder=<path>`: one listed folder's git state, asked on its own so no row waits for another. */
+export interface FolderStateAnswer {
+  ok: true;
+  path: string;
+  git: FolderGit;
 }
 
 /** A workflow command a dressed repo offers, with the Trigger inputs it asks for. */

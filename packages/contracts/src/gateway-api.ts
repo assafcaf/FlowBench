@@ -33,12 +33,13 @@ export const CLIENT_HEADER = 'flowbench-client';
  * Only these routes pass; adding a folder from elsewhere on a machine stays with that machine's own
  * page. gateway/1.4 (ADR-0044, GW16): a new repository, or a clone of an https address, made in the
  * launcher's repositories folder. gateway/1.5 (ADR-0050): the launch progress is no longer a route
- * of its own; it is the `launch` topic of the live stream (`LIVE_PATH`).
+ * of its own; it is the `launch` topic of the live stream (`LIVE_PATH`). FLOW-76: `GET /folders/state?folder=`
+ * answers one folder's git state, so the dialog draws `GET /folders?git=later`'s rows at once and fills each as it answers.
  */
 export const LAUNCH_PREFIX = '/v1/launch';
 export const LAUNCH_GRANT_HEADER = 'flowbench-launch-grant';
 export const LAUNCH_ROUTES: Readonly<Record<'GET' | 'POST', readonly string[]>> = {
-  GET: ['/folders'],
+  GET: ['/folders', '/folders/state'],
   POST: ['/folders/remove', '/folders/create', '/folders/clone', '/folders/clone/dismiss', '/launch/plan', '/launch', '/install'],
 };
 

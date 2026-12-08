@@ -6,7 +6,7 @@ import type { Slug, WorkflowFile } from '@flowbench/schema';
 import type { IconName } from '../ui/icons';
 import { wfOf } from '../store/ops';
 import { isStarted } from '../shell/wfTree';
-import type { LaunchAct, LaunchPlan, LaunchStage, LaunchStep, RunFolder, RunSummary, StageState } from './api';
+import type { FolderGit, LaunchAct, LaunchPlan, LaunchStage, LaunchStep, ListedFolder, RunSummary, StageState } from './api';
 import { nameOf } from '../store/names';
 import type { Verdict } from '../store/persist';
 import { wontRun } from '../store/versions';
@@ -44,24 +44,29 @@ export interface FolderState {
   ok: boolean;
   /** What the person does about a row that cannot run, and the action that does it here (QA P5-4). */
   fix?: { text: string; act: 'look' };
+  /** FLOW-76: its git state has not answered yet. It can be picked; the plan waits for it. */
+  checking?: true;
 }
 
 /** The fix of a folder that is not a repository: the person makes it one; the app never does (ADR-0048 item 4). */
 export const NOT_A_REPO = 'Make it a git repository yourself (git init in that folder), or add it from Repositories.';
 
 /** "2 runs open here" when unfinished runs are in the folder; each run has its own branch, so a new one still starts. */
-export const openNote = (f: Pick<RunFolder, 'open'>): string | undefined => (f.open ? `${f.open.count} run${f.open.count === 1 ? '' : 's'} open here` : undefined);
+export const openNote = (f: Pick<ListedFolder, 'open'>): string | undefined => (f.open ? `${f.open.count} run${f.open.count === 1 ? '' : 's'} open here` : undefined);
 
 /**
  * ADR-0048: a run starts from the folder's commit on its own branch and never writes the folder,
  * so its branch, its changes and the harness it holds stop nothing; only a folder that is not a
  * repository does, and the dialog does not make it one (item 4).
  */
-export function folderState(f: RunFolder): FolderState {
+export function folderState(f: ListedFolder): FolderState {
+  // FLOW-76: the row is drawn before its git answers; a git that did not answer says why, with Look again
+  if (f.gitError !== undefined) return { icon: 'error', text: 'Couldn\'t check it', ok: false, fix: { text: f.gitError, act: 'look' } };
+  if (!f.git) return { icon: 'running', text: 'Checking…', ok: true, checking: true };
   // a worktree or submodule whose repository is elsewhere: making it a repository would be wrong
-  if (f.git && !f.git.repo && f.git.outside !== undefined) return { icon: 'error', text: 'Can\'t run here · a worktree or submodule, its repository is outside this folder', ok: false };
-  if (f.git && !f.git.repo) return { icon: 'error', text: 'Not a git repository', ok: false, fix: { text: NOT_A_REPO, act: 'look' } };
-  const from = f.git?.branch ? `Runs from ${f.git.branch}` : 'Runs from its commit';
+  if (!f.git.repo && f.git.outside !== undefined) return { icon: 'error', text: 'Can\'t run here · a worktree or submodule, its repository is outside this folder', ok: false };
+  if (!f.git.repo) return { icon: 'error', text: 'Not a git repository', ok: false, fix: { text: NOT_A_REPO, act: 'look' } };
+  const from = f.git.branch ? `Runs from ${f.git.branch}` : 'Runs from its commit';
   const open = openNote(f);
   return { icon: 'check', text: open ? `${from} · ${open}` : from, ok: true };
 }
@@ -74,12 +79,12 @@ export const settingsMissing = (plan: Pick<LaunchPlan, 'settings'> | undefined, 
   (plan?.settings ?? []).filter((x) => !(values[x.name] ?? x.hint ?? '').trim()).map((x) => x.name);
 
 /** This project's recent repos first, then the ones that can be picked, each by name. */
-export const folderOrder = (fs: RunFolder[], ok: (f: RunFolder) => boolean): RunFolder[] =>
+export const folderOrder = <F extends ListedFolder>(fs: F[], ok: (f: F) => boolean): F[] =>
   [...fs].sort((a, b) => Number(!!b.recent) - Number(!!a.recent) || Number(ok(b)) - Number(ok(a)) || a.name.localeCompare(b.name));
 
 /** The repository the dialog picks for you: the one just asked for, else this project's most
  *  recent, else the only one that can be used (a first run with one repository needs no click). */
-export function defaultFolder(fs: RunFolder[], ok: (f: RunFolder) => boolean, want?: string): string | undefined {
+export function defaultFolder<F extends ListedFolder>(fs: F[], ok: (f: F) => boolean, want?: string): string | undefined {
   const usable = fs.filter(ok);
   return (usable.find((f) => f.path === want) ?? usable.find((f) => f.recent) ?? (usable.length === 1 ? usable[0] : undefined))?.path;
 }
@@ -188,4 +193,46 @@ export function startRunsOf(runs: readonly RunSummary[], folder: string | undefi
     .filter((r) => r.folder === folder && r.branch !== undefined && r.imported === undefined)
     .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))
     .slice(0, 10);
+}
+
+/* ───────── FLOW-76: rows drawn at once, each row's git filled in as it answers ───────── */
+
+/** The rows a read listed, each keeping the git an earlier read found until its new one answers (the list never flickers back to Checking…). */
+export const carryGit = (rows: ListedFolder[], before: readonly ListedFolder[] | undefined): ListedFolder[] => {
+  const was = new Map((before ?? []).map((f) => [f.path, f.git]));
+  return rows.map((f) => {
+    const git = f.git ?? was.get(f.path);
+    return git === undefined ? f : { ...f, git };
+  });
+};
+
+/** Fills one row with its git, or with why it did not answer. */
+export const fillGit = (fs: ListedFolder[], at: string, got: { git: FolderGit } | { error: string }): ListedFolder[] =>
+  fs.map((f) => {
+    if (f.path !== at) return f;
+    const row: ListedFolder = { ...f };
+    delete row.git;
+    delete row.gitError;
+    return 'error' in got ? { ...row, gitError: got.error } : { ...row, git: got.git };
+  });
+
+/** The picked row once its git says it can run: the plan waits for that row only. */
+export const readyFolder = (fs: readonly ListedFolder[] | undefined, path: string | undefined): string | undefined => {
+  const f = path === undefined ? undefined : fs?.find((x) => x.path === path);
+  if (!f) return undefined;
+  const st = folderState(f);
+  return st.ok && !st.checking ? f.path : undefined;
+};
+
+/**
+ * What the pick becomes as rows' git answers: a picked row that cannot run is let go (its row says
+ * why); with nothing picked by hand, the dialog picks for you once every row has answered. `same`:
+ * nothing changes.
+ */
+export function settlePick(fs: readonly ListedFolder[], path: string | undefined, o: { hand: boolean; want?: string | undefined }): { same: true } | { path: string | undefined } {
+  const ok = (f: ListedFolder) => folderState(f).ok;
+  if (path !== undefined) return fs.some((f) => f.path === path && ok(f)) ? { same: true } : { path: undefined };
+  if (o.hand || fs.some((f) => folderState(f).checking)) return { same: true };
+  const next = defaultFolder([...fs], ok, o.want);
+  return next === undefined ? { same: true } : { path: next };
 }

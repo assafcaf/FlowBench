@@ -73,6 +73,11 @@ async function launcher(seen: Seen[]): Promise<string> {
         res.end('{"ok":false,"error":"The repo changed since you looked."}');
         return;
       }
+      if (req.url?.startsWith('/fb/runs/folders/state?') === true) {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, path: '/r/a b', git: { repo: true, branch: 'main', dirty: 0 } }));
+        return;
+      }
       if (req.url?.startsWith('/fb/runs/folders/clone/dismiss') === true) {
         res.writeHead(200, { 'content-type': 'text/plain' });
         res.end('not json');
@@ -105,6 +110,18 @@ describe('the Run dialog through the Gateway (GW14)', () => {
     expect(g).toEqual({ ok: true, person: 'assaf' });
     // the grant is for that request only
     expect(checkLaunchGrant(KEY, seen[0]?.grant ?? '', { method: 'GET', path: '/runs/folders' }, w.clock.t).ok).toBe(false);
+  });
+
+  it('FLOW-76: passes the rows with no git and one folder\'s git state on, each with its own grant', async () => {
+    const seen: Seen[] = [];
+    const { w, s } = await gw(await launcher(seen));
+    expect(await w.call('/v1/launch/folders?git=later&project=p1', { session: s })).toEqual({ status: 200, body: { ok: true, folders: [] } });
+    expect(await w.call('/v1/launch/folders/state?folder=%2Fr%2Fa%20b', { session: s })).toEqual({ status: 200, body: { ok: true, path: '/r/a b', git: { repo: true, branch: 'main', dirty: 0 } } });
+    expect(seen.map((x) => `${x.method} ${x.url}`)).toEqual(['GET /fb/runs/folders?git=later&project=p1', 'GET /fb/runs/folders/state?folder=%2Fr%2Fa%20b']);
+    expect(checkLaunchGrant(KEY, seen[1]?.grant ?? '', { method: 'GET', path: '/runs/folders/state?folder=%2Fr%2Fa%20b' }, w.clock.t)).toEqual({ ok: true, person: 'assaf' });
+    // the state is a read: a POST to it is not passed on
+    expect(await w.call('/v1/launch/folders/state', { method: 'POST', session: s, body: {} })).toMatchObject({ status: 405 });
+    expect(seen).toHaveLength(2);
   });
 
   it('serves the launch progress only as the live stream\'s launch topic (gateway/1.5, ADR-0050)', async () => {

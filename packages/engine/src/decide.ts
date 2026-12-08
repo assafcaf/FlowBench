@@ -653,6 +653,10 @@ function copies(s: RunState, sc: ScopeState, p: PlanWorkflow, c: NonNullable<Pla
       return [{ type: 'Cancelled', inst: id, why: `${p.name} · ${String(first.n)} finished first, and the step needs only one.` }];
     }
     if (m.status === 'halted') continue;
+    // a copy's own start (its files) that failed halts the copy, once (FLOW-126): asked again with
+    // no halt between, a start that fails at once went round for as long as the run ran
+    const fell = broke(m);
+    if (fell) return fell;
     const pl = place(s, m, st.id, c.max);
     if (pl === null) continue;
     if (pl) return pl;

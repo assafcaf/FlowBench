@@ -61,7 +61,8 @@ What is written here is what the code does today (`packages/engine`, PR #81, and
 | Late (after Stop, or after a restart gave it up) | Not recorded. A stopped run counts the step as working only until that late answer comes, so an update never waits on a stopped run forever (FLOW-128). | `engine.test.ts` ("Stop gives up what is in flight"), `admission.test.ts`, `engine-server/test/host.test.ts` ("a stopped run counts its turn…"), simulator |
 | Never handed out (asked for, or waiting for room, when Stop lands) | Given up with the Stop; its ask for room goes back to the machine; Resume asks for it again. A log written before this rule folds the same way, with no migration (FLOW-128). | `admission.test.ts` ("Stop gives up the steps that asked for room…", "a log that stopped with steps waiting for room…") |
 | Out of order (answers in any order) | Each answer is matched to its effect by id; the fake workers in the simulator answer in a random order. | Simulator |
-| The worker throws | Recorded as `EffectFailed` with its message, or "The worker failed" when it has none. | `commands.test.ts` |
+| The worker throws | Recorded as `EffectFailed` with its message, or "The worker failed" when it has none. Its step, item or copy halts once (`worker`), and nothing is asked for it again until the person retries (FLOW-126). | `commands.test.ts`, `failing-start.test.ts`, simulator (I16) |
+| Fails at once, every time (after a restart, the run's place cannot be made: its checkout is off the run branch) | Each step that asks fails once and halts; the steps the crash left at work halt as `crash`. Nothing goes round: the engine adds no retry or back-off, and the person sees one halt per step, each with Retry (FLOW-126). | `failing-start.test.ts` › "after a restart, each new copy whose start fails halts once…" |
 
 ### A worker's progress report
 

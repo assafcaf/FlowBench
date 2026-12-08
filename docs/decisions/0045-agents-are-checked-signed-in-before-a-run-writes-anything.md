@@ -1,8 +1,8 @@
 # ADR-0045: An agent's sign-in is checked, as the agent says it, before a run writes anything
 
-- **Status:** Proposed
+- **Status:** Superseded by ADR-0046
 - **Date:** 2026-12-06
-- **Decided by:** found by the fresh-install stress test (assaf, 2026-12-06: "make sure other users will be able to smoothly install the app, set everything … and end up with functional workflow execution"); settled by the coordinator on assaf's standing delegation.
+- **Decided by:** found by the fresh-install stress test (assaf, 2026-12-06: "make sure other users will be able to smoothly install the app, set everything … and end up with functional workflow execution"); settled by the coordinator on assaf's standing delegation. Settled by the tech lead on assaf's delegation of 2026-12-06 (FLOW-108, 2026-12-08): ADR-0046 made this check one part of the machine's readiness. Its rule stands there (item 3: the agent's own `auth/status` answer, else a readiness command, else "unknown", never a guess), and the Run dialog's refusal comes from compiling against that readiness (item 5), before anything is written (ADR-0048).
 
 ## Context
 

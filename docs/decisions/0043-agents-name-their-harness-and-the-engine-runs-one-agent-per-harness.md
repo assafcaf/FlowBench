@@ -1,8 +1,9 @@
 # ADR-0043: Agents name their harness; the engine runs one ACP agent per harness
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-04
-- **Decided by:** assaf asked for Codex and Pi as agents in workflows, not only Claude Code (2026-12-04, item 2). The coordinator worked it out on his standing delegation.
+- **Decided by:** assaf asked for Codex and Pi as agents in workflows, not only Claude Code (2026-12-04, item 2). The coordinator worked it out on his standing delegation. Accepted by the tech lead on assaf's delegation of 2026-12-06 (FLOW-108, 2026-12-08).
+- **Amended by:** ADR-0046 (the harnesses an engine runs are the machine's setup, kept by the engine and seeded once from `FLOWBENCH_ENGINE_AGENT`/`FLOWBENCH_ENGINE_AGENTS`; readiness answers for each). ADR-0047 (every tool server reaches every harness through ACP; T9 is decided by the harness's capability, never its name, and T8 is gone).
 - **Builds on:** ADR-0026 (any ACP agent from configuration), ADR-0037 (needs bound per repository), ADR-0041 and ADR-0042 (plumbing never touches the user's definitions).
 - **Supersedes:** assumption AC1 (one agent program per engine, "until a run names its harness").
 

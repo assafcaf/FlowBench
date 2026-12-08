@@ -79,3 +79,15 @@ Both go through the Gateway (`/v1/launch/folders/create`, `/folders/clone`, `/fo
 gateway/1.4), so they work wherever the page reaches it. Private repositories are put in the folder by
 hand. Patterns: GitHub Desktop's "Clone a repository" (URL tab, local name from the URL), VS Code's
 "Clone Git Repository…", Replit's and Vercel's "Import from GitHub".
+
+## The list answers at once (FLOW-76, 2026-12-08)
+
+QA grill run, 2026-12-07: the dialog waited about 3 s for its list, because the list asked git
+(status and default branch) of every folder before it answered, so the slowest repository held all
+of them back. Now the list (`GET /v1/launch/folders?git=later`) answers with names, manifests and
+commands only, and the dialog draws every row at once, each "Checking…". Each row's git is asked on
+its own (`GET /v1/launch/folders/state?folder=`) and fills that row as it answers. A row being
+checked can be picked; its plan starts when its own answer says it can run. Nothing is picked for
+you while a row is unanswered, unless you asked for that repository or it is this project's recent
+one. Rows keep their place (recent first, then by name) as states arrive. `/folders` without
+`git=later` still answers the full rows, for older pages.

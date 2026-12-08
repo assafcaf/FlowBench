@@ -63,6 +63,16 @@ Rules D3 and A6 of `docs/engineering-standard.md`, for `packages/gateway` (`docs
 | The `registry` topic: the Registry stops answering after it opened, or a reader waited GA20's bound with nothing new | The topic ends `unavailable`, retryable; the client subscribes again from its last seq and misses nothing. | `registry-feed.test.ts` › "a Registry that refuses…", "a reader woken IDLE_WAKES times…" |
 | The `registry` topic on a Gateway that does not follow the Registry, or asked as a single-topic stream | `not_found`, saying the page must be reloaded to see changes; the stream goes on. | `live.test.ts` › "is no single-topic stream…" |
 
+### The Run dialog's repositories (`/v1/launch/folders…`, FLOW-76)
+
+| Case | What happens | Proven by |
+|---|---|---|
+| A slow repository (a large checkout, a slow mount) | The list answers with no git (`?git=later`) and the dialog draws every row at once, "Checking…"; each row's git comes from its own `GET …/folders/state?folder=` and fills its row alone. The other rows can be picked and planned meanwhile; a picked row's plan waits for that row only. | `apps/web/test/runs/folder-rows.test.ts`; `tests/e2e/web.test.ts` › "Runs screens" |
+| One row's git does not answer (launcher down, an error) | That row says "Couldn't check it" with the launcher's words and Look again; it cannot be picked. The other rows are untouched. | `folder-rows.test.ts` › "a row whose git does not answer…" |
+| `…/folders/state` for a folder not on the list, or none | 404 from the launcher, in plain words; git is never run outside the listed folders. | `packages/studio/test/runs.test.ts` › "FLOW-76…" |
+| An older launcher that ignores `git=later` | Its rows come with their git and are drawn as they are; nothing is asked per row. | `folder-rows.test.ts` |
+| The list is read again while rows are being checked (a clone polls it) | A row keeps the git it showed until its new answer comes, and a row already being asked is not asked again, so a slow one still answers. | `folder-rows.test.ts` |
+
 ### A run's files (`GET /v1/runs/<id>/files`)
 
 | Case | What happens | Proven by |

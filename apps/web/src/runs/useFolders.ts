@@ -2,12 +2,15 @@
  * The Run dialog's repository list (design-2 §1.2): the rows the server may use, the picked one,
  * a blocked row's one fix, and adding a folder or a new repository. The rows are read once when
  * the dialog opens and again after each change, and the changed repo is picked when it can be.
+ * FLOW-76: the rows come at once with no git; each row's git state is asked on its own and filled
+ * in as it answers, so no row waits for the slowest repository. A picked row's plan waits for that
+ * row only (`ready`).
  */
 import { useEffect, useRef, useState } from 'react';
 import type { RepoClone } from '@flowbench/schema';
 import { errorText } from '../server/http';
-import { addFolder, cloneRepo, createRepo, dismissClone, newRepo, pickPlace, readFolders, removeFolder, type RunFolder } from './api';
-import { defaultFolder, folderOrder, folderState, repoNameProblem, type FolderState } from './dialogModel';
+import { addFolder, cloneRepo, createRepo, dismissClone, newRepo, pickPlace, readFolderGit, readFolderRows, removeFolder, type FolderGit, type ListedFolder } from './api';
+import { carryGit, defaultFolder, fillGit, folderOrder, folderState, readyFolder, repoNameProblem, settlePick, type FolderState } from './dialogModel';
 
 
 /** How often the list is read again while a repository is being cloned (RR4). */
@@ -17,7 +20,7 @@ export const CLONE_POLL_MS = 2000;
 export type Adder = { kind: 'clone' | 'new'; url: string; name: string; error?: string };
 
 export function useFolders({ project, folder }: { project: string; folder?: string }) {
-  const [folders, setFolders] = useState<RunFolder[] | undefined>();
+  const [folders, setFolders] = useState<ListedFolder[] | undefined>();
   const [canAdd, setCanAdd] = useState(false);
   const [place, setPlace] = useState<string | undefined>();
   /** The server's words for adding a repository where this page cannot add one. */
@@ -38,17 +41,50 @@ export function useFolders({ project, folder }: { project: string; folder?: stri
   const [adder, setAdder] = useState<Adder | undefined>();
   /** The names being cloned at the last read: one gone from the list since has finished. */
   const cloning = useRef<string[]>([]);
-  const stateOf = (f: RunFolder): FolderState => folderState(f);
+  /** The rows whose git is being asked now: a read while one is asked waits for that answer instead of asking again, so a slow repository still answers while the list is read every few seconds. */
+  const asking = useRef(new Set<string>());
+  /** The rows as last drawn, for a read that lands later (its closure may be older). */
+  const shown = useRef<ListedFolder[] | undefined>(undefined);
+  shown.current = folders;
+  /** The person picked a row themselves: a row's git that answers later never picks another for them. */
+  const hand = useRef(false);
+  /** The row the last read asked for, picked once its git says it can run. */
+  const wanted = useRef<string | undefined>(undefined);
+  const stateOf = (f: ListedFolder): FolderState => folderState(f);
+  /** The person's own pick. */
+  const choose = (p: string) => {
+    hand.current = true;
+    setPath(p);
+  };
+
+  /** Asks each of `paths`' git on its own and fills its row in as it answers (FLOW-76). */
+  const check = (paths: string[]) => {
+    const fill = (at: string, got: { git: FolderGit } | { error: string }) => {
+      asking.current.delete(at);
+      setFolders((fs) => fs && fillGit(fs, at, got));
+    };
+    for (const at of paths.filter((p) => !asking.current.has(p))) {
+      asking.current.add(at);
+      void readFolderGit(at).then(
+        (git) => fill(at, { git }),
+        (e: unknown) => fill(at, { error: errorText(e, 'Its git state did not answer.') }),
+      );
+    }
+  };
 
   /** Reads the rows again. `pick` (after a fix, an add, a new repo) picks `want`; otherwise a row the
    *  person already picked stays picked while it can still be used: a read that lands late (the
    *  dialog's first read, twice in development) never replaces their choice. */
   const reread = (want: string | undefined, pick = true): Promise<void> =>
-    readFolders(project).then(
+    readFolderRows(project).then(
       (r) => {
-        const ok = (f: RunFolder) => folderState(f).ok;
-        const sorted = folderOrder(r.folders, ok);
+        // an older server answers each row with its git; otherwise each is asked on its own
+        const ask = r.folders.filter((f) => f.git === undefined).map((f) => f.path);
+        const rows = carryGit(r.folders, shown.current);
+        const ok = (f: ListedFolder) => folderState(f).ok;
+        const sorted = folderOrder(rows, ok);
         setFolders(sorted);
+        check(ask);
         setCanAdd(!!r.canAdd);
         setAddHow(r.addHow);
         setPlace((p) => p ?? r.place);
@@ -61,6 +97,8 @@ export function useFolders({ project, folder }: { project: string; folder?: stri
         if (done) setFixNote({ path: done.path, text: `Cloned ${done.name}.` });
         const target = done ? done.path : want;
         const keep = !pick && !done;
+        if (!keep) hand.current = false;
+        wanted.current = target;
         const next = defaultFolder(sorted, ok, target);
         setPath((cur) => (keep && cur !== undefined && sorted.some((f) => f.path === cur && ok(f)) ? cur : next));
         if (!keep) setPicks((n) => n + 1);
@@ -69,6 +107,17 @@ export function useFolders({ project, folder }: { project: string; folder?: stri
       },
       (e: Error) => setLoadErr(e.message),
     );
+  // FLOW-76: as rows' git answers, a picked row that cannot run is let go, and with nothing picked
+  // by hand the dialog picks for you once every row has answered
+  useEffect(() => {
+    if (!folders) return;
+    const next = settlePick(folders, path, { hand: hand.current, want: wanted.current });
+    if ('same' in next) return;
+    setPath(next.path);
+    // the repo just asked for cannot run: its row is shown, with why
+    if (path !== undefined && path === wanted.current) document.querySelector<HTMLElement>(`[data-folder="${CSS.escape(path)}"]`)?.scrollIntoView({ block: 'nearest' });
+  }, [folders, path]);
+  const ready = readyFolder(folders, path);
   useEffect(() => {
     void reread(folder, false);
     // Once, when the dialog opens.
@@ -117,7 +166,7 @@ export function useFolders({ project, folder }: { project: string; folder?: stri
   };
 
   /** A row's one action, taking a folder added here off the list (ADR-0048: nothing writes the folder); then the rows are read again. */
-  const fix = async (f: RunFolder) => {
+  const fix = async (f: ListedFolder) => {
     setFixing(f.path);
     setFixNote(undefined);
     try {
@@ -177,5 +226,5 @@ export function useFolders({ project, folder }: { project: string; folder?: stri
 
   /** Reads the rows again, keeping the picked one (a row's "Look again"). */
   const lookAgain = (): Promise<void> => reread(path, false);
-  return { lookAgain, picks, folders, canAdd, addHow, place, creating, setCreating, adding, addNote, loadErr, path, setPath, fixing, fixNote, stateOf, fix, addExisting, changePlace, create, into, clones, adder, setAdder, addIn, dismiss };
+  return { lookAgain, picks, folders, ready, choose, canAdd, addHow, place, creating, setCreating, adding, addNote, loadErr, path, setPath, fixing, fixNote, stateOf, fix, addExisting, changePlace, create, into, clones, adder, setAdder, addIn, dismiss };
 }

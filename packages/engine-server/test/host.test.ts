@@ -65,6 +65,25 @@ describe('the runs an engine holds (ES2, ES8, ES11–ES16)', () => {
     }
   });
 
+  it('a stopped run counts its turn only until the worker lets go, so an update never waits on it forever (FLOW-128)', async () => {
+    const held = heldRunner();
+    const e = await engine({ runner: held.runner });
+    const working = async (): Promise<unknown> => ((await (await fetch(`${e.url}/readyz`)).json()) as { working?: number }).working;
+    try {
+      await e.send(command('start', 'run1', startBody(e.clone.base)));
+      await held.started;
+      expect((await e.send(command('stop', 'run1', {}))).status).toBe(200);
+      // told to stop, the worker has not let go yet: it still works
+      expect(await working()).toBe(1);
+      held.go();
+      await settled(e, 'run1');
+      expect(e.host.get('run1')?.state.stopped).toBe(true);
+      expect(await working()).toBe(0);
+    } finally {
+      await e.close();
+    }
+  });
+
   it('while an update waits it answers reads, refuses new work with the reason, takes a stop, and lets a turn in flight finish (QA P16-1)', async () => {
     const held = heldRunner();
     let pending: string | undefined;

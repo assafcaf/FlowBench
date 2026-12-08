@@ -76,7 +76,7 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
   const [inputs, setInputs] = useState<Record<string, string>>({});
   // ADR-0048 amendment 5: the push credential the person grants; none until they pick one
   const [pushAs, setPushAs] = useState<string | undefined>(undefined);
-  const { lookAgain, picks, folders, canAdd, addHow, place, creating, setCreating, adding, addNote, loadErr, path, setPath, fixing, fixNote, stateOf, fix, addExisting, changePlace, create, into, clones, adder, setAdder, addIn, dismiss } = useFolders({ project, ...(folder ? { folder } : {}) });
+  const { lookAgain, picks, folders, ready, choose, canAdd, addHow, place, creating, setCreating, adding, addNote, loadErr, path, fixing, fixNote, stateOf, fix, addExisting, changePlace, create, into, clones, adder, setAdder, addIn, dismiss } = useFolders({ project, ...(folder ? { folder } : {}) });
   // the server's name rule for a new repository, checked as you type
   const taken = useMemo(() => (folders ?? []).map((f) => f.name), [folders]);
   const creatingTyped = creating?.name.trim() ? repoNameProblem(creating.name, taken) : undefined;
@@ -93,7 +93,8 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
     project,
     workflow,
     version,
-    path,
+    // FLOW-76: the plan waits for the picked row's git only
+    path: ready,
     from,
     picks,
     onStarted: (rid) => {
@@ -162,7 +163,7 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
       actions={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button kind="primary" disabled={!path || planning || phase === 'launching' || waiting !== undefined} title={waiting} onClick={() => void go()}>
+          <Button kind="primary" disabled={!ready || planning || phase === 'launching' || waiting !== undefined} title={waiting} onClick={() => void go()}>
             {label}
           </Button>
         </>
@@ -192,7 +193,7 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
                 const said = fixNote?.path === f.path ? fixNote : undefined;
                 return (
                   <div key={f.path} className="x-fwrap" data-folder={f.path}>
-                    <button type="button" role="radio" aria-checked={on} disabled={!st.ok || phase === 'launching'} className={`x-folder${on ? ' is-on' : ''}${st.ok ? '' : ' is-no'}`} onClick={() => (on ? void look() : setPath(f.path))} title={f.shown ?? f.path}>
+                    <button type="button" role="radio" aria-checked={on} disabled={!st.ok || phase === 'launching'} className={`x-folder${on ? ' is-on' : ''}${st.ok ? '' : ' is-no'}`} aria-busy={st.checking ? true : undefined} onClick={() => (on ? void look() : choose(f.path))} title={f.shown ?? f.path}>
                       <span className="x-n">
                         {f.name}
                         {f.recent ? <span className="x-rec">Recent</span> : null}
@@ -366,7 +367,7 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
       {path ? (
         <section className="x-plan" aria-label="What will happen" aria-busy={planning || phase === 'launching'}>
           <div className="x-l">What will happen</div>
-          {planning && !plan && waiting === undefined ? (
+          {path !== ready || (planning && !plan && waiting === undefined) ? (
             <p className="x-quiet">Looking at {folders?.find((f) => f.path === path)?.name ?? 'the repository'}…</p>
           ) : (
             <ol className="x-stages">

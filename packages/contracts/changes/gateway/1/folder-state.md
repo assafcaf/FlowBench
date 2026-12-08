@@ -1,0 +1,1 @@
+`GET /v1/launch/folders/state?folder=<path>` passes to the launcher: one listed folder's git state (`{ok, path, git}`), so the Run dialog draws the list at once and fills each row as it answers (FLOW-76). `GET /v1/launch/folders?git=later` lists the rows with no git; without it, `/folders` answers as before.

@@ -395,6 +395,8 @@ export class Run {
     await this.commit([{ type: 'Stopped', ...(c.key !== undefined ? { key: c.key } : {}) }]);
     for (const c of this.running.values()) c.abort();
     this.dropAsks();
+    // what waited for room was given up with the Stop: its tickets go back, so it holds no place in the machine's queue (FLOW-128)
+    this.letGoOfRoom(new Set());
   }
 
   resume(cmd: Resume = {}): Promise<void> {
@@ -523,6 +525,18 @@ export class Run {
     this.state.faulted = fault.message;
     this.o.onEvents?.(this.runId, evs);
     throw fault;
+  }
+
+  /**
+   * The steps a worker is doing a turn or a script for now, counted once per step: begun (D6, a
+   * restart would halt them) and not answered. Once the run is stopped, only the ones whose worker,
+   * told to stop, has not let go yet: a stopped run counts none for long (FLOW-128). An effect asked
+   * for or waiting for room has not begun and is never counted.
+   */
+  working(): number {
+    if (this.closed) return 0;
+    const at = inFlight(this.state).filter((ef) => ef.started === true && (!this.state.stopped || this.running.has(ef.id)));
+    return new Set(at.map((ef) => ef.inst ?? ef.id)).size;
   }
 
   /** Whether this engine still runs the run (false after `close`, a fault or a failed write: open it again from its log). */

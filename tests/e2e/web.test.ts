@@ -554,24 +554,23 @@ function runsStub(o: { rid: string; launched: () => Promise<void> }) {
     const json = (b: unknown, status = 200) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify(b) });
     // adding a repo is asked of this machine's own server; the stub offers none
     if (path === '/folders/adding') return json({ ok: true });
-    if (path === '/folders' && st.single)
-      return json({
-        ok: true,
-        folders: [
+    const listed = st.single
+      ? [
           { path: '/w/app', name: 'app', dressed: false, commands: [], git: { repo: true, branch: 'main', dirty: 0 } },
           { path: '/w/notes', name: 'notes', dressed: false, commands: [], git: { repo: false, dirty: 0 } },
-        ],
-      });
-    if (path === '/folders')
-      return json({
-        ok: true,
-        folders: [
+        ]
+      : [
           { path: '/w/app', name: 'app', dressed: false, commands: [], recent: true, git: { repo: true, branch: 'main', dirty: 0 } },
           { path: '/w/site', name: 'site', dressed: true, harness: { name: 'ship', version: '0.0.9', hash: 'old' }, commands: [], git: { repo: true, branch: 'main', dirty: 0 } },
           { path: '/w/notes', name: 'notes', dressed: false, commands: [], git: { repo: false, dirty: 0 } },
           { path: '/w/old', name: 'old', dressed: true, harness: { name: 'ship', version: '0.1.0', hash: 'old' }, commands: [], git: { repo: true, branch: 'flowbench/ship-1', dirty: 0, base: 'main' } },
-        ],
-      });
+        ];
+    // FLOW-76: the rows come with no git, and each row's git is asked on its own
+    if (path === '/folders') return json({ ok: true, folders: url.searchParams.get('git') === 'later' ? listed.map(({ git: _git, ...row }) => row) : listed });
+    if (path === '/folders/state') {
+      const at = listed.find((x) => x.path === url.searchParams.get('folder'));
+      return at ? json({ ok: true, path: at.path, git: at.git }) : json({ ok: false, error: 'Not a folder a run may use.' }, 404);
+    }
     if (path === '/launch/plan') {
       const body = JSON.parse(req.postData() ?? '{}');
       st.plans.push(body);
@@ -833,7 +832,9 @@ describe.skipIf(!pw)('Runs screens', () => {
         await dlg.locator('.x-stage').first().waitFor();
         expect(stub.st.plans[0]).toMatchObject({ project: project(), workflow: 'ship', version: 1, folder: '/w/app' });
         // ADR-0048: a run never writes the repository, so its harness, its branch and its changes stop nothing
-        expect(await dlg.locator('.x-folder').allTextContents()).toEqual(['appRecentRuns from main', 'oldRuns from flowbench/ship-1', 'siteRuns from main', 'notesNot a git repository']);
+        // FLOW-76: the rows are drawn at once (recent first, then by name) and each fills in as its git answers
+        await p.waitForFunction(() => document.querySelectorAll('.fb-launch .x-folder[aria-busy="true"]').length === 0);
+        expect(await dlg.locator('.x-folder').allTextContents()).toEqual(['appRecentRuns from main', 'notesNot a git repository', 'oldRuns from flowbench/ship-1', 'siteRuns from main']);
         expect(await dlg.locator('.x-folder', { hasText: 'notes' }).isDisabled()).toBe(true);
         // ADR-0048 item 4: the dialog does not make a folder a repository; the row says why it cannot run
         expect(await dlg.locator('.x-ffix button').count()).toBe(0);

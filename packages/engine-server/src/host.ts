@@ -8,7 +8,7 @@
  * are only which `Run` objects are open now.
  */
 import { ContractError, EngineCommands, REASONS, StartRun, checkEvent, check, fail, ok, refuse, type CommandRequest, type EngineStore, type RunFound, type EngineCommandType, type EngineEvent, type Probe, type ImportAnswer, type ImportPart, type Result, type RunDeleted, type RunLayout, type RunSummary, type StartDress, RunImported, checkImported } from '@flowbench/contracts';
-import { EngineFault, Run, inFlight, runStatus, statusOf, type Admission, type Workers } from '@flowbench/engine';
+import { EngineFault, Run, runStatus, statusOf, type Admission, type Workers } from '@flowbench/engine';
 import { LeaseLost, type RunHead, type SqliteLogStore } from '@flowbench/engine-node';
 import type { CommandResult } from './commands.js';
 import type { z } from 'zod';
@@ -450,10 +450,10 @@ export class RunHost {
     return this.runs.get(runId);
   }
 
-  /** The steps with work in flight (a turn, a script…) in the runs this process holds: a restart would halt them. */
+  /** The steps a worker is doing a turn or a script for, in the runs this process holds (`Run.working`): a restart would halt them. */
   working(): number {
     let n = 0;
-    for (const run of this.runs.values()) n += new Set(inFlight(run.state).map((ef) => ef.inst ?? ef.id)).size;
+    for (const run of this.runs.values()) n += run.working();
     return n;
   }
 

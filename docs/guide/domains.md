@@ -191,3 +191,4 @@ Unit and contract tests per package (coverage ≥95% lines and functions, ≥90%
 - Coverage counts per package: a route exercised only through another package's tests doesn't count.
 - Spec rules name their test as `<path>.test.ts › <title>`, with no `;` in titles.
 - Never skip or quarantine a test to get green.
+- A package whose tests open real stores or drive git needs the hang-only limit in its `vitest.config.ts` (`testTimeout: slow ? 120_000 : 30_000`, `slow` = win32): vitest's 5 s default fails them on a loaded Windows runner (FLOW-117, WEB23).

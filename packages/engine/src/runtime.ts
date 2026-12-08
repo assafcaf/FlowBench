@@ -141,7 +141,8 @@ export function proveEvents(runId: string, bodies: readonly EngineEventBody[], s
 export class Run {
   readonly state: RunState = emptyState();
   private log: EngineEvent[] = [];
-  private running = new Map<string, AbortController>();
+  /** Every worker at work, by effect: how to tell it to stop, and its instance and kind (FLOW-129: a step's next effect waits while one of its own is still at work). */
+  private running = new Map<string, { ctl: AbortController; inst: InstanceId | undefined; kind: EffectInput['kind'] }>();
   /** Permission items waiting for the person, by item: the worker's resolver. */
   private asks = new Map<string, (v: string | undefined) => void>();
   /** A working effect's steering hook, by instance. */
@@ -432,7 +433,7 @@ export class Run {
     if (!this.state.runId || this.state.ended || this.state.faulted) refuse('conflict', 'The run is not running.');
     if (this.state.stopped) return;
     await this.commit([{ type: 'Stopped', ...(c.key !== undefined ? { key: c.key } : {}) }]);
-    for (const c of this.running.values()) c.abort();
+    for (const w of this.running.values()) w.ctl.abort();
     this.dropAsks();
     // what waited for room was given up with the Stop: its tickets go back, so it holds no place in the machine's queue (FLOW-128)
     this.letGoOfRoom(new Set());
@@ -458,7 +459,7 @@ export class Run {
       if (!this.state.runId) refuse('conflict', 'The run has not started.');
       if (this.state.ended) refuse('conflict', 'The run has ended.');
       await this.commit([{ type: 'RunEnded', result: 'abandoned', notice: `The run was given up: ${c.why}`, why: c.why, ...(cmd.by ? { by: cmd.by } : {}), ...(c.key !== undefined ? { key: c.key } : {}) }]);
-      for (const ctl of this.running.values()) ctl.abort();
+      for (const w of this.running.values()) w.ctl.abort();
       this.dropAsks();
     });
   }
@@ -568,14 +569,19 @@ export class Run {
 
   /**
    * The steps a worker is doing a turn or a script for now, counted once per step: begun (D6, a
-   * restart would halt them) and not answered. Once the run is stopped, only the ones whose worker,
-   * told to stop, has not let go yet: a stopped run counts none for long (FLOW-128). An effect asked
-   * for or waiting for room has not begun and is never counted.
+   * restart would halt them) and not answered, and every worker at a turn or a script that has not
+   * let go yet, given up or not (FLOW-129: a step whose old worker still stops and whose new effect
+   * waits for it counts once). Once the run is stopped, only the workers that have not let go: a
+   * stopped run counts none for long (FLOW-128). An effect asked for or waiting for room has not
+   * begun and is never counted.
    */
   working(): number {
     if (this.closed) return 0;
-    const at = inFlight(this.state).filter((ef) => ef.started === true && (!this.state.stopped || this.running.has(ef.id)));
-    return new Set(at.map((ef) => ef.inst ?? ef.id)).size;
+    const at = new Set<string>();
+    // a worker at a turn or a script, given up or not, works until it lets go (FLOW-129)
+    for (const [id, w] of this.running) if (STARTED_KINDS.has(w.kind)) at.add(w.inst ?? id);
+    if (!this.state.stopped) for (const ef of inFlight(this.state)) if (ef.started === true) at.add(ef.inst ?? ef.id);
+    return at.size;
   }
 
   /** Whether this engine still runs the run (false after `close`, a fault or a failed write: open it again from its log). */
@@ -589,7 +595,7 @@ export class Run {
     this.letGoOfRoom(new Set());
     // a slot taken for an effect that was never handed to its worker goes back now
     for (const [id, give] of this.slots) if (!this.running.has(id)) give();
-    for (const c of this.running.values()) c.abort();
+    for (const w of this.running.values()) w.ctl.abort();
     for (const back of this.asks.values()) back(undefined);
     this.asks.clear();
     this.wake();
@@ -645,11 +651,23 @@ export class Run {
       await this.faultNow(new EngineFault(this.runId, why), this.o.now());
     }
     // an effect given up because its step was reset or skipped: its worker is told to stop
-    for (const [id, c] of this.running) if (this.state.effects.get(id)?.abandoned) c.abort();
+    for (const [id, w] of this.running) if (this.state.effects.get(id)?.abandoned) w.ctl.abort();
     this.dropAsks();
     if (this.state.stopped) return;
-    const go = this.admitted(inFlight(this.state).filter((ef) => !this.running.has(ef.id)));
-    const waits = go.waits.filter((w) => this.state.effects.get(w.id)?.waiting !== w.why);
+    // FLOW-129: a step's new effect waits while its own earlier worker, told to stop, has not let go
+    // (Resume, a loop reset, a jump): it is not sent to the machine's room, and that worker's own
+    // answer wakes it. Said once per effect: a pump that runs again records nothing new.
+    const free: ReturnType<typeof inFlight> = [];
+    const behind: Array<{ id: string; why: string }> = [];
+    for (const ef of inFlight(this.state)) {
+      if (this.running.has(ef.id)) continue;
+      const why = this.stillAtWork(ef);
+      if (why === undefined) free.push(ef);
+      // only a turn or a script waits in the log (the fold's rule); anything else just stays in flight
+      else if (STARTED_KINDS.has(ef.input.kind)) behind.push({ id: ef.id, why });
+    }
+    const go = this.admitted(free);
+    const waits = [...behind, ...go.waits].filter((w) => this.state.effects.get(w.id)?.waiting !== w.why);
     if (waits.length) await this.commit(waits.map((w) => ({ type: 'EffectWaiting', id: w.id, why: w.why })));
     // a turn or a script is recorded as started before its worker gets it (decision D6): after a
     // crash, the log says whether it may have done part of its work
@@ -698,6 +716,13 @@ export class Run {
     return { ready, waits };
   }
 
+  /** Why the effect waits, when a worker of its own step, under another effect, has not let go yet (FLOW-129). */
+  private stillAtWork(ef: ReturnType<typeof inFlight>[number]): string | undefined {
+    if (ef.inst === undefined) return undefined;
+    for (const [id, w] of this.running) if (id !== ef.id && w.inst === ef.inst) return `Waiting: its last ${w.kind === 'turn' || w.kind === 'script' ? w.kind : 'action'} is still stopping`;
+    return undefined;
+  }
+
   /** Tickets of effects no longer waiting (not in `still`) are given up. */
   private letGoOfRoom(still: ReadonlySet<string>): void {
     for (const id of this.queued) if (!still.has(id)) this.o.admission?.drop(this.ticket(id));
@@ -735,8 +760,8 @@ export class Run {
 
   private dispatch(id: string, input: EffectInput): void {
     const ctl = new AbortController();
-    this.running.set(id, ctl);
     const inst = 'inst' in input ? input.inst : undefined;
+    this.running.set(id, { ctl, inst, kind: input.kind });
     const live = () => !this.closed && !ctl.signal.aborted && this.running.has(id);
     // every error is reported, a failed write that closed the run too; only the refusal of a run
     // this engine let go of on purpose (close) is no news
@@ -787,6 +812,8 @@ export class Run {
     const answered = (ev: EngineEventBody) =>
       this.serial(async () => {
         this.running.delete(id);
+        // the worker let go: its slot goes back now, before the pump below starts its step's next effect (FLOW-129)
+        this.giveSlot(id);
         if (inst !== undefined) this.steer.delete(inst);
         if (this.closed) return;
         // an answer that comes after Stop or a restart is for an effect given up: it is not recorded
@@ -808,13 +835,17 @@ export class Run {
       .then(answered)
       .catch(fault)
       .finally(() => {
-        // the machine's slot goes back the moment the work ends, answered or not
-        this.slots.get(id)?.();
-        this.slots.delete(id);
+        // the machine's slot goes back the moment the work ends, answered or not (once: `answered` may have given it)
+        this.giveSlot(id);
         this.handed.delete(work);
         this.wake();
       });
     this.handed.add(work);
+  }
+
+  private giveSlot(id: string): void {
+    this.slots.get(id)?.();
+    this.slots.delete(id);
   }
 
   /** A worker's report, while its effect is still the one in flight; false when it is not. */

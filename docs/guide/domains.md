@@ -50,6 +50,7 @@ Runs a published version on a repository. Each run is an append-only event log. 
 - A new event type or field is additive only (ADR-0012), and the log names its contract version.
 - Every command takes an idempotency key. A turn that may have half-run is never redone on its own: it halts.
 - A failed effect halts its step, item or copy once. Any new path in `decide.ts` that asks an effect for an instance reads `broke()` first, or a failure that changes nothing is asked again at once, forever (FLOW-126; simulator I16).
+- The run checkout is on the run branch, and each worktree on its own (ADR-0049 amendment 3). A new git write in `engine-node` (a commit, a merge, a branch made from HEAD, a push) calls `holdBranch` first, or it may land on a branch an agent switched to (FLOW-127).
 - `packages/engine` is pure (no fs, no clock). Side effects belong in `engine-node`.
 - Windows: a named pipe drops an answer on a half-closed connection, so answer on the newline. Closing an agent waits for its process to exit (EPERM otherwise).
 
@@ -154,7 +155,7 @@ Services: Gateway (the one door, sign-in, sessions, launch grants), Engine, Regi
 
 **Code:** [`packages/contracts`](../../packages/contracts), [`packages/gateway`](../../packages/gateway), [`packages/service-node`](../../packages/service-node), [`packages/stack`](../../packages/stack), [`packages/assistant`](../../packages/assistant), [`docker`](../../docker), [`compose.yaml`](../../compose.yaml)
 
-**Read:** [services.md](../services.md), [04-architecture.md](../04-architecture.md), [docker.md](../docker.md), [stack.md](../stack.md), [assistant-spec.md](../assistant-spec.md), [failure-modes/gateway.md](../failure-modes/gateway.md), [failure-modes/assistant.md](../failure-modes/assistant.md)
+**Read:** [services.md](../services.md), [04-architecture.md](../04-architecture.md), [docker.md](../docker.md), [stack.md](../stack.md), [assistant-spec.md](../assistant-spec.md), [failure-modes/gateway.md](../failure-modes/gateway.md), [failure-modes/assistant.md](../failure-modes/assistant.md), [failure-modes/stack.md](../failure-modes/stack.md)
 
 **Decisions:**
 
@@ -178,6 +179,7 @@ Services: Gateway (the one door, sign-in, sessions, launch grants), Engine, Regi
 - A contract change adds a change file under `packages/contracts/changes/<contract>/<major>/`. Never type a version. Then run `npm run contracts:shapes`.
 - A new dependency needs a row in `docs/stack.md`, with an exact pin and no install script (`.npmrc` ignore-scripts).
 - `architecture.json` says which package may import which. `check:standard` enforces it.
+- A child server binds port 0 itself and reports its URL (the P16 `listening` line); never pick a free port and hand it over: under parallel starts another listener takes it in between (FLOW-131). A port this process must know before a server starts is held open and the server takes that socket over (`startGateway`'s `listenOn`). A child's exit is a signal: read its output and fail the start with its last lines, never poll a dead port.
 
 ## QA and testing (FLOW-37)
 

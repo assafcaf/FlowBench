@@ -2,7 +2,7 @@
 import { PLAN_LIMITS, type EffectInput, type EffectResult, type EngineEvent } from '@flowbench/contracts';
 import type { PlanWf, RunPlanContract as RunPlan } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
-import { RunFilesOnBranch, fold, haltActions, runStatus, type Run } from '../src/index.js';
+import { CheckoutOffBranch, RunFilesOnBranch, fold, haltActions, offBranchWhy, runStatus, type Run } from '../src/index.js';
 import { MemLog, haltOf, plainResult, present, runWith, PIN } from './support.js';
 import { agent, asking, planOf } from './plans.js';
 
@@ -516,6 +516,106 @@ describe("FlowBench's run files on a branch of the run (ADR-0049 amendment 2)", 
   });
 });
 
+describe('the run checkout stays on the run branch (ADR-0049 amendment 3)', () => {
+  const RUN = PIN.place.branch;
+  const head = (branch?: string) => ({ commit: 'c'.repeat(40), ...(branch !== undefined ? { branch } : {}) });
+
+  it('a turn that left the run checkout on another branch halts its own step; the only way on puts it back and asks the step again, from its brief', async () => {
+    const asked: EffectInput[] = [];
+    let turns = 0;
+    const d = await drive(planOf([agent('a'), agent('b')], [['a'], ['b']]), (i, files) => {
+      if (i.kind === 'work' && i.rebranch) return (asked.push(i), { kind: 'work', branch: RUN, dirty: 0 });
+      if (i.kind !== 'turn' || i.inst !== 'main:a') return undefined;
+      turns++;
+      files.set('out/a.md', turns);
+      const off = turns === 1 ? { head: head('tests/x'), offBranch: { expected: RUN, on: 'tests/x', commits: 2 } } : { head: head(RUN) };
+      return { kind: 'turn', stopReason: 'end_turn', last: 'Done.', session: `s-a${String(turns)}`, hashes: { 'out/a.md': String(turns) }, ...off };
+    });
+    const st = present(d.run.state.insts.get('main:a'), 'step a');
+    const h = present(st.halt, 'its halt');
+    expect(h).toMatchObject({ kind: 'worker', why: `a ended with the run checkout on tests/x, not on the run branch ${RUN}. tests/x holds 2 commits ${RUN} does not; it is left as it is.`, offBranch: { expected: RUN, on: 'tests/x', commits: 2 } });
+    expect(d.run.state.insts.get('main:b')).toBeUndefined();
+    expect(haltActions(d.run.state, st)).toEqual([{ action: 'rebranch', note: 'none' }]);
+    await expect(d.run.resumeHalt({ halt: h.id, action: 'retry' })).rejects.toMatchObject({ code: 'invalid', message: expect.stringContaining('goes on by rebranch') as string });
+    await expect(d.run.resumeHalt({ halt: h.id, action: 'rebranch', note: 'go' })).rejects.toMatchObject({ code: 'invalid' });
+    await d.run.resumeHalt({ halt: h.id, action: 'rebranch', by: 'dana', key: 'r1' });
+    await d.settle();
+    expect(asked).toEqual([{ kind: 'work', rebranch: { branch: RUN } }]);
+    expect(d.log.runs.get('r1')?.find((e) => e.type === 'HaltResumed')).toMatchObject({ action: 'rebranch', by: 'dana' });
+    // asked again, afresh: its work off the branch is not on the run branch, so it does not stand
+    expect(turns).toBe(2);
+    const second = d.seen.filter((i) => i.kind === 'turn' && i.inst === 'main:a');
+    expect(second[1]).toMatchObject({ fresh: true });
+    expect(second[1]).not.toHaveProperty('session');
+    expect(d.run.state.ended?.result).toBe('success');
+    const seq = d.run.state.seq;
+    await d.run.resumeHalt({ halt: h.id, action: 'rebranch', key: 'r1' });
+    expect(d.run.state.seq).toBe(seq);
+  });
+
+  it("the engine reads it from the result's head too; on no branch it says so; a log with no head halts nothing", async () => {
+    const at = (h: ReturnType<typeof head> | undefined) =>
+      drive(planOf([agent('a')], [['a']]), (i, files) => {
+        if (i.kind !== 'turn') return undefined;
+        files.set('out/a.md', 1);
+        return { kind: 'turn', stopReason: 'end_turn', last: 'Done.', hashes: { 'out/a.md': '1' }, ...(h !== undefined ? { head: h } : {}) };
+      });
+    const other = await at(head('feature/y'));
+    expect(present(other.run.state.insts.get('main:a')?.halt, 'the halt')).toMatchObject({ why: `a ended with the run checkout on feature/y, not on the run branch ${RUN}.`, offBranch: { expected: RUN, on: 'feature/y' } });
+    const detached = await at(head());
+    expect(present(detached.run.state.insts.get('main:a')?.halt, 'the halt')).toMatchObject({ why: `a ended with the run checkout on no branch, not on the run branch ${RUN}.`, offBranch: { expected: RUN } });
+    expect((await at(head(RUN))).run.state.ended?.result).toBe('success');
+    expect((await at(undefined)).run.state.ended?.result).toBe('success');
+  });
+
+  it('a script or a check that left it there halts its step, whatever it answered', async () => {
+    const s = await drive(planOf([script('s')], [['s']]), (i) => (i.kind === 'script' ? { kind: 'script', passed: true, output: 'ok', head: head('tests/s') } : undefined));
+    expect(present(s.run.state.insts.get('main:s')?.halt, 'the halt')).toMatchObject({ kind: 'worker', offBranch: { expected: RUN, on: 'tests/s' } });
+    const c = await drive(planOf([agent('a', { brief: { text: 'Do a.', outputs: ['out/a.md'], checks: [{ name: 'lint', script: 'lint.sh', args: [] }], params: [] } })], [['a']]), (i) =>
+      i.kind === 'check' ? { kind: 'check', passed: true, output: '', head: head(RUN), offBranch: { expected: RUN, on: 'tests/c', commits: 0 } } : undefined,
+    );
+    const h = present(c.run.state.insts.get('main:a')?.halt, 'the halt');
+    expect(h).toMatchObject({ kind: 'worker', why: `a ended with the run checkout on tests/c, not on the run branch ${RUN}.` });
+    await c.run.resumeHalt({ halt: h.id, action: 'rebranch' });
+    await c.settle();
+    // asked again: a fresh turn, then its check
+    expect(c.seen.filter((i) => i.kind === 'turn')).toHaveLength(2);
+  });
+
+  it('an effect a worker stopped on it (a commit, a worktree, an integration, the mirror) halts its step, and is asked again once the checkout is back', async () => {
+    let commits = 0;
+    const d = await drive(planOf([agent('a', { commit: true })], [['a']]), (i) => {
+      if (i.kind === 'commit' && ++commits === 1) throw new CheckoutOffBranch({ expected: RUN, on: 'tests/x', commits: 1 });
+      return i.kind === 'work' && i.rebranch ? { kind: 'work', dirty: 0 } : undefined;
+    });
+    const h = present(d.run.state.insts.get('main:a')?.halt, 'the halt');
+    expect(h).toMatchObject({ kind: 'worker', why: `The run checkout is on tests/x, not on the run branch ${RUN}. tests/x holds 1 commit ${RUN} does not; it is left as it is.`, offBranch: { expected: RUN, on: 'tests/x', commits: 1 } });
+    expect(d.seen.some((i) => i.kind === 'turn')).toBe(false);
+    await d.run.resumeHalt({ halt: h.id, action: 'rebranch' });
+    await d.settle();
+    expect(commits).toBe(2);
+    expect(d.run.state.ended?.result).toBe('success');
+    expect(new CheckoutOffBranch({ expected: 'flowbench/r-w', on: 'x' }, 'worktree').message).toBe('A worktree of the run is on x, not on its branch flowbench/r-w.');
+    expect(offBranchWhy({ expected: 'b', commits: 1 })).toBe('The run checkout is on no branch, not on the run branch b. Its commit holds 1 commit b does not; it is left as it is.');
+  });
+
+  it('a switch back that fails, or an answer that breaks the contract, writes nothing and says why', async () => {
+    const make = (answer: () => EffectResult) =>
+      drive(planOf([agent('a')], [['a']]), (i) => {
+        if (i.kind === 'work' && i.rebranch) return answer();
+        return i.kind === 'turn' ? { kind: 'turn', stopReason: 'end_turn', last: 'Done.', hashes: { 'out/a.md': '1' }, head: head('tests/x') } : undefined;
+      });
+    const failing = await make(() => {
+      throw new Error('The checkout has uncommitted changes (a.md).');
+    });
+    const seq = failing.run.state.seq;
+    await expect(failing.run.resumeHalt({ halt: haltOf(failing.run.state, 'main:a'), action: 'rebranch' })).rejects.toMatchObject({ code: 'refused', message: `The checkout was not put back on ${RUN}: The checkout has uncommitted changes (a.md).` });
+    expect(failing.run.state.seq).toBe(seq);
+    const odd = await make(() => ({ kind: 'files' }));
+    await expect(odd.run.resumeHalt({ halt: haltOf(odd.run.state, 'main:a'), action: 'rebranch' })).rejects.toMatchObject({ code: 'refused', message: expect.stringContaining('broke its contract') as string });
+  });
+});
+
 describe('how a run ends, said from what the repository holds', () => {
   const ending = async (work: EffectResult) => {
     const plan = planOf([], []);
@@ -857,7 +957,7 @@ describe('every halt goes on through one command (ADR-0051)', () => {
 
   it('records where the checkout stood as each step ended and as the run ended (ADR-0059 amendment 1)', async () => {
     let n = 0;
-    const at = () => ({ commit: (++n).toString(16).padStart(40, '0'), branch: 'feature/x' });
+    const at = () => ({ commit: (++n).toString(16).padStart(40, '0'), branch: 'flowbench/run' });
     let last: { commit: string; branch?: string } | undefined;
     const d = await drive(planOf([agent('a'), agent('b')], [['a'], ['b']]), (i) => {
       if (i.kind === 'turn') return { kind: 'turn', stopReason: 'end_turn', last: 'Done.', session: `s-${i.inst}`, hashes: Object.fromEntries(i.outputs.map((p) => [p, 'h'])), head: (last = at()) };
@@ -865,8 +965,8 @@ describe('every halt goes on through one command (ADR-0051)', () => {
       return undefined;
     });
     const done = d.run.events.filter((e) => e.type === 'InstanceDone');
-    expect(done.find((e) => e.inst === 'main:a')?.head).toEqual({ commit: '1'.padStart(40, '0'), branch: 'feature/x' });
-    expect(done.find((e) => e.inst === 'main:b')?.head).toEqual({ commit: '2'.padStart(40, '0'), branch: 'feature/x' });
+    expect(done.find((e) => e.inst === 'main:a')?.head).toEqual({ commit: '1'.padStart(40, '0'), branch: 'flowbench/run' });
+    expect(done.find((e) => e.inst === 'main:b')?.head).toEqual({ commit: '2'.padStart(40, '0'), branch: 'flowbench/run' });
     const ended = d.run.events.find((e) => e.type === 'RunEnded');
     expect(ended?.type === 'RunEnded' ? ended.head : undefined).toEqual(last);
     // the fold keeps the last one, which Continue starts from

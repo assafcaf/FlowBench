@@ -3,7 +3,7 @@
  * it is pure: the same events always give the same state. Every reader (the scheduler, the run
  * page, the terminal, MCP) reads this, so none can disagree (docs/engine-spec.md §State).
  */
-import { EMPTY_PLAN, type Binding, type ControlChange, type ControlVia, type RunPriority, type RunLayout, type RunPlace, type EffectInput, type EffectResult, type EngineEvent, type EngineEventBody, type HaltAction, type HaltKind, type InstanceId, type PlanLoop, type PlanRoute, type PlanStep, type RunPlanContract, type RunFilesTracked, type RunStatus, type ScopeId, type WorkReading, type Head } from '@flowbench/contracts';
+import { EMPTY_PLAN, type Binding, type ControlChange, type ControlVia, type RunPriority, type RunLayout, type RunPlace, type EffectInput, type EffectResult, type EngineEvent, type EngineEventBody, type HaltAction, type HaltKind, type InstanceId, type PlanLoop, type PlanRoute, type PlanStep, type RunPlanContract, type RunFilesTracked, type OffBranch, type RunStatus, type ScopeId, type WorkReading, type Head } from '@flowbench/contracts';
 import { EngineFault, must } from './fault.js';
 import { childScope, instId, opened, openerOf, parseInst, scopeChain, within } from './ids.js';
 
@@ -68,6 +68,8 @@ export interface InstState {
   untracked?: boolean;
   /** ADR-0049 amendment 2: its effect stopped because a branch of the run tracks FlowBench's run files. */
   tracked?: RunFilesTracked;
+  /** ADR-0049 amendment 3: its effect stopped because a checkout of the run is not on its branch. */
+  offBranch?: OffBranch;
   /**
    * What its last turn did, from the log's own facts (QA P12-1): when it was asked for and when it
    * answered, and its tool calls (each call id once; a 1.0 report without one is one finished call).
@@ -115,6 +117,8 @@ export interface Halt {
   redo?: InstanceId;
   /** ADR-0049 amendment 2: the run files a branch of the run tracks; `untrack` takes them off. */
   tracked?: RunFilesTracked;
+  /** ADR-0049 amendment 3: a checkout of the run on another branch than its own; `rebranch` puts it back. */
+  offBranch?: OffBranch;
 }
 
 /** A halt's id: `halt` and the seq of its `Halted` event, so a replay names it the same. */
@@ -707,6 +711,8 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       st.error = b.error;
       if (b.tracked !== undefined) st.tracked = b.tracked;
       else delete st.tracked;
+      if (b.offBranch !== undefined) st.offBranch = b.offBranch;
+      else delete st.offBranch;
       break;
     }
     case 'MessageDelivered':
@@ -830,7 +836,7 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       st.status = 'halted';
       // a 1.0 log names no kind: its conflict and loop halts say so by what they carry
       const kind: HaltKind = b.kind ?? (b.redo !== undefined ? 'conflict' : b.loop !== undefined ? 'loop' : 'step');
-      st.halt = { id: haltId(e.seq), kind, why: b.why, ...(b.loop ? { loop: b.loop } : {}), ...(b.redo ? { redo: b.redo } : {}), ...(b.tracked ? { tracked: b.tracked } : {}) };
+      st.halt = { id: haltId(e.seq), kind, why: b.why, ...(b.loop ? { loop: b.loop } : {}), ...(b.redo ? { redo: b.redo } : {}), ...(b.tracked ? { tracked: b.tracked } : {}), ...(b.offBranch ? { offBranch: b.offBranch } : {}) };
       putInst(s, st);
       break;
     }
@@ -948,6 +954,8 @@ export function haltActions(s: RunState, st: InstState): HaltOption[] {
   if (st.status !== 'halted' || !h) return [];
   // run files committed to a branch of the run: taken off, the step goes on where it stood (ADR-0049 amendment 2)
   if (h.tracked !== undefined) return [{ action: 'untrack', note: 'none' }];
+  // a checkout of the run left on another branch: put back, the step's work is done again (ADR-0049 amendment 3); a plain retry would meet it again
+  if (h.offBranch !== undefined) return [{ action: 'rebranch', note: 'none' }];
   const out: HaltOption[] = [{ action: 'retry', note: takesTurns(s, haltTarget(s, st, h)) ? 'optional' : 'none' }];
   if ((h.kind === 'step' || h.kind === 'crash' || h.kind === 'worker') && st.session !== undefined && takesTurns(s, st.id)) out.push({ action: 'continue', note: 'required' });
   return out;
@@ -1004,6 +1012,7 @@ function resume(s: RunState, st: InstState, action: HaltAction, note: string | u
   delete st.halt;
   delete st.error;
   delete st.tracked;
+  delete st.offBranch;
   st.status = 'ready';
   st.phase = 'retried';
   st.checkTries = 0;
@@ -1016,6 +1025,8 @@ function resume(s: RunState, st: InstState, action: HaltAction, note: string | u
     // its session is told the note: what it did stays as it is
     if (note !== undefined) st.say = note;
   } else {
+    // retry, and rebranch (ADR-0049 amendment 3): the checkout is back on its branch, and the work
+    // done off it is not on that branch, so it is done again from the start
     delete st.session;
     delete st.cwd;
     delete st.baseline;

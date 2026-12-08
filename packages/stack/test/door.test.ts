@@ -1,5 +1,9 @@
 import { CONTRACT_HEADER, GATEWAY_CONTRACT, OAUTH_CALLBACK_PATH } from '@flowbench/contracts';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { readSecretFile } from '@flowbench/service-node';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { gatewayDoor, type DoorOptions } from '../src/door.js';
@@ -262,5 +266,26 @@ describe('the web door (DOOR1–DOOR4)', () => {
     // the head may not have left yet: either the answer or its body fails
     await expect(fetch(`${text.url}/__flowbench/gateway/v1/runs/r/stream`, { headers: web }).then((s) => s.text())).rejects.toThrow();
     expect(text.reports).toHaveLength(1);
+  });
+
+  it('APP5: a request before the token file is written (the web server starts before the Gateway) is a 503 that says so; the next one, after, signs in', async () => {
+    const g = await fakeGateway((_s, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('{"person":"ana"}');
+    });
+    const dir = mkdtempSync(join(tmpdir(), 'fb-door-'));
+    try {
+      const file = join(dir, 'web.token');
+      const d = await door(g.url, { token: () => readSecretFile(file, process.platform !== 'win32') });
+      const before = await fetch(`${d.url}/__flowbench/gateway/v1/me`, { headers: web });
+      expect(before.status).toBe(503);
+      expect(((await before.json()) as { message: string }).message).toMatch(/web\.token does not exist/);
+      writeFileSync(file, 't\n', { mode: 0o600 });
+      const after = await fetch(`${d.url}/__flowbench/gateway/v1/me`, { headers: web });
+      expect([after.status, await after.json()]).toEqual([200, { person: 'ana' }]);
+      expect(g.signIns()).toBe(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

@@ -74,7 +74,9 @@ export function nodeWorkers(o: NodeWorkersOptions): Workers & { workspace: Works
               // ADR-0049 amendment 2: FlowBench's run files on the branch it worked on are named with its result, so its own step halts
               if (r.kind !== 'turn') return r;
               const tracked = await ws.runFiles(e.cwd);
-              return { ...(tracked === undefined ? r : { ...r, tracked }), head: await ws.head() };
+              // ADR-0049 amendment 3: the run checkout left on another branch is named with it, so its own step halts
+              const off = await ws.offBranch();
+              return { ...(tracked === undefined ? r : { ...r, tracked }), head: await ws.head(), ...(off !== undefined ? { offBranch: off } : {}) };
             });
         }
         case 'deliver':
@@ -84,8 +86,11 @@ export function nodeWorkers(o: NodeWorkersOptions): Workers & { workspace: Works
           return runScript(ws, e, ctx.signal, { env, tools: o.tools }).then(async (r) => {
             // ADR-0059 amendment 1: the run files a script step wrote (its stdout, its report), and where the checkout stands after it
             const wrote = e.kind === 'script' ? [e.stdout, e.report].filter((x): x is string => x !== undefined) : [];
-            if (r.kind === 'script') return { ...r, ...(wrote.length ? { hashes: ws.hashes(wrote) } : {}), head: await ws.head() };
-            return r.kind === 'check' ? { ...r, head: await ws.head() } : r;
+            // ADR-0049 amendment 3: a script or check that left the run checkout on another branch says so
+            const off = r.kind === 'script' || r.kind === 'check' ? await ws.offBranch() : undefined;
+            const offBranch = off !== undefined ? { offBranch: off } : {};
+            if (r.kind === 'script') return { ...r, ...(wrote.length ? { hashes: ws.hashes(wrote) } : {}), head: await ws.head(), ...offBranch };
+            return r.kind === 'check' ? { ...r, head: await ws.head(), ...offBranch } : r;
           });
         case 'commit':
         case 'integrate':

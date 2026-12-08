@@ -196,7 +196,11 @@ describe('the workspace', () => {
     const ws = new Workspace(p);
     await expect(ws.perform({ kind: 'integrate', inst: 'main:w', branches: ['nope'] })).rejects.toThrow('There is no branch "nope" to integrate.');
     sh(p.dir, 'checkout', '-q', '--detach');
-    await expect(ws.perform({ kind: 'integrate', inst: 'main:w', branches: ['main'] })).rejects.toThrow(/is not on a branch/);
+    // ADR-0049 amendment 3: a run checkout on no branch is off the run branch, named so
+    await expect(ws.perform({ kind: 'integrate', inst: 'main:w', branches: ['main'] })).rejects.toThrow('The run checkout is on no branch, not on the run branch run-1.');
+    // a place with no run branch (found only to read its files) still never merges onto no branch
+    const { branch: _none, ...unpinned } = p;
+    await expect(new Workspace(unpinned).perform({ kind: 'integrate', inst: 'main:w', branches: ['main'] })).rejects.toThrow(/is not on a branch/);
   });
 
   it('fills settings into the files an agent reads, where the workflow named them, and no commit takes them (ADR-0041)', async () => {
@@ -340,7 +344,7 @@ describe("the run's own folder (ADR-0022)", () => {
   it('makes the checkout as a worktree of the clone on the run branch, from the base, and the files folder beside it', async () => {
     const c = clone();
     const place = await makeRunPlace(c.clone, c.dir, 'r1', { base: c.base, branch: 'flowbench/r1', layout: RUN_LAYOUT });
-    expect(place).toEqual(runPlaceIn(c.dir, 'r1', c.base, RUN_LAYOUT));
+    expect(place).toEqual(runPlaceIn(c.dir, 'r1', c.base, RUN_LAYOUT, undefined, 'flowbench/r1'));
     expect(sh(place.checkout, 'rev-parse', '--abbrev-ref', 'HEAD').trim()).toBe('flowbench/r1');
     expect(sh(place.checkout, 'rev-parse', 'HEAD').trim()).toBe(c.base);
     expect(existsSync(place.files)).toBe(true);

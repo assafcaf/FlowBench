@@ -1,8 +1,9 @@
 # ADR-0040: Tool server tokens come from the engine's environment and stay out of its agents' reach
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-04
-- **Decided by:** a gap found in a real Docker run (2026-12-04): the Library GitHub plugin's header `Bearer ${GITHUB_PERSONAL_ACCESS_TOKEN}` was passed as written, so the token had to be written literally into `FLOWBENCH_ENGINE_SERVERS`, and that broad token was readable by every run agent. Proposed for the independent reviewer under assaf's standing delegation (2026-12-02). Platform-only: no workflow or repository changes how the engine treats its servers.
+- **Decided by:** a gap found in a real Docker run (2026-12-04): the Library GitHub plugin's header `Bearer ${GITHUB_PERSONAL_ACCESS_TOKEN}` was passed as written, so the token had to be written literally into `FLOWBENCH_ENGINE_SERVERS`, and that broad token was readable by every run agent. Proposed for the independent reviewer under assaf's standing delegation (2026-12-02). Platform-only: no workflow or repository changes how the engine treats its servers. Accepted by the tech lead on assaf's delegation of 2026-12-06 (FLOW-108, 2026-12-08): what holds today is the `${NAME}` filling at turn time, `agentEnv` keeping `FLOWBENCH_*` and every named variable from agents, and the drop of user (ADR-0054).
+- **Superseded in part by:** ADR-0047 (a server is defined once, in the Library plugin, and the engine fills only its `${NAME}` values from its secret store, ADR-0046; `FLOWBENCH_ENGINE_SERVERS` is only a per-machine override, so the Consequences' `.env` example is no longer the way). ADR-0054 replaced `FLOWBENCH_ENGINE_USER` with `FLOWBENCH_RUN_AS`.
 
 ## Context
 

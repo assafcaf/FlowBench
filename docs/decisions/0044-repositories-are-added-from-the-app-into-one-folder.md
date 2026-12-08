@@ -1,8 +1,9 @@
 # ADR-0044: Repositories are added from the app, into one repositories folder every service reads live
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-04
-- **Decided by:** assaf asked for it (2026-12-04: "Add repos from the app: today a repo has to be placed in the repos folder by hand"); the design was settled by the coordinator on his standing delegation.
+- **Decided by:** assaf asked for it (2026-12-04: "Add repos from the app: today a repo has to be placed in the repos folder by hand"); the design was settled by the coordinator on his standing delegation. Accepted by the tech lead on assaf's delegation of 2026-12-06 (FLOW-108, 2026-12-08).
+- **Amended by:** ADR-0048 (a run never writes the person's repository: the launcher no longer makes dress commits there, so the first alternative's "already writes" no longer holds). FLOW-76 (2026-12-08): the Run dialog's list answers with no git and asks each folder's git on its own (`docs/runs-repos.md`).
 - **Amends:** ADR-0033 ("nothing is uploaded, downloaded or unpacked"). Cloning a public https address is now allowed; uploading or unpacking an archive still is not.
 
 ## Context

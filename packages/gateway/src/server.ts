@@ -4,7 +4,7 @@
  * reads `process`: the composition root (`main.ts`) passes in the configuration, the engine's
  * token, the Registry, the clock and the randomness, so all of it is tested in one process.
  */
-import { createServer } from 'node:http';
+import { createServer, type Server as HttpServer } from 'node:http';
 import { join } from 'node:path';
 import type { Probe, Build } from '@flowbench/contracts';
 import { mintLaunchGrant, urlOf } from '@flowbench/service-node';
@@ -51,6 +51,12 @@ export interface GatewayDeps {
   /** Run `f` every `ms`; the answer stops it. */
   every: (ms: number, f: () => void) => () => void;
   report: (what: string, error: unknown) => void;
+  /**
+   * A server already listening, whose socket the Gateway takes over in this process instead of
+   * binding `cfg.host`:`cfg.port` (`packages/stack`: the port it held from the start, so no other
+   * server takes it between choosing it and listening). The Gateway closes it on `close`.
+   */
+  listenOn?: HttpServer;
 }
 
 export interface RunningGateway {
@@ -120,10 +126,12 @@ export async function startGateway(cfg: GatewayConfig, d: GatewayDeps): Promise<
     });
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);
-      server.listen(cfg.port, cfg.host, () => {
+      const listening = (): void => {
         server.off('error', reject);
         resolve();
-      });
+      };
+      if (d.listenOn !== undefined) server.listen(d.listenOn, listening);
+      else server.listen(cfg.port, cfg.host, listening);
     });
     let closing: Promise<void> | undefined;
     return {

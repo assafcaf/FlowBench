@@ -3,8 +3,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync }
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createServer, type Server } from 'node:net';
 import { afterAll, describe, expect, it } from 'vitest';
-import { DEFAULT_PROFILES, closeInOrder, registryCatalog, startApp, toStderr } from '../src/app.js';
+import { DEFAULT_PROFILES, WEB_TAIL, closeInOrder, registryCatalog, startApp, toStderr } from '../src/app.js';
 
 const TMP = mkdtempSync(join(tmpdir(), 'fb-app-'));
 afterAll(() => {
@@ -125,7 +126,7 @@ describe('FlowBench on one machine (startApp)', { timeout: 120_000 }, () => {
     await expect(startApp({ ...env, FLOWBENCH_REGISTRY_DATA_DIR: 'relative' }, { definitions })).rejects.toThrow(/FLOWBENCH_REGISTRY_DATA_DIR/);
     await expect(startApp({ ...env, FLOWBENCH_LIBRARY_DATA_DIR: 'relative' }, { definitions })).rejects.toThrow(/FLOWBENCH_LIBRARY_DATA_DIR/);
     await expect(startApp({ ...env, FLOWBENCH_ASSISTANT_PROFILES: '{}' }, { definitions, report: () => undefined })).rejects.toThrow(/FLOWBENCH_ASSISTANT_PROFILES/);
-    await expect(startApp({ ...env, FLOWBENCH_WEB_WAIT_MS: '500' }, { definitions, webDir: join(TMP, 'no-web'), report: () => undefined })).rejects.toThrow(/did not answer/);
+    await expect(startApp({ ...env, FLOWBENCH_WEB_WAIT_MS: '500' }, { definitions, webDir: join(TMP, 'no-web'), report: () => undefined })).rejects.toThrow(/could not start in .*no-web/);
   });
 
   it("the Library's catalog is the Registry's catalog.list; a refusal is an error naming the Registry", async () => {
@@ -170,4 +171,94 @@ describe('FlowBench on one machine (startApp)', { timeout: 120_000 }, () => {
     }
     expect(out).toEqual(['a\n', 'b: c\n', 'd: {"e":1}\n']);
   });
+
+  it('APP5: on port 0 two stacks started at once each get the port their own web server bound and reported', async () => {
+    const [a, b] = await Promise.all([startApp(envOf('five-a'), { definitions, report: () => undefined }), startApp(envOf('five-b'), { definitions, report: () => undefined })]);
+    try {
+      expect(new URL(a.urls.web).port).not.toBe(new URL(b.urls.web).port);
+      for (const app of [a, b]) {
+        expect((await fetch(app.urls.web)).ok).toBe(true);
+        // the launcher the Gateway was told is the web server that answered, and the door reaches the Gateway it was told
+        expect((await fetch(`${app.urls.web}/__flowbench/gateway/v1/me`, { headers: { 'flowbench-client': 'web' } })).status).toBe(200);
+      }
+    } finally {
+      await Promise.all([a.close(), b.close()]);
+    }
+  });
+
+  it('APP5: a web server that ends before it answers fails the start at once, naming its exit and its last lines', async () => {
+    const dir = webOf('breaks', "console.log('flowbench test: the config breaks here');\nthrow new Error('broken on purpose');\n");
+    // a fixed Gateway port is not held: the web server is told the Gateway's address as configured
+    await expect(startApp({ ...envOf('five-c'), FLOWBENCH_GATEWAY_PORT: '9' }, { definitions, webDir: dir, report: () => undefined })).rejects.toThrow(/ended \(exit code 1\) before it answered\. Its last lines:\n(.*\n)*flowbench test: the config breaks here/);
+  });
+
+  it('APP5: a port asked for that another server holds fails the start with the server\'s own "in use" line (the CI case)', async () => {
+    const holder = await hold();
+    try {
+      const port = portOf(holder);
+      await expect(startApp({ ...envOf('five-d'), FLOWBENCH_WEB_PORT: String(port) }, { definitions, report: () => undefined })).rejects.toThrow(new RegExp(`ended \\(exit code 1\\) before it answered\\.[\\s\\S]*Port ${String(port)} is already in use`));
+    } finally {
+      await new Promise((r) => holder.close(r));
+    }
+  });
+
+  it('APP5: a server that never reports it listens is bounded by FLOWBENCH_WEB_WAIT_MS; one whose page is not ok fails with its status', async () => {
+    const silent = webOf('silent', 'export default {};\n');
+    await expect(startApp({ ...envOf('five-e'), FLOWBENCH_WEB_WAIT_MS: '500', FLOWBENCH_GATEWAY_HOST: '::1', FLOWBENCH_GATEWAY_PORT: '9' }, { definitions, webDir: silent, report: () => undefined })).rejects.toThrow(/did not answer within 500 ms/);
+    const failing = webOf('failing', fakeServer("res.statusCode = 500; res.end('no');"));
+    await expect(startApp(envOf('five-f'), { definitions, webDir: failing, report: () => undefined })).rejects.toThrow(/answered 500 at http:\/\/127\.0\.0\.1:\d+\./);
+  });
+
+  it('APP5 (WEB24): a web server that ends after it answered is reported with its last lines, each cut to its bound', async () => {
+    const long = 'x'.repeat(WEB_TAIL.chars + 10);
+    const dir = webOf('ends', fakeServer(`res.end('ok'); res.on('finish', () => { for (let i = 0; i < ${String(WEB_TAIL.lines + 5)}; i++) console.log('line ' + String(i)); console.log('${long}'); process.stdout.write('last words, not ended', () => process.exit(3)); });`));
+    let ended: (what: string) => void = () => undefined;
+    const reported = new Promise<string>((r) => {
+      ended = r;
+    });
+    const app = await startApp(envOf('five-g'), { definitions, webDir: dir, report: (w) => { if (w.startsWith('web:')) ended(w); } });
+    try {
+      const what = await reported;
+      expect(what).toMatch(/^web: the dev server ended \(exit code 3\)\. Its last lines:\n/);
+      const lines = what.split('\n').slice(1);
+      expect(lines).toHaveLength(WEB_TAIL.lines);
+      expect(lines.slice(-2)).toEqual([`${'x'.repeat(WEB_TAIL.chars)}…`, 'last words, not ended']);
+    } finally {
+      await app.close();
+    }
+  });
 });
+
+/** A web app folder whose Vite config is `config` (the real Vite runs it, on the port startApp asks for). */
+function webOf(name: string, config: string): string {
+  const dir = join(TMP, `web-${name}`);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'vite.config.mjs'), config);
+  return dir;
+}
+
+/** A Vite config that reports its URL like apps/web (P16) and answers every request with `answer` (over `req`, `res`). */
+const fakeServer = (answer: string): string => `export default {
+  plugins: [{
+    name: 'fake',
+    configureServer(server) {
+      // lines that look like a listening line and are not one
+      for (const decoy of ['{not json', '{"what":"ready"}', '{"url":"http://127.0.0.1:1"}', '{"what":"listening"}', '{"what":"listening","url":1}']) console.log(decoy);
+      server.httpServer.once('listening', () => console.log(JSON.stringify({ what: 'listening', url: 'http://127.0.0.1:' + String(server.httpServer.address().port) })));
+      server.middlewares.use((req, res) => { ${answer} });
+    },
+  }],
+};
+`;
+
+const hold = (): Promise<Server> =>
+  new Promise((ok) => {
+    const s = createServer();
+    s.listen(0, '127.0.0.1', () => {
+      ok(s);
+    });
+  });
+const portOf = (s: Server): number => {
+  const a = s.address();
+  return typeof a === 'object' && a !== null ? a.port : -1;
+};

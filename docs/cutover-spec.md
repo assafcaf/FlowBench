@@ -68,8 +68,8 @@ Each is kept working through studio until its service lands, or is named here as
 
 The Registry, the Library, the engine and the Gateway in one process, and the web app's dev server beside them.
 It reads the services' own variables (`FLOWBENCH_ENGINE_*`, `FLOWBENCH_GATEWAY_*`,
-`FLOWBENCH_REGISTRY_*`, `FLOWBENCH_LIBRARY_*`), plus `FLOWBENCH_WEB_PORT` (0: a free port) and `FLOWBENCH_PERSON`
-(default `me`); `FLOWBENCH_WEB_WAIT_MS` (default 120 s) bounds the wait for the web server, and each stack keeps its own Vite cache. It opens the Compiler on this repository's kit for the Registry (a caller may pass other `definitions`), and the Gateway serves the Registry at `/v1/registry` and the Library at `/v1/library` (docs/library-spec.md §6: the core's `judgeEntity` judges, the core's `rankCatalog` ranks, and Find reads the Registry's `catalog.list`).
+`FLOWBENCH_REGISTRY_*`, `FLOWBENCH_LIBRARY_*`), plus `FLOWBENCH_WEB_PORT` (0: the web server binds a free port itself and names it, APP5) and `FLOWBENCH_PERSON`
+(default `me`); `FLOWBENCH_WEB_WAIT_MS` (default 120 s) only bounds a web server that hangs, and each stack keeps its own Vite cache. It opens the Compiler on this repository's kit for the Registry (a caller may pass other `definitions`), and the Gateway serves the Registry at `/v1/registry` and the Library at `/v1/library` (docs/library-spec.md §6: the core's `judgeEntity` judges, the core's `rankCatalog` ranks, and Find reads the Registry's `catalog.list`).
 
 | # | Rule | Tests |
 |---|---|---|
@@ -77,6 +77,7 @@ It reads the services' own variables (`FLOWBENCH_ENGINE_*`, `FLOWBENCH_GATEWAY_*
 | APP2 | It makes the engine's service token once (0600, kept) and a fresh access token for the person each start (0600); the web door signs in with it. | `packages/stack/test/app.test.ts` › APP1–3 |
 | APP3 | `close()` stops the web server, the Gateway, the engine, the Library and the Registry, last first; one that fails is reported and the rest still stop. | `packages/stack/test/app.test.ts` › APP3 |
 | APP4 | `npm run app` (`packages/stack/src/main.ts`) runs it as one process: it reads `.env.app` in the repository root when there is one (`.env.app.example` lists every variable; `.env` is the containers' file, docs/docker.md), names every missing required variable and exits 78, exits 70 when starting fails after that, prints the web app's and the Gateway's addresses and the person's token file, and stops everything in order on Ctrl+C or SIGTERM (exit 0). Windows has no SIGTERM: stop it with Ctrl+C, or end its whole process tree. | `packages/stack/test/main.test.ts` › npm run app (APP4) |
+| APP5 | **The web server binds its own port and says so; its end is a signal.** On `FLOWBENCH_WEB_PORT=0` Vite gets `--port 0` and `apps/web/vite.config.ts` writes the P16 `listening` line with the URL it bound; a port asked for is `--strictPort`. The web server starts before the Gateway, which is told its URL as the launcher; the Gateway's port is held from the start and the Gateway takes that very server over (`listenOn`), so nothing is picked, freed and handed over. The start ends on the first of: the `listening` line and then one GET `/` (a status that is not ok fails the start, naming it); the server's exit or a failed spawn ("The web app's server ended (exit code n) before it answered", with its last lines, WEB24); or `FLOWBENCH_WEB_WAIT_MS`. A later exit is reported with its last lines. The door reads `web.token` on each sign-in, so a request before it is written is a 503 that names the missing file. | `packages/stack/test/app.test.ts` › APP5; `door.test.ts` › APP5; `packages/gateway/test/http.test.ts` › "takes over a server already listening" |
 
 A run needs a published, runnable version in the Registry.
 

@@ -104,6 +104,30 @@ describe('the Gateway over HTTP (GW1)', () => {
       await other.close();
     }
   });
+
+  it('takes over a server already listening (listenOn): its URL is that server\'s port, and close frees it', async () => {
+    const down = await fakeEngine((_req, res) => {
+      res.destroy();
+    });
+    await down.close();
+    const held = createServer();
+    await new Promise<void>((resolve) => held.listen(0, '127.0.0.1', resolve));
+    const address = held.address();
+    const port = typeof address === 'object' && address !== null ? address.port : -1;
+    // the configured port is not the one listened on: the held server's is
+    const gw = await startGateway({ dataDir: tmp(), host: '127.0.0.1', port: 1, engineUrl: down.url, engineTokenFile: '/t', sessionMs: 60_000, shutdownMs: 1000 }, { engineToken: ENGINE_TOKEN, registry: new TableRegistry(), now: () => 0, secret: () => 's', uuid: () => 'u', every: () => () => undefined, report: (what: string, error: unknown) => reported.push({ what, error }), listenOn: held });
+    reported.splice(0);
+    try {
+      expect(gw.url).toBe(`http://127.0.0.1:${String(port)}`);
+      expect((await fetch(`${gw.url}/livez`)).status).toBe(200);
+    } finally {
+      await gw.close();
+    }
+    // the port is free again: a new server binds it
+    const again = createServer();
+    await new Promise<void>((resolve) => again.listen(port, '127.0.0.1', resolve));
+    await new Promise<void>((resolve) => again.close(() => { resolve(); }));
+  });
 });
 
 describe('the engine as the Gateway reaches it', () => {

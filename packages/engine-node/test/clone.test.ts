@@ -9,7 +9,7 @@ import { chmodSync, existsSync, readFileSync, statSync, symlinkSync, writeFileSy
 import { join } from 'node:path';
 import { RUN_LAYOUT } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
-import { Workspace, applyEffects, cloneIn, commitIn, credentialHost, dropMirror, layOverlay, makeRunPlace, mirrorBranch, originRepository, originUrl, readAt, repositoryOfUrl, removeRunPlace, syncClone, withoutSignIn, type DressEffect } from '../src/index.js';
+import { CLONE_FSYNC, Workspace, applyEffects, cloneIn, commitIn, credentialHost, dropMirror, layOverlay, makeRunPlace, mirrorBranch, originRepository, originUrl, keepDurable, readAt, repositoryOfUrl, removeRunPlace, syncClone, withoutSignIn, type DressEffect } from '../src/index.js';
 import { sh, tmp } from './support.js';
 
 /** The person's repository: main with a README and a script, a remote, a local identity, and uncommitted work. */
@@ -392,5 +392,33 @@ describe("the run's repository, as its origin names it (ADR-0047 amendment 1)", 
     sh(dir, 'remote', 'rename', 'origin', 'upstream');
     // another remote is never picked in its place
     expect(await originRepository(dir)).toBeUndefined();
+  });
+});
+
+describe("the clone's writes reach the disk before git says they are written (ADR-0062, W31)", () => {
+  it('a new clone and one made before get core.fsync; a value already set is kept as it is', async () => {
+    const src = person();
+    const data = tmp('fb-data-');
+    const clone = await syncClone(src, cloneIn(data, 'app'));
+    expect(sh(clone, 'config', '--local', 'core.fsync').trim()).toBe(CLONE_FSYNC);
+    expect(CLONE_FSYNC).toBe('committed,index');
+    // a clone made before this rule: the setting comes at its next sync, or at a run's resume
+    sh(clone, 'config', '--local', '--unset', 'core.fsync');
+    await keepDurable(clone);
+    expect(sh(clone, 'config', '--local', 'core.fsync').trim()).toBe(CLONE_FSYNC);
+    sh(clone, 'config', '--local', '--unset', 'core.fsync');
+    await syncClone(src, clone);
+    expect(sh(clone, 'config', '--local', 'core.fsync').trim()).toBe(CLONE_FSYNC);
+    // an operator's own choice stays
+    sh(clone, 'config', '--local', 'core.fsync', 'all');
+    await syncClone(src, clone);
+    await keepDurable(clone);
+    expect(sh(clone, 'config', '--local', 'core.fsync').trim()).toBe('all');
+  });
+
+  it('a git that cannot read or write the setting is named', async () => {
+    const said = (code: number) => (_cwd: string, args: readonly string[]) => Promise.resolve(args.includes('--get') ? { code, stdout: '', stderr: 'fatal: bad config line 3' } : { code: 255, stdout: '', stderr: 'error: could not lock config file' });
+    await expect(keepDurable('/nowhere/app.git', said(3))).rejects.toThrow('Could not read the git settings of /nowhere/app.git: fatal: bad config line 3');
+    await expect(keepDurable('/nowhere/app.git', said(1))).rejects.toThrow('Could not set how /nowhere/app.git writes to the disk: error: could not lock config file');
   });
 });

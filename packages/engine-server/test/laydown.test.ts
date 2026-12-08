@@ -4,13 +4,13 @@
  * (and shown the run's branch). The repository read and the start check answer what a dress plan
  * and the Run dialog need. The person commits what a run left uncommitted, never the engine.
  */
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
 import { ENGINE_API_CONTRACT, checkEvent, type Effect, type EngineEvent } from '@flowbench/contracts';
 import { fingerprint } from '@flowbench/service-node';
-import { TOKEN, agent, clone, command, engine, placeOf, settled, sh, startBody, tmp, writingRunner } from './support.js';
+import { TOKEN, agent, clone, command, engine, infos, placeOf, settled, sh, startBody, tmp, writingRunner } from './support.js';
 
 const EFFECTS: Effect[] = [
   { op: 'write', path: '.flowbench/lock.json', content: '{"format":"flowbench.lock/v2"}\n', mode: 'plain' },
@@ -415,6 +415,67 @@ describe('the harness a run keeps is the one it started with (ADR-0056)', () => 
       const said = JSON.stringify(await events(b, 'run1'));
       expect(said).toContain(`The harness kept for run run1 is not the one it started with (${fingerprint(EFFECTS)}).`);
       expect(existsSync(join(placeOf(data, 'run1'), 'checkout', '.claude', 'agents', 'a-write.md'))).toBe(false);
+    } finally {
+      await b.close();
+    }
+  });
+});
+
+describe("a damaged clone halts the step that meets it, and Retry checks it again (ADR-0062)", () => {
+  it('an empty head object of the run branch after a hard reboot halts the next step naming the branch, with Retry; put back, Retry goes on; the check runs once per run per process', async () => {
+    const data = tmp('fb-data-');
+    const c = clone();
+    let go: () => void = () => undefined;
+    const gate = new Promise<void>((r) => (go = r));
+    let began: () => void = () => undefined;
+    const started = new Promise<void>((r) => (began = r));
+    const inner = writingRunner();
+    const a = await engine({ dataDir: data, clone: c, runner: async (call) => {
+      if (call.step === 'one') {
+        writeFileSync(join(call.cwd, 'one.md'), 'one\n');
+        sh(call.cwd, 'add', '-A');
+        sh(call.cwd, 'commit', '-qm', 'one');
+        return { stopReason: 'end_turn', last: 'Done.', session: 's1' };
+      }
+      began();
+      await gate;
+      return inner(call);
+    } });
+    await a.send(command('start', 'run1', startBody(c.base, [agent('one'), agent('two')], { place: { repo: 'demo', base: c.base, branch: 'flowbench/run-1' }, dress: dress() })));
+    await started;
+    // many effects of one run, one check
+    const holds = () => infos.filter((l) => l === "Run run1: the engine's copy of demo holds what the run stands on.").length;
+    expect(holds()).toBe(1);
+    await a.close();
+    go();
+    // the power cut: the run branch's head object is left empty
+    const clonePath = join(data, 'clones', 'demo.git');
+    const head = sh(clonePath, 'rev-parse', 'flowbench/run-1').trim();
+    const file = join(clonePath, 'objects', head.slice(0, 2), head.slice(2));
+    const bytes = readFileSync(file);
+    chmodSync(file, 0o644);
+    writeFileSync(file, '');
+
+    const b = await engine({ dataDir: data, clone: c, cfg: { instance: 'engine-B' } });
+    try {
+      await settled(b, 'run1');
+      expect((await b.send(command('retry', 'run1', { inst: 'main:two' }))).status).toBe(200);
+      await settled(b, 'run1');
+      const log = await events(b, 'run1');
+      const halt = log.filter((x) => x.type === 'Halted').at(-1);
+      expect(halt).toMatchObject({ inst: 'main:two', kind: 'worker' });
+      const why = halt?.type === 'Halted' ? halt.why : '';
+      expect(why).toContain(`The engine's copy of demo is damaged: the branch flowbench/run-1 points at ${head.slice(0, 7)}, which cannot be read`);
+      expect(why).toContain('FlowBench does not repair it. Retry checks it again.');
+      expect(why).not.toContain(data);
+      expect(holds()).toBe(1);
+      // the operator puts the object back; Retry checks again, and the run goes on
+      writeFileSync(file, bytes);
+      expect((await b.send(command('retry', 'run1', { inst: 'main:two' }))).status).toBe(200);
+      await settled(b, 'run1');
+      expect((await events(b, 'run1')).find((x) => x.type === 'RunEnded')).toMatchObject({ result: 'success' });
+      expect(holds()).toBe(2);
+      expect(sh(clonePath, 'config', '--local', 'core.fsync').trim()).toBe('committed,index');
     } finally {
       await b.close();
     }

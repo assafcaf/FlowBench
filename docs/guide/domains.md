@@ -43,6 +43,7 @@ Runs a published version on a repository. Each run is an append-only event log. 
 - [ADR-0056](../decisions/0056-the-engine-applies-dress-effects-the-gateway-asks-the-compiler.md): The engine lays a run's harness over its checkout; the Gateway asks the Compiler for it
 - [ADR-0059](../decisions/0059-continue-any-run-from-its-last-commit.md): Continue any run from its last commit; carry a step only when its compiled step and inputs are unchanged
 - [ADR-0060](../decisions/0060-a-person-steers-a-running-run-without-changing-what-it-runs.md): A person steers a running run's pace without changing what it runs
+- [ADR-0062](../decisions/0062-the-engines-clone-survives-a-hard-reboot.md): The engine's clone is written durably and checked once at a run's first effect; damage halts with Retry, never repaired (Proposed)
 
 **Traps:**
 
@@ -51,6 +52,7 @@ Runs a published version on a repository. Each run is an append-only event log. 
 - Every command takes an idempotency key. A turn that may have half-run is never redone on its own: it halts.
 - A failed effect halts its step, item or copy once. Any new path in `decide.ts` that asks an effect for an instance reads `broke()` first, or a failure that changes nothing is asked again at once, forever (FLOW-126; simulator I16).
 - The run checkout is on the run branch, and each worktree on its own (ADR-0049 amendment 3). A new git write in `engine-node` (a commit, a merge, a branch made from HEAD, a push) calls `holdBranch` first, or it may land on a branch an agent switched to (FLOW-127).
+- After a hard reboot an object can be an empty file that is still *there*: `cat-file -e` and a fetch both take it as present. Read the object itself (`cat-file commit`, `ls-tree`, `rev-list --verify-objects`), and read git's `error:` lines too: up to 2.43 `rev-list --verify-objects` can report a broken object and exit 0 (ADR-0062).
 - `packages/engine` is pure (no fs, no clock). Side effects belong in `engine-node`.
 - Windows: a named pipe drops an answer on a half-closed connection, so answer on the newline. Closing an agent waits for its process to exit (EPERM otherwise).
 

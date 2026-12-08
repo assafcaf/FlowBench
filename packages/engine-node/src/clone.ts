@@ -39,6 +39,14 @@ const RETIRED = [`url.${NO_PUSH}.pushinsteadof`, 'push.default'] as const;
 export const ORIGIN_FETCH = '+refs/heads/*:refs/remotes/origin/*';
 /** Where the person's copies of run branches are, in the clone. */
 export const SOURCE_RUNS = 'refs/source/flowbench/';
+/**
+ * How the clone's writes reach the disk (ADR-0062, W31): objects, refs and packs (`committed`) and
+ * the index are flushed before git says it wrote them, so a power cut leaves no empty object or
+ * torn ref behind. Run checkouts and worktrees share the clone's settings. git before 2.36 ignores
+ * the key; `core.fsyncObjectFiles`, its older form, warns from 2.36 and is not used.
+ */
+export const CLONE_FSYNC = 'committed,index';
+
 /** Settings of the person's repository the clone copies, so commits and pushes in a run do what they do there. */
 const COPIED = ['user.name', 'user.email'] as const;
 
@@ -82,6 +90,23 @@ async function localConfig(run: Git, repo: string, pattern: string): Promise<Arr
     });
 }
 
+/** `core.fsync` set on the clone when it is not set; a value already there is kept as it is. */
+async function durable(run: Git, clone: string): Promise<void> {
+  const r = await run(clone, ['config', '--local', '--get', 'core.fsync']);
+  // 1: the key is not set
+  if (r.code === 0) return;
+  if (r.code !== 1) throw new Error(`Could not read the git settings of ${clone}: ${gitSaid(r)}`);
+  await gitOk(run, clone, ['config', '--local', 'core.fsync', CLONE_FSYNC], `Could not set how ${clone} writes to the disk`);
+}
+
+/**
+ * The clone's writes are made durable (`core.fsync`, ADR-0062) when they are not yet: for a clone
+ * made before, at a run's resume, in the clone's queue so it never meets a fetch.
+ */
+export function keepDurable(clone: string, run: Git = machineGit): Promise<void> {
+  return serial(clone, () => durable(run, clone));
+}
+
 /** Every value of `key` taken off the repository's own settings; a key that was not set is what was wanted. */
 async function unset(run: Git, repo: string, key: string): Promise<void> {
   const r = await run(repo, ['config', '--local', '--unset-all', key]);
@@ -114,6 +139,7 @@ export function syncClone(source: string, clone: string, run: Git = machineGit, 
       await unset(run, clone, 'remote.origin.pushurl');
     }
     for (const key of RETIRED) await unset(run, clone, key);
+    await durable(run, clone);
     // no helper of a wider scope (the machine's, the user's) is ever asked; the engine's own is the one left
     await gitOk(run, clone, ['config', '--replace-all', 'credential.helper', ''], `Could not clear the credential helpers of ${clone}`);
     if (o.helper !== undefined) await gitOk(run, clone, ['config', '--add', 'credential.helper', o.helper], `Could not set the engine's credential helper in ${clone}`);

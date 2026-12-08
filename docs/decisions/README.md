@@ -69,6 +69,7 @@ Each file here records one decision: its context, what was decided, what follows
 | [0059-continue-any-run-from-its-last-commit.md](0059-continue-any-run-from-its-last-commit.md) | Continue any run from its last commit; carry a step only when its compiled step and every input it read are unchanged; Start from a branch or a past run; `fb.sh base` | Accepted |
 | [0060-a-person-steers-a-running-run-without-changing-what-it-runs.md](0060-a-person-steers-a-running-run-without-changing-what-it-runs.md) | A person steers a running run's pace (at most N at once, pause, hold a copy, priority) without changing what it runs | Accepted |
 | [0061-how-much-a-machine-runs-at-once.md](0061-how-much-a-machine-runs-at-once.md) | How much a machine runs at once is the platform's: steps at once (worked out, set in Settings › Runs), a memory floor, the control plane kept alive (compose limits, OOM order); per-run caps plug in later | Accepted |
+| [0062-the-engines-clone-survives-a-hard-reboot.md](0062-the-engines-clone-survives-a-hard-reboot.md) | The engine's clone is written durably and checked once at a run's first effect; damage halts the step with Retry, never repaired | Accepted |
 
 ## Decisions to write next
 

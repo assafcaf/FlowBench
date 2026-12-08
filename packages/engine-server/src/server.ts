@@ -16,7 +16,7 @@ import { DRESS_BASE_DIRS, DRESS_STATE_PATHS, REPOSITORY_SLOT, RUN_LAYOUT, checkE
 import { asPlanServer, harnessOf, type ServerDefs } from '@flowbench/agent-acp';
 import { fingerprint, repoFolder, urlOf } from '@flowbench/service-node';
 import { carriedFiles, type CarriedFile, type Workers } from '@flowbench/engine';
-import { InstallMoved, NoAuthor, SqliteLogStore, carriedProblems, cloneIn, layCarried, commitIn, installHarness, readAt, dropMirror, makeRunPlace, mirrorBranch, nodeWorkers, originRepository, originUrl, credentialHost, pushKeeper, removeRunPlace, runFolder, runPlaceIn, syncClone, type DressEffect, type MachineTools, type TurnRunner } from '@flowbench/engine-node';
+import { InstallMoved, NoAuthor, SqliteLogStore, carriedProblems, cloneIn, layCarried, commitIn, installHarness, readAt, dropMirror, makeRunPlace, mirrorBranch, nodeWorkers, originRepository, originUrl, credentialHost, pushKeeper, keepDurable, removeRunPlace, runFolder, runPlaceIn, storeHolds, syncClone, type DressEffect, type MachineTools, type TurnRunner } from '@flowbench/engine-node';
 import { CommandStore, Idempotent, KEY_DAYS } from './commands.js';
 import type { EngineConfig } from './config.js';
 import { CallSecrets, guarded } from './guard.js';
@@ -252,6 +252,12 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
         const overlay = await overlayOf(runId);
         const ours = overlay !== undefined;
         const clone = ours ? cloneIn(cfg.dataDir, pin.repo) : source;
+        // ADR-0062: the clone's writes durable, and what the run stands on read, once per run per process; a failed check is asked again by the next effect
+        if (ours && existsSync(clone)) {
+          await keepDurable(clone);
+          await storeHolds(clone, runPlaceIn(runDir(runId, layout), runId, pin.base, layout, overlay, pin.branch), pin.repo);
+          d.info?.(`Run ${runId}: the engine's copy of ${pin.repo} holds what the run stands on.`);
+        }
         const place = await makeRunPlace(clone, runDir(runId, layout), runId, { base: pin.base, branch: pin.branch, layout, overlay });
         // ADR-0048 amendment 5: the push credential the person granted, answered to this run's folder only
         const granted = (await startedOf(runId))?.push;

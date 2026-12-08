@@ -36,6 +36,14 @@ export interface NodeWorkersOptions {
   withheld?: readonly string[];
 }
 
+/**
+ * A worker told to stop does nothing more after the work it was stopped in (FLOW-135): no git
+ * reading, no mirror, so nothing it starts outlives the engine's shutdown in the checkout.
+ */
+function going(signal: AbortSignal): void {
+  if (signal.aborted) throw new Error('Stopped.');
+}
+
 export function nodeWorkers(o: NodeWorkersOptions): Workers & { workspace: Workspace } {
   const ws = new Workspace(o.place);
   const env = scriptEnv(o.machine ?? process.env, o.env);
@@ -73,9 +81,12 @@ export function nodeWorkers(o: NodeWorkersOptions): Workers & { workspace: Works
             .then(async (r) => {
               // ADR-0049 amendment 2: FlowBench's run files on the branch it worked on are named with its result, so its own step halts
               if (r.kind !== 'turn') return r;
+              going(ctx.signal);
               const tracked = await ws.runFiles(e.cwd);
+              going(ctx.signal);
               // ADR-0049 amendment 3: the run checkout left on another branch is named with it, so its own step halts
               const off = await ws.offBranch();
+              going(ctx.signal);
               return { ...(tracked === undefined ? r : { ...r, tracked }), head: await ws.head(), ...(off !== undefined ? { offBranch: off } : {}) };
             });
         }
@@ -86,9 +97,11 @@ export function nodeWorkers(o: NodeWorkersOptions): Workers & { workspace: Works
           return runScript(ws, e, ctx.signal, { env, tools: o.tools }).then(async (r) => {
             // ADR-0059 amendment 1: the run files a script step wrote (its stdout, its report), and where the checkout stands after it
             const wrote = e.kind === 'script' ? [e.stdout, e.report].filter((x): x is string => x !== undefined) : [];
+            going(ctx.signal);
             // ADR-0049 amendment 3: a script or check that left the run checkout on another branch says so
             const off = r.kind === 'script' || r.kind === 'check' ? await ws.offBranch() : undefined;
             const offBranch = off !== undefined ? { offBranch: off } : {};
+            going(ctx.signal);
             if (r.kind === 'script') return { ...r, ...(wrote.length ? { hashes: ws.hashes(wrote) } : {}), head: await ws.head(), ...offBranch };
             return r.kind === 'check' ? { ...r, head: await ws.head(), ...offBranch } : r;
           });
@@ -96,7 +109,10 @@ export function nodeWorkers(o: NodeWorkersOptions): Workers & { workspace: Works
         case 'integrate':
         case 'work':
           return ws.perform(e, ctx.signal).then(async (r) => {
+            // a mirror skipped at Stop loses nothing: the effect is given up, asked again at Resume, and every later mirror pushes the branch head
+            going(ctx.signal);
             if (o.mirror !== undefined) await o.mirror();
+            going(ctx.signal);
             // ADR-0059 amendment 1: where the run checkout stands after it
             return r.kind === 'commit' || r.kind === 'integrate' || r.kind === 'work' ? { ...r, head: await ws.head() } : r;
           });

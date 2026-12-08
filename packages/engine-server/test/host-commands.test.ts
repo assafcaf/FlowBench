@@ -3,7 +3,7 @@ import type { Workers } from '@flowbench/engine';
 import { SqliteLogStore } from '@flowbench/engine-node';
 import { describe, expect, it } from 'vitest';
 import { RunHost, type HostOptions } from '../src/index.js';
-import { TestClock, command, startBody, tmp } from './support.js';
+import { TestClock, command, startBody, tmp, untilStopped } from './support.js';
 import { join } from 'node:path';
 
 const BASE = 'a'.repeat(40);
@@ -21,7 +21,7 @@ function host(o: Opts): RunHost {
   return new RunHost({
     folderOf: (runId) => `/data/places/${runId}`,
     store: o.store,
-    workers: () => o.workers ?? { perform: () => new Promise<never>(() => undefined) },
+    workers: () => o.workers ?? untilStopped(),
     clear: o.clear ?? (() => Promise.resolve({ files: false, branches: [] })),
     clock: o.clock ?? new TestClock(),
     leaseMs: 30_000,
@@ -181,10 +181,13 @@ describe('commands as the host proves and does them (ES5, ES8)', () => {
       store,
       reports,
       workers: {
-        perform: () =>
-          new Promise<EffectResult>((r) => {
+        perform: (_e, ctx) =>
+          new Promise<EffectResult>((r, stop) => {
             answer = r;
             asked();
+            ctx.signal.addEventListener('abort', () => {
+              stop(new Error('Stopped.'));
+            });
           }),
       },
     });

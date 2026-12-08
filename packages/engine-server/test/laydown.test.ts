@@ -400,8 +400,10 @@ describe('the harness a run keeps is the one it started with (ADR-0056)', () => 
     } });
     await a.send(command('start', 'run1', startBody(c.base, [agent('write')], { place: { repo: 'demo', base: c.base, branch: 'flowbench/kept' }, dress: dress() })));
     await started;
-    await a.close();
+    // A shuts down once its turn, told to stop, has ended (FLOW-135)
+    const closing = a.close();
     go();
+    await closing;
     // someone edits the harness the engine keeps, and the run's folder is gone (a new machine)
     const kept = join(data, 'overlays', `${fingerprint(EFFECTS).replace(/^sha256:/, '')}.json`);
     writeFileSync(kept, JSON.stringify([{ op: 'write', path: '.claude/agents/a-write.md', content: '# not the harness\n', mode: 'plain' }]));
@@ -446,8 +448,10 @@ describe("a damaged clone halts the step that meets it, and Retry checks it agai
     // many effects of one run, one check
     const holds = () => infos.filter((l) => l === "Run run1: the engine's copy of demo holds what the run stands on.").length;
     expect(holds()).toBe(1);
-    await a.close();
+    // A shuts down once its turn, told to stop, has ended (FLOW-135)
+    const closing = a.close();
     go();
+    await closing;
     // the power cut: the run branch's head object is left empty
     const clonePath = join(data, 'clones', 'demo.git');
     const head = sh(clonePath, 'rev-parse', 'flowbench/run-1').trim();
@@ -498,8 +502,10 @@ describe('a run started before ADR-0048 (no dress) keeps working where it was', 
     } });
     await a.send(command('start', 'run1', startBody(c.base, [agent('write')], { place: { repo: 'demo', base: c.base, branch: 'flowbench/old' } })));
     await started;
-    await a.close();
+    // A shuts down once its turn, told to stop, has ended (FLOW-135)
+    const closing = a.close();
     go();
+    await closing;
     // the log as an engine before 1.7 wrote it: no dress, layout 2 (its folder named by the run, runs/<run>), the run's branch and checkout in the person's repository
     const db = new Database(join(data, 'engine.db'));
     const row = db.prepare(`SELECT body FROM events WHERE run = 'run1' AND seq = 1`).get() as { body: string };

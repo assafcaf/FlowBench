@@ -23,6 +23,20 @@ import { Story, detailOf, ranOn, selectChoices, tokensOf } from './updates.js';
 
 /** P16: after Stop, the agent has 2 s to end its turn before its process is ended. */
 export const STOP_GRACE_MS = 2_000;
+
+/**
+ * P16 after a Stop: the agent has `STOP_GRACE_MS` to end its turn (`over`, or its process ends by
+ * itself), then its process is ended, and this resolves once it has exited (`close`). A stopped
+ * turn settles only after this (FLOW-135), so nothing of it still runs in its folder when the
+ * engine lets go. An error of `close` is the caller's to report.
+ */
+export async function closeAfterGrace(conn: Pick<Connection, 'exited' | 'close'>, over: Promise<void>, graceMs: number = STOP_GRACE_MS): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([over, conn.exited.catch(() => undefined), new Promise<void>((r) => (timer = setTimeout(r, graceMs)))]);
+  clearTimeout(timer);
+  await conn.close();
+}
+
 /** The last characters of the agent's stderr kept, to say why it stopped and to keep in the turn's result (ADR-0051). */
 export const STDERR_TAIL = STDERR_MAX;
 /** How long a readiness check waits for an agent to start, initialize and answer `auth/status` (or open and close its checking session), or for its readiness command to end. */
@@ -366,14 +380,17 @@ async function turn(o: AcpRunnerOptions, cmd: AgentCommand, connect: Connect, c:
   let finished = false;
   /** Read afresh after every await: Stop can come at any time (a plain read would be narrowed). */
   const isStopped = (): boolean => stopped || c.ctx.signal.aborted;
+  /** After Stop: the agent's process ending, awaited by the turn's `finally`; `over` once the turn has ended. */
+  let closing: Promise<void> | undefined;
+  let over: () => void = () => undefined;
+  const turnOver = new Promise<void>((r) => (over = r));
   const onStop = (): void => {
     stopped = true;
     if (sessionId !== undefined) {
       conn.agent.notify(methods.agent.session.cancel, { sessionId }).catch(() => undefined);
     }
-    setTimeout(() => {
-      void conn.close(); // never rejects: it waits for the exit, bounded
-    }, STOP_GRACE_MS).unref();
+    closing = closeAfterGrace(conn, turnOver);
+    closing.catch(() => undefined); // the finally awaits it and throws its error
   };
   c.ctx.signal.addEventListener('abort', onStop, { once: true });
   try {
@@ -486,7 +503,10 @@ async function turn(o: AcpRunnerOptions, cmd: AgentCommand, connect: Connect, c:
   } finally {
     ended = true;
     c.ctx.signal.removeEventListener('abort', onStop);
-    if (!isStopped() && !finished) await conn.close();
+    // a stopped turn settles only once its agent's process has ended (FLOW-135)
+    over();
+    if (closing !== undefined) await closing;
+    else if (!finished) await conn.close();
   }
 }
 

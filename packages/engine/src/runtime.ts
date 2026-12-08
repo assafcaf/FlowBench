@@ -157,6 +157,8 @@ export class Run {
   /** ADR-0061: effects waiting for room on the machine, and how to stop listening for it. */
   private queued = new Set<string>();
   private unRoom: (() => void) | undefined;
+  /** Every worker handed an effect and not let go yet (`shutdown` waits for them): a dispatch's whole chain, its slot given back included, or a person's direct one. */
+  private handed = new Set<Promise<void>>();
 
   constructor(
     readonly runId: string,
@@ -324,7 +326,7 @@ export class Run {
   private async untrack(branch: string, author: Author | undefined): Promise<string> {
     let done: EffectResult;
     try {
-      done = await this.o.workers.perform({ kind: 'work', untrack: { branch, ...(author !== undefined ? { author } : {}) } }, this.directCtx(`untrack${String(this.state.seq + 1)}`));
+      done = await this.direct({ kind: 'work', untrack: { branch, ...(author !== undefined ? { author } : {}) } }, `untrack${String(this.state.seq + 1)}`);
     } catch (e) {
       refuse('refused', `The run files were not taken off ${branch}: ${e instanceof Error && e.message ? e.message : String(e)}`);
     }
@@ -342,7 +344,7 @@ export class Run {
   private async rebranch(branch: string): Promise<void> {
     let done: EffectResult;
     try {
-      done = await this.o.workers.perform({ kind: 'work', rebranch: { branch } }, this.directCtx(`rebranch${String(this.state.seq + 1)}`));
+      done = await this.direct({ kind: 'work', rebranch: { branch } }, `rebranch${String(this.state.seq + 1)}`);
     } catch (e) {
       refuse('refused', `The checkout was not put back on ${branch}: ${e instanceof Error && e.message ? e.message : String(e)}`);
     }
@@ -352,6 +354,18 @@ export class Run {
   }
 
   /** What a worker gets for work the engine asks of it outside the run's effects (a person's commit). */
+  /** A worker's effect done for a person's command, outside the scheduler; `shutdown` waits for it too. */
+  private direct(input: EffectInput, id: string): Promise<EffectResult> {
+    const done = this.o.workers.perform(input, this.directCtx(id));
+    const work = done.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.handed.add(work);
+    void work.finally(() => this.handed.delete(work));
+    return done;
+  }
+
   private directCtx(id: string): WorkerCtx {
     const ctl = new AbortController();
     return {
@@ -470,7 +484,7 @@ export class Run {
       const commit = { message: c.message, ...(cmd.by !== undefined ? { by: cmd.by } : {}), ...(c.author !== undefined ? { author: c.author } : {}) };
       let done: EffectResult;
       try {
-        done = await this.o.workers.perform({ kind: 'work', commit }, this.directCtx(`commit${String(this.state.seq + 1)}`));
+        done = await this.direct({ kind: 'work', commit }, `commit${String(this.state.seq + 1)}`);
       } catch (e) {
         refuse('refused', `The commit was not made: ${e instanceof Error && e.message ? e.message : String(e)}`);
       }
@@ -579,6 +593,16 @@ export class Run {
     for (const back of this.asks.values()) back(undefined);
     this.asks.clear();
     this.wake();
+  }
+
+  /**
+   * ES3: `close`, then wait until every worker this engine handed an effect has let go of it (its
+   * `perform` settled and its slot went back). A worker that ignores the stop is bounded by its own
+   * stop bounds and, for the process, by P5; the engine adds no timer of its own.
+   */
+  async shutdown(): Promise<void> {
+    this.close();
+    await Promise.allSettled([...this.handed]);
   }
 
   /** Every change to the run goes through here, one at a time, in order. */
@@ -771,7 +795,7 @@ export class Run {
         this.dropAsks();
         await this.pumpNow();
       });
-    this.o.workers
+    const work: Promise<void> = this.o.workers
       .perform(input, ctx)
       .then(
         (result): EngineEventBody => {
@@ -787,8 +811,10 @@ export class Run {
         // the machine's slot goes back the moment the work ends, answered or not
         this.slots.get(id)?.();
         this.slots.delete(id);
+        this.handed.delete(work);
         this.wake();
       });
+    this.handed.add(work);
   }
 
   /** A worker's report, while its effect is still the one in flight; false when it is not. */

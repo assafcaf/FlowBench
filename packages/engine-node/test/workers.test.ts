@@ -2,7 +2,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Run } from '@flowbench/engine';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { SqliteLogStore, nodeWorkers, type RunPlace, type TurnRunner } from '../src/index.js';
 import { TOOLS, agent, checkStep, pinOf, plan, present, repo, runWith, sh } from './support.js';
 
@@ -182,5 +182,59 @@ describe('a note to an agent at work (ADR-0019)', () => {
     finish();
     await turn;
     expect(await w.perform(note, ctx)).toEqual({ kind: 'deliver', delivered: false, why: 'main:b is not taking words now.' });
+  });
+});
+
+describe('a worker told to stop does nothing more in the checkout (FLOW-135)', () => {
+  const ctxOf = (place: RunPlace, signal: AbortSignal) => ({ runId: 'r1', id: 'e1', signal, progress: () => undefined, permission: () => Promise.resolve(undefined), onMessage: () => undefined, pinned: pinOf(place) });
+
+  it('a turn stopped as it ends reads nothing more of git: no run files, no branch, no head', async () => {
+    const place = repo();
+    let ran = false;
+    const w = workers(place, () => {
+      ran = true;
+      return Promise.resolve({ stopReason: 'end_turn', last: 'Done.' });
+    });
+    const ws = w.workspace;
+    const stop = new AbortController();
+    // the Stop lands after the turn's own last step (the run's files linked into its worktrees)
+    const link = ws.linkWorktrees.bind(ws);
+    vi.spyOn(ws, 'linkWorktrees').mockImplementation(async (s) => {
+      await link(s);
+      if (ran) stop.abort();
+    });
+    const runFiles = vi.spyOn(ws, 'runFiles');
+    const offBranch = vi.spyOn(ws, 'offBranch');
+    const head = vi.spyOn(ws, 'head');
+    await expect(w.perform({ kind: 'turn', inst: 'main:a', agent: 'a', step: 'a', fresh: true, prompt: 'Do a.', outputs: [] }, ctxOf(place, stop.signal))).rejects.toThrow(/^Stopped\.$/u);
+    expect(stop.signal.aborted).toBe(true);
+    expect(runFiles).not.toHaveBeenCalled();
+    expect(offBranch).not.toHaveBeenCalled();
+    expect(head).not.toHaveBeenCalled();
+  });
+
+  it('a commit stopped as it ends is not mirrored; asked again at Resume with nothing new, it mirrors the branch head', async () => {
+    const place = repo();
+    const pushes: string[] = [];
+    const w = nodeWorkers({ place, runner: idle, tools: TOOLS, mirror: () => Promise.resolve(void pushes.push(sh(place.dir, 'rev-parse', 'HEAD').trim())) });
+    const ws = w.workspace;
+    writeFileSync(join(place.dir, 'a.md'), 'a\n');
+    const stop = new AbortController();
+    const perform = ws.perform.bind(ws);
+    const moved = vi.spyOn(ws, 'perform').mockImplementation(async (e, s) => {
+      const r = await perform(e, s);
+      stop.abort();
+      return r;
+    });
+    const head = vi.spyOn(ws, 'head');
+    await expect(w.perform({ kind: 'commit', message: 'a' }, ctxOf(place, stop.signal))).rejects.toThrow(/^Stopped\.$/u);
+    expect(pushes).toEqual([]);
+    expect(head).not.toHaveBeenCalled();
+    moved.mockRestore();
+    // Resume asks for the commit again: nothing new to commit, and the mirror still shows the branch as it is
+    const again = await w.perform({ kind: 'commit', message: 'a' }, ctxOf(place, new AbortController().signal));
+    const now = sh(place.dir, 'rev-parse', 'HEAD').trim();
+    expect(pushes).toEqual([now]);
+    expect(again).toMatchObject({ kind: 'commit', head: { commit: now } });
   });
 });

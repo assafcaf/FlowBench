@@ -3,7 +3,7 @@ import { IMPORT_CONTRACT, type ImportPart } from '@flowbench/contracts';
 import { SqliteLogStore } from '@flowbench/engine-node';
 import { describe, expect, it } from 'vitest';
 import { RunHost } from '../src/index.js';
-import { TestClock, command, engine, startBody } from './support.js';
+import { TestClock, command, engine, startBody, untilStopped } from './support.js';
 
 const BASE = 'a'.repeat(40);
 
@@ -11,7 +11,7 @@ function host(store: SqliteLogStore, clock = new TestClock()): RunHost {
   return new RunHost({
     folderOf: (runId) => `/data/places/${runId}`,
     store,
-    workers: () => ({ perform: () => new Promise<never>(() => undefined) }),
+    workers: () => untilStopped(),
     clock,
     leaseMs: 30_000,
     report: () => undefined,

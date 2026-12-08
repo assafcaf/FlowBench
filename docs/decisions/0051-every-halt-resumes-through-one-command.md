@@ -44,3 +44,14 @@ The engine counted an output as "not written" when its content equalled what the
 
 - **2026-12-06, a turn's stderr (#181).** A turn's result keeps the end of the agent process's stderr, and a halt after it shows that text. The capture is verified with a real child process in tests (`agent-acp/test/process.test.ts`). As of 2026-12-06 it is dormant on Claude Code, Codex and Pi: none of them writes to stderr and then finishes a turn (QA P12-1). It stays as harness-agnostic insurance, at no cost when empty.
 - **2026-12-06, the silent-success case (QA P12-1).** A turn that ends `end_turn` without writing its outputs halts on the facts its log holds, and only those: how long the turn took, how many tool calls it made, what it did not write, and its reply as written. Example: "ended its turn after 4 s with no tool calls and without writing write-out.md". This is the primary signal. The engine reads no harness's own files and guesses no cause. A harness that drops its own error (pi-acp drops Pi's RPC error event) is that harness's bug.
+
+## Amendment 2 (2026-12-08): a halt with no step: the run's own end reading (FLOW-130)
+
+Every step was through, and the engine's reading of what the run left in its checkout (the root's `work` effect, which has no instance) failed. The scheduler took the failure as an answer and ended the run "The run is finished." with no branch line and no sign of the failure (FLOW-132's `StoreDamaged` met by that reading is the live case). FLOW-126's verdict asked that a failing run-level `work` effect halt the run; #247 did the steps' half only. A halt needed a step to name it, so this one had nowhere to go.
+
+1. **The run itself can halt.** `RunHalted {effect, why, kind, offBranch?}` names the failed run-level effect, not a step; its id is `halt<seq>`, as every halt's. It is written once per failed effect. While it stands the scheduler does nothing, and Stop and Resume leave it as it is.
+2. **The same one command goes on from it.** `resumeHalt {halt, action}` finds it by its id: `retry` asks for the reading again; when the failure found the checkout on another branch, the only way is `rebranch` (amendment 3 of ADR-0049: the checkout is put back first). No agent works next, so it takes no note. `RunHaltResumed {halt, action, by?, key?}` records it; the failed effect is then a fold fact, `retried`, never halted on again.
+3. **Abandon stays the run's `abandon` command**, not a way on of the halt (`HaltAction` is unchanged). It ends the run `abandoned` with the person's why, and answers the halt.
+4. **Additive (ADR-0012, ADR-0055).** An older reader skips both events and folds the run as before: it ends where an older engine ended it, with no loop.
+
+Rejected: an optional `inst` on `Halted` (strict older readers refuse it, ADR-0055); halting the End step's instance, which is done; reusing `Stopped`, which the person's Resume undoes without answering the failure.

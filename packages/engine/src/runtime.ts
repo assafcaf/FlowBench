@@ -14,7 +14,7 @@ import { decide, wentBack } from './decide.js';
 import { CheckoutOffBranch, EngineFault, RunFilesOnBranch, must } from './fault.js';
 import { capKeyOf, controlOf, copyCapsOf, heldAt, openCopies, priorityRank, undoOf, type CopyCap } from './controls.js';
 import { parseInst } from './ids.js';
-import { STARTED_KINDS, apply, emptyState, haltActions, inFlight, loopOf, standing, type RunState } from './state.js';
+import { STARTED_KINDS, apply, emptyState, haltActions, inFlight, loopOf, runHaltActions, standing, type RunState } from './state.js';
 
 /** Where a run's events are kept: append-only, in order. */
 export interface LogStore {
@@ -289,8 +289,10 @@ export class Run {
 
   private async resumeHaltNow(cmd: ResumeHalt & { by?: string }): Promise<void> {
     const c = proven(check(ResumeHalt, { halt: cmd.halt, action: cmd.action, ...(cmd.note !== undefined ? { note: cmd.note } : {}), ...(cmd.author !== undefined ? { author: cmd.author } : {}), ...(cmd.key !== undefined ? { key: cmd.key } : {}) }));
-    if (this.repeat(c.key, 'HaltResumed')) return;
+    if (this.repeat(c.key, 'HaltResumed', 'RunHaltResumed')) return;
     this.running_();
+    // ADR-0051 amendment 2: the halt id names the run's own halt as it names a step's
+    if (this.state.runHalt?.id === c.halt) return this.resumeRunHaltNow(c, cmd.by);
     const st = [...this.state.insts.values()].find((x) => x.halt?.id === c.halt);
     if (!st?.halt) return refuse('not_found', `Nothing in this run waits on ${c.halt}: it went on already, or it never halted.`);
     const way = haltActions(this.state, st).find((a) => a.action === c.action);
@@ -316,6 +318,21 @@ export class Run {
       evs.push(wentBack(sc, l, lk, 1, st.id, undefined));
     }
     await this.commit(evs);
+    await this.pumpNow();
+  }
+
+  /**
+   * ADR-0051 amendment 2: the run's own halt goes on (its end's reading failed): the checkout is put
+   * back on its branch first when the person asks (`rebranch`, through `direct`, so a shutdown waits
+   * for it), then `RunHaltResumed`, and the scheduler asks for the reading again.
+   */
+  private async resumeRunHaltNow(c: ResumeHalt, by: string | undefined): Promise<void> {
+    const h = must(this.state.runHalt, this.runId, `the run halt ${c.halt}`);
+    const ways = runHaltActions(this.state);
+    if (!ways.some((a) => a.action === c.action)) refuse('invalid', `This halt goes on by ${ways.map((a) => a.action).join(' or ')}, not ${c.action}.`);
+    if (c.note?.trim()) refuse('invalid', 'No agent works next here, so a note would reach nobody. Retry without one.');
+    if (c.action === 'rebranch' && h.offBranch !== undefined) await this.rebranch(h.offBranch.expected);
+    await this.commit([{ type: 'RunHaltResumed', halt: c.halt, action: c.action, ...(by ? { by } : {}), ...(c.key !== undefined ? { key: c.key } : {}) }]);
     await this.pumpNow();
   }
 
@@ -501,11 +518,11 @@ export class Run {
    * and writes nothing; a key another command used is refused (P4: a client retrying after a lost
    * answer gets the first answer, never a second write).
    */
-  private repeat(key: string | undefined, type: EngineEventBody['type']): boolean {
+  private repeat(key: string | undefined, type: EngineEventBody['type'], also?: EngineEventBody['type']): boolean {
     if (key === undefined) return false;
     const was = this.state.keys.get(key);
     if (was === undefined) return false;
-    if (was !== type) refuse('conflict', `The key ${key} was used for ${was}, not ${type}.`);
+    if (was !== type && was !== also) refuse('conflict', `The key ${key} was used for ${was}, not ${type}.`);
     return true;
   }
 

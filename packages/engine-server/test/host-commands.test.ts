@@ -118,6 +118,19 @@ describe('commands as the host proves and does them (ES5, ES8)', () => {
     await h2.close();
   });
 
+  it("a run whose last event is the run's own halt (ADR-0051 amendment 2) reads halted from the log alone", async () => {
+    const store = mem();
+    const h = host({ store });
+    await h.command(command('start', 'r1', startBody(BASE)));
+    await h.close();
+    const last = (await store.page('r1', 0, 1000)).length;
+    await store.acquire('r1', 0, 1e12);
+    await store.append('r1', [{ seq: last + 1, at: '2026-12-02T10:00:00.000Z', type: 'RunHalted', effect: 'fx9', kind: 'worker', why: 'The end could not read the checkout.' } as unknown as EngineEvent]);
+    const h2 = host({ store, clock: new TestClock() });
+    expect((await h2.list('', 10)).runs.map((r) => [r.runId, r.status])).toEqual([['r1', 'halted']]);
+    await h2.close();
+  });
+
   it('two commands for a run it does not hold yet share one opening', async () => {
     const store = mem();
     const h = host({ store });

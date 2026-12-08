@@ -387,6 +387,8 @@ export class ReviewFold {
       case 'Halted':
       case 'RetryPressed':
       case 'HaltResumed':
+      case 'RunHalted':
+      case 'RunHaltResumed':
       case 'ScopeEnded':
       case 'Stopped':
       case 'Resumed':
@@ -570,6 +572,8 @@ export class ReviewFold {
       case 'MessageNotTaken':
       case 'RetryPressed':
       case 'HaltResumed':
+      case 'RunHalted':
+      case 'RunHaltResumed':
       case 'ScopeEnded':
       case 'ScopeOpened':
       case 'SlotGiven':

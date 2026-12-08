@@ -543,6 +543,10 @@ export function checkRun(input: OracleInput): OracleReport {
           if (n > 0) deliveries.set(k, n - 1);
         }
         break;
+      // ADR-0051 amendment 2: the run's own halt and its way on name no step (anything after the end is a 'log' fault above)
+      case 'RunHalted':
+      case 'RunHaltResumed':
+        break;
       case 'RunControlled':
         // ADR-0060: a control paces a live run; an ended run has nothing left to pace
         if (ended !== undefined) bad('honest-status', seq, 'a run control after the run ended');
@@ -724,6 +728,8 @@ export function outcomeOf(events: readonly unknown[]): { ended?: string; done: s
       case 'Halted':
       case 'RetryPressed':
       case 'HaltResumed':
+      case 'RunHalted':
+      case 'RunHaltResumed':
       case 'Stopped':
       case 'Resumed':
       case 'RunFaulted':

@@ -73,6 +73,35 @@ A run's files live in `<data>/runs/<run>/files`, reached from the checkout by a 
 
   `worker/1.9` covers the same, from the worker's side.
 
+## Amendment 3 (2026-12-08): the run checkout stays on the run branch (FLOW-127)
+
+**Principle: the run checkout is on the run branch, and each worktree on its own. The engine does not police what agents do; it checks where they left it, before it writes, and says so where it happened.**
+
+- **Why.** In the QA grill run (2026-12-07) the run checkout was on a branch an agent made (`tests/…`), not the run branch. `integrate` checked only that HEAD was on *a* branch, so the run's merges landed there, and a conflict's files were left uncommitted on it. Only a restart compared HEAD with the run branch.
+- **Checked after each turn, script and check.** Their results already carry `head` (ADR-0059 amendment 1); the worker also names `offBranch {expected, on?, commits?}` when the run checkout is not on the run branch. The engine (`decide`) halts that step (`kind: worker`) when either says so: "<step> ended with the run checkout on <on>, not on the run branch <expected>.", plus how many commits `<on>` holds that the run branch does not. Nothing of its work is read or merged first. A log with no `head` halts nothing. With parallel turns, every turn that ends after the switch halts: they all ran on a checkout that moved under them, so the words blame none.
+- **Checked before every git write.** One function, `holdBranch(dir, branch)`, next to `holdRunFiles`, before:
+  - a commit in the run checkout (also the person's commit of the run's work);
+  - a worktree add (made from HEAD);
+  - a save in a worktree (on the worktree's own branch);
+  - an integration (the run checkout, and each worktree whose branch it merges, else that worktree's stray commits would be silently left out);
+  - the mirror of the run branch.
+
+  It throws `CheckoutOffBranch`; the effect fails with `offBranch` and its step halts.
+- **The one way on: "Put the checkout back on the run branch and run <step> again"** (`resumeHalt {action: 'rebranch'}`).
+  - The engine asks a worker for `work {rebranch: {branch}}`: `git switch <branch>` in the checkout meant to be on it. Never forced, stashed or reset.
+  - A checkout with uncommitted changes (`git status`, the run's own `.work/` left out) is refused, naming them: `git switch` would otherwise carry the stray turn's edits onto the branch unseen. The person clears them, and presses again.
+  - Already on the branch: nothing happens (each parallel step resumes by its own action).
+  - The step then goes again as `retry` does: a fresh turn from its brief; a stopped effect is asked again. Its turn does not stand: its commits are on the other branch, and standing it would record work as done that is not on the run branch. This differs from `untrack` on purpose (there nothing is lost).
+  - Retry is not offered: it would meet the same checkout.
+  - The other branch is never deleted, merged or moved; the halt names it and what it holds.
+- **Nothing goes into briefs, and there are no git hooks or deny rules.**
+- **Not yet:** the after-turn check for a worktree step's own worktree (its result would need that worktree's head). Until then, a worktree its agent switched is caught at its save and at the integration of its branch (follow-up ticket).
+- **Proven by tests.**
+  - `engine-node/test/branch.test.ts`: an agent that runs `git checkout -b` halts its own step naming both branches; `rebranch` refuses a dirty checkout, then switches back and the step runs again; a check that switches halts; a commit, a worktree, an integration and the person's commit each refuse; a switched worktree's save and the integration of its branch refuse; the mirror refuses; `rebranch` is a no-op on the branch and never stashes.
+  - `engine/test/engine.test.ts`: the halt from the worker's `offBranch` and from `head` alone, `rebranch` as the only action and the step asked again afresh, `EffectFailed {offBranch}` halting the effect's step and the effect asked again, a log with no `head`, and refusals that write nothing.
+  - `run-view/test/engine1.test.ts` (RV31): the button and the command it sends.
+- **Contract bumps.** `engine/1` minor: `OffBranch` on a turn's, a script's and a check's result, on `EffectFailed` and `Halted`; `HaltAction` `rebranch` (must-understand); a `work` effect's `rebranch {branch}`. `worker/1` minor, the same from the worker's side.
+
 ## Alternatives considered
 
 - **Keep files outside and tell the agent where they are**: words of the platform's own in the prompt (against the no-injection rule).

@@ -256,7 +256,7 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
         // ADR-0048 amendment 5: the push credential the person granted, answered to this run's folder only
         const granted = (await startedOf(runId))?.push;
         if (granted !== undefined && ours) push.grant(runDir(runId, layout), granted);
-        const mirror = ours ? () => mirrorBranch(clone, source, pin.branch, undefined, pin.base) : undefined;
+        const mirror = ours ? () => mirrorBranch(clone, source, pin.branch, undefined, pin.base, place.checkout) : undefined;
         // the granted value is redacted from everything the run's workers say, as a tool server's is
         const held = (): ReadonlyMap<string, string> => {
           const v = granted === undefined ? undefined : d.machine.value(granted.secret);

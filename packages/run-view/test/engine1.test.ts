@@ -194,6 +194,40 @@ describe('RV31 where the page commands go', () => {
     expect(fold(g).commandFor(open(run(g), 'halt').id, 'untrack')).toBeUndefined();
   });
 
+  it("RV31: a checkout left off the run branch halts with one way on, Put the checkout back on the run branch and run <step> again, with no note (ADR-0049 amendment 3)", async () => {
+    let turns = 0;
+    const d = await drive(planOf([agent('a')], [['a']]), {
+      answer: (i, _ctx, files) => {
+        if (i.kind === 'work' && i.rebranch) return { kind: 'work', dirty: 0 };
+        if (i.kind !== 'turn') return undefined;
+        turns++;
+        for (const o of i.outputs) files.set(o, 1);
+        return { kind: 'turn', stopReason: 'end_turn', last: 'Done.', hashes: Object.fromEntries(i.outputs.map((o) => [o, '1'])), ...(turns === 1 ? { head: { commit: 'c'.repeat(40), branch: 'tests/x' } } : {}) };
+      },
+    });
+    const f = fold(d);
+    const h = open(f.view().run, 'halt');
+    expect(h.answers.map((a) => [a.id, a.label])).toEqual([
+      ['rebranch', 'Put the checkout back on the run branch and run A again'],
+      ['abandon', 'Abandon…'],
+    ]);
+    expect(h.answers[0]?.consequence).toBe('Switches the checkout back to flowbench/r1 (never forced; tests/x is left as it is), then runs A again from the start');
+    expect(h.answers[0]?.takesNote).toBeUndefined();
+    expect(f.commandFor(h.id, 'rebranch')).toEqual({ type: 'resumeHalt', body: { halt: h.id, action: 'rebranch' } });
+    expect(f.commandFor(h.id, 'rebranch', 'ignored')).toEqual({ type: 'resumeHalt', body: { halt: h.id, action: 'rebranch' } });
+    expect(f.commandFor(h.id, 'retry')).toBeUndefined();
+    await d.run.resumeHalt({ halt: h.id, action: 'rebranch', by: 'ana' });
+    await d.settle();
+    const v = fold(d, 'ana').view();
+    expect(v.run.items.find((i) => i.id === h.id)?.answered).toMatchObject({ answer: 'rebranch', label: 'Put the checkout back on the run branch and run A again', by: 'you' });
+    expect(turns).toBe(2);
+    // a halt that is not about the checkout offers no switch back
+    const g = await drive(reviewPlan);
+    await g.run.answer({ item: open(run(g), 'gate').id, answer: 'stop' });
+    await g.settle();
+    expect(fold(g).commandFor(open(run(g), 'halt').id, 'rebranch')).toBeUndefined();
+  });
+
   it('RV31: a lane names its instance; working() lists the instances whose turn is in flight, in order', async () => {
     const d = await drive(planOf([agent('a'), agent('b')], [['a', 'b']]), {
       answer: waitsForLeave(['main:a', 'main:b']),

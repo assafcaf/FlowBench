@@ -50,7 +50,7 @@ export function repo(): RunPlace & { dir: string } {
   sh(dir, 'commit', '-qm', 'base');
   const base = sh(dir, 'rev-parse', 'HEAD').trim();
   sh(dir, 'checkout', '-qb', 'run-1');
-  return { dir, runId: 'r1', files: join(dir, '.work', 'runs', 'r1'), checkout: dir, worktrees: join(dir, '.work', 'wt', 'r1'), base };
+  return { dir, runId: 'r1', files: join(dir, '.work', 'runs', 'r1'), checkout: dir, worktrees: join(dir, '.work', 'wt', 'r1'), base, branch: 'run-1' };
 }
 
 /** What a run in `p` is pinned to (RunStarted, finding F3): the repo, the commit it began from, its branch. */

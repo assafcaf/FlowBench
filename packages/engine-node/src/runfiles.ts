@@ -1,9 +1,10 @@
 /**
- * FlowBench's run files on a branch of the run (ADR-0049 amendment 2): what breaks the invariant,
- * and the stop that names it.
+ * The run's invariants on its branches: FlowBench's run files on none of them (ADR-0049 amendment 2),
+ * and each checkout of the run on its own branch (amendment 3): what breaks each, and the stop that
+ * names it.
  */
-import { RUN_FILES_NAMED, type RunFilesTracked } from '@flowbench/contracts';
-import { RunFilesOnBranch } from '@flowbench/engine';
+import { RUN_FILES_NAMED, type OffBranch, type RunFilesTracked } from '@flowbench/contracts';
+import { CheckoutOffBranch, RunFilesOnBranch } from '@flowbench/engine';
 import { git as machineGit, gitOk, type Git } from './git.js';
 
 /**
@@ -32,3 +33,24 @@ export async function holdRunFiles(dir: string, base: string, ref: string, branc
   if (t !== undefined) throw new RunFilesOnBranch(named(t));
 }
 
+
+/**
+ * ADR-0049 amendment 3: where the checkout at `dir` is when it is not on `expected` (its branch, or
+ * undefined when it is), with how many commits HEAD holds that `expected` does not.
+ */
+export async function offBranchOf(dir: string, expected: string, git: Git = machineGit): Promise<OffBranch | undefined> {
+  const on = (await gitOk(git, dir, ['rev-parse', '--abbrev-ref', 'HEAD'], `Could not read the branch of ${dir}`)).trim();
+  if (on === expected) return undefined;
+  const commits = Number((await gitOk(git, dir, ['rev-list', '--count', 'HEAD', '--not', `refs/heads/${expected}`, '--'], `Could not count the commits ${dir} holds that ${expected} does not`)).trim());
+  return { expected, ...(on && on !== 'HEAD' ? { on } : {}), commits };
+}
+
+/**
+ * Stops the effect when the checkout at `dir` is not on `expected` (`offBranchOf`): before the
+ * engine commits, adds a worktree, integrates or mirrors from it, so nothing lands on a branch the
+ * run does not own, and nothing on the other branch is silently left out (ADR-0049 amendment 3).
+ */
+export async function holdBranch(dir: string, expected: string, git: Git = machineGit, folder: 'checkout' | 'worktree' = 'checkout'): Promise<void> {
+  const o = await offBranchOf(dir, expected, git);
+  if (o !== undefined) throw new CheckoutOffBranch(o, folder);
+}

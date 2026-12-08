@@ -10,7 +10,7 @@
  *   so no secret reaches the log (SE2).
  */
 import { stderrEnd, type EffectInput, type EffectResult } from '@flowbench/contracts';
-import { RunFilesOnBranch, type WorkerCtx, type Workers } from '@flowbench/engine';
+import { CheckoutOffBranch, RunFilesOnBranch, type WorkerCtx, type Workers } from '@flowbench/engine';
 import { redact, redactDeep, type SecretSource } from './secrets.js';
 
 /**
@@ -104,8 +104,9 @@ export function guarded(inner: Workers, o: GuardOptions): Workers {
       } catch (err) {
         // a new Error with no cause, not the original: the original's message, stack and causes
         // may hold a value, so none of them goes on
-        // run files on a branch (ADR-0049 amendment 2) carry paths and a commit, never a value: kept, so the step halts naming them
-        failure = err instanceof RunFilesOnBranch ? err : new Error(redact(err instanceof Error ? err.message : String(err), byName));
+        // run files on a branch (ADR-0049 amendment 2) carry paths and a commit, a checkout off its branch
+        // (amendment 3) branch names and a count, never a value: kept, so the step halts naming them
+        failure = err instanceof RunFilesOnBranch || err instanceof CheckoutOffBranch ? err : new Error(redact(err instanceof Error ? err.message : String(err), byName));
       } finally {
         clearTimeout(timer);
         o.calls.forget(ctx.id);

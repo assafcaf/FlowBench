@@ -191,6 +191,19 @@ export const RunFilesTracked = z.strictObject({
 export type RunFilesTracked = z.infer<typeof RunFilesTracked>;
 
 /**
+ * ADR-0049 amendment 3: a checkout of the run that is not on the branch it must be on (the run
+ * checkout on the run branch, a worktree on its own). `expected` is that branch; `on` the branch
+ * it is on (absent: on no branch); `commits` how many commits HEAD holds that `expected` does not
+ * (absent: not counted). The other branch is never touched.
+ */
+export const OffBranch = z.strictObject({
+  expected: z.string().min(1),
+  on: z.string().min(1).optional(),
+  commits: z.number().int().nonnegative().optional(),
+});
+export type OffBranch = z.infer<typeof OffBranch>;
+
+/**
  * What stopped a step (ADR-0051), each with its own id (`halt<seq>`, the seq of its `Halted`):
  * - `step`: the step fell short of what the workflow asks (an output not written, a script that
  *   failed, a check out of tries, a nested workflow that ended unsuccessfully, …);
@@ -198,7 +211,8 @@ export type RunFilesTracked = z.infer<typeof RunFilesTracked>;
  * - `loop`: a loop sent the run back as often as it may;
  * - `crash`: it was working when the engine went down, so it may have done part of its work;
  * - `worker`: the platform could not do what the step needed (its worker failed, an agent not signed in,
- *   or, 1.10, FlowBench's run files committed to a branch of the run: `tracked`).
+ *   or, 1.10, FlowBench's run files committed to a branch of the run: `tracked`; or a checkout of
+ *   the run left on another branch than its own: `offBranch`).
  */
 export const HaltKind = z.enum(['step', 'conflict', 'loop', 'crash', 'worker']);
 export type HaltKind = z.infer<typeof HaltKind>;
@@ -208,10 +222,12 @@ export type HaltKind = z.infer<typeof HaltKind>;
  * a conflicting item on the run branch as it is now, a loop one more try); `continue` goes on in
  * the agent's own session, telling it the note; `untrack` (1.10, a halt with `tracked` only) commits
  * the removal of FlowBench's run files from that branch (`git rm --cached`: the files stay on disk;
- * history is never rewritten), its author the person, then goes on where the step stood. Which a
- * halt allows is `haltActions` (@flowbench/engine).
+ * history is never rewritten), its author the person, then goes on where the step stood;
+ * `rebranch` (a halt with `offBranch` only, ADR-0049 amendment 3) switches the checkout back to its
+ * branch (`git switch`, never forced; a checkout with uncommitted changes is refused, naming them),
+ * then does the step's work again as `retry` does. Which a halt allows is `haltActions` (@flowbench/engine).
  */
-export const HaltAction = mustUnderstand(['retry', 'continue', 'untrack'], (v) => `This run went on from a halt by "${v}", which a newer engine does: update FlowBench.`);
+export const HaltAction = mustUnderstand(['retry', 'continue', 'untrack', 'rebranch'], (v) => `This run went on from a halt by "${v}", which a newer engine does: update FlowBench.`);
 export type HaltAction = z.infer<typeof HaltAction>;
 
 /** The one way on from a halt (ADR-0051): the halt's id, how, and the person's note for the next turn. */
@@ -382,6 +398,13 @@ export const EffectInput = z.discriminatedUnion('kind', [
     kind: z.literal('work'),
     commit: z.strictObject({ message: nonEmpty, by: nonEmpty.optional(), author: Author.optional() }).optional(),
     untrack: z.strictObject({ branch: nonEmpty, author: Author.optional() }).optional(),
+    /**
+     * `rebranch` (ADR-0049 amendment 3): first switch the checkout of the run that should be on
+     * `branch` back to it, as `resumeHalt {action: 'rebranch'}` asks (never forced, stashed or reset;
+     * refused while that checkout has uncommitted changes; nothing when it is on `branch` already).
+     * Never an effect in the log: the engine asks a worker for it directly.
+     */
+    rebranch: z.strictObject({ branch: nonEmpty }).optional(),
   }),
   /**
    * A message connection (ADR-0019): the note at `file`, written by `inst`, into the live session of
@@ -454,10 +477,12 @@ export const EffectResult = z.union([
    * `model`: the model the turn ran on, as the harness reports it after the step's model was applied
    * (absent when it says none: the run page then shows the model the step asked for, marked so).
    * `stderr` (1.5): the last of what the agent process wrote to stderr during the turn, as it wrote it.
+   * `offBranch` on a turn's, a check's and a script's result (ADR-0049 amendment 3): the run checkout
+   * was not on the run branch when it ended, as the worker read it.
    */
-  z.strictObject({ kind: z.literal('turn'), stopReason: nonEmpty, last: str, session: nonEmpty.optional(), error: nonEmpty.optional(), hashes, tokens: tokens.optional(), model: nonEmpty.optional(), stderr: z.string().min(1).max(STDERR_MAX).optional(), tracked: RunFilesTracked.optional(), head: Head.optional() }),
-  z.strictObject({ kind: z.literal('check'), passed: z.boolean(), output: str, head: Head.optional() }),
-  z.strictObject({ kind: z.literal('script'), passed: z.boolean(), output: str, report: str.optional(), hashes: hashes.optional(), head: Head.optional() }),
+  z.strictObject({ kind: z.literal('turn'), stopReason: nonEmpty, last: str, session: nonEmpty.optional(), error: nonEmpty.optional(), hashes, tokens: tokens.optional(), model: nonEmpty.optional(), stderr: z.string().min(1).max(STDERR_MAX).optional(), tracked: RunFilesTracked.optional(), head: Head.optional(), offBranch: OffBranch.optional() }),
+  z.strictObject({ kind: z.literal('check'), passed: z.boolean(), output: str, head: Head.optional(), offBranch: OffBranch.optional() }),
+  z.strictObject({ kind: z.literal('script'), passed: z.boolean(), output: str, report: str.optional(), hashes: hashes.optional(), head: Head.optional(), offBranch: OffBranch.optional() }),
   z.strictObject({ kind: z.literal('list'), lines: z.array(str).max(PLAN_LIMITS.items + 1).nullable() }),
   z.strictObject({ kind: z.literal('files'), hashes: hashes.optional() }),
   z.strictObject({ kind: z.literal('save'), branch: nonEmpty.nullable() }),
@@ -574,7 +599,8 @@ export const EngineEventBody = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('EffectDone'), id: nonEmpty, result: EffectResult }),
   /** The worker could not do it (not the step's failure: the platform's). */
   /** `tracked` (1.10): the effect stopped because a branch of the run tracks FlowBench's run files (ADR-0049 amendment 2). */
-  z.strictObject({ type: z.literal('EffectFailed'), id: nonEmpty, error: nonEmpty, tracked: RunFilesTracked.optional() }),
+  /** `offBranch` (ADR-0049 amendment 3): the effect stopped because a checkout of the run is not on its branch. */
+  z.strictObject({ type: z.literal('EffectFailed'), id: nonEmpty, error: nonEmpty, tracked: RunFilesTracked.optional(), offBranch: OffBranch.optional() }),
   /**
    * A turn or a script was handed to its worker (decision D6): from here on it may have done part of
    * its work. One that was started when the engine went down is never redone on its own: its step
@@ -618,7 +644,7 @@ export const EngineEventBody = z.discriminatedUnion('type', [
   }),
   z.strictObject({ type: z.literal('Jumped'), from: inst, to: inst, skipped: z.array(inst) }),
   /** A step stops and the person decides (ADR-0051). Its id is `halt<seq>`; `kind` (1.1; a 1.0 log's is read from `redo` and `loop`). */
-  z.strictObject({ type: z.literal('Halted'), inst, why: nonEmpty, kind: HaltKind.optional(), loop: nonEmpty.optional(), redo: inst.optional(), tracked: RunFilesTracked.optional() }),
+  z.strictObject({ type: z.literal('Halted'), inst, why: nonEmpty, kind: HaltKind.optional(), loop: nonEmpty.optional(), redo: inst.optional(), tracked: RunFilesTracked.optional(), offBranch: OffBranch.optional() }),
   /** 1.0 only: the Retry a 1.0 log holds. It is read as `HaltResumed`; the engine no longer writes it. */
   z.strictObject({ type: z.literal('RetryPressed'), inst, note: str.optional(), key: nonEmpty.optional() }),
   /** 1.1: the person's way on from halt `halt` of `inst` (the `resumeHalt` command); the note goes to the next turn of the step that works next. */

@@ -11,7 +11,7 @@
  */
 import { Abandon, Answer, CommitWork, ContractError, Control, RUN_LAYOUT, Resume, ResumeHalt, Retry, Stop, ENGINE_CONTRACT, Message, Progress, StartRun, check, checkResult, checkRunPlan, checkEvent, type RunLayout, type StartRunInput, type RunPlace, type RunPlanContract, type EffectInput, type EffectResult, type PlanStep, type EngineEvent, type EngineEventBody, type InstanceId, type ServiceError, type Author } from '@flowbench/contracts';
 import { decide, wentBack } from './decide.js';
-import { EngineFault, RunFilesOnBranch, must } from './fault.js';
+import { CheckoutOffBranch, EngineFault, RunFilesOnBranch, must } from './fault.js';
 import { controlOf, undoOf } from './controls.js';
 import { parseInst } from './ids.js';
 import { STARTED_KINDS, apply, emptyState, haltActions, inFlight, loopOf, standing, type RunState } from './state.js';
@@ -295,6 +295,9 @@ export class Run {
     // ADR-0049 amendment 2: the run files come off the branch in a commit of the person's first; only then does the step go on
     const tracked = st.halt.tracked;
     const untrack = c.action === 'untrack' && tracked !== undefined ? await this.untrack(tracked.branch, c.author) : undefined;
+    // ADR-0049 amendment 3: the checkout goes back on its branch first; only then is the step's work done again
+    const off = st.halt.offBranch;
+    if (c.action === 'rebranch' && off !== undefined) await this.rebranch(off.expected);
     const evs: EngineEventBody[] = [{ type: 'HaltResumed', halt: c.halt, inst: st.id, action: c.action, ...(note !== undefined ? { note } : {}), ...(cmd.by ? { by: cmd.by } : {}), ...(untrack !== undefined ? { commit: untrack } : {}), ...(c.author !== undefined && untrack !== undefined ? { author: c.author } : {}), ...(c.key !== undefined ? { key: c.key } : {}) }];
     const lk = st.halt.loop;
     if (lk !== undefined) {
@@ -326,6 +329,23 @@ export class Run {
     if (!r.ok || r.value.kind !== 'work' || r.value.commit === undefined) refuse('refused', `The run files were not taken off ${branch}: the worker's answer broke its contract${r.ok ? ' (it named no commit)' : `: ${r.error.message}`}.`);
     if (this.closed) refuse('unavailable', 'The engine let go of this run while it took the run files off the branch. Look at the run again.');
     return r.value.commit;
+  }
+
+  /**
+   * ADR-0049 amendment 3: a worker switches the checkout of the run meant to be on `branch` back to
+   * it now (never forced; refused while it has uncommitted changes; nothing when it is there
+   * already), outside the run's effects. A failure is refused with git's reason and writes nothing.
+   */
+  private async rebranch(branch: string): Promise<void> {
+    let done: EffectResult;
+    try {
+      done = await this.o.workers.perform({ kind: 'work', rebranch: { branch } }, this.directCtx(`rebranch${String(this.state.seq + 1)}`));
+    } catch (e) {
+      refuse('refused', `The checkout was not put back on ${branch}: ${e instanceof Error && e.message ? e.message : String(e)}`);
+    }
+    const r = checkResult({ kind: 'work' }, done);
+    if (!r.ok) refuse('refused', `The checkout was not put back on ${branch}: the worker's answer broke its contract: ${r.error.message}.`);
+    if (this.closed) refuse('unavailable', 'The engine let go of this run while it put the checkout back on its branch. Look at the run again.');
   }
 
   /** What a worker gets for work the engine asks of it outside the run's effects (a person's commit). */
@@ -740,7 +760,7 @@ export class Run {
           const r = checkResult(input, result);
           return r.ok ? { type: 'EffectDone', id, result: r.value } : { type: 'EffectFailed', id, error: `The worker's answer broke its contract: ${r.error.message}` };
         },
-        (e: unknown): EngineEventBody => ({ type: 'EffectFailed', id, error: e instanceof Error && e.message ? e.message : `The worker failed: ${String(e)}`, ...(e instanceof RunFilesOnBranch ? { tracked: e.tracked } : {}) }),
+        (e: unknown): EngineEventBody => ({ type: 'EffectFailed', id, error: e instanceof Error && e.message ? e.message : `The worker failed: ${String(e)}`, ...(e instanceof RunFilesOnBranch ? { tracked: e.tracked } : {}), ...(e instanceof CheckoutOffBranch ? { offBranch: e.offBranch } : {}) }),
       )
       .then(answered)
       .catch(fault)

@@ -29,7 +29,7 @@
 import { existsSync, mkdirSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { gitOk, gitSaid, git as machineGit, type Git } from './git.js';
-import { holdRunFiles } from './runfiles.js';
+import { holdBranch, holdRunFiles } from './runfiles.js';
 
 /** ADR-0048 amendment 3's scheme every push was rewritten to: a clone made then loses it on its next sync (amendment 5). */
 export const NO_PUSH = 'flowbench-no-push://';
@@ -189,10 +189,13 @@ export async function readAt(clone: string, commit: string, paths: readonly stri
  * clone's path (ADR-0048 amendment 3): the clone itself never pushes to the person's repository, and nothing else of the
  * person's repository moves (no tags, no pruning, no FETCH_HEAD, no garbage collection).
  * Given the run's `base`, a branch that tracks FlowBench's run files is never mirrored: the
- * effect that moved it stops naming them (ADR-0049 amendment 2).
+ * effect that moved it stops naming them (ADR-0049 amendment 2). Given the run's `checkout`, it is
+ * never mirrored while that checkout is on another branch: the effect that moved it stops naming
+ * both (ADR-0049 amendment 3).
  */
-export async function mirrorBranch(clone: string, source: string, branch: string, run: Git = machineGit, base?: string): Promise<void> {
+export async function mirrorBranch(clone: string, source: string, branch: string, run: Git = machineGit, base?: string, checkout?: string): Promise<void> {
   if (!branch.startsWith('flowbench/')) throw new Error(`Only a run's own branch is mirrored; ${branch} is not under flowbench/.`);
+  if (checkout !== undefined) await holdBranch(checkout, branch, run);
   if (base !== undefined) await holdRunFiles(clone, base, `refs/heads/${branch}`, branch, run);
   await gitOk(run, source, ['-c', 'gc.auto=0', 'fetch', '-q', '--no-tags', '--no-prune', '--no-write-fetch-head', '--no-recurse-submodules', '--', clone, `+refs/heads/${branch}:refs/heads/${branch}`], `Could not show the run branch ${branch} in ${source}`);
 }

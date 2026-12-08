@@ -1,5 +1,5 @@
 import { EffectResult, STDERR_MAX, type EffectInput, type Progress, type RunPlace } from '@flowbench/contracts';
-import { RunFilesOnBranch, type WorkerCtx, type Workers } from '@flowbench/engine';
+import { CheckoutOffBranch, RunFilesOnBranch, type WorkerCtx, type Workers } from '@flowbench/engine';
 import { describe, expect, it } from 'vitest';
 import { CallSecrets, DeadlineError, guarded, type SecretSource } from '../src/index.js';
 
@@ -86,6 +86,12 @@ describe('what the engine puts around every worker (ES17, ES18)', () => {
     const tracked = { branch: 'flowbench/r1', commit: 'a'.repeat(40), paths: ['.work/engine/fb.sh'] };
     const g = guarded({ perform: () => Promise.reject(new RunFilesOnBranch(tracked)) }, { turnDeadlineMs: 10_000, effectDeadlineMs: 10_000, secrets: source({}), calls: new CallSecrets() });
     await expect(g.perform({ kind: 'integrate', inst: 'main:a', branches: ['b'] }, ctx())).rejects.toMatchObject({ tracked });
+  });
+
+  it('a checkout off its branch stops the effect as it is, so the step halts naming both branches (ADR-0049 amendment 3)', async () => {
+    const offBranch = { expected: 'flowbench/r1', on: 'tests/x', commits: 2 };
+    const g = guarded({ perform: () => Promise.reject(new CheckoutOffBranch(offBranch)) }, { turnDeadlineMs: 10_000, effectDeadlineMs: 10_000, secrets: source({}), calls: new CallSecrets() });
+    await expect(g.perform({ kind: 'integrate', inst: 'main:a', branches: ['b'] }, ctx())).rejects.toMatchObject({ offBranch, message: 'The run checkout is on tests/x, not on the run branch flowbench/r1. tests/x holds 2 commits flowbench/r1 does not; it is left as it is.' });
   });
 
   it('stops a worker that does not answer by its deadline, and fails the effect naming it, whether or not the worker listens', async () => {

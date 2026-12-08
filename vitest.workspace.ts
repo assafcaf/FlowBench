@@ -7,8 +7,9 @@
 // start.test.ts and the engine tests drive git. A disk sync (FlushFileBuffers) then waits behind
 // theirs: stack/test/front.test.ts's five tests make 108 syncs and take 120 ms on Linux; on the
 // Windows runner, beside app.test.ts, they took 16.6 s (about 150 ms a sync under the neighbours'
-// disk load) and one passed the 5 s limit. Fewer files at once, not a longer limit: a test slow
-// because of its neighbours proves nothing more by waiting. Measured 2026-12-07 (#204); keep the cap.
+// disk load) and one passed the 5 s limit. Measured 2026-12-07 (#204); keep the cap. The cap alone was
+// not enough: beside the stack package's own git-heavy files (dress, install) one open still took 6.8 s,
+// so packages/stack now has the hang-only limit every other service package has (FLOW-117, WEB23).
 import { configDefaults, defineConfig } from 'vitest/config';
 
 // The files that start whole stacks: app.test.ts starts five service processes, main.test.ts runs

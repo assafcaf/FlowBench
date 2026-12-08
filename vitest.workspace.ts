@@ -9,7 +9,8 @@
 // Windows runner, beside app.test.ts, they took 16.6 s (about 150 ms a sync under the neighbours'
 // disk load) and one passed the 5 s limit. Measured 2026-12-07 (#204); keep the cap. The cap alone was
 // not enough: beside the stack package's own git-heavy files (dress, install) one open still took 6.8 s,
-// so packages/stack now has the hang-only limit every other service package has (FLOW-117, WEB23).
+// so packages/stack now has the hang-only limit every package has: the one `HANG_ONLY` line in each vitest config
+// (assumption C6, which took over WEB23; `npm run check:standard` holds the standard packages to it).
 import { configDefaults, defineConfig } from 'vitest/config';
 
 // The files that start whole stacks: app.test.ts starts five service processes, main.test.ts runs

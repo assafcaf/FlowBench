@@ -122,6 +122,9 @@ function listeningLine(): Plugin {
   };
 }
 
+// R8: the repo's one hang-only test limit, the same line in every package (assumption C6; `npm run check:standard` holds the standard packages to it).
+const HANG_ONLY = process.platform === 'win32' ? { testTimeout: 120_000, hookTimeout: 120_000 } : { testTimeout: 30_000, hookTimeout: 30_000 };
+
 // The web app runs @flowbench/core in the browser. Workspace packages export their TS sources,
 // so Vite compiles them with the app; `.js` specifiers in core resolve to the `.ts` files.
 export default defineConfig({
@@ -136,6 +139,7 @@ export default defineConfig({
   server: { watch: { ignored: ['**/.flowbench/**', '**/.work/**'] }, ...(process.env.FLOWBENCH_WEB_ALLOWED_HOSTS ? { allowedHosts: process.env.FLOWBENCH_WEB_ALLOWED_HOSTS.split(',') } : {}) },
   test: {
     name: 'web',
+    ...HANG_ONLY,
     environment: 'node',
     include: ['test/**/*.test.{ts,tsx}'],
   },

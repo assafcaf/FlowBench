@@ -4,7 +4,8 @@
  *
  * Effects wait in a pool; the simulator answers one at a time in a random order (any interleaving
  * of parallel work), answers questions and gates, presses Retry, Stop and Resume, and crashes the
- * engine (a new Run from the same log). After each move it checks the invariants.
+ * engine (a new Run from the same log). A worker told to stop lets go only when the simulator says
+ * so, as a real one ends its process. After each move it checks the invariants.
  */
 import { checkEvent, type EffectInput, type EffectResult, type EngineEvent } from '@flowbench/contracts';
 import type { PlanWf, RunPlanContract as RunPlan } from '@flowbench/contracts';
@@ -28,6 +29,7 @@ export { MemLog } from './support.js';
 interface Pending {
   input: EffectInput;
   id: string;
+  inst: string | undefined;
   signal: AbortSignal;
   resolve: (r: EffectResult) => void;
   reject: (e: Error) => void;
@@ -67,9 +69,13 @@ export async function simulate(o: SimOptions): Promise<SimResult> {
   };
   const files = new Map<string, number>();
   const pending: Pending[] = [];
+  /** Workers told to stop that have not let go yet (FLOW-129). */
+  const stopping: Pending[] = [];
+  /** I17, checked at every hand-out: the effect each instance's worker is at, until its call settles. */
+  const atWork = new Map<string, string>();
+  let twice: string | undefined;
   let version = 0;
-  const workers = {
-    perform: async (input: EffectInput, ctx: WorkerCtx): Promise<EffectResult> => {
+  const work = async (input: EffectInput, ctx: WorkerCtx): Promise<EffectResult> => {
       if (input.kind === 'turn') {
         ctx.progress({ kind: 'text', text: 'Working on it.' });
         ctx.onMessage(() => true);
@@ -80,11 +86,28 @@ export async function simulate(o: SimOptions): Promise<SimResult> {
         }
       }
       return new Promise<EffectResult>((resolve, reject) => {
-        pending.push({ input, id: ctx.id, signal: ctx.signal, resolve, reject });
+        const p: Pending = { input, id: ctx.id, inst: 'inst' in input ? input.inst : undefined, signal: ctx.signal, resolve, reject };
+        pending.push(p);
+        // told to stop, it goes on until the simulator lets it go
         ctx.signal.addEventListener('abort', () => {
-          reject(new Error('stopped'));
+          pending.splice(pending.indexOf(p), 1);
+          stopping.push(p);
         });
       });
+  };
+  const workers = {
+    perform: async (input: EffectInput, ctx: WorkerCtx): Promise<EffectResult> => {
+      const inst = 'inst' in input ? input.inst : undefined;
+      if (inst === undefined) return work(input, ctx);
+      // I17 never two live workers for one instance: a step's next effect waits for its last worker to let go (FLOW-129)
+      const other = atWork.get(inst);
+      if (other !== undefined) twice ??= `I17: ${inst} was handed ${ctx.id} while the worker of ${other} had not let go`;
+      atWork.set(inst, ctx.id);
+      try {
+        return await work(input, ctx);
+      } finally {
+        if (atWork.get(inst) === ctx.id) atWork.delete(inst);
+      }
     },
   };
   const hashes = (paths: string[]) => Object.fromEntries(paths.map((p) => [p, files.has(p) ? String(files.get(p)) : null]));
@@ -141,10 +164,11 @@ export async function simulate(o: SimOptions): Promise<SimResult> {
   for (; moves < max; moves++) {
     await idle(run);
     if (faults.length) throw new InvariantError(`the engine reported: ${String(faults[0])}`);
+    if (twice !== undefined) throw new InvariantError(twice);
     const s = run.state;
-    if (moves % 25 === 0 || s.ended) check(run, log, pending);
+    if (moves % 25 === 0 || s.ended) check(run, log, pending, stopping);
     if (s.ended) return { events: log.of('sim'), ended: s.ended.result, moves };
-    const live = pending.filter((p) => !p.signal.aborted);
+    const live = [...pending];
     const open = [...s.items.values()].filter((i) => !i.answered);
     const halted = [...s.insts.values()].filter((i) => i.status === 'halted');
     const x = r();
@@ -157,14 +181,23 @@ export async function simulate(o: SimOptions): Promise<SimResult> {
       continue;
     }
     if (o.chaos && x < 0.04) {
-      // the engine goes down: what was in flight is lost with it
+      // the engine goes down: what was in flight is lost with it, its workers too
       run.close();
       pending.splice(0);
+      stopping.splice(0);
+      atWork.clear();
       run = new Run('sim', { log, workers, now, onError });
       await run.open();
       continue;
     }
     const can: Array<() => Promise<void>> = [];
+    if (stopping.length)
+      can.push(() => {
+        const p = pick(stopping);
+        stopping.splice(stopping.indexOf(p), 1);
+        p.reject(new Error('stopped'));
+        return Promise.resolve();
+      });
     if (live.length)
       can.push(() => {
         const p = pick(live);
@@ -190,7 +223,7 @@ export async function simulate(o: SimOptions): Promise<SimResult> {
         await run.resumeHalt({ halt: present(st.halt, 'its halt').id, action: way.action, ...note });
       });
     if (!can.length) {
-      check(run, log, pending);
+      check(run, log, pending, stopping);
       if (halted.length) return { events: log.of('sim'), left: `halted: ${halted.map((h) => `${h.id} (${h.halt?.why})`).join('; ')}`, moves };
       (globalThis as { simStuck?: RunState }).simStuck = s;
       throw new InvariantError(`Stuck: nothing to do, nobody asked, nothing halted.\n${dump(s)}`);
@@ -230,7 +263,7 @@ function stageOf(wf: PlanWf, id: string): number {
 }
 
 /** Every invariant, checked over the whole log by folding it again event by event. */
-export function check(run: Run, log: MemLog, pending: Pending[]): void {
+export function check(run: Run, log: MemLog, pending: Pending[], stopping: readonly Pending[] = []): void {
   const evs = log.runs.get('sim') ?? [];
   const s = emptyState();
   const done = new Set<string>();
@@ -313,9 +346,11 @@ export function check(run: Run, log: MemLog, pending: Pending[]): void {
   for (const sc of run.state.scopes.values())
     if (sc.opener !== undefined && !run.state.kids.get(parseInst(sc.opener).scope)?.has(sc.id)) fail(`I12: scope ${sc.id} is not under its opener's scope`);
   for (const [, ids] of run.state.kids) for (const id of ids) if (!run.state.scopes.has(id)) fail(`I12: the index names scope ${id}, which is gone`);
-  // I8 an effect in flight has a worker (no silent wait)
+  // I8 an effect in flight has a worker (no silent wait), or waits for its own step's last worker, told to stop, to let go (FLOW-129)
   if (!run.state.stopped)
-    for (const ef of inFlight(run.state)) if (!pending.some((p) => p.id === ef.id && !p.signal.aborted) && ![...run.state.items.values()].some((i) => i.effect === ef.id && !i.answered)) fail(`I8: effect ${ef.id} (${ef.input.kind}) has no worker`);
+    for (const ef of inFlight(run.state))
+      if (!pending.some((p) => p.id === ef.id && !p.signal.aborted) && ![...run.state.items.values()].some((i) => i.effect === ef.id && !i.answered) && !stopping.some((p) => p.inst !== undefined && p.inst === ef.inst))
+        fail(`I8: effect ${ef.id} (${ef.input.kind}) has no worker`);
 }
 
 function view(s: RunState) {

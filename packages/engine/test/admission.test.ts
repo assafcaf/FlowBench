@@ -85,7 +85,7 @@ interface Turn {
  * A run whose turns each wait for the test to end them; at most how many worked at once. A list
  * answers from `lists` by its file; the one named `gate` answers only when the test opens it.
  */
-function held(adm: Admission, o: { id?: string; lists?: Record<string, string[]>; gate?: string } = {}) {
+function held(adm: Admission, o: { id?: string; lists?: Record<string, string[]>; gate?: string; checks?: boolean[] } = {}) {
   let atOnce = 0;
   let most = 0;
   const order: string[] = [];
@@ -98,6 +98,8 @@ function held(adm: Admission, o: { id?: string; lists?: Record<string, string[]>
         if (i.list === o.gate) await gate;
         return { kind: 'list', lines: o.lists?.[i.list] ?? [] };
       }
+      // a check's script answers from `checks` in turn (pass when none is left)
+      if (i.kind === 'script') return { kind: 'script', passed: o.checks?.shift() ?? true, output: '' };
       if (i.kind !== 'turn') return plainResult(i);
       order.push(i.inst);
       most = Math.max(most, ++atOnce);
@@ -323,6 +325,153 @@ describe('a stopped run counts no work it will never do (FLOW-128)', () => {
     }
     await until(() => again.run.state.ended !== undefined);
     expect(again.run.state.ended?.result).toBe('success');
+  });
+});
+
+describe("a step's next turn waits for its own last worker to let go (FLOW-129)", () => {
+  const STILL = 'Waiting: its last turn is still stopping';
+  const one = { plan: planOf([agent('a')], [['a']]), ...PIN, workflow: 'main', params: {} };
+  /** The effect of `inst` in flight now, as its fold holds it. */
+  const now = (run: Run, inst: string) => inFlight(run.state).find((ef) => ef.inst === inst);
+  /** A check in the same stage as `a`, whose fail goes round `loop` (it starts again with `a` unless the loop says otherwise). */
+  const withCheck = (fail: { key: string; max: number; resets: string[]; to: string; exhausted: string }) =>
+    planOf([agent('a'), { id: 'c', key: 'main.c', name: 'Check', kind: 'check', script: 'c.sh', args: [], tries: [], pass: { go: { skip: [] } }, fail: { loop: fail } }], [['a', 'c']]);
+
+  it('Resume right after Stop: the new turn waits, said once however often the run pumps, counts once, and starts once when the old worker lets go', async () => {
+    const r = room(2);
+    const h = held(r.adm);
+    await h.run.open();
+    await h.run.start(one);
+    await until(() => h.ends.length === 1);
+    expect(h.run.working()).toBe(1);
+    await h.run.stop();
+    expect(h.run.working()).toBe(1);
+    await h.run.resume();
+    // a's worker was told to stop and has not let go: the new turn is in flight, not handed out, not in the room
+    const next = now(h.run, 'main:a');
+    expect(next?.started).toBeUndefined();
+    expect(next?.waiting).toBe(STILL);
+    expect(h.order).toEqual(['main:a']);
+    expect(h.run.working()).toBe(1);
+    expect(r.asks.filter((q) => q.ticket === `r1/${next?.id ?? ''}`)).toEqual([]);
+    for (let i = 0; i < 3; i++) await h.run.pump();
+    expect(waits(h.run.events)).toEqual([STILL]);
+    expect(h.order).toEqual(['main:a']);
+    // the old worker lets go: its own answer wakes the new turn, which starts exactly once
+    h.ends.at(0)();
+    await until(() => h.ends.length === 2);
+    await h.run.pump();
+    expect(h.order).toEqual(['main:a', 'main:a']);
+    expect(h.run.state.effects.get(next?.id ?? '')?.started).toBe(true);
+    expect(h.run.working()).toBe(1);
+    h.ends.at(1)();
+    await until(() => h.run.state.ended !== undefined);
+    expect(h.run.state.ended?.result).toBe('success');
+    expect(h.order).toHaveLength(2);
+    expect(waits(h.run.events)).toEqual([STILL]);
+    expect(h.run.working()).toBe(0);
+    h.run.close();
+    expect(h.run.working()).toBe(0);
+  });
+
+  it('Stop, then the old worker lets go: nothing counts, and Resume starts the turn at once with no wait', async () => {
+    const h = held(room(2).adm);
+    await h.run.open();
+    await h.run.start(one);
+    await until(() => h.ends.length === 1);
+    await h.run.stop();
+    h.ends.at(0)();
+    await until(() => h.run.working() === 0);
+    await h.run.resume();
+    await until(() => h.ends.length === 2);
+    expect(waits(h.run.events)).toEqual([]);
+    expect(h.run.working()).toBe(1);
+  });
+
+  it('a room of 1: the new turn takes the slot its old worker gave back, with no wait for room', async () => {
+    const r = room(1);
+    const h = held(r.adm);
+    await h.run.open();
+    await h.run.start(one);
+    await until(() => h.ends.length === 1);
+    await h.run.stop();
+    await h.run.resume();
+    expect(r.busy.size).toBe(1);
+    h.ends.at(0)();
+    await until(() => h.ends.length === 2);
+    expect(waits(h.run.events)).toEqual([STILL]);
+    expect(r.busy.size).toBe(1);
+    h.ends.at(1)();
+    await until(() => h.run.state.ended !== undefined);
+    expect(r.busy.size).toBe(0);
+  });
+
+  it('a loop reset of a step at work: its next turn waits for the turn the check sent back', async () => {
+    const h = held(room(4).adm, { checks: [false] });
+    await h.run.open();
+    await h.run.start({ ...one, plan: withCheck({ key: 'main.back', max: 1, resets: ['main.a', 'main.c'], to: 'a', exhausted: 'halt' }) });
+    await until(() => h.run.state.loops.get('main|main.back') === 1 && h.run.state.insts.get('main:c')?.status === 'done');
+    for (let i = 0; i < 3; i++) await h.run.pump();
+    // a starts again with a read of its outputs, which is not a turn: it stays in flight, unsaid, until the old turn lets go
+    expect(h.turns[0]?.signal.aborted).toBe(true);
+    expect(now(h.run, 'main:a')?.input.kind).toBe('snapshot');
+    expect(h.order).toEqual(['main:a']);
+    expect(h.run.working()).toBe(1);
+    h.ends.at(0)();
+    await until(() => h.ends.length === 2);
+    expect(h.order).toEqual(['main:a', 'main:a']);
+    expect(h.run.working()).toBe(1);
+    h.ends.at(1)();
+    await until(() => h.run.state.ended !== undefined);
+    expect(h.run.state.ended?.result).toBe('success');
+    expect(waits(h.run.events)).toEqual([]);
+  });
+
+  it('a jump that skips a step at work and enters it again: its new turn waits for the old one', async () => {
+    const h = held(room(4).adm, { checks: [false, false] });
+    await h.run.open();
+    // the check sends itself back once; out of tries, it jumps to a, which is at work
+    await h.run.start({ ...one, plan: withCheck({ key: 'main.self', max: 1, resets: ['main.c'], to: 'c', exhausted: 'a' }) });
+    await until(() => h.run.events.some((e) => e.type === 'Jumped') && now(h.run, 'main:a') !== undefined);
+    for (let i = 0; i < 3; i++) await h.run.pump();
+    expect(h.run.state.insts.get('main:c')?.status).toBe('skipped');
+    expect(h.turns[0]?.signal.aborted).toBe(true);
+    expect(now(h.run, 'main:a')?.input.kind).toBe('snapshot');
+    expect(h.order).toEqual(['main:a']);
+    expect(h.run.working()).toBe(1);
+    h.ends.at(0)();
+    await until(() => h.ends.length === 2);
+    expect(h.order).toEqual(['main:a', 'main:a']);
+    h.ends.at(1)();
+    await until(() => h.run.state.ended !== undefined);
+    expect(waits(h.run.events)).toEqual([]);
+  });
+
+  it('a step cap of 1: the waiting copy neither asks the room nor takes a place there, so its sibling goes first', async () => {
+    const r = room(1);
+    const h = held(r.adm, { lists: { 'l.md': ['- one', '- two'] }, gate: 'l.md' });
+    await h.run.open();
+    await h.run.start({ ...one, plan: planOf([agent('a', { items: { list: 'l.md', max: 2, first: false } })], [['a']]) });
+    await h.run.control({ change: { what: 'cap', step: 'main.a', at: 1 } });
+    h.openList();
+    await until(() => h.ends.length === 1 && waits(h.run.events).length === 1);
+    expect(h.order).toEqual(['main:a#1']);
+    await h.run.stop();
+    await h.run.resume();
+    const next = now(h.run, 'main:a#1');
+    expect(next?.waiting).toBe(STILL);
+    expect(r.queue()).not.toContain(`r1/${next?.id ?? ''}`);
+    expect(r.queue()).toEqual([`r1/${now(h.run, 'main:a#2')?.id ?? ''}`]);
+    // the old worker lets go: the sibling, first in the room, goes; the copy that waited asks after it
+    h.ends.at(0)();
+    await until(() => h.ends.length === 2);
+    expect(h.order).toEqual(['main:a#1', 'main:a#2']);
+    h.finish('main:a#2');
+    await until(() => h.ends.length === 3);
+    expect(h.order).toEqual(['main:a#1', 'main:a#2', 'main:a#1']);
+    h.finish('main:a#1');
+    await until(() => h.run.state.ended !== undefined);
+    expect(h.run.state.ended?.result).toBe('success');
   });
 });
 

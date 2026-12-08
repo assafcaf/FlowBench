@@ -706,6 +706,11 @@ describe('the run checkout stays on the run branch (ADR-0049 amendment 3)', () =
   describe("a step's own worktree stays on its branch too (FLOW-133)", () => {
     const WT = 'b/main:a';
     const inWt = (extra: Partial<PlanAgent> = {}) => planOf([agent('a', { worktree: true, ...extra }), agent('b')], [['a'], ['b']]);
+    /** Its own worktree: put back, or left as it is and the step done again in a new one (ADR-0049 amendment 4). */
+    const OWN_WAYS = [
+      { action: 'rebranch', note: 'none' },
+      { action: 'newWorktree', note: 'optional' },
+    ];
 
     it('a turn that left its worktree on another branch halts its step naming both; the only way on puts it back and asks the step again', async () => {
       const asked: EffectInput[] = [];
@@ -722,7 +727,7 @@ describe('the run checkout stays on the run branch (ADR-0049 amendment 3)', () =
       const h = present(st.halt, 'its halt');
       expect(h).toMatchObject({ kind: 'worker', why: `a ended with its worktree on tests/w, not on its branch ${WT}. tests/w holds 1 commit ${WT} does not; it is left as it is.`, offBranch: { expected: WT, on: 'tests/w', commits: 1 } });
       expect(d.seen.some((i) => i.kind === 'save' || i.kind === 'integrate')).toBe(false);
-      expect(haltActions(d.run.state, st)).toEqual([{ action: 'rebranch', note: 'none' }]);
+      expect(haltActions(d.run.state, st)).toEqual(OWN_WAYS);
       await d.run.resumeHalt({ halt: h.id, action: 'rebranch' });
       await d.settle();
       expect(asked).toEqual([{ kind: 'work', rebranch: { branch: WT } }]);
@@ -745,7 +750,7 @@ describe('the run checkout stays on the run branch (ADR-0049 amendment 3)', () =
       const other = await at({ head: head('feature/w') });
       const h = present(other.run.state.insts.get('main:a')?.halt, 'the halt');
       expect(h).toMatchObject({ kind: 'worker', why: `a ended with its worktree on feature/w, not on its branch ${WT}.`, offBranch: { expected: WT, on: 'feature/w' } });
-      expect(haltActions(other.run.state, present(other.run.state.insts.get('main:a'), 'step a'))).toEqual([{ action: 'rebranch', note: 'none' }]);
+      expect(haltActions(other.run.state, present(other.run.state.insts.get('main:a'), 'step a'))).toEqual(OWN_WAYS);
       const detached = await at({ head: head() });
       expect(present(detached.run.state.insts.get('main:a')?.halt, 'the halt')).toMatchObject({ why: `a ended with its worktree on no branch, not on its branch ${WT}.`, offBranch: { expected: WT } });
       expect((await at({ head: head(WT) })).run.state.ended?.result).toBe('success');
@@ -767,6 +772,108 @@ describe('the run checkout stays on the run branch (ADR-0049 amendment 3)', () =
         i.kind === 'check' ? { kind: 'check', passed: true, output: '', head: head(RUN), worktree: { head: head('tests/c') } } : undefined,
       );
       expect(present(d.run.state.insts.get('main:a')?.halt, 'the halt')).toMatchObject({ kind: 'worker', why: `a ended with its worktree on tests/c, not on its branch ${WT}.`, offBranch: { expected: WT, on: 'tests/c' } });
+    });
+  });
+
+  describe('or the step starts again in a new worktree (ADR-0049 amendment 4, FLOW-136)', () => {
+    /** A worker whose worktree (and the save in it) names the attempt, so each try's branch is its own. */
+    const byTry = (i: EffectInput): EffectResult | undefined => {
+      if (i.kind === 'worktree') return { kind: 'worktree', dir: `/wt/${i.inst}-a${String(i.attempt)}`, branch: `b/${i.inst}-a${String(i.attempt)}` };
+      if (i.kind === 'save') return { kind: 'save', branch: `b${i.cwd.slice('/wt'.length)}` };
+      return undefined;
+    };
+    const turnIn = (dir: string, off: boolean, n: number, files: Map<string, number>, out = 'out/a.md'): EffectResult => {
+      files.set(out, n);
+      const branch = `b${dir.slice('/wt'.length)}`;
+      const wt = off ? { head: head('tests/w'), offBranch: { expected: branch, on: 'tests/w', commits: 1 } } : { head: head(branch) };
+      return { kind: 'turn', stopReason: 'end_turn', last: 'Done.', hashes: { [out]: String(n) }, head: head(RUN), worktree: wt };
+    };
+    const integrated = (seen: readonly EffectInput[]) => seen.flatMap((i) => (i.kind === 'integrate' ? [i.branches] : []));
+
+    it('the next attempt gets a new worktree from the run branch; only its branch is integrated, the note reaches its fresh turn, and a later loop numbers on from there', async () => {
+      let turns = 0;
+      let checks = 0;
+      const plan = planOf(
+        [
+          agent('a', { worktree: true }),
+          { id: 'c', key: 'main.c', name: 'Check', kind: 'check', script: 'c.sh', args: [], tries: [], pass: { go: { skip: [] } }, fail: { loop: { key: 'main.back', max: 1, resets: ['main.a', 'main.c'], to: 'a', exhausted: 'halt' } } },
+        ],
+        [['a'], ['c']],
+      );
+      const d = await drive(plan, (i, files) => {
+        if (i.kind === 'turn' && i.inst === 'main:a') return turnIn(present(i.cwd, 'its worktree'), ++turns === 1, turns, files);
+        if (i.kind === 'script' && i.inst === 'main:c') return { kind: 'script', passed: ++checks > 1, output: '' };
+        return byTry(i);
+      });
+      const st = present(d.run.state.insts.get('main:a'), 'step a');
+      const h = present(st.halt, 'its halt');
+      expect(h.offBranch).toEqual({ expected: 'b/main:a-a1', on: 'tests/w', commits: 1 });
+      expect(haltActions(d.run.state, st)).toEqual([
+        { action: 'rebranch', note: 'none' },
+        { action: 'newWorktree', note: 'optional' },
+      ]);
+      await d.run.resumeHalt({ halt: h.id, action: 'newWorktree', note: 'Stay on your own branch.', by: 'dana' });
+      await d.settle();
+      expect(d.log.runs.get('r1')?.find((e) => e.type === 'HaltResumed')).toMatchObject({ action: 'newWorktree', note: 'Stay on your own branch.', by: 'dana' });
+      // no worker put anything back: try 1's worktree is left as it is
+      expect(d.seen.some((i) => i.kind === 'work' && i.rebranch !== undefined)).toBe(false);
+      expect(d.seen.filter((i) => i.kind === 'worktree')).toEqual([
+        { kind: 'worktree', inst: 'main:a', attempt: 1 },
+        { kind: 'worktree', inst: 'main:a', attempt: 2 },
+        { kind: 'worktree', inst: 'main:a', attempt: 3 },
+      ]);
+      // try 2 is a fresh turn from its brief in the new worktree, told the note once
+      const tries = d.seen.filter((i): i is Extract<EffectInput, { kind: 'turn' }> => i.kind === 'turn');
+      expect(tries.map((t) => t.cwd)).toEqual(['/wt/main:a-a1', '/wt/main:a-a2', '/wt/main:a-a3']);
+      expect(tries[1]).toMatchObject({ fresh: true });
+      expect(tries[1]).not.toHaveProperty('session');
+      expect(present(tries[1], 'try 2').prompt).toMatch(/\n\nStay on your own branch\.$/);
+      expect(present(tries[2], 'try 3').prompt).not.toContain('Stay on your own branch.');
+      // try 1's branch is never merged; the loop's try after it is 3, not 2 again
+      expect(integrated(d.seen)).toEqual([['b/main:a-a2'], ['b/main:a-a3']]);
+      expect(d.run.state.attempts.get('main:a')).toBe(3);
+      expect(d.run.state.ended?.result).toBe('success');
+    });
+
+    it('an item of a step over items starts again in a new worktree; its parent integrates only the new branch', async () => {
+      let first = true;
+      const d = await drive(planOf([agent('a', { worktree: true, items: { list: 'l.md', max: 2, first: false }, brief: { text: 'Do {line}.', outputs: ['out/a-{item}.md'], checks: [], params: [] } })], [['a']]), (i, files) => {
+        if (i.kind === 'list') return { kind: 'list', lines: ['- x', '- y'] };
+        if (i.kind === 'turn' && i.inst === 'main:a#1') {
+          const off = first;
+          first = false;
+          return turnIn(present(i.cwd, 'its worktree'), off, 1, files, 'out/a-1.md');
+        }
+        return byTry(i);
+      });
+      const item = present(d.run.state.insts.get('main:a#1'), 'item 1');
+      const h = present(item.halt, 'its halt');
+      expect(h.offBranch?.expected).toBe('b/main:a#1-a1');
+      expect(haltActions(d.run.state, item)).toEqual([
+        { action: 'rebranch', note: 'none' },
+        { action: 'newWorktree', note: 'optional' },
+      ]);
+      expect(integrated(d.seen)).toEqual([]);
+      await d.run.resumeHalt({ halt: h.id, action: 'newWorktree' });
+      await d.settle();
+      expect(d.seen.filter((i) => i.kind === 'worktree' && i.inst === 'main:a#1').map((i) => (i.kind === 'worktree' ? i.attempt : 0))).toEqual([1, 2]);
+      expect(integrated(d.seen)).toEqual([['b/main:a#1-a2', 'b/main:a#2-a1']]);
+      expect(integrated(d.seen).flat()).not.toContain('b/main:a#1-a1');
+      expect(d.run.state.ended?.result).toBe('success');
+    });
+
+    it('is no way on from a run checkout off its branch, nor from any other halt: the command is invalid', async () => {
+      const off = await drive(planOf([agent('a', { worktree: true })], [['a']]), (i, files) => {
+        if (i.kind !== 'turn') return byTry(i);
+        files.set('out/a.md', 1);
+        return { kind: 'turn', stopReason: 'end_turn', last: 'Done.', hashes: { 'out/a.md': '1' }, head: head('tests/x'), worktree: { head: head('b/main:a-a1') } };
+      });
+      const st = present(off.run.state.insts.get('main:a'), 'step a');
+      expect(st.halt?.offBranch?.expected).toBe(RUN);
+      expect(haltActions(off.run.state, st)).toEqual([{ action: 'rebranch', note: 'none' }]);
+      await expect(off.run.resumeHalt({ halt: haltOf(off.run.state, 'main:a'), action: 'newWorktree' })).rejects.toMatchObject({ code: 'invalid', message: 'This halt goes on by rebranch, not newWorktree.' });
+      const plain = await drive(planOf([agent('a', { worktree: true })], [['a']]), (i) => (i.kind === 'turn' ? { kind: 'turn', stopReason: 'end_turn', last: 'Done.', hashes: { 'out/a.md': null } } : byTry(i)));
+      await expect(plain.run.resumeHalt({ halt: haltOf(plain.run.state, 'main:a'), action: 'newWorktree' })).rejects.toMatchObject({ code: 'invalid', message: expect.stringContaining('not newWorktree') as string });
     });
   });
 

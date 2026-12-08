@@ -649,6 +649,15 @@ export const EngineEventBody = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('RetryPressed'), inst, note: str.optional(), key: nonEmpty.optional() }),
   /** 1.1: the person's way on from halt `halt` of `inst` (the `resumeHalt` command); the note goes to the next turn of the step that works next. */
   z.strictObject({ type: z.literal('HaltResumed'), halt: nonEmpty, inst, action: HaltAction, note: str.optional(), by: nonEmpty.optional(), commit: z.string().regex(/^([0-9a-f]{40}|[0-9a-f]{64})$/).optional(), author: Author.optional(), key: nonEmpty.optional() }),
+  /**
+   * ADR-0051 amendment 2: the run itself halts, at no step: the end's reading of the run's checkout
+   * (`effect`, a run-level `work` effect) failed. Its id is `halt<seq>`, as every halt's; `resumeHalt`
+   * names it. `offBranch`: the failure found the run checkout on another branch. An older reader
+   * skips it (ADR-0055).
+   */
+  z.strictObject({ type: z.literal('RunHalted'), effect: nonEmpty, why: nonEmpty, kind: HaltKind, offBranch: OffBranch.optional() }),
+  /** ADR-0051 amendment 2: the person's way on from the run's own halt `halt` (`resumeHalt`): its reading is asked again. Abandon is the run's `abandon`. */
+  z.strictObject({ type: z.literal('RunHaltResumed'), halt: nonEmpty, action: HaltAction, by: nonEmpty.optional(), key: nonEmpty.optional() }),
   z.strictObject({ type: z.literal('ScopeEnded'), scope: nonEmpty, result: nonEmpty }),
   z.strictObject({ type: z.literal('Stopped'), key: nonEmpty.optional() }),
   /** `crash`: the engine opened a run that was working when it went down (not a person's Resume after Stop). */

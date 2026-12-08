@@ -9,7 +9,7 @@
  * tries a loop has gone back) is kept here, every list bounded (R5).
  */
 import { isImportedStart, isSkipped, readEngineEvent, checkRunPlan, type ControlChange, type EffectInput, type EngineEvent, type InstanceId, type PlanStep, type PlanWf, type RunPlanContract, type ScopeId } from '@flowbench/contracts';
-import { EngineFault, runStatus, apply as applyCore, childScope, controlSetting, emptyState, haltActions, haltTarget, inFlight, instId, label, openerOf, parseInst, planStep, type ControlSet, type HaltOption, type InstState, type RunState as CoreState } from '@flowbench/engine';
+import { EngineFault, runStatus, apply as applyCore, childScope, controlSetting, emptyState, haltActions, haltTarget, inFlight, instId, label, openerOf, parseInst, planStep, runHaltActions, type ControlSet, type HaltOption, type InstState, type RunHalt, type RunState as CoreState } from '@flowbench/engine';
 import type { AnswerOption, CopyMerge, CopyPass, CopyRow, CopySet, Lane, NeedsItem, PlanEntry, RunControlView, RunState, RunSummary, RunView, StepRef, StepRow, StepStatus, TranscriptLine } from '@flowbench/schema/runs';
 import { endState } from './end.js';
 import { SHOWN } from './states.js';
@@ -96,7 +96,8 @@ interface LaneRec {
 
 interface ItemRec {
   seq: number;
-  inst: InstanceId;
+  /** The step it waits on; none for the run's own halt (ADR-0051 amendment 2). */
+  inst: InstanceId | undefined;
   /** Gate, question and permission items are the engine's own (same id); a halt is the view's. */
   item: Omit<NeedsItem, 'answered' | 'expired'>;
   answered?: NonNullable<NeedsItem['answered']>;
@@ -333,6 +334,33 @@ export class RunFold {
         // the person who resumed it reads it as theirs; a 1.0 RetryPressed or a 1.2 HaltResumed names nobody
         if (it && !it.answered) it.answered = { answer: action, label, ...(e.note !== undefined ? { comment: e.note } : {}), at: e.at, by: this.byOf(e.type === 'HaltResumed' ? e.by : undefined) };
         this.milestone(e.at, action === HALT_CONTINUE || action === HALT_UNTRACK ? 'continue' : 'retry', e.inst, action === HALT_UNTRACK && e.type === 'HaltResumed' && e.commit !== undefined ? [`Removed FlowBench's run files from the branch in ${e.commit.slice(0, 7)}`] : e.note !== undefined ? [e.note] : []);
+        break;
+      }
+      case 'RunHalted': {
+        // ADR-0051 amendment 2: the run itself halts, at no step: its item names no step and no key
+        const h = need(this.core.runHalt, 'The run halt');
+        const ways = runHaltActions(this.core);
+        this.haltWays.set(h.id, ways);
+        this.putItem(h.id, { seq: e.seq, inst: undefined }, {
+          id: h.id,
+          rid: this.runId(),
+          kind: 'halt',
+          halt: h.kind,
+          asks: 'the run',
+          question: e.why,
+          answers: [...ways.map((w) => this.runWayOn(h, w)), { id: HALT_ABANDON, label: 'Abandon…', needsComment: true, consequence: 'Ends the run for good' }],
+          show: [],
+          since: e.at,
+        });
+        this.push({ at: e.at, kind: 'notice', text: `The run halted: ${e.why}` });
+        break;
+      }
+      case 'RunHaltResumed': {
+        // the engine's fold placed it: the halt is the run's open one, and the way is one it offered
+        const it = need(this.items.get(e.halt), `The run halt ${e.halt}`);
+        const label = need(it.item.answers.find((a) => a.id === e.action), `The way on ${e.action}`).label;
+        it.answered = { answer: e.action, label, at: e.at, by: this.byOf(e.by) };
+        this.push({ at: e.at, kind: 'notice', text: "The run goes on: the engine reads its checkout again." });
         break;
       }
       case 'LoopWentBack': {
@@ -826,7 +854,7 @@ export class RunFold {
     }
     const label = it.item.answers.find((a) => a.id === e.answer)?.label ?? answerLabel(e.answer);
     it.answered = { answer: e.answer, label, ...(e.comment !== undefined ? { comment: e.comment } : {}), at: e.at, by };
-    if (it.item.kind === 'gate') this.milestone(e.at, 'gate', it.inst, [e.answer, ...(e.comment !== undefined ? [e.comment] : [])]);
+    if (it.item.kind === 'gate') this.milestone(e.at, 'gate', need(it.inst, `The step of ${e.item}`), [e.answer, ...(e.comment !== undefined ? [e.comment] : [])]);
   }
 
   /** Who answered, as the viewer reads it. */
@@ -840,7 +868,7 @@ export class RunFold {
       if (this.itemState(id, it) === 'open') it.answered = { answer: HALT_ABANDON, label: 'Abandon', ...(e.why !== undefined ? { comment: e.why } : {}), at: e.at, by: this.byOf(e.by) };
   }
 
-  private putItem(id: string, at: { seq: number; inst: InstanceId }, item: ItemRec['item']): void {
+  private putItem(id: string, at: { seq: number; inst: InstanceId | undefined }, item: ItemRec['item']): void {
     room(this.items.size, this.limits.items, 'The items of the run');
     this.items.set(id, { seq: at.seq, inst: at.inst, item });
   }
@@ -848,7 +876,11 @@ export class RunFold {
   /** Open: not answered, and the engine still waits on it. Expired: neither answered nor waited on. */
   private itemState(id: string, it: ItemRec): 'open' | 'answered' | 'expired' {
     if (it.answered) return 'answered';
-    if (it.item.kind === 'halt') return this.haltOf.get(it.inst) === id && this.core.insts.get(it.inst)?.status === 'halted' ? 'open' : 'expired';
+    // the run's own halt waits until the person answers it, or gives the run up (ADR-0051 amendment 2)
+    if (it.item.kind === 'halt') {
+      if (it.inst === undefined) return this.core.runHalt?.id === id ? 'open' : 'expired';
+      return this.haltOf.get(it.inst) === id && this.core.insts.get(it.inst)?.status === 'halted' ? 'open' : 'expired';
+    }
     // the engine marks what nobody can answer any more as answered by itself
     return this.core.items.get(id)?.answered ? 'expired' : 'open';
   }
@@ -919,6 +951,16 @@ export class RunFold {
             ? `Runs ${step} again from its brief`
             : `Runs ${step} again`;
     return { id: HALT_RETRY, label: 'Retry', consequence, ...note };
+  }
+
+  /** A way on from the run's own halt (ADR-0051 amendment 2): no step works next, so none takes a note. */
+  private runWayOn(h: RunHalt, w: HaltOption): AnswerOption {
+    if (w.action === HALT_REBRANCH) {
+      const off = need(h.offBranch, `The branch of ${h.id}`);
+      const left = off.on !== undefined ? `; ${off.on} is left as it is` : '';
+      return { id: HALT_REBRANCH, label: 'Put the checkout back on the run branch and read it again', consequence: `Switches the checkout back to ${off.expected} (never forced${left}), then reads what the run left and ends the run` };
+    }
+    return { id: HALT_RETRY, label: 'Retry', consequence: "Reads what the run left in its checkout again, then ends the run" };
   }
 
   private loopOf(inst: InstanceId, scopedKey: string): { to: string; max: number } | undefined {
@@ -1190,7 +1232,7 @@ export class RunFold {
   private laneList(): Lane[] {
     // the steps an open question or permission waits on, found once for every lane
     const asking = new Set<InstanceId>();
-    for (const [id, it] of this.items) if (it.item.kind !== 'halt' && this.itemState(id, it) === 'open') asking.add(it.inst);
+    for (const [id, it] of this.items) if (it.item.kind !== 'halt' && this.itemState(id, it) === 'open') asking.add(need(it.inst, `The step of ${id}`));
     return [...this.lanes.values()].map((l) => this.lane(l, asking));
   }
 

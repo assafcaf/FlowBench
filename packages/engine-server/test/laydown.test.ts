@@ -8,7 +8,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
-import { ENGINE_API_CONTRACT, checkEvent, type Effect, type EngineEvent } from '@flowbench/contracts';
+import { ENGINE_API_CONTRACT, checkEvent, type Effect, type EngineEvent, type PlanGate } from '@flowbench/contracts';
 import { fingerprint } from '@flowbench/service-node';
 import { TOKEN, agent, clone, command, engine, infos, placeOf, settled, sh, startBody, tmp, writingRunner } from './support.js';
 
@@ -480,6 +480,58 @@ describe("a damaged clone halts the step that meets it, and Retry checks it agai
       expect((await events(b, 'run1')).find((x) => x.type === 'RunEnded')).toMatchObject({ result: 'success' });
       expect(holds()).toBe(2);
       expect(sh(clonePath, 'config', '--local', 'core.fsync').trim()).toBe('committed,index');
+    } finally {
+      await b.close();
+    }
+  });
+});
+
+describe("a damaged clone met by the run's end reading halts the run itself (FLOW-130, ADR-0051 amendment 2)", () => {
+  it("every step through, the end's reading of the checkout fails on the damaged clone: the run halts, never \"finished\"; put back, Retry reads it and the run ends with its branch line", async () => {
+    const data = tmp('fb-data-');
+    const c = clone();
+    const gate: PlanGate = { id: 'ok', key: 'main.ok', name: 'Review', kind: 'gate', question: 'Ship it?', answers: ['approve'], commentOn: [], show: [], routes: { approve: { go: { skip: [] } } } };
+    const a = await engine({ dataDir: data, clone: c, runner: (call) => {
+      writeFileSync(join(call.cwd, 'one.md'), 'one\n');
+      sh(call.cwd, 'add', '-A');
+      sh(call.cwd, 'commit', '-qm', 'one');
+      return Promise.resolve({ stopReason: 'end_turn', last: 'Done.', session: 's1' });
+    } });
+    await a.send(command('start', 'run1', startBody(c.base, [agent('one'), gate], { place: { repo: 'demo', base: c.base, branch: 'flowbench/run-1' }, dress: dress() })));
+    await settled(a, 'run1');
+    const asked = (await events(a, 'run1')).find((x) => x.type === 'AskedPerson');
+    const item = asked?.type === 'AskedPerson' ? asked.item : '';
+    await a.close();
+    // the power cut while the run waits on the person: the run branch's head object is left empty
+    const clonePath = join(data, 'clones', 'demo.git');
+    const head = sh(clonePath, 'rev-parse', 'flowbench/run-1').trim();
+    const file = join(clonePath, 'objects', head.slice(0, 2), head.slice(2));
+    const bytes = readFileSync(file);
+    chmodSync(file, 0o644);
+    writeFileSync(file, '');
+
+    const b = await engine({ dataDir: data, clone: c, cfg: { instance: 'engine-B' } });
+    try {
+      // the person's answer is the last step: the end's reading is the first thing this engine asks of the clone
+      expect((await b.send(command('answer', 'run1', { item, answer: 'approve' }))).status).toBe(200);
+      await settled(b, 'run1');
+      const log = await events(b, 'run1');
+      expect(log.some((x) => x.type === 'RunEnded')).toBe(false);
+      const halts = log.filter((x) => x.type === 'RunHalted');
+      expect(halts).toHaveLength(1);
+      const halt = halts[0];
+      const why = halt?.type === 'RunHalted' ? halt.why : '';
+      expect(why).toContain('the engine could not read what the run left in its checkout');
+      expect(why).toContain(`The engine's copy of demo is damaged: the branch flowbench/run-1 points at ${head.slice(0, 7)}, which cannot be read`);
+      expect(why).not.toContain(data);
+      expect((await b.get('/v1/runs')).body).toMatchObject({ runs: [{ runId: 'run1', status: 'halted' }] });
+      // the operator puts the object back; Retry reads the checkout again, and the run ends
+      writeFileSync(file, bytes);
+      expect((await b.send(command('resumeHalt', 'run1', { halt: `halt${String(halt?.seq)}`, action: 'retry' }))).status).toBe(200);
+      await settled(b, 'run1');
+      const ended = (await events(b, 'run1')).filter((x) => x.type === 'RunEnded');
+      expect(ended).toHaveLength(1);
+      expect(ended[0]).toMatchObject({ result: 'success', notice: expect.stringContaining('Its work is on the branch flowbench/run-1 (1 commit)') as string });
     } finally {
       await b.close();
     }

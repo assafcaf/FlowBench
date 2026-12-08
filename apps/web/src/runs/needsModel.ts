@@ -44,6 +44,7 @@ const short = (c: string): string => (c.length > SHORT ? `${c.slice(0, SHORT).re
 /** `after`: the status its step has now. A halt you retried whose step then passed says so. */
 export function cardView(item: NeedsItem, now: number = Date.now(), primary = true, after?: StepRow['status']): CardView {
   // Who asks, in plain words: the agent by name, a gate as your decision (its role name is the workflow's, not yours).
+  // A halt with no step is the run's own (ADR-0051 amendment 2: its end could not read its checkout).
   const went = item.kind === 'halt' ? item.answered?.answer : undefined;
   const passed = (went === 'retry' || went === 'continue') && after === 'done';
   const step = item.step ? ` · ${item.step}` : '';
@@ -53,7 +54,7 @@ export function cardView(item: NeedsItem, now: number = Date.now(), primary = tr
       : item.kind === 'question'
         ? `${item.asks ?? 'The run'} asks${step}`
         : item.kind === 'halt'
-          ? `${item.step ?? item.key ?? 'A step'} ${passed ? (went === 'continue' ? 'passed after it continued' : 'passed after a retry') : 'halted'}`
+          ? `${item.step ?? item.key ?? (item.at === undefined ? 'The run' : 'A step')} ${passed ? (went === 'continue' ? 'passed after it continued' : 'passed after a retry') : 'halted'}`
           : `${item.step ?? item.key ?? 'A gate'} · you decide`;
   // a halt's note goes to the agent that works next: Continue needs one, Retry takes one only when an agent works next (ADR-0051)
   const continues = item.answers.some((a) => a.id === 'continue');

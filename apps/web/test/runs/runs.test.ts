@@ -340,6 +340,31 @@ describe('NeedsCard view', () => {
     const went = gate({ ...base, answers: [], answered: { answer: 'continue', label: 'Continue', at: '2026-11-30T07:33:00Z', by: 'you' } });
     expect(cardView(went, now, true, 'done').head).toBe('Approve design passed after it continued');
   });
+  it("the run's own halt names no step: The run halted, Retry or Put back primary, Abandon… danger, no note, no id in its words (ADR-0051 amendment 2)", () => {
+    const why = 'Every step is through, but the engine could not read what the run left in its checkout, so the run has not ended: the clone is damaged. Retry reads it again; Abandon ends the run.';
+    const abandon = { id: 'abandon', label: 'Abandon…', needsComment: true, consequence: 'Ends the run for good' };
+    const runHalt = (answers: NeedsItem['answers']): NeedsItem => ({ id: 'halt12', rid: 'a1b2c3-feature-1', kind: 'halt', halt: 'worker', asks: 'the run', question: why, answers, show: [], since: '2026-11-30T07:40:00Z' });
+    const v = cardView(runHalt([{ id: 'retry', label: 'Retry', consequence: 'Reads what the run left in its checkout again, then ends the run' }, abandon]), now);
+    expect(v.head).toBe('The run halted');
+    expect(v.buttons.map((b) => [b.label, b.primary, b.danger])).toEqual([
+      ['Retry', true, false],
+      ['Abandon…', false, true],
+    ]);
+    expect(v.comment).toBe(false);
+    const off = cardView(runHalt([{ id: 'rebranch', label: 'Put the checkout back on the run branch and read it again', consequence: 'Switches the checkout back to flowbench/r1 (never forced), then reads what the run left and ends the run' }, abandon]), now);
+    expect(off.head).toBe('The run halted');
+    expect(off.buttons.map((b) => [b.label, b.primary])).toEqual([
+      ['Put the checkout back on the run branch and read it again', true],
+      ['Abandon…', false],
+    ]);
+    // every instruction in the why comes with its button; the halt's id is never in visible text
+    for (const c of [v, off]) {
+      expect(c.buttons.some((b) => b.label.startsWith('Abandon'))).toBe(true);
+      expect([c.head, ...c.buttons.flatMap((b) => [b.label, b.consequence ?? ''])].join(' ')).not.toContain('halt12');
+    }
+    const done = cardView({ ...runHalt([]), answered: { answer: 'retry', label: 'Retry', at: '2026-11-30T07:45:00Z', by: 'you' } }, now);
+    expect(done.outcome).toMatch(/^Retried by you/);
+  });
   it('a permission keeps the agent’s option names; reject is never the primary', () => {
     const p = gate({
       kind: 'permission',

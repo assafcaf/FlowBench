@@ -91,6 +91,7 @@ export type CommandAnswer = z.infer<typeof CommandAnswer>;
 
 /** Where a run is, as a list shows it: the fold's own words (engine core), never a second guess. */
 /** 1.3: `halted`, a step halted and the run waits on the person (`resumeHalt` or `abandon`; it was `running`). */
+/** `halted` also covers the run's own halt (ADR-0051 amendment 2, `RunHalted`): its end could not read its checkout. */
 export const RunStatus = z.enum(['running', 'halted', 'stopped', 'ended', 'faulted']);
 export type RunStatus = z.infer<typeof RunStatus>;
 

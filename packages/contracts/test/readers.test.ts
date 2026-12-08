@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { AssistantEvent, CommandRequest, EngineAgent, EventPage, ServiceErrorSchema, isSkipped, readAnswer, readCommand, readEngineEvent, readEvent, tolerant } from '../src/index.js';
+import { AssistantEvent, CommandRequest, EngineAgent, EngineEventBody, EventPage, ServiceErrorSchema, checkEvent, isSkipped, readAnswer, readCommand, readEngineEvent, readEvent, tolerant } from '../src/index.js';
 
 describe('readers (ADR-0055): commands strict, answers tolerant, from one schema', () => {
   const Inner = z.strictObject({ b: z.number().int(), d: z.string().default('x') });
@@ -76,6 +76,21 @@ describe('readEvent: an open union skips a type a newer minor added', () => {
     expect(readEngineEvent({ seq: 5, at }).ok).toBe(false);
     expect(readEngineEvent({ seq: 5, at, type: 'Stopped', key: 7 }).ok).toBe(false);
     expect(readEngineEvent(null).ok).toBe(false);
+  });
+
+  it("the run's own halt and its way on (ADR-0051 amendment 2) are read; a reader from before them skips both", () => {
+    const halted = { type: 'RunHalted', effect: 'fx9', why: 'The end could not read the checkout.', kind: 'worker', offBranch: { expected: 'flowbench/run', on: 'x' } };
+    const resumed = { type: 'RunHaltResumed', halt: 'halt10', action: 'rebranch', by: 'dana', key: 'k1' };
+    expect(checkEvent({ ...halted, seq: 10, at })).toEqual({ ok: true, value: { ...halted, seq: 10, at } });
+    expect(checkEvent({ ...resumed, seq: 11, at })).toEqual({ ok: true, value: { ...resumed, seq: 11, at } });
+    // strict in the engine's own reading: the halt names its effect and its kind
+    expect(checkEvent({ type: 'RunHalted', why: 'x', kind: 'worker', seq: 10, at }).ok).toBe(false);
+    expect(checkEvent({ type: 'RunHaltResumed', halt: 'halt10', action: 'abandon', seq: 11, at }).ok).toBe(false);
+    // a reader from before them: the union of the types it knew, open as the engine's is
+    const older = z.discriminatedUnion('type', [z.strictObject({ type: z.literal('Halted'), inst: z.string() }), z.strictObject({ type: z.literal('HaltResumed'), halt: z.string() })]).meta({ open: true });
+    expect(EngineEventBody.options.some((o) => o.shape.type.value === 'RunHalted')).toBe(true);
+    expect(readEvent(older, halted)).toEqual({ ok: true, value: { unknownType: 'RunHalted' } });
+    expect(readEvent(older, resumed)).toEqual({ ok: true, value: { unknownType: 'RunHaltResumed' } });
   });
 
   it('an assistant event of a new type is skipped; a known one is proven', () => {

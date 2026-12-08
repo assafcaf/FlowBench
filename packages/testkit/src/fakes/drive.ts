@@ -59,13 +59,17 @@ export interface DriveResult {
   log: MemLog;
 }
 
-/** What is open in a log: questions not answered, halts not resumed (`halts`: each halted step with its halt's id, `halt<seq>`, ADR-0051). */
-export function openOf(events: readonly LogEvent[]): { items: OpenItem[]; halted: string[]; halts: Array<{ inst: string; halt: string }>; stopped: boolean; ended?: string } {
+/**
+ * What is open in a log: questions not answered, halts not resumed (`halts`: each halted step with its halt's id, `halt<seq>`, ADR-0051),
+ * and `runHalt`, the id of the run's own halt not answered (ADR-0051 amendment 2).
+ */
+export function openOf(events: readonly LogEvent[]): { items: OpenItem[]; halted: string[]; halts: Array<{ inst: string; halt: string }>; runHalt?: string; stopped: boolean; ended?: string } {
   const items = new Map<string, OpenItem>();
   /** Each halted step and the id of its halt. */
   const halted = new Map<string, string>();
   let stopped = false;
   let ended: string | undefined;
+  let runHalt: string | undefined;
   const permissionOf = new Map<string, string[]>();
   for (const e of events) {
     switch (e.type) {
@@ -124,9 +128,16 @@ export function openOf(events: readonly LogEvent[]): { items: OpenItem[]; halted
         break;
       case 'RunEnded':
         ended = e.result;
+        runHalt = undefined;
         break;
       case 'RunFaulted':
         ended = 'faulted';
+        break;
+      case 'RunHalted':
+        runHalt = `halt${String(e.seq)}`;
+        break;
+      case 'RunHaltResumed':
+        runHalt = undefined;
         break;
       case 'WorkCommitted':
       case 'RunControlled':
@@ -149,7 +160,7 @@ export function openOf(events: readonly LogEvent[]): { items: OpenItem[]; halted
         break;
     }
   }
-  return { items: [...items.values()], halted: [...halted.keys()], halts: [...halted].map(([inst, halt]) => ({ inst, halt })), stopped, ...(ended !== undefined ? { ended } : {}) };
+  return { items: [...items.values()], halted: [...halted.keys()], halts: [...halted].map(([inst, halt]) => ({ inst, halt })), ...(runHalt !== undefined ? { runHalt } : {}), stopped, ...(ended !== undefined ? { ended } : {}) };
 }
 
 export async function drive(o: DriveOptions): Promise<DriveResult> {
@@ -237,6 +248,17 @@ export async function drive(o: DriveOptions): Promise<DriveResult> {
             if (!(e instanceof ContractError && e.code === 'invalid')) throw e;
             await run.resumeHalt({ halt: h.halt, action: 'retry' });
           }
+        },
+      ]);
+    // the run's own halt (its end could not read the checkout, ADR-0051 amendment 2): Retry, with no note
+    const runHalt = open.runHalt;
+    if (runHalt !== undefined)
+      can.push([
+        'retry the run',
+        async () => {
+          if (retries >= (person.maxRetries ?? 20) || !r.chance(person.retry ?? 0.8)) throw new GaveUp();
+          retries++;
+          await run.resumeHalt({ halt: runHalt, action: 'retry' });
         },
       ]);
     if (!can.length) return { events: events(), left: 'stuck', moves, world, log };

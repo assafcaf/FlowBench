@@ -158,6 +158,22 @@ export interface EffectState {
   started?: boolean;
   /** ADR-0061: why it waits for room on this machine before it starts; cleared when it starts. */
   waiting?: string;
+  /** ADR-0049 amendment 3: it failed because a checkout of the run is not on its branch. */
+  offBranch?: OffBranch;
+  /** ADR-0051 amendment 2: a failed run-level effect the person sent on from the run's halt (`RunHaltResumed`): asked again, never halted on again. */
+  retried?: boolean;
+}
+
+/**
+ * ADR-0051 amendment 2: the run's own halt, at no step: the end's reading of its checkout (`effect`,
+ * a run-level `work` effect) failed. Its id is `halt<seq>`, as every halt's.
+ */
+export interface RunHalt {
+  id: string;
+  effect: string;
+  kind: HaltKind;
+  why: string;
+  offBranch?: OffBranch;
 }
 
 /**
@@ -339,6 +355,8 @@ export interface RunState {
   keys: Map<string, EngineEventBody['type']>;
   /** The root's end, waiting for what the repository holds (the `work` effect). */
   rootEnd?: string;
+  /** ADR-0051 amendment 2: the run's own halt (its end's reading failed), until the person answers it; kept after an Abandon, which answers it. */
+  runHalt?: RunHalt;
   /** ADR-0060: the run controls in force, and each one set, by its seq. */
   controls: RunControls;
   controlled: Map<number, ControlSet>;
@@ -711,6 +729,7 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       const ef = liveEffect(s, e, b.id);
       if (!ef) break;
       ef.error = b.error;
+      if (b.offBranch !== undefined) ef.offBranch = b.offBranch;
       expire(s, b.id);
       const st = ef.inst !== undefined ? waiter(s, e, ef) : undefined;
       if (!st) break;
@@ -869,6 +888,24 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       resume(s, st, st.session && b.note ? 'continue' : 'retry', b.note, st.halt.loop === undefined);
       break;
     }
+    case 'RunHalted': {
+      // ADR-0051 amendment 2: once per failed run-level effect, and only while the run has not ended
+      if (s.ended) broken(s, e, 'halts a run that has ended');
+      if (s.runHalt) broken(s, e, `halts the run, which waits on ${s.runHalt.id} already`);
+      const ef = s.effects.get(b.effect);
+      if (!ef || ef.inst !== undefined || ef.error === undefined || ef.retried === true) broken(s, e, `halts the run on ${b.effect}, which is not a run-level effect that failed and waits on the person`);
+      s.runHalt = { id: haltId(e.seq), effect: b.effect, kind: b.kind, why: b.why, ...(b.offBranch ? { offBranch: b.offBranch } : {}) };
+      break;
+    }
+    case 'RunHaltResumed': {
+      const h = s.runHalt;
+      if (s.ended || h?.id !== b.halt) broken(s, e, `resumes ${b.halt}, which the run ${h ? `does not wait on (it waits on ${h.id})` : 'does not wait on'}`);
+      if (!runHaltActions(s).some((a) => a.action === b.action)) broken(s, e, `resumes ${b.halt} by ${b.action}, which that halt does not allow`);
+      // the failed effect is sent on: the scheduler asks for its reading again, and never halts on it again
+      must(s.effects.get(h.effect), s.runId, `the effect ${h.effect} of ${h.id}`).retried = true;
+      delete s.runHalt;
+      break;
+    }
     case 'ScopeEnded': {
       const sc = s.scopes.get(b.scope);
       if (!sc) broken(s, e, `ends ${b.scope}, which is not open`);
@@ -971,6 +1008,18 @@ export function haltActions(s: RunState, st: InstState): HaltOption[] {
   const out: HaltOption[] = [{ action: 'retry', note: takesTurns(s, haltTarget(s, st, h)) ? 'optional' : 'none' }];
   if ((h.kind === 'step' || h.kind === 'crash' || h.kind === 'worker') && st.session !== undefined && takesTurns(s, st.id)) out.push({ action: 'continue', note: 'required' });
   return out;
+}
+
+/**
+ * ADR-0051 amendment 2: how the run's own halt may go on: its reading asked again (`retry`), or, when
+ * it found the checkout on another branch, the checkout put back first, then read again (`rebranch`). No agent works
+ * next, so neither takes a note. Abandon is the run's `abandon` command, not a way on.
+ */
+export function runHaltActions(s: RunState): HaltOption[] {
+  const h = s.runHalt;
+  if (!h || s.ended) return [];
+  // a checkout left on another branch: put back first, as a step's halt does (ADR-0049 amendment 3); a plain retry would meet it again
+  return [{ action: h.offBranch !== undefined ? 'rebranch' : 'retry', note: 'none' }];
 }
 
 /** The step that works next when a halt goes on: the item a conflict does again, the step a loop goes back to, else the halted step itself. */
@@ -1116,5 +1165,5 @@ export function statusOf(r: { faulted: boolean; ended: boolean; stopped: boolean
 
 /** `statusOf` a run's folded state. */
 export function runStatus(s: RunState): RunStatus {
-  return statusOf({ faulted: s.faulted !== undefined, ended: s.ended !== undefined, stopped: s.stopped, halted: [...s.insts.values()].some((st) => st.status === 'halted') });
+  return statusOf({ faulted: s.faulted !== undefined, ended: s.ended !== undefined, stopped: s.stopped, halted: s.runHalt !== undefined || [...s.insts.values()].some((st) => st.status === 'halted') });
 }

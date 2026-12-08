@@ -426,7 +426,7 @@ export class RunHost {
     // held elsewhere is halted or stopped by its last line)
     const status = held !== undefined && held.state.runId !== ''
       ? runStatus(held.state)
-      : statusOf({ faulted: h.final === 'RunFaulted', ended: h.final === 'RunEnded', stopped: h.lastType === 'Stopped', halted: h.lastType === 'Halted' });
+      : statusOf({ faulted: h.final === 'RunFaulted', ended: h.final === 'RunEnded', stopped: h.lastType === 'Stopped', halted: h.lastType === 'Halted' || h.lastType === 'RunHalted' });
     return { runId: h.run, status, seq: h.seq, workflow: first.value.workflow, project: first.value.project, startedAt: first.value.at, folder: this.o.folderOf(h.run, first.value.layout) };
   }
 

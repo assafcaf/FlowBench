@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import type { PlanGate, PlanRoute, RunPlanContract } from '@flowbench/contracts';
 import type { NeedsItem, RunView } from '@flowbench/schema/runs';
+import { CheckoutOffBranch } from '@flowbench/engine';
 import type { RunFold } from '../src/index.js';
 import { agent, askingAgent, askOnce, drive, foldAll, logOf, planOf, present, started, type Answer, type Driven } from './support.js';
 
@@ -226,6 +227,63 @@ describe('RV31 where the page commands go', () => {
     await g.run.answer({ item: open(run(g), 'gate').id, answer: 'stop' });
     await g.settle();
     expect(fold(g).commandFor(open(run(g), 'halt').id, 'rebranch')).toBeUndefined();
+  });
+
+  it("RV21: the run's own halt (its end could not read the checkout) is a halt item with no step: Retry, or Put back when off the branch, and Abandon…; answered by its way on or by giving up (ADR-0051 amendment 2)", async () => {
+    const reading = (fail: () => Error) => {
+      let reads = 0;
+      return drive(planOf([agent('a')], [['a']]), {
+        answer: (i) => {
+          if (i.kind !== 'work' || i.rebranch !== undefined) return undefined;
+          if (++reads === 1) throw fail();
+          return { kind: 'work', branch: 'flowbench/r1', commits: 1, dirty: 0 };
+        },
+      });
+    };
+    const d = await reading(() => new Error('The worker could not read the checkout.'));
+    const f = fold(d);
+    const v = f.view().run;
+    const h = open(v, 'halt');
+    expect(h).toMatchObject({ kind: 'halt', halt: 'worker', asks: 'the run', question: expect.stringContaining('The worker could not read the checkout.') as string });
+    expect(h.key).toBeUndefined();
+    expect(h.at).toBeUndefined();
+    expect(h.step).toBeUndefined();
+    expect(v).toMatchObject({ state: 'needs-you', open: 1, note: h.question });
+    expect(h.answers.map((a) => [a.id, a.label, a.takesNote])).toEqual([
+      ['retry', 'Retry', undefined],
+      ['abandon', 'Abandon…', undefined],
+    ]);
+    expect(h.answers[0]?.consequence).toBe('Reads what the run left in its checkout again, then ends the run');
+    expect(f.commandFor(h.id, 'retry', 'ignored')).toEqual({ type: 'resumeHalt', body: { halt: h.id, action: 'retry' } });
+    expect(f.commandFor(h.id, 'rebranch')).toBeUndefined();
+    expect(f.commandFor(h.id, 'abandon', 'Not now')).toEqual({ type: 'abandon', body: { why: 'Not now' } });
+    await d.run.resumeHalt({ halt: h.id, action: 'retry', by: 'ana' });
+    await d.settle();
+    const after = fold(d, 'ana').view();
+    expect(after.run.items.find((i) => i.id === h.id)?.answered).toMatchObject({ answer: 'retry', label: 'Retry', by: 'you' });
+    expect(after.run).toMatchObject({ state: 'done', open: 0 });
+    expect(after.lines.map((l) => l.text)).toContain('The run goes on: the engine reads its checkout again.');
+
+    // off the branch: the one way on puts the checkout back first
+    const off = await reading(() => new CheckoutOffBranch({ expected: 'flowbench/r1', on: 'tests/x' }));
+    const g = fold(off);
+    const oh = open(g.view().run, 'halt');
+    expect(oh.answers.map((a) => [a.id, a.label])).toEqual([
+      ['rebranch', 'Put the checkout back on the run branch and read it again'],
+      ['abandon', 'Abandon…'],
+    ]);
+    expect(oh.answers[0]?.consequence).toBe('Switches the checkout back to flowbench/r1 (never forced; tests/x is left as it is), then reads what the run left and ends the run');
+    expect(g.commandFor(oh.id, 'rebranch')).toEqual({ type: 'resumeHalt', body: { halt: oh.id, action: 'rebranch' } });
+    expect(g.commandFor(oh.id, 'retry')).toBeUndefined();
+    // on no branch at all, nothing else is named
+    const detached = await reading(() => new CheckoutOffBranch({ expected: 'flowbench/r1' }));
+    expect(open(run(detached), 'halt').answers[0]?.consequence).toBe('Switches the checkout back to flowbench/r1 (never forced), then reads what the run left and ends the run');
+    // given up: the halt is answered by the Abandon, and the run never reads as finished
+    await off.run.abandon({ why: 'Gone', by: 'ana' });
+    const gone = fold(off, 'ana').view();
+    expect(gone.run).toMatchObject({ state: 'abandoned', note: 'Gone', open: 0 });
+    expect(gone.run.items.find((i) => i.id === oh.id)?.answered).toMatchObject({ answer: 'abandon', comment: 'Gone', by: 'you' });
+    expect(gone.lines.some((l) => l.text.includes('finished'))).toBe(false);
   });
 
   it('RV31: a lane names its instance; working() lists the instances whose turn is in flight, in order', async () => {

@@ -42,7 +42,8 @@ type Ev = EngineEventBody;
 const NEW = '\u0000new';
 
 export function decide(s: RunState): Ev[] {
-  if (!s.runId || s.stopped || s.ended || s.faulted !== undefined) return [];
+  // ADR-0051 amendment 2: a run halted on its own end reading waits for the person, as a halted step does
+  if (!s.runId || s.stopped || s.ended || s.faulted !== undefined || s.runHalt !== undefined) return [];
   // RunStarted opens the root scope: a started run without one is a fault
   const root = must(s.scopes.get(s.workflow), s.runId, `the root scope ${s.workflow}`);
   if (root.ended !== undefined) return name(s, endRun(s, root));
@@ -80,8 +81,11 @@ function endRun(s: RunState, root: ScopeState): Ev[] {
   // what the repository really holds now, never a guess
   const work = [...s.effects.values()].reverse().find((e) => e.input.kind === 'work');
   if (!work) return [{ type: 'EffectRequested', id: NEW, input: { kind: 'work' } }];
-  if (!work.result && !work.error) return work.abandoned ? [{ type: 'EffectRequested', id: NEW, input: { kind: 'work' } }] : [];
-  const w = work.result?.kind === 'work' ? work.result : undefined;
+  // ADR-0051 amendment 2 (FLOW-130): a reading that failed halts the run, once for that effect; the
+  // person's Retry asks for it again. A run never ends "finished" with no sign that its end failed.
+  if (work.error !== undefined) return work.retried === true ? [{ type: 'EffectRequested', id: NEW, input: { kind: 'work' } }] : [{ type: 'RunHalted', effect: work.id, kind: 'worker', why: endReadWhy(work.error), ...(work.offBranch !== undefined ? { offBranch: work.offBranch } : {}) }];
+  if (!work.result) return work.abandoned ? [{ type: 'EffectRequested', id: NEW, input: { kind: 'work' } }] : [];
+  const w = work.result.kind === 'work' ? work.result : undefined;
   const left = w?.dirty ? `${w.dirty} changed file${w.dirty === 1 ? ' is' : 's are'} left uncommitted in the run's checkout` : '';
   const br = !w?.branch
     ? left
@@ -97,6 +101,12 @@ function endRun(s: RunState, root: ScopeState): Ev[] {
     ? `${end.name}: the run is finished (${end.result}).${br}${end.deliver ? ` The workflow asks: "${end.deliver}" Publishing it is yours, with whatever tool your repository uses.` : ''}`
     : `The run is finished.${br}`;
   return [{ type: 'RunEnded', result, notice }];
+}
+
+/** Why the run halts when its end's reading of the checkout failed: the worker's own words, and what the person can do. */
+function endReadWhy(error: string): string {
+  const said = error.trim();
+  return `Every step is through, but the engine could not read what the run left in its checkout, so the run has not ended: ${said}${/[.!?]$/.test(said) ? '' : '.'} Retry reads it again; Abandon ends the run.`;
 }
 
 /* ─────────── scopes and stages ─────────── */

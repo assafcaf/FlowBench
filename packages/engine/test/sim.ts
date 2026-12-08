@@ -11,7 +11,7 @@ import { checkEvent, type EffectInput, type EffectResult, type EngineEvent } fro
 import type { PlanWf, RunPlanContract as RunPlan } from '@flowbench/contracts';
 import { Run, fold, instId, parseInst, type WorkerCtx } from '../src/index.js';
 import { MemLog, clock, present, PIN } from './support.js';
-import { ACTIVE, STARTED_KINDS, TERMINAL, apply, emptyState, haltActions, inFlight, type RunState } from '../src/state.js';
+import { ACTIVE, STARTED_KINDS, TERMINAL, apply, emptyState, haltActions, inFlight, runHaltActions, type RunState } from '../src/state.js';
 
 export function rng(seed: number): () => number {
   let a = seed >>> 0;
@@ -222,9 +222,17 @@ export async function simulate(o: SimOptions): Promise<SimResult> {
         const note = way.note === 'required' || (way.note === 'optional' && r() < 0.5) ? { note: 'Try again.' } : {};
         await run.resumeHalt({ halt: present(st.halt, 'its halt').id, action: way.action, ...note });
       });
+    // the run's own halt (its end's reading failed, ADR-0051 amendment 2): its one way on
+    const runHalt = s.runHalt;
+    if (runHalt && retries < 40)
+      can.push(async () => {
+        retries++;
+        await run.resumeHalt({ halt: runHalt.id, action: pick(runHaltActions(s)).action });
+      });
     if (!can.length) {
       check(run, log, pending, stopping);
       if (halted.length) return { events: log.of('sim'), left: `halted: ${halted.map((h) => `${h.id} (${h.halt?.why})`).join('; ')}`, moves };
+      if (s.runHalt) return { events: log.of('sim'), left: `the run halted: ${s.runHalt.why}`, moves };
       (globalThis as { simStuck?: RunState }).simStuck = s;
       throw new InvariantError(`Stuck: nothing to do, nobody asked, nothing halted.\n${dump(s)}`);
     }
@@ -322,6 +330,11 @@ export function check(run: Run, log: MemLog, pending: Pending[], stopping: reado
       const st = s.insts.get(e.inst);
       if (st?.phase === 'failed' && st.status !== 'halted') fail(`I16: ${e.type} on ${e.inst} after its effect failed, with no halt between`);
     }
+    // I16 for the run itself (ADR-0051 amendment 2, FLOW-130): after a run-level effect fails, the next
+    // thing done to the run is its halt; nothing else, the run's end above all, comes first but a person's command
+    const failedRunFx = [...s.effects.values()].some((ef) => ef.inst === undefined && ef.error !== undefined && ef.retried !== true);
+    if (failedRunFx && !s.runHalt && !s.ended && e.type !== 'RunHalted' && e.type !== 'Stopped' && e.type !== 'Resumed' && e.type !== 'RunControlled' && !(e.type === 'RunEnded' && e.result === 'abandoned'))
+      fail(`I16: ${e.type} after a run-level effect failed, with no run halt between`);
     // I3 a loop never goes round more often than the workflow allows
     if (e.type === 'LoopWentBack' && e.count > e.max) fail(`I3: ${e.loop} went back ${e.count} times, max ${e.max}`);
     apply(s, e);

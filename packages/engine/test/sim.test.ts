@@ -43,13 +43,17 @@ describe('the engine against its invariants (simulator)', () => {
 
   it('holds on generated workflows', async () => {
     let ended = 0;
+    let runHalts = 0;
     for (let seed = 1; seed <= 500; seed++) {
       const plan = generate(seed);
       const res = await simulate({ seed, plan, workflow: 'main', chaos: seed % 2 === 0 }).catch((e: unknown) => {
         throw new Error(`generated seed ${String(seed)}: ${e instanceof Error ? e.message : String(e)}`);
       });
       if (res.ended) ended++;
+      // I16 for the run itself is tried: some end readings fail and halt the run (FLOW-130)
+      if (res.events.some((e) => e.type === 'RunHalted')) runHalts++;
     }
     expect(ended).toBeGreaterThan(400);
+    expect(runHalts).toBeGreaterThan(0);
   }, 120_000);
 });

@@ -1,6 +1,6 @@
 /** What the engine does, case by case: each test names the rule it holds (docs/engine-spec.md). */
 import { PLAN_LIMITS, type EffectInput, type EffectResult, type EngineEvent } from '@flowbench/contracts';
-import type { PlanWf, RunPlanContract as RunPlan } from '@flowbench/contracts';
+import type { PlanAgent, PlanWf, RunPlanContract as RunPlan } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
 import { CheckoutOffBranch, RunFilesOnBranch, fold, haltActions, offBranchWhy, runStatus, type Run } from '../src/index.js';
 import { MemLog, haltOf, plainResult, present, runWith, PIN } from './support.js';
@@ -597,6 +597,73 @@ describe('the run checkout stays on the run branch (ADR-0049 amendment 3)', () =
     expect(d.run.state.ended?.result).toBe('success');
     expect(new CheckoutOffBranch({ expected: 'flowbench/r-w', on: 'x' }, 'worktree').message).toBe('A worktree of the run is on x, not on its branch flowbench/r-w.');
     expect(offBranchWhy({ expected: 'b', commits: 1 })).toBe('The run checkout is on no branch, not on the run branch b. Its commit holds 1 commit b does not; it is left as it is.');
+  });
+
+  describe("a step's own worktree stays on its branch too (FLOW-133)", () => {
+    const WT = 'b/main:a';
+    const inWt = (extra: Partial<PlanAgent> = {}) => planOf([agent('a', { worktree: true, ...extra }), agent('b')], [['a'], ['b']]);
+
+    it('a turn that left its worktree on another branch halts its step naming both; the only way on puts it back and asks the step again', async () => {
+      const asked: EffectInput[] = [];
+      let turns = 0;
+      const d = await drive(inWt(), (i, files) => {
+        if (i.kind === 'work' && i.rebranch) return (asked.push(i), { kind: 'work', dirty: 0 });
+        if (i.kind !== 'turn' || i.inst !== 'main:a') return undefined;
+        turns++;
+        files.set('out/a.md', turns);
+        const wt = turns === 1 ? { head: head('tests/w'), offBranch: { expected: WT, on: 'tests/w', commits: 1 } } : { head: head(WT) };
+        return { kind: 'turn', stopReason: 'end_turn', last: 'Done.', hashes: { 'out/a.md': String(turns) }, head: head(RUN), worktree: wt };
+      });
+      const st = present(d.run.state.insts.get('main:a'), 'step a');
+      const h = present(st.halt, 'its halt');
+      expect(h).toMatchObject({ kind: 'worker', why: `a ended with its worktree on tests/w, not on its branch ${WT}. tests/w holds 1 commit ${WT} does not; it is left as it is.`, offBranch: { expected: WT, on: 'tests/w', commits: 1 } });
+      expect(d.seen.some((i) => i.kind === 'save' || i.kind === 'integrate')).toBe(false);
+      expect(haltActions(d.run.state, st)).toEqual([{ action: 'rebranch', note: 'none' }]);
+      await d.run.resumeHalt({ halt: h.id, action: 'rebranch' });
+      await d.settle();
+      expect(asked).toEqual([{ kind: 'work', rebranch: { branch: WT } }]);
+      // the same attempt's worktree is asked for again, then a fresh turn in it
+      expect(d.seen.filter((i) => i.kind === 'worktree')).toEqual([
+        { kind: 'worktree', inst: 'main:a', attempt: 1 },
+        { kind: 'worktree', inst: 'main:a', attempt: 1 },
+      ]);
+      expect(turns).toBe(2);
+      expect(d.run.state.ended?.result).toBe('success');
+    });
+
+    it("read from the worktree's head alone; detached is off too; on its branch, or a log with no worktree reading, halts nothing", async () => {
+      const at = (wt: { head: ReturnType<typeof head> } | undefined) =>
+        drive(inWt(), (i, files) => {
+          if (i.kind !== 'turn' || i.inst !== 'main:a') return undefined;
+          files.set('out/a.md', 1);
+          return { kind: 'turn', stopReason: 'end_turn', last: 'Done.', hashes: { 'out/a.md': '1' }, head: head(RUN), ...(wt !== undefined ? { worktree: wt } : {}) };
+        });
+      const other = await at({ head: head('feature/w') });
+      const h = present(other.run.state.insts.get('main:a')?.halt, 'the halt');
+      expect(h).toMatchObject({ kind: 'worker', why: `a ended with its worktree on feature/w, not on its branch ${WT}.`, offBranch: { expected: WT, on: 'feature/w' } });
+      expect(haltActions(other.run.state, present(other.run.state.insts.get('main:a'), 'step a'))).toEqual([{ action: 'rebranch', note: 'none' }]);
+      const detached = await at({ head: head() });
+      expect(present(detached.run.state.insts.get('main:a')?.halt, 'the halt')).toMatchObject({ why: `a ended with its worktree on no branch, not on its branch ${WT}.`, offBranch: { expected: WT } });
+      expect((await at({ head: head(WT) })).run.state.ended?.result).toBe('success');
+      expect((await at(undefined)).run.state.ended?.result).toBe('success');
+    });
+
+    it("with both off, the run checkout's halt is the one, and the step halts once", async () => {
+      const d = await drive(inWt(), (i, files) => {
+        if (i.kind !== 'turn' || i.inst !== 'main:a') return undefined;
+        files.set('out/a.md', 1);
+        return { kind: 'turn', stopReason: 'end_turn', last: 'Done.', hashes: { 'out/a.md': '1' }, head: head('tests/x'), worktree: { head: head('tests/w'), offBranch: { expected: WT, on: 'tests/w' } } };
+      });
+      expect(present(d.run.state.insts.get('main:a')?.halt, 'the halt')).toMatchObject({ why: `a ended with the run checkout on tests/x, not on the run branch ${RUN}.`, offBranch: { expected: RUN, on: 'tests/x' } });
+      expect(d.log.runs.get('r1')?.filter((e) => e.type === 'Halted')).toHaveLength(1);
+    });
+
+    it('a check that left its worktree on another branch halts its step, whatever it answered', async () => {
+      const d = await drive(inWt({ brief: { text: 'Do a.', outputs: ['out/a.md'], checks: [{ name: 'lint', script: 'lint.sh', args: [] }], params: [] } }), (i) =>
+        i.kind === 'check' ? { kind: 'check', passed: true, output: '', head: head(RUN), worktree: { head: head('tests/c') } } : undefined,
+      );
+      expect(present(d.run.state.insts.get('main:a')?.halt, 'the halt')).toMatchObject({ kind: 'worker', why: `a ended with its worktree on tests/c, not on its branch ${WT}.`, offBranch: { expected: WT, on: 'tests/c' } });
+    });
   });
 
   it('a switch back that fails, or an answer that breaks the contract, writes nothing and says why', async () => {

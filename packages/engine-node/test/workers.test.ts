@@ -1,6 +1,7 @@
 /** The engine with its real workers on a real git repo; only the agent is a fake runner that writes files. */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { EffectInput } from '@flowbench/contracts';
 import type { Run } from '@flowbench/engine';
 import { describe, expect, it, vi } from 'vitest';
 import { SqliteLogStore, nodeWorkers, type RunPlace, type TurnRunner } from '../src/index.js';
@@ -210,6 +211,58 @@ describe('a worker told to stop does nothing more in the checkout (FLOW-135)', (
     expect(stop.signal.aborted).toBe(true);
     expect(runFiles).not.toHaveBeenCalled();
     expect(offBranch).not.toHaveBeenCalled();
+    expect(head).not.toHaveBeenCalled();
+  });
+
+  it('a turn in its worktree stopped once the run checkout is read reads nothing of the worktree, nor the head (FLOW-133)', async () => {
+    const place = repo();
+    const w = workers(place, idle);
+    const ws = w.workspace;
+    const wt = await ws.perform({ kind: 'worktree', inst: 'main:a', attempt: 1 });
+    if (wt.kind !== 'worktree') throw new Error('expected a worktree');
+    const stop = new AbortController();
+    const read = ws.offBranch.bind(ws);
+    vi.spyOn(ws, 'offBranch').mockImplementation(async () => {
+      const r = await read();
+      stop.abort();
+      return r;
+    });
+    const standsAt = vi.spyOn(ws, 'standsAt');
+    const head = vi.spyOn(ws, 'head');
+    await expect(w.perform({ kind: 'turn', inst: 'main:a', agent: 'a', step: 'a', fresh: true, prompt: 'Do a.', outputs: [], cwd: wt.dir }, ctxOf(place, stop.signal))).rejects.toThrow(/^Stopped\.$/u);
+    expect(standsAt).not.toHaveBeenCalled();
+    expect(head).not.toHaveBeenCalled();
+  });
+
+  it("a check in its step's worktree stopped as its worktree is read, or before, reads no head (FLOW-133)", async () => {
+    const place = repo();
+    const w = workers(place, idle);
+    const ws = w.workspace;
+    const wt = await ws.perform({ kind: 'worktree', inst: 'main:a', attempt: 1 });
+    if (wt.kind !== 'worktree') throw new Error('expected a worktree');
+    const check: EffectInput = { kind: 'check', inst: 'main:a', name: 'notes', script: 'check-notes', args: ['0'], cwd: wt.dir };
+    const head = vi.spyOn(ws, 'head');
+    // stopped while its worktree is read: the reading is let go, and nothing more is read
+    const late = new AbortController();
+    const stands = ws.standsAt.bind(ws);
+    const standsAt = vi.spyOn(ws, 'standsAt').mockImplementation(async (d) => {
+      const r = await stands(d);
+      late.abort();
+      return r;
+    });
+    await expect(w.perform(check, ctxOf(place, late.signal))).rejects.toThrow(/^Stopped\.$/u);
+    expect(standsAt).toHaveBeenCalledTimes(1);
+    expect(head).not.toHaveBeenCalled();
+    // stopped as the run checkout is read: its worktree is not read at all
+    const early = new AbortController();
+    const read = ws.offBranch.bind(ws);
+    vi.spyOn(ws, 'offBranch').mockImplementation(async () => {
+      const r = await read();
+      early.abort();
+      return r;
+    });
+    await expect(w.perform(check, ctxOf(place, early.signal))).rejects.toThrow(/^Stopped\.$/u);
+    expect(standsAt).toHaveBeenCalledTimes(1);
     expect(head).not.toHaveBeenCalled();
   });
 

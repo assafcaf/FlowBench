@@ -87,7 +87,10 @@ export function nodeWorkers(o: NodeWorkersOptions): Workers & { workspace: Works
               // ADR-0049 amendment 3: the run checkout left on another branch is named with it, so its own step halts
               const off = await ws.offBranch();
               going(ctx.signal);
-              return { ...(tracked === undefined ? r : { ...r, tracked }), head: await ws.head(), ...(off !== undefined ? { offBranch: off } : {}) };
+              // FLOW-133: and the step's own worktree, when it worked in one, read only if not stopped
+              const wt = e.cwd !== undefined ? await ws.standsAt(e.cwd) : undefined;
+              going(ctx.signal);
+              return { ...(tracked === undefined ? r : { ...r, tracked }), head: await ws.head(), ...(off !== undefined ? { offBranch: off } : {}), ...(wt !== undefined ? { worktree: wt } : {}) };
             });
         }
         case 'deliver':
@@ -103,7 +106,11 @@ export function nodeWorkers(o: NodeWorkersOptions): Workers & { workspace: Works
             const offBranch = off !== undefined ? { offBranch: off } : {};
             going(ctx.signal);
             if (r.kind === 'script') return { ...r, ...(wrote.length ? { hashes: ws.hashes(wrote) } : {}), head: await ws.head(), ...offBranch };
-            return r.kind === 'check' ? { ...r, head: await ws.head(), ...offBranch } : r;
+            if (r.kind !== 'check') return r;
+            // FLOW-133: a check that ran in its step's own worktree says where that worktree stands too
+            const wt = e.kind === 'check' && e.cwd !== undefined ? await ws.standsAt(e.cwd) : undefined;
+            going(ctx.signal);
+            return { ...r, head: await ws.head(), ...offBranch, ...(wt !== undefined ? { worktree: wt } : {}) };
           });
         case 'commit':
         case 'integrate':

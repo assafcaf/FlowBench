@@ -158,13 +158,13 @@ describe('the workspace', () => {
     expect(readFileSync(join(p.dir, 'n.md'), 'utf8')).toBe('n\n');
   });
 
-  it('a folder where the worktree should be that is not it is an error naming both', async () => {
+  it('a worktree asked again on another branch is a worktree off its branch, naming both (FLOW-133)', async () => {
     const p = repo();
     const ws = new Workspace(p);
     const a = await ws.perform({ kind: 'worktree', inst: 'x', attempt: 1 });
     if (a.kind !== 'worktree') throw new Error('expected a worktree');
     sh(a.dir, 'checkout', '-qb', 'other');
-    await expect(ws.perform({ kind: 'worktree', inst: 'x', attempt: 1 })).rejects.toThrow(`${a.dir} is there but is not the worktree of x (attempt 1): it is on other, not flowbench/r1-x-a1.`);
+    await expect(ws.perform({ kind: 'worktree', inst: 'x', attempt: 1 })).rejects.toMatchObject({ offBranch: { expected: 'flowbench/r1-x-a1', on: 'other', commits: 0 }, message: 'A worktree of the run is on other, not on its branch flowbench/r1-x-a1.' });
   });
 
   it('a worktree that git refuses is an error naming the instance', async () => {

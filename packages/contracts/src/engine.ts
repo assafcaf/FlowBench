@@ -452,6 +452,15 @@ const ELLIPSIS_LINE = '…\n';
 export const Head = z.strictObject({ commit: z.string().regex(/^([0-9a-f]{40}|[0-9a-f]{64})$/), branch: z.string().min(1).optional() });
 export type Head = z.infer<typeof Head>;
 
+/**
+ * ADR-0049 amendment 3 (FLOW-133): where a step's own worktree stood after its turn or check, read
+ * from that worktree as `Head` is from the run checkout; `offBranch` when it is not on its own branch
+ * (`flowbench/<run>-<slug>`). Present only when the effect ran in a worktree of the run; `head` and
+ * `offBranch` beside it still say where the run checkout stood. A log without it halts on nothing.
+ */
+export const WorktreeStand = z.strictObject({ head: Head, offBranch: OffBranch.optional() });
+export type WorktreeStand = z.infer<typeof WorktreeStand>;
+
 export const WorkReading = z.strictObject({
   kind: z.literal('work'),
   branch: z.string().min(1).optional(),
@@ -478,10 +487,11 @@ export const EffectResult = z.union([
    * (absent when it says none: the run page then shows the model the step asked for, marked so).
    * `stderr` (1.5): the last of what the agent process wrote to stderr during the turn, as it wrote it.
    * `offBranch` on a turn's, a check's and a script's result (ADR-0049 amendment 3): the run checkout
-   * was not on the run branch when it ended, as the worker read it.
+   * was not on the run branch when it ended, as the worker read it. `worktree` on a turn's and a
+   * check's result: where the step's own worktree stood (`WorktreeStand`).
    */
-  z.strictObject({ kind: z.literal('turn'), stopReason: nonEmpty, last: str, session: nonEmpty.optional(), error: nonEmpty.optional(), hashes, tokens: tokens.optional(), model: nonEmpty.optional(), stderr: z.string().min(1).max(STDERR_MAX).optional(), tracked: RunFilesTracked.optional(), head: Head.optional(), offBranch: OffBranch.optional() }),
-  z.strictObject({ kind: z.literal('check'), passed: z.boolean(), output: str, head: Head.optional(), offBranch: OffBranch.optional() }),
+  z.strictObject({ kind: z.literal('turn'), stopReason: nonEmpty, last: str, session: nonEmpty.optional(), error: nonEmpty.optional(), hashes, tokens: tokens.optional(), model: nonEmpty.optional(), stderr: z.string().min(1).max(STDERR_MAX).optional(), tracked: RunFilesTracked.optional(), head: Head.optional(), offBranch: OffBranch.optional(), worktree: WorktreeStand.optional() }),
+  z.strictObject({ kind: z.literal('check'), passed: z.boolean(), output: str, head: Head.optional(), offBranch: OffBranch.optional(), worktree: WorktreeStand.optional() }),
   z.strictObject({ kind: z.literal('script'), passed: z.boolean(), output: str, report: str.optional(), hashes: hashes.optional(), head: Head.optional(), offBranch: OffBranch.optional() }),
   z.strictObject({ kind: z.literal('list'), lines: z.array(str).max(PLAN_LIMITS.items + 1).nullable() }),
   z.strictObject({ kind: z.literal('files'), hashes: hashes.optional() }),

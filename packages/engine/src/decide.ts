@@ -10,7 +10,7 @@
  * The engine runs the workflow as defined: it never retries, redoes or reorders what the workflow
  * did not ask for. When an agent falls short it follows the run plan's policy (defaults below).
  */
-import { PLAN_LIMITS, type EffectInput, type EngineEventBody, type InstanceId, type PlanAgent, type PlanEnd, type PlanGate, type PlanItems, type PlanLoop, type PlanRoute, type PlanScript, type PlanStep, type PlanWf, type PlanWorkflow, type RunFilesTracked, type OffBranch, type Head, type ScopeId } from '@flowbench/contracts';
+import { PLAN_LIMITS, type EffectInput, type EngineEventBody, type InstanceId, type PlanAgent, type PlanEnd, type PlanGate, type PlanItems, type PlanLoop, type PlanRoute, type PlanScript, type PlanStep, type PlanWf, type PlanWorkflow, type RunFilesTracked, type OffBranch, type Head, type WorktreeStand, type ScopeId } from '@flowbench/contracts';
 import { must, offBranchWhy } from './fault.js';
 import { childScope, instId, label, parseInst } from './ids.js';
 import { TERMINAL, idleScope, toolCalls, type InstState, type RunState, type ScopeState } from './state.js';
@@ -183,19 +183,39 @@ function broke(st: InstState, otherwise = 'It could not be done.'): Ev[] | undef
 }
 
 /**
- * ADR-0049 amendment 3, the invariant: the run checkout is on the run branch. Where a turn, a
- * script or a check left it when it is not: as its worker named it, else as its `head` says (a log
- * with no `head` says nothing, and nothing halts).
+ * ADR-0049 amendment 3: the one rule for a checkout that must be on `expected`: as its worker named
+ * it, else as its `head` says. A HEAD on no branch (detached) is off too. No `head` or no branch to
+ * be on says nothing, and nothing halts (a log written before the reading).
  */
-function leftOff(s: RunState, r: { head?: Head | undefined; offBranch?: OffBranch | undefined }): OffBranch | undefined {
+function offOf(expected: string | undefined, r: { head?: Head | undefined; offBranch?: OffBranch | undefined }): OffBranch | undefined {
   if (r.offBranch !== undefined) return r.offBranch;
-  const run = s.place?.branch;
-  if (r.head === undefined || run === undefined || r.head.branch === run) return undefined;
-  return { expected: run, ...(r.head.branch !== undefined ? { on: r.head.branch } : {}) };
+  if (r.head === undefined || expected === undefined || r.head.branch === expected) return undefined;
+  return { expected, ...(r.head.branch !== undefined ? { on: r.head.branch } : {}) };
 }
 
-/** The step whose turn, script or check left the run checkout off the run branch halts, naming both (ADR-0049 amendment 3). */
-const offHalt = (st: InstState, off: OffBranch, who: string): Ev[] => [{ type: 'Halted', inst: st.id, kind: 'worker', why: offBranchWhy(off, who), offBranch: off }];
+/** ADR-0049 amendment 3, the invariant: the run checkout is on the run branch. Where a turn, a script or a check left it when it is not. */
+const leftOff = (s: RunState, r: { head?: Head | undefined; offBranch?: OffBranch | undefined }): OffBranch | undefined => offOf(s.place?.branch, r);
+
+/**
+ * FLOW-133, the same invariant for a step's own worktree: on its own branch (`st.branch`, as the
+ * worktree effect answered it) after its turn or check. A result with no `worktree` (a step in the
+ * run checkout, or an older log) says nothing.
+ */
+const leftOffIn = (st: InstState, r: { worktree?: WorktreeStand | undefined }): OffBranch | undefined => (r.worktree !== undefined ? offOf(st.branch, r.worktree) : undefined);
+
+/**
+ * The step whose turn, script or check left a checkout off its branch halts, naming both (ADR-0049
+ * amendment 3). The run checkout is read first: one halt a turn, and the run checkout's wins.
+ */
+const offHalt = (st: InstState, off: OffBranch, who: string, folder: 'checkout' | 'worktree' = 'checkout'): Ev[] => [{ type: 'Halted', inst: st.id, kind: 'worker', why: offBranchWhy(off, who, folder), offBranch: off }];
+
+/** Where a turn or a check left the run checkout, else the step's own worktree, off its branch: its step's halt, or undefined. */
+function strayed(s: RunState, st: InstState, r: { head?: Head | undefined; offBranch?: OffBranch | undefined; worktree?: WorktreeStand | undefined }, who: string): Ev[] | undefined {
+  const run = leftOff(s, r);
+  if (run !== undefined) return offHalt(st, run, who);
+  const own = leftOffIn(st, r);
+  return own !== undefined ? offHalt(st, own, who, 'worktree') : undefined;
+}
 
 /**
  * ADR-0049 amendment 2: the words of a halt on FlowBench's run files committed to a branch of the
@@ -438,9 +458,9 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
   if (fell) return fell;
   const single = n === undefined;
   const who = label(st.id, p.agent);
-  // a check that left the run checkout on another branch halts its step before its verdict counts
-  const checked = st.phase === 'check:done' && st.last?.kind === 'check' ? leftOff(s, st.last) : undefined;
-  if (checked !== undefined) return offHalt(st, checked, label(st.id, p.name));
+  // a check that left the run checkout, or the step's own worktree, on another branch halts its step before its verdict counts
+  const checked = st.phase === 'check:done' && st.last?.kind === 'check' ? strayed(s, st, st.last, label(st.id, p.name)) : undefined;
+  if (checked !== undefined) return checked;
   const at = { ...(n !== undefined ? { item: n } : {}), attempt: st.attempt };
   const outputs = p.brief.outputs.map((o) => filled(s, sc, o, at));
   // the file the agent asks through (decision E3): watched like an output, never required
@@ -514,9 +534,9 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
   if (t.error) return [{ type: 'Halted', inst: st.id, kind: 'step', why: t.error }];
   // FlowBench's run files on its branch: the step whose turn put them there halts, before anything reads its work
   if (t.tracked !== undefined && st.untracked !== true) return [{ type: 'Halted', inst: st.id, kind: 'worker', why: trackedWhy(t.tracked, who), tracked: t.tracked }];
-  // the run checkout left on another branch: its step halts, before anything reads or merges its work (ADR-0049 amendment 3)
-  const off = leftOff(s, t);
-  if (off !== undefined) return offHalt(st, off, label(st.id, p.name));
+  // the run checkout, or the step's own worktree, left on another branch: its step halts, before anything reads or merges its work (ADR-0049 amendment 3)
+  const off = strayed(s, st, t, label(st.id, p.name));
+  if (off !== undefined) return off;
   // its messages first (ADR-0019): each note it wrote anew goes to its receiver if that one works now
   const sent = st.sending;
   if (sent && st.last?.kind === 'deliver') {

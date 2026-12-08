@@ -931,6 +931,10 @@ export class RunFold {
     if (w.action === HALT_REBRANCH) {
       const off = h.offBranch;
       const left = off?.on !== undefined ? `; ${off.on} is left as it is` : '';
+      // a step's own worktree is put back on its own branch, not the run's (FLOW-133)
+      if (off !== undefined && off.expected !== this.core.place?.branch) {
+        return { id: HALT_REBRANCH, label: `Put the worktree back on its branch and run ${step} again`, consequence: `Switches ${step}'s worktree back to ${off.expected} (never forced${left}), then runs ${step} again from the start` };
+      }
       return { id: HALT_REBRANCH, label: `Put the checkout back on the run branch and run ${step} again`, consequence: `Switches the checkout back to ${off?.expected ?? 'its branch'} (never forced${left}), then runs ${step} again from the start` };
     }
     if (w.action === HALT_UNTRACK) return { id: HALT_UNTRACK, label: 'Remove them from the branch and continue', consequence: `Commits their removal from ${h.tracked?.branch ?? "the run's branch"} as you (the files stay on disk), then ${step} goes on` };

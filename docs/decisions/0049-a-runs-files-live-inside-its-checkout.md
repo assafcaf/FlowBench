@@ -102,7 +102,7 @@ A run's files live in `<data>/runs/<run>/files`, reached from the checkout by a 
   - `run-view/test/engine1.test.ts` (RV31): the button and the command it sends.
 - **Contract bumps.** `engine/1` minor: `OffBranch` on a turn's, a script's and a check's result, on `EffectFailed` and `Halted`; `HaltAction` `rebranch` (must-understand); a `work` effect's `rebranch {branch}`. `worker/1` minor, the same from the worker's side.
 
-## Amendment 4 (2026-12-08, Proposed): or start the step again in a new worktree (FLOW-136)
+## Amendment 4 (2026-12-08): or start the step again in a new worktree (FLOW-136)
 
 **Principle: a step's own worktree that its agent switched and left dirty need not block the run. The person may leave it as it is and have the step start again in a new one. The engine never chooses this, and nothing is discarded or merged on the quiet.**
 

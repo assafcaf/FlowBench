@@ -1,6 +1,6 @@
 # ADR-0062: The engine's clone is written durably and checked once at a run's first effect; damage halts, never repairs
 
-- **Status:** Accepted (2026-12-08, tech lead review of FLOW-132)
+- **Status:** Accepted
 - **Date:** 2026-12-08
 - **Decided by:** the tech lead on assaf's delegation of 2026-12-06 (FLOW-132, the store half of FLOW-127; QA grill run, 2026-12-07).
 - **Builds on:**

@@ -142,13 +142,12 @@ export async function readProject(id: string): Promise<Loaded> {
   return { ...base, doc, draft: { base: newest.doc, since: Date.parse(d.savedAt) } };
 }
 
-/** The project list and every project's newest version. */
-export async function refreshProjects(): Promise<void> {
+/** The project list and every project's newest version. Resolves with the list it read. */
+export async function refreshProjects(): Promise<ProjectMeta[]> {
   const [list, cat] = await Promise.all([client.listProjects(), client.catalog()]);
-  projects.setState({
-    items: list.map((p) => ({ id: p.project, name: p.name, updatedAt: Date.parse(p.updatedAt), createdAt: Date.parse(p.createdAt), revision: p.revision })),
-    docs: Object.fromEntries(cat.map((c) => [c.project, fromDoc(c.doc)])),
-  });
+  const items = list.map((p) => ({ id: p.project, name: p.name, updatedAt: Date.parse(p.updatedAt), createdAt: Date.parse(p.createdAt), revision: p.revision }));
+  projects.setState({ items, docs: Object.fromEntries(cat.map((c) => [c.project, fromDoc(c.doc)])) });
+  return items;
 }
 
 /**
@@ -431,7 +430,7 @@ export async function showAssistantDraft(turn: string): Promise<boolean> {
 /** Revisions of the open project this tab showed as they came from elsewhere, while its draft was open. */
 const shownElsewhere = new Set<number>();
 /** The project list is being read again: one more read follows when another change came meanwhile. */
-let listing: Promise<void> | undefined;
+let listing: Promise<unknown> | undefined;
 let listAgain = false;
 
 /** The list again, once for any number of changes heard while one read is out. */
@@ -449,6 +448,24 @@ function relist(): void {
         relist();
       }
     });
+}
+
+/**
+ * Is project `id` in the Registry's list? A link can name a project made elsewhere a moment ago,
+ * before this tab heard of it (its `registry` event may come late, or never while the stream is
+ * down), so an id the list in memory lacks is not refused from it (FLOW-121): a list read already
+ * out is waited for, and when the id is still missing the list is read once more, from now. At
+ * most one read of its own per call, no loop (WEB25). Rejects when that read fails: the caller
+ * says the list could not be read, never that the project is not there.
+ */
+export async function listed(id: string): Promise<boolean> {
+  const has = (items: readonly ProjectMeta[]): boolean => items.some((p) => p.id === id);
+  if (has(projects.getState().items)) return true;
+  if (listing) {
+    await listing;
+    if (has(projects.getState().items)) return true;
+  }
+  return has(await refreshProjects());
 }
 
 /** Does this tab hold a change the Registry has not got yet? */

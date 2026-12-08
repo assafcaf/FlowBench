@@ -9,7 +9,9 @@ import type { TopicFrame } from '@flowbench/gateway-client';
 import { REGISTRY_TOPIC } from '@flowbench/contracts';
 import type { WorkflowFile } from '@flowbench/schema';
 import { createEditor, editor, installEditor } from '../../src/store/editor';
-import { fromDoc, registryClient } from '../../src/registry/client';
+import { fromDoc, registryClient, type Transport } from '../../src/registry/client';
+import { followUnknown, type HashPort } from '../../src/routes';
+import { href, parseLocation } from '../../src/store/route';
 import * as P from '../../src/store/projects';
 import { versions } from '../../src/store/versions';
 import { inProcess } from './support';
@@ -136,5 +138,141 @@ describe('a change made elsewhere reaches an open tab (FLOW-120)', () => {
     reader.on({ kind: 'link', state: 'open' });
     await expect.poll(() => r.sent.filter((x) => x.type === 'project.list').length).toBeGreaterThan(reads);
     await settled();
+  });
+});
+
+/**
+ * FLOW-121: a link to a project made elsewhere a moment ago, followed before this tab heard of it
+ * (no `deliver()`): the list is read once before the link is refused. `project.list` reads go
+ * through a gate the test opens, so "while the read is out" is a state, not a wait.
+ */
+describe('a link to a project this tab has not heard of yet (FLOW-121)', () => {
+  /** The list reads this tab started, and the ones still held. */
+  let lists = 0;
+  let held: Array<() => void> | undefined;
+  const gated: Transport = async (req, key) => {
+    if (req.type === 'project.list') {
+      lists++;
+      if (held) await new Promise<void>((go) => held?.push(go));
+    }
+    return r.transport(req, key);
+  };
+  const hold = (): void => void (held = []);
+  const release = (): void => {
+    const go = held ?? [];
+    held = undefined;
+    for (const f of go) f();
+  };
+  const made = async (name: string): Promise<string> => (await other.createProject(undefined, name, changed(editor().getState().doc, name), 'first')).project;
+  /** The browser's hash, faked: what was asked, and every rewrite. */
+  const hashAt = (asked: string): HashPort & { now: string; rewrites: string[] } => {
+    const at = { now: asked, rewrites: [] as string[], hash: () => at.now, replace: (h: string) => void (at.rewrites.push(h), (at.now = h)) };
+    return at;
+  };
+  const clearToast = () => editor().getState().setUi({ toast: null });
+
+  beforeAll(() => {
+    P.setRegistryClient(registryClient(gated));
+  });
+
+  it('a project made elsewhere, not yet heard of, is found by one list read and opens', async () => {
+    const fresh = await made('Just made');
+    expect(P.projects.getState().items.some((p) => p.id === fresh)).toBe(false);
+    const before = lists;
+    expect(await P.listed(fresh)).toBe(true);
+    expect(lists - before).toBe(1);
+    expect(await P.openProject(fresh)).toBe(true);
+    expect(P.projects.getState().current).toBe(fresh);
+    // a known id is answered from memory: no read
+    expect(await P.listed(fresh)).toBe(true);
+    expect(lists - before).toBe(1);
+  });
+
+  it('an id nobody made: one read, then no; the open project stays', async () => {
+    const open = P.projects.getState().current;
+    const before = lists;
+    expect(await P.listed('nobody-made-this')).toBe(false);
+    expect(lists - before).toBe(1);
+    expect(P.projects.getState().current).toBe(open);
+  });
+
+  it('a list read already out (a change heard) is joined, not doubled', async () => {
+    const fresh = await made('Heard while held');
+    hold();
+    const before = lists;
+    await deliver();
+    await expect.poll(() => lists - before).toBe(1);
+    const answer = P.listed(fresh);
+    release();
+    expect(await answer).toBe(true);
+    expect(lists - before).toBe(1);
+  });
+
+  it('the link stays as asked while the list is read, then opens the project at the route asked', async () => {
+    clearToast();
+    const fresh = await made('Linked');
+    const asked = href({ screen: 'versions' }, fresh);
+    const { project, route } = parseLocation(asked);
+    if (project === null) throw new Error('no project in the link');
+    const at = hashAt(asked);
+    hold();
+    const done = followUnknown(asked, project, route, at);
+    await expect.poll(() => held?.length).toBe(1);
+    expect(toast()).toBe('');
+    expect(at.rewrites).toEqual([]);
+    release();
+    await done;
+    expect(P.projects.getState().current).toBe(fresh);
+    expect(editor().getState().route).toEqual(route);
+    expect(at.now).toBe(asked);
+    expect(toast()).toBe('');
+  });
+
+  it('when the person goes elsewhere before the list answers, nothing opens', async () => {
+    const open = P.projects.getState().current;
+    const fresh = await made('Left behind');
+    const asked = href({ screen: 'home' }, fresh);
+    const at = hashAt(asked);
+    hold();
+    const done = followUnknown(asked, fresh, { screen: 'home' }, at);
+    await expect.poll(() => held?.length).toBe(1);
+    at.now = href({ screen: 'runs' }, open);
+    release();
+    await done;
+    expect(P.projects.getState().current).toBe(open);
+    expect(at.rewrites).toEqual([]);
+  });
+
+  it('a project that really is not there: said, and the hash becomes the open project', async () => {
+    clearToast();
+    const open = P.projects.getState().current;
+    const asked = href({ screen: 'home' }, 'nobody-made-this');
+    const at = hashAt(asked);
+    await followUnknown(asked, 'nobody-made-this', { screen: 'home' }, at);
+    expect(toast()).toBe(`No project "nobody-made-this" here: showing ${open}.`);
+    expect(P.projects.getState().current).toBe(open);
+    expect(parseLocation(at.now).project).toBe(open);
+  });
+
+  it('a list that could not be read is said with its reason, the link is kept, and Try again opens it', async () => {
+    clearToast();
+    const open = P.projects.getState().current;
+    const fresh = await made('Read failed');
+    const asked = href({ screen: 'home' }, fresh);
+    const at = hashAt(asked);
+    r.down(true);
+    try {
+      await followUnknown(asked, fresh, { screen: 'home' }, at);
+    } finally {
+      r.down(false);
+    }
+    expect(toast()).toContain('The project list could not be read');
+    expect(toast()).toContain("can't be reached");
+    expect(toast()).not.toContain('No project');
+    expect(at.rewrites).toEqual([]);
+    expect(P.projects.getState().current).toBe(open);
+    editor().getState().ui.toast?.action?.run();
+    await expect.poll(() => P.projects.getState().current).toBe(fresh);
+    expect(at.now).toBe(asked);
   });
 });

@@ -109,4 +109,36 @@ describe('the machine room (ADR-0061)', () => {
     held(room.take(ask('r1/b', { cap: 2, stepCap: 1 }, 'build')));
     expect(room.load()).toEqual({ busy: 3, waiting: 4 });
   });
+
+  it('a cap on a copies step counts copies (ADR-0061 amendment 1): open in the fold ∪ given a slot here; a copy counted goes on; every cap binds', () => {
+    const { room } = roomOf({ slots: 10 });
+    const cc = (copy: string, open: string[] = [], at = 2, key = 'main.each', name = 'Slice') => ({ key, name, at, copy, open });
+    // one pass of first asks, none started in the fold yet: the room's own count lets 2 copies in
+    const a = held(room.take(ask('r1/a', { copyCaps: [cc('main/each#1')] }, 'slice.plan')));
+    held(room.take(ask('r1/b', { copyCaps: [cc('main/each#2')] }, 'slice.plan')));
+    expect(room.take(ask('r1/c', { copyCaps: [cc('main/each#3')] }, 'slice.plan'))).toEqual({ wait: 'Waiting: Slice runs at most 2 copies at once' });
+    // a copy already counted takes another turn; another run's copies are its own
+    held(room.take(ask('r1/d', { copyCaps: [cc('main/each#1')] }, 'slice.test')));
+    held(room.take(ask('r2/e', { copyCaps: [cc('main/each#1')] }, 'slice.plan')));
+    // copy 1 is between turns: the fold shows it open, so copy 3 still waits (busy ∪ open)
+    a.release();
+    expect(room.take(ask('r1/c', { copyCaps: [cc('main/each#3', ['main/each#1', 'main/each#2'])] }, 'slice.plan'))).toEqual({ wait: 'Waiting: Slice runs at most 2 copies at once' });
+    // copy 1 ended in the fold, but its turn d still holds a slot here: it still counts. With copy 2 counted only, copy 3 goes
+    expect(room.take(ask('r1/c', { copyCaps: [cc('main/each#3', ['main/each#2'])] }, 'slice.plan'))).toEqual({ wait: 'Waiting: Slice runs at most 2 copies at once' });
+    room.drop('r1/c');
+    const { room: r2 } = roomOf({ slots: 10 });
+    held(r2.take(ask('r1/x', { copyCaps: [cc('main/each#2', ['main/each#2'])] }, 'slice.plan')));
+    held(r2.take(ask('r1/c', { copyCaps: [cc('main/each#3', ['main/each#2'])] }, 'slice.plan')));
+    // a cap of 1 names one copy
+    expect(r2.take(ask('r1/y', { copyCaps: [cc('main/each#4', ['main/each#2'], 1)] }, 'slice.plan'))).toEqual({ wait: 'Waiting: Slice runs at most 1 copy at once' });
+    // nested: copies of an inner step inside capped copies; both caps bind, and an item cap too
+    const { room: r3 } = roomOf({ slots: 10 });
+    const outer = (copy: string) => cc(copy, ['main/each#1'], 1);
+    const inner = (copy: string) => cc(copy, ['main/each#1/part#1'], 1, 'slice.part', 'Part');
+    held(r3.take(ask('r1/p', { copyCaps: [outer('main/each#1'), inner('main/each#1/part#1')], stepCap: 2 }, 'part.go')));
+    expect(r3.take(ask('r1/q', { copyCaps: [outer('main/each#1'), inner('main/each#1/part#2')], stepCap: 2 }, 'part.go'))).toEqual({ wait: 'Waiting: Part runs at most 1 copy at once' });
+    expect(r3.take(ask('r1/s', { copyCaps: [outer('main/each#2'), inner('main/each#2/part#1')], stepCap: 2 }, 'part.go'))).toEqual({ wait: 'Waiting: Slice runs at most 1 copy at once' });
+    held(r3.take(ask('r1/t', { copyCaps: [outer('main/each#1'), inner('main/each#1/part#1')], stepCap: 2 }, 'part.go')));
+    expect(r3.take(ask('r1/u', { copyCaps: [outer('main/each#1'), inner('main/each#1/part#1')], stepCap: 2 }, 'part.go'))).toEqual({ wait: 'Waiting: this step runs at most 2 at once' });
+  });
 });

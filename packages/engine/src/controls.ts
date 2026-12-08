@@ -6,8 +6,8 @@
  * Pure: the same state and change always give the same answer, so the command, its tests and
  * any reader agree on what a run accepts.
  */
-import type { ControlChange, InstanceId, RunPlanContract, ServiceError } from '@flowbench/contracts';
-import { opened, openerOf, parseInst, within } from './ids.js';
+import type { ControlChange, InstanceId, RunPlanContract, RunPriority, ScopeId, ServiceError } from '@flowbench/contracts';
+import { opened, openerOf, parseInst, scopeChain, within } from './ids.js';
 import { TERMINAL, planStep, sameControl, standing, type ControlSet, type RunState } from './state.js';
 
 /** A step of the plan that runs at most `max` items or copies at once: what a cap may narrow. */
@@ -154,4 +154,80 @@ export function undoOf(s: RunState, seq: number): ControlVerdict {
 export function heldAt(s: RunState, id: InstanceId): boolean {
   for (const h of s.controls.held) if (within(id, h)) return true;
   return false;
+}
+
+/**
+ * The key an instance's turns and scripts are counted under at the machine's room: its own step
+ * (`<workflow id>.<step id>`), the same key a step cap names (`stepCaps`). Its own id when its
+ * scope is unknown, so a key is always there.
+ */
+export function capKeyOf(s: RunState, id: InstanceId): string {
+  return stepKeyOf(s, id) ?? id;
+}
+
+/**
+ * ADR-0061 amendment 1: a cap on a copies step counts its copies. One entry per capped copies step
+ * above an instance: the step's key and name, its cap, the copy the instance lies in (its scope),
+ * and the copies of that step open now.
+ */
+export interface CopyCap {
+  /** The copies step's key, `<workflow id>.<step id>`, as its cap names it. */
+  key: string;
+  /** The step's name, for the wait reason. */
+  name: string;
+  /** At most this many of its copies open at once. */
+  at: number;
+  /** The copy the ask lies in (its scope id). */
+  copy: string;
+  /** The copies of this step the run's fold shows open (each a scope id). */
+  open: string[];
+}
+
+/** The copies step a scope is one copy of, or undefined when the scope is not a copy (the root, a block run in place). */
+function copyStepOf(s: RunState, scope: ScopeId): { key: string; name: string } | undefined {
+  const op = openerOf(scope);
+  if (op === undefined || parseInst(op).n === undefined) return undefined;
+  const st = planStep(s, op);
+  const key = stepKeyOf(s, op);
+  return st?.kind === 'workflow' && st.copies && key !== undefined ? { key, name: st.name } : undefined;
+}
+
+/**
+ * The open copies of each copies step, by its key (ADR-0061 amendment 1). A copy is open from its
+ * first started turn or script until its scope ends; a halt that leaves it with nothing at work
+ * closes it (it holds no worker), and its next start after the person's Retry or Resume opens it
+ * again like any new copy's (`RunState.copiesOpen`).
+ */
+export function openCopies(s: RunState): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const id of s.copiesOpen) {
+    const c = s.scopes.has(id) ? copyStepOf(s, id) : undefined;
+    if (c === undefined) continue;
+    out.set(c.key, [...(out.get(c.key) ?? []), id]);
+  }
+  return out;
+}
+
+/** Every capped copies step above an instance, nearest last: each binds (nothing is summed or shadowed). */
+export function copyCapsOf(s: RunState, id: InstanceId, open: ReadonlyMap<string, string[]>): CopyCap[] {
+  const out: CopyCap[] = [];
+  for (const scope of scopeChain(parseInst(id).scope)) {
+    const c = copyStepOf(s, scope);
+    const at = c !== undefined ? s.controls.stepCaps.get(c.key) : undefined;
+    if (c === undefined || at === undefined) continue;
+    out.push({ key: c.key, name: c.name, at, copy: scope, open: open.get(c.key) ?? [] });
+  }
+  return out;
+}
+
+/** A run's priority as the machine's room orders waiting asks: higher first; normal is the room's default, 0 (assumption E25). */
+export function priorityRank(p: RunPriority): number {
+  switch (p) {
+    case 'high':
+      return 1;
+    case 'normal':
+      return 0;
+    case 'low':
+      return -1;
+  }
 }

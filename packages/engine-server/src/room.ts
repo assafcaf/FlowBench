@@ -12,9 +12,10 @@
  *
  * A run's own controls (ADR-0060: its cap, a step's cap, paused, a held copy, its priority) come
  * with each ask (`StepAsk.controls`, from the run's fold) and are decided here and nowhere else:
- * effective = min(fan-out, cap, step cap, free slots). A held copy or a paused run waits and holds
- * nobody else back; waiting asks go by priority (higher first), then by first ask. With no controls
- * every run is uncapped and of one priority: first come, first served.
+ * effective = min(fan-out, cap, step cap, copies caps, free slots). A cap on a copies step counts
+ * open copies, and every capped copies step above the ask binds (ADR-0061 amendment 1). A held copy
+ * or a paused run waits and holds nobody else back; waiting asks go by priority (higher first), then
+ * by first ask. With no controls every run is uncapped and of one priority: first come, first served.
  */
 import { availableParallelism, freemem, totalmem } from 'node:os';
 import type { Admission, StepAsk } from '@flowbench/engine';
@@ -149,6 +150,14 @@ export class MachineRoom implements Admission {
     const mine = [...this.busy.values()].filter((b) => b.run === ask.run);
     if (c.cap !== undefined && mine.length >= c.cap) return `Waiting: this run runs at most ${String(c.cap)} at once`;
     if (c.stepCap !== undefined && mine.filter((b) => b.step === ask.step).length >= c.stepCap) return `Waiting: this step runs at most ${String(c.stepCap)} at once`;
+    // a cap on a copies step counts copies (ADR-0061 amendment 1): those the run's fold shows open,
+    // and those of the run's asks given a slot here (taken before the fold hears they started, so
+    // one pass of asks cannot let a copy too many in). A copy already counted goes on.
+    for (const cc of c.copyCaps ?? []) {
+      const counted = new Set(cc.open);
+      for (const b of mine) for (const o of b.controls.copyCaps ?? []) if (o.key === cc.key) counted.add(o.copy);
+      if (!counted.has(cc.copy) && counted.size >= cc.at) return `Waiting: ${cc.name} runs at most ${String(cc.at)} ${cc.at === 1 ? 'copy' : 'copies'} at once`;
+    }
     return undefined;
   }
 

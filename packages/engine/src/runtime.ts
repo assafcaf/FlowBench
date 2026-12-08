@@ -12,7 +12,7 @@
 import { Abandon, Answer, CommitWork, ContractError, Control, RUN_LAYOUT, Resume, ResumeHalt, Retry, Stop, ENGINE_CONTRACT, Message, Progress, StartRun, check, checkResult, checkRunPlan, checkEvent, type RunLayout, type StartRunInput, type RunPlace, type RunPlanContract, type EffectInput, type EffectResult, type PlanStep, type EngineEvent, type EngineEventBody, type InstanceId, type ServiceError, type Author } from '@flowbench/contracts';
 import { decide, wentBack } from './decide.js';
 import { CheckoutOffBranch, EngineFault, RunFilesOnBranch, must } from './fault.js';
-import { controlOf, undoOf } from './controls.js';
+import { capKeyOf, controlOf, copyCapsOf, heldAt, openCopies, priorityRank, undoOf, type CopyCap } from './controls.js';
 import { parseInst } from './ids.js';
 import { STARTED_KINDS, apply, emptyState, haltActions, inFlight, loopOf, standing, type RunState } from './state.js';
 
@@ -51,15 +51,18 @@ export interface Workers {
  * records why it waits (`EffectWaiting`); nothing is dropped or reordered.
  */
 /**
- * A run's own controls on a step (ADR-0060, read from the run's fold; empty until they are built).
- * The machine's room is the one place that decides starts: effective = min(fan-out, cap, stepCap,
- * free slots), a held copy and a paused run wait, and priority (higher first) orders the waiting.
+ * A run's own controls on a step (ADR-0060, read from the run's fold by `Run.controlsOf`; only what
+ * is set). The machine's room is the one place that decides starts: effective = min(fan-out, cap,
+ * stepCap, copy caps, free slots), a held copy and a paused run wait, and priority (higher first)
+ * orders the waiting.
  */
 export interface StepControls {
   /** At most this many of the run's turns and scripts at once. */
   cap?: number;
-  /** At most this many of this step's copies at once. */
+  /** At most this many of this step's items (`StepAsk.step`) at once. */
   stepCap?: number;
+  /** ADR-0061 amendment 1: each capped copies step the ask lies inside; every one binds. */
+  copyCaps?: CopyCap[];
   /** The run starts nothing new. */
   paused?: boolean;
   /** This copy starts nothing new. */
@@ -68,7 +71,7 @@ export interface StepControls {
   priority?: number;
 }
 
-/** One turn or script asking for room: its ticket (`<run>/<effect>`), its run and step, the run's controls on it. */
+/** One turn or script asking for room: its ticket (`<run>/<effect>`), its run and step (`<workflow>.<step>`, as a step cap names it; a run-level effect's own id), the run's controls on it. */
 export interface StepAsk {
   ticket: string;
   run: string;
@@ -400,6 +403,8 @@ export class Run {
       if (!v.ok) return refuse(v.code, v.why);
       await this.commit([{ type: 'RunControlled', change: v.change, prior: standing(this.state.controls, v.change), ...(cmd.by ? { by: cmd.by } : {}), ...(c.via !== undefined ? { via: c.via } : {}), ...(v.undoes !== undefined ? { undoes: v.undoes } : {}), ...(c.key !== undefined ? { key: c.key } : {}) }]);
       await this.pumpNow();
+      // this run's waiting asks were asked again with the new controls; other runs' look again too (a priority, a freed place)
+      this.o.admission?.changed();
     });
   }
 
@@ -639,12 +644,13 @@ export class Run {
     if (adm === undefined) return { ready: go, waits: [] };
     const ready: ReturnType<typeof inFlight> = [];
     const waits: Array<{ id: string; why: string }> = [];
+    const open = this.state.controls.stepCaps.size > 0 ? openCopies(this.state) : new Map<string, string[]>();
     for (const ef of go) {
       if (!STARTED_KINDS.has(ef.input.kind)) {
         ready.push(ef);
         continue;
       }
-      const t = adm.take({ ticket: this.ticket(ef.id), run: this.runId, step: ef.inst === undefined ? ef.id : parseInst(ef.inst).step, controls: this.controlsOf(ef) });
+      const t = adm.take({ ticket: this.ticket(ef.id), run: this.runId, step: ef.inst === undefined ? ef.id : capKeyOf(this.state, ef.inst), controls: this.controlsOf(ef, open) });
       if ('wait' in t) {
         waits.push({ id: ef.id, why: t.wait });
         continue;
@@ -680,10 +686,23 @@ export class Run {
 
   /**
    * ADR-0060: the run's controls on this effect, from the run's fold (`controls`: cap, stepCaps,
-   * paused, held, priority). The one place the engine reads them for starts; none yet.
+   * paused, held, priority), only what is set. The one place the engine reads them for starts; the
+   * machine's room decides with them. `open` is the run's open copies by copies step (`openCopies`).
    */
-  private controlsOf(_ef: ReturnType<typeof inFlight>[number]): StepControls {
-    return {};
+  private controlsOf(ef: ReturnType<typeof inFlight>[number], open: ReadonlyMap<string, string[]>): StepControls {
+    const k = this.state.controls;
+    const out: StepControls = {};
+    if (k.cap !== undefined) out.cap = k.cap;
+    if (k.paused) out.paused = true;
+    const rank = priorityRank(k.priority);
+    if (rank !== 0) out.priority = rank;
+    if (ef.inst === undefined) return out;
+    if (heldAt(this.state, ef.inst)) out.held = true;
+    const stepCap = k.stepCaps.get(capKeyOf(this.state, ef.inst));
+    if (stepCap !== undefined) out.stepCap = stepCap;
+    const copyCaps = copyCapsOf(this.state, ef.inst, open);
+    if (copyCaps.length > 0) out.copyCaps = copyCaps;
+    return out;
   }
 
   private ticket(id: string): string {

@@ -5,7 +5,7 @@ import type { EngineEvent } from '@flowbench/contracts';
 import { SqliteLogStore } from '@flowbench/engine-node';
 import { describe, expect, it } from 'vitest';
 import { RunHost, type HostOptions } from '../src/index.js';
-import { TestClock, command, engine, placeOf, settled, sh, startBody, tmp } from './support.js';
+import { TestClock, command, engine, placeOf, settled, sh, startBody, tmp, untilStopped } from './support.js';
 
 const BASE = 'a'.repeat(40);
 
@@ -13,7 +13,7 @@ function host(store: SqliteLogStore, clear: HostOptions['clear'], clock = new Te
   return new RunHost({
     folderOf: (runId) => `/data/places/${runId}`,
     store,
-    workers: () => ({ perform: () => new Promise<never>(() => undefined) }),
+    workers: () => untilStopped(),
     clock,
     leaseMs: 30_000,
     report: () => undefined,

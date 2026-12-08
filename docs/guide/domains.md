@@ -55,6 +55,7 @@ Runs a published version on a repository. Each run is an append-only event log. 
 - After a hard reboot an object can be an empty file that is still *there*: `cat-file -e` and a fetch both take it as present. Read the object itself (`cat-file commit`, `ls-tree`, `rev-list --verify-objects`), and read git's `error:` lines too: up to 2.43 `rev-list --verify-objects` can report a broken object and exit 0 (ADR-0062).
 - `packages/engine` is pure (no fs, no clock). Side effects belong in `engine-node`.
 - Windows: a named pipe drops an answer on a half-closed connection, so answer on the newline. Closing an agent waits for its process to exit (EPERM otherwise).
+- Shutdown waits for its workers (`Run.shutdown`, ES3, E27): a worker told to stop does nothing more in the checkout, and a stopped turn settles once its agent has exited. A new follow-up after a worker's work checks `ctx.signal` first (FLOW-135).
 
 ## Compiler and harness (FLOW-31)
 

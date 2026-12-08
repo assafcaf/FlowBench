@@ -450,6 +450,7 @@
         "builtins": [
           "node:child_process",
           "node:crypto",
+          "node:diagnostics_channel",
           "node:fs",
           "node:http",
           "node:net",

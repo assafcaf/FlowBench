@@ -1,4 +1,5 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
+import { subscribe, unsubscribe } from 'node:diagnostics_channel';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
@@ -41,6 +42,12 @@ const envOf = (name: string): Record<string, string> => ({
 describe('FlowBench on one machine (startApp)', { timeout: 120_000 }, () => {
   it('APP1–3: starts the Registry, engine, Assistant, Gateway and web app; the web door is signed in as the person; close stops them all', async () => {
     const lines: string[] = [];
+    // every child the stack starts (git, the agent, scripts, the web server), as Node creates it
+    const children: ChildProcess[] = [];
+    const spawned = (m: unknown): void => {
+      children.push((m as { process: ChildProcess }).process);
+    };
+    subscribe('child_process', spawned);
     const app = await startApp(envOf('one'), { report: (w) => lines.push(w) });
     try {
       expect(app.person).toBe('me');
@@ -101,7 +108,12 @@ describe('FlowBench on one machine (startApp)', { timeout: 120_000 }, () => {
       expect(statSync(join(TMP, 'one', 'gateway', 'assistant.token')).mode & closed).toBe(0);
     } finally {
       await app.close();
+      unsubscribe('child_process', spawned);
     }
+    // FLOW-135: when close resolves, every child the stack started has exited, so none holds a
+    // folder of the stack (on Windows a live process keeps its working folder, and removing it is EPERM)
+    expect(children.length).toBeGreaterThan(0);
+    expect(children.filter((c) => c.pid !== undefined && c.exitCode === null && c.signalCode === null).map((c) => c.spawnargs.join(' '))).toEqual([]);
     await expect(fetch(`${app.urls.gateway}/livez`)).rejects.toThrow();
     await expect(fetch(app.urls.web)).rejects.toThrow();
     // a second start keeps the engine's token and works again
@@ -109,6 +121,40 @@ describe('FlowBench on one machine (startApp)', { timeout: 120_000 }, () => {
     const again = await startApp({ ...envOf('one'), FLOWBENCH_GATEWAY_HOST: '127.0.0.1', FLOWBENCH_READ_DIRS: [SHOP, ''].join(delimiter) }, { definitions, report: () => undefined });
     expect(readFileSync(join(TMP, 'one', 'gateway', 'assistant', 'editor.md'), 'utf8')).toContain(`Files in ${SHOP}, and files`);
     await again.close();
+  });
+
+  it('close resolves only once every child the stack started has exited, an agent mid-turn too (FLOW-135, ES3)', async () => {
+    // an agent that works until it is told to stop: close finds its turn in flight
+    const script = join(TMP, 'hang.json');
+    writeFileSync(script, JSON.stringify({ default: [{ hang: true }] }));
+    const children: ChildProcess[] = [];
+    const spawned = (m: unknown): void => {
+      children.push((m as { process: ChildProcess }).process);
+    };
+    subscribe('child_process', spawned);
+    const app = await startApp({ ...envOf('hang'), FLOWBENCH_ENGINE_AGENT: JSON.stringify({ command: process.execPath, args: [MOCK, script], env: {} }) }, { report: () => undefined });
+    try {
+      const web = { 'flowbench-client': 'web', 'content-type': 'application/json' };
+      const made = await fetch(`${app.urls.web}/__flowbench/gateway/v1/registry`, { method: 'POST', headers: { ...web, 'idempotency-key': 'k-create' }, body: JSON.stringify({ type: 'project.create', v: 1, body: { project: 'mini', name: 'Mini', doc: mini, note: '' } }) });
+      expect(made.status).toBe(200);
+      const started = await fetch(`${app.urls.web}/__flowbench/gateway/v1/runs`, { method: 'POST', headers: { ...web, 'idempotency-key': 'k-start' }, body: JSON.stringify({ project: 'mini', version: 1, place: { repo: 'shop', base: git('rev-parse', 'HEAD'), branch: 'flowbench/run-hang' }, inputs: { request: 'A note about tea.' }, params: {} }) });
+      expect(started.status).toBe(200);
+      const { runId } = (await started.json()) as { runId: string };
+      // the turn is under way: its agent has opened its session
+      let working = false;
+      for (let i = 0; i < 3000 && !working; i++) {
+        const page = (await (await fetch(`${app.urls.web}/__flowbench/gateway/v1/runs/${runId}/events?after=0`, { headers: web })).json()) as { events: Array<{ type: string; progress?: { kind?: string } }> };
+        working = page.events.some((e) => e.type === 'EffectProgress' && e.progress?.kind === 'session');
+        if (!working) await new Promise((r) => setImmediate(r));
+      }
+      expect(working).toBe(true);
+    } finally {
+      await app.close();
+      unsubscribe('child_process', spawned);
+    }
+    const agents = children.filter((c) => c.spawnargs.includes(MOCK));
+    expect(agents.length).toBeGreaterThan(0);
+    expect(children.filter((c) => c.pid !== undefined && c.exitCode === null && c.signalCode === null).map((c) => c.spawnargs.join(' '))).toEqual([]);
   });
 
   it('a run review is told to read only and to leave the workflow to the person; its file is there', () => {

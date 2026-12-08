@@ -40,7 +40,7 @@ All: **id** (slug, unique in the workflow), **kind**, **name**, description, inp
 | kind | Is | Own fields | Ports |
 |---|---|---|---|
 | trigger | where a flow starts; manual = a slash command people run (any workflow; the main one must be), called = only as a block | **on** (manual, called, schedule, event), command, argumentHint | outputs only |
-| agent | Agent step: a Library agent doing a task | **agent, task**, doneWhen [{text, judgedBy}], limits, canAskHuman, peers, rules, skills, needs (`["tracker"]`: a kind of tool each repo picks a plugin for; keep the task vendor-neutral) | authored |
+| agent | Agent step: a Library agent doing a task | **agent, task**, doneWhen [{text, judgedBy}], limits, canAskHuman, peers, rules, skills, needs (`["tracker"]`: a kind of tool each repo picks a plugin for; keep the task vendor-neutral), session (`"keep"`: a try a loop sends back goes on in its last session; default `"fresh"`; not for a worktree agent) | authored |
 | script | runs a Library script, no session | **script**, args (`{{in.p}}` `{{out.p}}`), writes, timeoutSeconds | authored |
 | check | Script · pass/fail: exit 0 → `pass`, else `fail` | **script**, args, timeoutSeconds | fixed: `in` → `pass` (same type), `fail` (`report` if the Library has it) |
 | gate | a human decision in the session | **question**, decisions (default approve, reject), approvers | inputs authored; each decision is an output |

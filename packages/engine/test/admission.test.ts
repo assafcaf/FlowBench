@@ -427,6 +427,56 @@ describe("a step's next turn waits for its own last worker to let go (FLOW-129)"
     expect(waits(h.run.events)).toEqual([]);
   });
 
+  it('a loop reset of a step that keeps its session, while its last turn is still stopping: the kept try waits for it, then goes on in the same session (ADR-0063)', async () => {
+    type Turn = Extract<EffectInput, { kind: 'turn' }>;
+    const turns: Array<{ i: Turn; end: () => void }> = [];
+    let goC = (): void => undefined;
+    const cHeld = new Promise<void>((r) => (goC = r));
+    let cTries = 0;
+    let aChecks = 0;
+    const workers = {
+      perform: async (i: EffectInput): Promise<EffectResult> => {
+        if (i.kind === 'turn') {
+          await new Promise<void>((r) => turns.push({ i, end: r }));
+          return { kind: 'turn', stopReason: 'end_turn', last: 'Done.', session: i.session ?? `s-${i.inst}`, hashes: Object.fromEntries(i.outputs.map((p) => [p, '1'])) };
+        }
+        // c fails once, when the test lets it; a's own check fails its first turn once
+        if (i.kind === 'script') {
+          if ((cTries += 1) === 1) await cHeld;
+          return { kind: 'script', passed: cTries > 1, output: 'c failed' };
+        }
+        if (i.kind === 'check') return { kind: 'check', passed: (aChecks += 1) > 1, output: 'fix it' };
+        return plainResult(i);
+      },
+    };
+    const run = new Run('r1', { log: new MemLog(), workers, admission: room(4).adm, now: clock(), onError: (_r, e) => reported.push(e) });
+    await run.open();
+    const a = agent('a', { session: 'keep', brief: { text: 'Do a.', outputs: ['out/a.md'], checks: [{ name: 'lint', script: 'lint', args: [] }], params: [] } });
+    const c: PlanStep = { id: 'c', key: 'main.c', name: 'Check', kind: 'check', script: 'c.sh', args: [], tries: [], pass: { go: { skip: [] } }, fail: { loop: { key: 'main.back', max: 1, resets: ['main.a', 'main.c'], to: 'a', exhausted: 'halt' } } };
+    await run.start({ ...one, plan: planOf([a, c], [['a', 'c']]) });
+    // a's first turn ends with its session; its check fails, so its second turn goes on in that session
+    await until(() => turns.length === 1);
+    turns[0]?.end();
+    await until(() => turns.length === 2);
+    expect([turns[1]?.i.fresh, turns[1]?.i.session, turns[1]?.i.keep]).toEqual([false, 's-main:a', undefined]);
+    // c fails while that turn works: the loop resets a, whose worker is told to stop and has not let go
+    goC();
+    await until(() => run.state.loops.get('main|main.back') === 1 && now(run, 'main:a')?.input.kind === 'snapshot');
+    for (let i = 0; i < 3; i++) await run.pump();
+    // the kept try starts with a read of its outputs, which waits, unsaid, for the old turn to let go; it holds the session it goes on in
+    expect(run.state.insts.get('main:a')?.session).toBe('s-main:a');
+    expect(now(run, 'main:a')?.started).toBeUndefined();
+    expect(turns).toHaveLength(2);
+    // the old worker lets go: the kept try starts once, in the same session
+    turns[1]?.end();
+    await until(() => turns.length === 3);
+    expect([turns[2]?.i.fresh, turns[2]?.i.session, turns[2]?.i.keep]).toEqual([false, 's-main:a', true]);
+    turns[2]?.end();
+    await until(() => run.state.ended !== undefined);
+    expect(run.state.ended?.result).toBe('success');
+    expect(turns).toHaveLength(3);
+  });
+
   it('a jump that skips a step at work and enters it again: its new turn waits for the old one', async () => {
     const h = held(room(4).adm, { checks: [false, false] });
     await h.run.open();

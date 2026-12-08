@@ -18,8 +18,9 @@ describe('fixtures', () => {
   // path, and a path naming a variable the engine never fills ({copy}).
   const EXTRA: Record<string, number> = { C26: 2, F13: 2 };
 
-  // M1–M6 judge a version against a machine's readiness, an input no file carries: test/validate/machine.test.ts
-  const FILE_RULES = Object.values(RULES).filter((r) => !r.id.startsWith('M'));
+  // M1–M6 judge a version against a machine's readiness, an input no file carries: test/validate/machine.test.ts.
+  // T11 judges a harness that cannot continue a session, and every harness can today: test/validate/session.test.ts
+  const FILE_RULES = Object.values(RULES).filter((r) => !r.id.startsWith('M') && r.id !== 'T11');
 
   it('every rule in the catalogue a file alone can break has its fixtures (one, C26 and F13 two), at its level', () => {
     const fixtures = invalidFixtures();

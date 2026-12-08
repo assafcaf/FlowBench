@@ -188,6 +188,22 @@ const cases: Case[] = [
   { file: 'c22-gate-decision-unwired', make: (f) => void (wf(f).connections = wf(f).connections.filter((c) => c.id !== 'c4')) },
   { file: 'c21-fanout-on-handoff', make: (f) => void (conn(f, 'c1').fanOut = 2) },
   {
+    file: 'f35-kept-session-in-worktree',
+    make: (f) => {
+      agent(f, 'plan').session = 'keep';
+      must(f.library.agents[0], 'f.library.agents[0]').workspace = 'worktree';
+    },
+  },
+  {
+    file: 'f36-kept-session-no-loop',
+    warning: true,
+    make: (f) => {
+      agent(f, 'plan').session = 'keep';
+      // the loop goes back to the gate itself, never over Plan
+      conn(f, 'c4').to = { step: 'approve', port: 'plan' };
+    },
+  },
+  {
     file: 'f9-foreach-unknown-output',
     make: (f) => {
       const c = conn(f, 'c1');

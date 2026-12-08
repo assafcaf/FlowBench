@@ -302,6 +302,18 @@ export const execExit: Exec = (l, deadlineMs, signal) =>
   });
 
 /**
+ * ADR-0063: a step that keeps its session between a loop's tries, whose agent could not continue
+ * that session. The turn fails with this, and its step halts once with Retry (from its brief); a new
+ * session is never started in its place, which would change what the workflow says.
+ */
+export class SessionNotContinued extends Error {
+  constructor(step: string, reason: string) {
+    super(`${step} could not continue its earlier session: ${reason}. Its block keeps its session between tries, so it does not start a new one on its own. Retry starts it again from its brief.`);
+    this.name = 'SessionNotContinued';
+  }
+}
+
+/**
  * A turn's failure in people's words: an agent that says it needs a sign-in (ACP `authRequired`)
  * names how to give it, from the sign-in methods it announced when it did (`signInHelp`).
  */
@@ -416,6 +428,8 @@ async function turn(o: AcpRunnerOptions, cmd: AgentCommand, connect: Connect, c:
 
     let options: unknown;
     let prompt = text;
+    /** Why the agent could not continue the session it was given. */
+    let lost: string | undefined;
     if (c.session !== undefined) {
       try {
         if (caps.sessionCapabilities?.resume) {
@@ -432,10 +446,13 @@ async function turn(o: AcpRunnerOptions, cmd: AgentCommand, connect: Connect, c:
       } catch (e) {
         if (isStopped()) throw e;
         sessionId = undefined;
-        c.ctx.progress({ kind: 'notice', text: `The agent could not continue its session (${message(e)}), so it starts a new one from its brief.` });
+        lost = message(e);
+        // ADR-0063: a step that keeps its session never starts a new one in its place (below)
+        if (c.keep !== true) c.ctx.progress({ kind: 'notice', text: `The agent could not continue its session (${lost}), so it starts a new one from its brief.` });
       } finally {
         replaying = false;
       }
+      if (sessionId === undefined && c.keep === true) throw new SessionNotContinued(c.step, lost ?? `the ${harness} agent offers no way to continue a session`);
       // a session that could not go on: a new one gets the brief and then what it is told (TurnCall)
       if (sessionId === undefined) prompt = `${brief}\n\n${text}`;
     }

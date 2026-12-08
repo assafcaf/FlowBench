@@ -344,6 +344,11 @@ export const EffectInput = z.discriminatedUnion('kind', [
     prompt: str,
     say: str.optional(),
     session: nonEmpty.optional(),
+    /**
+     * ADR-0063: the step keeps its session between a loop's tries, so `session` must be continued:
+     * a worker that cannot fails the turn, never starts a new session in its place.
+     */
+    keep: z.literal(true).optional(),
     item: str.optional(),
     needs: z.array(Need).optional(),
     /** The servers bound to the needs, from RunStarted: the worker gives the agent exactly these. */

@@ -157,10 +157,15 @@ describe('an agent turn', () => {
     expect(await runTurn(ws, runner, { ...turn, fresh: false, session: 's1', say: 'Fix it.' }, ctx())).toMatchObject({ error: 'e' });
     await runTurn(ws, runner, { ...turn, fresh: false, session: 's1' }, ctx());
     await runTurn(ws, runner, { ...turn, fresh: true, session: 's1', say: 'x' }, ctx());
-    expect(calls.map((c) => [c.session, c.text])).toEqual([
-      ['s1', 'Fix it.'],
-      [undefined, calls[1]?.brief],
-      [undefined, calls[2]?.brief],
+    // ADR-0063: a kept session reaches the runner as one it must continue, and only when it goes on in one
+    await runTurn(ws, runner, { ...turn, fresh: false, session: 's1', say: 'Try 2.', keep: true }, ctx());
+    await runTurn(ws, runner, { ...turn, fresh: true, keep: true }, ctx());
+    expect(calls.map((c) => [c.session, c.text, c.keep])).toEqual([
+      ['s1', 'Fix it.', undefined],
+      [undefined, calls[1]?.brief, undefined],
+      [undefined, calls[2]?.brief, undefined],
+      ['s1', 'Try 2.', true],
+      [undefined, calls[4]?.brief, undefined],
     ]);
   });
 

@@ -1,0 +1,1 @@
+ADR-0063 (FLOW-65): a `perform` of a `turn` effect may carry `keep: true`: the worker continues `session` or fails the turn naming why; it never starts a new session in its place. A turn without it may still start afresh with a notice, as before.

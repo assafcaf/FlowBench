@@ -220,13 +220,16 @@ export function checkRun(input: OracleInput): OracleReport {
         if (!inst) break;
         const a = e.attempt;
         const before = attempts.get(inst);
+        const lic = new Set([...(licence.get(inst) ?? []), ...(licence.get(ownerId(inst)) ?? [])]);
         if (before !== undefined && a > before) {
-          const lic = new Set([...(licence.get(inst) ?? []), ...(licence.get(ownerId(inst)) ?? [])]);
           if (!lic.has('loop') && !lic.has('retry')) bad('no-invention', seq, `${inst} started try ${a} with no loop or Retry sending it back`);
         }
         if (before !== undefined && a < before) bad('honest-status', seq, `${inst} try went back from ${before} to ${a}`);
         attempts.set(inst, a);
         licence.delete(inst);
+        // ADR-0063: a step that keeps its session goes on in it on the try a loop sent back, told what the loop carries
+        const kept = stepOf(inst);
+        if (lic.has('loop') && kept?.kind === 'agent' && kept.session === 'keep') grant(inst, 'loop');
         setStatus(inst, 'ready', seq, ['pending', 'ready', 'done', 'skipped']);
         // order (I5): every earlier stage of its scope is done or skipped, unless a jump sent the run here
         const p = parseInstId(inst);

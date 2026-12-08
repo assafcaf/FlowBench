@@ -1025,6 +1025,13 @@
                           }
                         ]
                       }
+                    },
+                    "session": {
+                      "type": "string",
+                      "enum": [
+                        "fresh",
+                        "keep"
+                      ]
                     }
                   },
                   "required": [

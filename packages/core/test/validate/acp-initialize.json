@@ -1,0 +1,54 @@
+{
+  "recorded": "2026-12-08: the initialize answer of each pinned ACP agent (docker/agents/package.json, packages/studio/package.json), its agentInfo and session capabilities as sent",
+  "harnesses": {
+    "claude": {
+      "agentInfo": {
+        "name": "@agentclientprotocol/claude-agent-acp",
+        "title": "Claude Agent",
+        "version": "0.113.0"
+      },
+      "loadSession": true,
+      "sessionCapabilities": {
+        "additionalDirectories": {},
+        "close": {},
+        "delete": {},
+        "fork": {},
+        "list": {},
+        "options": {},
+        "resume": {},
+        "status": {},
+        "systemPrompt": {
+          "mode": {
+            "override": {}
+          }
+        },
+        "title": {}
+      }
+    },
+    "codex": {
+      "agentInfo": {
+        "name": "codex-acp",
+        "title": "Codex",
+        "version": "0.16.0"
+      },
+      "loadSession": true,
+      "sessionCapabilities": {
+        "list": {},
+        "resume": {},
+        "close": {}
+      }
+    },
+    "pi": {
+      "agentInfo": {
+        "name": "pi-acp",
+        "title": "pi ACP adapter",
+        "version": "0.0.35"
+      },
+      "loadSession": true,
+      "sessionCapabilities": {
+        "list": {},
+        "delete": {}
+      }
+    }
+  }
+}

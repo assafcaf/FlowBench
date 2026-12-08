@@ -487,17 +487,23 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
   // the person's note from a halt (ADR-0051; a 1.0 log's Retry kept it on the step itself)
   const note = st.note ?? s.notes.get(st.id);
   if (!t || st.say !== undefined || note !== undefined) {
-    const say = st.say ?? st.note;
     const item = line ?? sc.copy?.line;
     const session = st.session;
-    // a session goes on only when there is one and words to tell it; else a fresh one starts from the brief
-    const fresh = session === undefined || say === undefined;
-    const feedback = fresh ? (s.feedback.get(instId(sc.id, p.id)) ?? '') : '';
     // a try a loop sent back is told what the plan says it is told (engine/1.11), nothing of the engine's
     const sent = s.sentBack.get(st.id) ?? s.sentBack.get(instId(sc.id, p.id));
-    const told = fresh && sent !== undefined ? p.brief.again?.[sent.loop] : undefined;
+    const told = sent !== undefined ? p.brief.again?.[sent.loop] : undefined;
     const again = told !== undefined && sent !== undefined ? againText(s, sc, told, outputs, sent.back, st, n, line) : '';
-    const prompt = [b, again, feedback, ...(fresh && note ? [note] : [])].filter(Boolean).join('\n\n');
+    const looped = s.feedback.get(instId(sc.id, p.id)) ?? '';
+    // ADR-0063: a step that keeps its session, sent back by a loop, goes on in its last try's session,
+    // told what a fresh try's prompt would add to its brief; with nothing to tell, it starts afresh (F1)
+    const kept = p.session === 'keep' && session !== undefined && st.turn === undefined && st.say === undefined && st.note === undefined && sent !== undefined;
+    const keptSay = kept ? [again, looped, ...(note ? [note] : [])].filter(Boolean).join('\n\n') : '';
+    const keeps = keptSay !== '';
+    const say = keeps ? keptSay : (st.say ?? st.note);
+    // a session goes on only when there is one and words to tell it; else a fresh one starts from the brief
+    const fresh = session === undefined || say === undefined;
+    const feedback = fresh ? looped : '';
+    const prompt = [b, ...(fresh ? [again] : []), feedback, ...(fresh && note ? [note] : [])].filter(Boolean).join('\n\n');
     const needs = p.needs ?? [];
     const bound = s.bindings.filter((x) => needs.some((nd) => nd.capability === x.capability));
     const servers = turnServers(s, p, bound);
@@ -517,6 +523,7 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
         fresh,
         prompt,
         ...(session !== undefined && say !== undefined ? { say, session } : {}),
+        ...(keeps ? { keep: true as const } : {}),
         ...(item !== undefined ? { item } : {}),
         ...(needs.length ? { needs: needs.map((x) => ({ capability: x.capability, optional: x.optional })) } : {}),
         ...(bound.length ? { bindings: bound } : {}),

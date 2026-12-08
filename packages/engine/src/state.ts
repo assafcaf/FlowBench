@@ -319,6 +319,11 @@ export interface RunState {
    * that sent it, for the brief's `again`. Dropped when the step is reset any other way.
    */
   sentBack: Map<InstanceId, { loop: string; back: number }>;
+  /**
+   * ADR-0063: the session a step whose plan says `session: keep` worked in when a loop reset it, for
+   * its next try (its `InstanceReady` takes it). Each item keeps its own (`id#n`).
+   */
+  kept: Map<InstanceId, string>;
   /** engine/1.11: the try that last wrote each file an agent's turn watched (by its filled path), for `{wrote:<i>}`. A file kept as it was keeps its try. */
   wrote: Map<string, number>;
   /** Instances by the scope they are in (an index of `insts`, kept by putInst/dropInst). */
@@ -389,6 +394,7 @@ export function emptyState(): RunState {
     feedback: new Map(),
     forced: new Set(),
     sentBack: new Map(),
+    kept: new Map(),
     wrote: new Map(),
     inScope: new Map(),
     kids: new Map(),
@@ -519,6 +525,7 @@ function forget(s: RunState, id: InstanceId): void {
   for (const it of s.items.values()) if (!it.answered && gone(it.inst)) it.answered = { answer: 'expired', by: 'engine' };
   s.slots.delete(id);
   for (const k of [...s.sentBack.keys()]) if (gone(k)) s.sentBack.delete(k);
+  for (const k of [...s.kept.keys()]) if (gone(k)) s.kept.delete(k);
   // the loops inside what is run again start their count again
   for (const k of [...s.loops.keys()]) {
     const at = k.lastIndexOf('|');
@@ -529,6 +536,23 @@ function forget(s: RunState, id: InstanceId): void {
       s.loopFrom.delete(k);
     }
   }
+}
+
+/**
+ * ADR-0063: the sessions a loop's reset keeps: of each reset step whose plan says `session: keep`,
+ * the step itself or each of its items (`id#n`), each its own. A log without `keep` keeps none.
+ */
+function keptSessions(s: RunState, resets: readonly InstanceId[]): Map<InstanceId, string> {
+  const out = new Map<InstanceId, string>();
+  for (const r of resets) {
+    const step = planStep(s, r);
+    if (step?.kind !== 'agent' || step.session !== 'keep') continue;
+    for (const k of s.inScope.get(parseInst(r).scope) ?? []) {
+      const session = s.insts.get(k)?.session;
+      if ((k === r || k.startsWith(`${r}#`)) && session !== undefined) out.set(k, session);
+    }
+  }
+  return out;
 }
 
 /** A copy that gave up its place wants it back when something inside it can work again. */
@@ -627,7 +651,10 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       scopeOpen(s, e, b.inst);
       if (s.insts.has(b.inst)) broken(s, e, `makes ${b.inst} ready, which is in the run already`);
       s.attempts.set(b.inst, b.attempt);
-      putInst(s, { ...fresh(b.inst, b.attempt), ...(b.line !== undefined ? { line: b.line } : {}) });
+      // ADR-0063: a try a loop sent back to a step that keeps its session starts in that session
+      const session = s.kept.get(b.inst);
+      s.kept.delete(b.inst);
+      putInst(s, { ...fresh(b.inst, b.attempt), ...(b.line !== undefined ? { line: b.line } : {}), ...(session !== undefined ? { session } : {}) });
       break;
     }
     case 'WaitingForSlot':
@@ -736,6 +763,8 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       delete st.effect;
       st.phase = 'failed';
       st.error = b.error;
+      // ADR-0063: a kept session its worker could not continue is gone: the halt's one way on is Retry, from the brief
+      if (ef.input.kind === 'turn' && ef.input.keep === true) delete st.session;
       if (b.tracked !== undefined) st.tracked = b.tracked;
       else delete st.tracked;
       if (b.offBranch !== undefined) st.offBranch = b.offBranch;
@@ -835,7 +864,10 @@ export function apply(s: RunState, e: EngineEvent): RunState {
     case 'LoopWentBack': {
       // the try that sent it back, read before the reset starts it again
       const back = s.insts.get(b.from)?.attempt;
+      // ADR-0063: what a step that keeps its session worked in, read before the reset forgets it
+      const keep = keptSessions(s, b.resets);
       for (const r of b.resets) forget(s, r);
+      for (const [k, session] of keep) s.kept.set(k, session);
       if (back !== undefined) s.sentBack.set(b.to, { loop: b.loop.slice(b.loop.lastIndexOf('|') + 1), back });
       s.loops.set(b.loop, b.count);
       s.loopFrom.set(b.loop, b.from);
@@ -1134,7 +1166,8 @@ function askAgain(s: RunState, ef: EffectState, crash: boolean): void {
     return;
   }
   st.phase = ef.input.kind === 'turn' ? 'resumed' : `${ef.input.kind}:again`;
-  if (ef.input.kind === 'turn') delete st.session;
+  // a turn that never began is asked again afresh, but one that keeps its session goes on in it (ADR-0063)
+  if (ef.input.kind === 'turn' && ef.input.keep !== true) delete st.session;
 }
 
 /** The instance an effect's answer is for: it must still be waiting for exactly that effect. */
@@ -1144,13 +1177,13 @@ function waiter(s: RunState, e: EngineEvent, ef: EffectState): InstState {
   return st;
 }
 
-/** Effects asked for and not answered yet (what the runtime must have a worker doing). */
 /** Whether a turn or a script inside `scope` began and is not answered or given up. */
 function atWork(s: RunState, scope: ScopeId): boolean {
   for (const ef of s.effects.values()) if (ef.started === true && ef.inst !== undefined && !ef.result && !ef.error && !ef.abandoned && within(ef.inst, scope)) return true;
   return false;
 }
 
+/** Effects asked for and not answered yet (what the runtime must have a worker doing). */
 export function inFlight(s: RunState): EffectState[] {
   return [...s.effects.values()].filter((e) => !e.result && !e.error && !e.abandoned);
 }

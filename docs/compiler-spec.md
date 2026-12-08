@@ -133,6 +133,9 @@ The planner is the core's `planDress` and `planUndress`, unchanged: the effects 
 | UND3 | A plan with a blocker has no effects. | `packages/compiler/test/dress.test.ts` › (UND3) | — |
 | UND4 | An undress with force keeps an edited file as `.bak`, like the kit. | `packages/compiler/test/dress.test.ts` › (UND4) | — |
 | GLD1 | Every example compiles to its committed golden harness. | `packages/compiler/test/golden.test.ts` › compiles to its golden harness (GLD1) | — |
+| SES1 | An agent step's `session: keep` reaches its plan step (ADR-0063); `fresh` is the default and writes nothing: said aloud, it compiles to the same bytes and pin as said not at all, so no build is re-pinned. | `packages/core/test/validate/session.test.ts` › a kept step is valid where a loop goes back over it, and its plan step says keep; `packages/core/test/validate/session.test.ts` › fresh, said or not, writes nothing: the compiled output is byte-identical to a step that never said it | — |
+| SES2 | A kept step whose agent works in a worktree is an error (F35); one no loop goes back over is a warning (F36). | `packages/core/test/validate/session.test.ts` › F35: a kept step whose agent works in a worktree is refused, naming what to do; `packages/core/test/validate/session.test.ts` › F36: a kept step no loop goes back over is a warning | — |
+| SES3 | A kept step runs only on a harness that can continue a session (T11, K10); each harness's value is proven by its pinned ACP agent's recorded `initialize`. | `packages/core/test/validate/session.test.ts` › every harness FlowBench runs can continue a session, as the pinned ACP agents answered initialize; `packages/core/test/validate/session.test.ts` › accepts a kept step on each harness, and refuses it, naming the agent and harness, on one that cannot continue a session | — |
 
 ## 8. What comes next
 

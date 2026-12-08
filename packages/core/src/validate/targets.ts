@@ -1,7 +1,7 @@
-/** Target rules T1–T7 (docs/research/harness-targets.md §3.4). */
+/** Target rules T1–T7 (docs/research/harness-targets.md §3.4), T9–T11. */
 import { TARGET_IDS, type AgentDef } from '@flowbench/schema';
 import { hooksOn } from '@flowbench/contracts';
-import { CODEX_BUILTIN_SKILLS, EXEC_REPLACED_TOOLS, PI_BUILTIN_COMMANDS, PI_HOOK_EVENTS, PI_TOOLS } from '../compile/targets/caps.js';
+import { CODEX_BUILTIN_SKILLS, EXEC_REPLACED_TOOLS, PI_BUILTIN_COMMANDS, PI_HOOK_EVENTS, PI_TOOLS, SESSION_RESUME } from '../compile/targets/caps.js';
 import { DEFAULT_ORCHESTRATION, harnessOfAgent, toolServersOn, isTargetId, resolveTargets, targetConfigs, type ResolvedTarget } from '../compile/targets/config.js';
 import { bashPrefix, modelFor } from '../compile/targets/exec.js';
 import { stagesOf } from '../graph/index.js';
@@ -47,6 +47,7 @@ export function checkTargets(ctx: Ctx): void {
   for (const t of resolveTargets(file, ctx.targetIds)) if (t.orchestration === 'exec') checkExec(ctx, t);
   checkHarnessNeeds(ctx);
   checkHarnessHooks(ctx);
+  checkHarnessResume(ctx);
 }
 
 /**
@@ -88,6 +89,24 @@ function checkHarnessHooks(ctx: Ctx): void {
       const on = isTargetId(h) ? NAME[h] : h;
       for (const k of a.hooks ?? [])
         ctx.report('T10', stepAt(wf, wi, s, '/agent'), `"${s.name}" runs agent "${a.name}" on ${on}, which does not run hooks in an engine run, so its ${k.event} hook "${k.script}" would never run and the rule it keeps would not hold. Move this rule to a permission, or run "${a.name}" on a harness that enforces hooks.`);
+    }
+}
+
+/**
+ * T11 (ADR-0063): a step that keeps its session between tries runs only on a harness whose agent
+ * can continue a session (`SESSION_RESUME`, a declared default proven per pinned agent, assumption
+ * K10). Elsewhere every kept try would halt: the engine never starts a new session in its place.
+ */
+export function checkHarnessResume(ctx: Ctx, resumes: Readonly<Record<string, boolean>> = SESSION_RESUME): void {
+  for (const { wf, wi, g } of ctx.workflows())
+    for (const s of g.steps) {
+      if (s.kind !== 'agent' || s.session !== 'keep') continue;
+      const a = ctx.agents.get(s.agent);
+      if (!a) continue; // F1 names it
+      const h = harnessOfAgent(ctx.file, a, ctx.targetIds);
+      if (resumes[h] === true) continue;
+      const on = isTargetId(h) ? NAME[h] : h;
+      ctx.report('T11', stepAt(wf, wi, s, '/session'), `"${s.name}" keeps its session between tries, but its agent "${a.name}" runs on ${on}, which cannot continue a session, so every try after the first would stop. Start each try fresh, or run "${a.name}" on a harness that can continue one.`);
     }
 }
 

@@ -115,6 +115,11 @@ const Agent = z.strictObject({
    * declares, and keeps them out of the run's commits. A path the checkout does not hold is skipped.
    */
   fills: z.array(z.string().min(1).regex(/^(?!\/)(?!.*(^|\/)\.\.(\/|$))[^\\]+$/, 'a repository-relative path with no ".."')).optional(),
+  /**
+   * ADR-0063: `keep`: a try a loop sends back goes on in the session its last try worked in, told
+   * the brief's `again` and the loop's feedback. Absent: each try starts a new session (`fresh`).
+   */
+  session: z.literal('keep').optional(),
 });
 
 const Script = z.strictObject({

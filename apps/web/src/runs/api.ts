@@ -2,7 +2,7 @@
  * Talks to the studio server's runs routes (packages/studio/src/runs, mounted on the Vite dev
  * server under /__flowbench/claude). The shapes it answers with are @flowbench/schema's runs types.
  */
-import type { DeletePlan, FolderInfo, LaunchPlan, LaunchStep, RepoClone, RunEvent, RunSummary, RunView as WireRunView, StepRow as WireStepRow, Talk, TalkLine, TranscriptLine } from '@flowbench/schema';
+import type { DeletePlan, FolderGit, FolderInfo, FolderRow, FolderStateAnswer, LaunchPlan, LaunchStep, RepoClone, RunEvent, RunSummary, RunView as WireRunView, StepRow as WireStepRow, Talk, TalkLine, TranscriptLine } from '@flowbench/schema';
 import { BASE, call as serverCall, reach, send, ServerError, type CallOptions, type Fetch } from '../server/http';
 import { GatewayClient, type Subscribe } from '@flowbench/gateway-client';
 import { LAUNCH_TOPIC, type InstallAnswer } from '@flowbench/contracts';
@@ -14,7 +14,7 @@ import * as talks from './talks';
 
 /* ───────── the server's shapes: one definition, in @flowbench/schema (runs.ts) ───────── */
 
-export type { Tokens, RunState, StepStatus, StepRef, CopyRow, CopyMerge, CopyPass, CopySet, AnswerOption, NeedsItem, RunSummary, Lane, Tally, TranscriptLine, TalkAction, TalkLine, TalkPermission, Talk, RunEvent, LaunchAct, LaunchStage, StageState, LaunchStep, LaunchPlan, CarryRow, UpdatePlan, FolderInfo, FolderCommand, FolderInput, FileListing, DeletePlan, RepoClone } from '@flowbench/schema';
+export type { Tokens, RunState, StepStatus, StepRef, CopyRow, CopyMerge, CopyPass, CopySet, AnswerOption, NeedsItem, RunSummary, Lane, Tally, TranscriptLine, TalkAction, TalkLine, TalkPermission, Talk, RunEvent, LaunchAct, LaunchStage, StageState, LaunchStep, LaunchPlan, CarryRow, UpdatePlan, FolderGit, FolderInfo, FolderRow, FolderCommand, FolderInput, FileListing, DeletePlan, RepoClone } from '@flowbench/schema';
 
 /** A step row as the page holds it: the server's, plus what the page works out itself. */
 export type StepRow = WireStepRow & {
@@ -25,6 +25,11 @@ export type StepRow = WireStepRow & {
 export type RunView = Omit<WireRunView, 'steps'> & { steps: StepRow[] };
 /** `GET /runs/folders` rows. */
 export type RunFolder = FolderInfo;
+/**
+ * A Run dialog row (FLOW-76): listed at once with no git; `git` arrives on its own (absent while
+ * it is being checked), or `gitError` says why it did not. An older server's row comes with `git`.
+ */
+export type ListedFolder = FolderRow & { git?: FolderGit; gitError?: string };
 
 export const RUNS = `${BASE}/runs`;
 
@@ -80,9 +85,17 @@ export const installHarness = async (b: { project: string; version: number; fold
   (await launchCall<{ install: InstallAnswer }>('/install', post(b), f)).install;
 
 export const listFolders = async (project?: string, f: Fetch = fetch): Promise<RunFolder[]> => (await readFolders(project, f)).folders;
+type Folders<R> = { folders: R[]; canAdd?: boolean; place?: string; addHow?: string; into?: string; clones?: RepoClone[] };
+/** The rows, each with its git state (every folder's asked before the list answers). */
+export const readFolders = (project?: string, f: Fetch = fetch): Promise<Folders<RunFolder>> => readList<RunFolder>(`/folders${inProject(project)}`, project, f);
+/** FLOW-76: the Run dialog's rows at once, with no git; each row's comes from `readFolderGit`. */
+export const readFolderRows = (project?: string, f: Fetch = fetch): Promise<Folders<ListedFolder>> =>
+  readList<ListedFolder>(`/folders?git=later${project ? `&project=${enc(project)}` : ''}`, project, f);
+/** FLOW-76: one listed folder's git state, asked on its own so no row waits for another. */
+export const readFolderGit = async (folder: string, f: Fetch = fetch): Promise<FolderGit> => (await launchCall<FolderStateAnswer>(`/folders/state?folder=${enc(folder)}`, undefined, f)).git;
 /** The rows, whether repos can be added here, and where a new one goes by default; `into`: the repositories folder the app adds to (ADR-0044), with its clones. */
-export const readFolders = async (project?: string, f: Fetch = fetch): Promise<{ folders: RunFolder[]; canAdd?: boolean; place?: string; addHow?: string; into?: string; clones?: RepoClone[] }> => {
-  const [list, adding] = await Promise.all([launchCall<{ folders: RunFolder[]; addHow?: unknown; into?: unknown; clones?: RepoClone[] }>(`/folders${inProject(project)}`, undefined, f), addingHere(project, f)]);
+const readList = async <R>(path: string, project: string | undefined, f: Fetch): Promise<Folders<R>> => {
+  const [list, adding] = await Promise.all([launchCall<{ folders: R[]; addHow?: unknown; into?: unknown; clones?: RepoClone[] }>(path, undefined, f), addingHere(project, f)]);
   return {
     folders: list.folders,
     ...adding,

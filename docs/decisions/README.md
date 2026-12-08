@@ -70,7 +70,7 @@ Each file here records one decision: its context, what was decided, what follows
 | [0060-a-person-steers-a-running-run-without-changing-what-it-runs.md](0060-a-person-steers-a-running-run-without-changing-what-it-runs.md) | A person steers a running run's pace (at most N at once, pause, hold a copy, priority) without changing what it runs | Accepted |
 | [0061-how-much-a-machine-runs-at-once.md](0061-how-much-a-machine-runs-at-once.md) | How much a machine runs at once is the platform's: steps at once (worked out, set in Settings › Runs), a memory floor, the control plane kept alive (compose limits, OOM order); per-run caps plug in later | Accepted |
 | [0062-the-engines-clone-survives-a-hard-reboot.md](0062-the-engines-clone-survives-a-hard-reboot.md) | The engine's clone is written durably and checked once at a run's first effect; damage halts the step with Retry, never repaired | Accepted |
-| [0063-a-loops-re-entered-step-keeps-its-session-only-when-its-author-says-so.md](0063-a-loops-re-entered-step-keeps-its-session-only-when-its-author-says-so.md) | A loop's re-entered step keeps its session only when its author says so (`session: keep`); a session that cannot be continued halts with Retry, never starts fresh | Proposed |
+| [0063-a-loops-re-entered-step-keeps-its-session-only-when-its-author-says-so.md](0063-a-loops-re-entered-step-keeps-its-session-only-when-its-author-says-so.md) | A loop's re-entered step keeps its session only when its author says so (`session: keep`); a session that cannot be continued halts with Retry, never starts fresh | Accepted |
 
 ## Decisions to write next
 

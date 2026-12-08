@@ -1,8 +1,8 @@
 # ADR-0063: A loop's re-entered step keeps its session only when its author says so
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-08
-- **Decided by:** proposed for the tech lead's review (FLOW-65), on the approach he approved with changes on 2026-12-08.
+- **Decided by:** the tech lead (FLOW-65, PR #259 review, 2026-12-08), on the approach he approved with changes on 2026-12-08.
 - **Builds on:**
   - ADR-0018 and ADR-0051: the engine adds no retry, redo or words of its own; a failing effect halts its step once, with one way on; a person's Retry starts a step again from its brief and drops its session.
   - ADR-0058: a published version freezes its build; the default adds nothing to compiled output, so nothing is re-pinned.

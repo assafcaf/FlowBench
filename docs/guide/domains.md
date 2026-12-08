@@ -44,7 +44,7 @@ Runs a published version on a repository. Each run is an append-only event log. 
 - [ADR-0059](../decisions/0059-continue-any-run-from-its-last-commit.md): Continue any run from its last commit; carry a step only when its compiled step and inputs are unchanged
 - [ADR-0060](../decisions/0060-a-person-steers-a-running-run-without-changing-what-it-runs.md): A person steers a running run's pace without changing what it runs
 - [ADR-0062](../decisions/0062-the-engines-clone-survives-a-hard-reboot.md): The engine's clone is written durably and checked once at a run's first effect; damage halts with Retry, never repaired (Proposed)
-- [ADR-0063](../decisions/0063-a-loops-re-entered-step-keeps-its-session-only-when-its-author-says-so.md): A loop's re-entered step keeps its session only when its author says so; a session that cannot be continued halts with Retry (Proposed)
+- [ADR-0063](../decisions/0063-a-loops-re-entered-step-keeps-its-session-only-when-its-author-says-so.md): A loop's re-entered step keeps its session only when its author says so; a session that cannot be continued halts with Retry (Accepted)
 
 **Traps:**
 
@@ -77,7 +77,7 @@ Turns a workflow document into a run plan and a harness for each agent's harness
 - [ADR-0042](../decisions/0042-platform-plumbing-never-touches-the-users-definitions.md): Platform plumbing never touches the user's definitions
 - [ADR-0043](../decisions/0043-agents-name-their-harness-and-the-engine-runs-one-agent-per-harness.md): Agents name their harness; the engine runs one ACP agent per harness
 - [ADR-0058](../decisions/0058-a-published-version-freezes-its-build.md): A published version freezes its build; platform plumbing stays out of the pin
-- [ADR-0063](../decisions/0063-a-loops-re-entered-step-keeps-its-session-only-when-its-author-says-so.md): A loop's re-entered step keeps its session only when its author says so; a session that cannot be continued halts with Retry (Proposed)
+- [ADR-0063](../decisions/0063-a-loops-re-entered-step-keeps-its-session-only-when-its-author-says-so.md): A loop's re-entered step keeps its session only when its author says so; a session that cannot be continued halts with Retry (Accepted)
 
 **Traps:**
 

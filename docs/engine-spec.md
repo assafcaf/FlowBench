@@ -90,11 +90,12 @@ The plan's `policy` field sets how often a failed check goes back. The default i
 
 An effect is an intent recorded before it happens (`EffectRequested`), answered once (`EffectDone` or `EffectFailed`). Its id comes from its position in the log, so a replay gives the same ids.
 
-- **Stop:** aborts the workers; a working instance is `stopped` until Resume. An answer that arrives after Stop is not recorded.
+- **Stop:** aborts the workers; a working instance is `stopped` until Resume. An answer that arrives after Stop is not recorded. An effect no worker began (asked for, or waiting for room, ADR-0061) is given up with the Stop itself, and its ask for room goes back to the machine, so a stopped run holds nothing it will never start (FLOW-128). Stop and a start never interleave: both go through the run's one queue, and nothing is handed to a worker once the run is stopped. (`engine/test/admission.test.ts` › "Stop gives up the steps that asked for room…", "a log that stopped with steps waiting for room…")
+- **Working:** what an update waits for (`/readyz` `working`, `Run.working`) is the steps whose turn or script began and is not answered: an effect asked for or waiting for room never counts. Once the run is stopped, a begun one counts only until its worker, told to stop, lets go. (`engine-server/test/host.test.ts` › "a stopped run counts its turn only until the worker lets go…")
 - **Given up with its step:** an effect whose instance a loop resets, or a jump or `join: first` skips, is given up and its worker told to stop; its late answer is not recorded.
 - **Started:** a turn or a script is recorded as started (`EffectStarted`) before its worker gets it. From then on it may have done part of its work.
 - **Restart after a crash** (`Resumed` with `crash`): gives up what was in flight. A turn or a script that had started is never redone on its own: its step halts, saying it may have done part of its work, and the person retries it from its brief or, for a turn that had a session, continues it there with a note (decision D6, E11, ADR-0051). Anything else in flight (never started, or a check, git work or a file read, which are safe to repeat) is asked for again.
-- **Resume after Stop** (`Resumed`): gives up what was in flight, and the scheduler asks for it again. A stopped turn starts a fresh session from its brief, and what it wrote stays.
+- **Resume after Stop** (`Resumed`): gives up what was still in flight, and the scheduler asks again for it and for what Stop gave up. A stopped turn starts a fresh session from its brief, and what it wrote stays.
 
 While it works, a worker reports progress (`EffectProgress`): the session id, text, tool calls, usage, plan and notices. This is the run page's live story, kept in the log in order. Progress never changes what the scheduler decides, with two exceptions:
 - **Session:** recorded on the instance at once, so a crash mid-turn still knows which session to continue.

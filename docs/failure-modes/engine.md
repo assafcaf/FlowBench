@@ -58,7 +58,8 @@ What is written here is what the code does today (`packages/engine`, PR #81, and
 | Missing (the worker never answers) | The effect stays in flight and is visible as such (I8). Stop aborts it. In the engine process every effect has a deadline (4 h for a turn, 2 h for anything else, P3, P12): reaching it stops the work and fails the effect naming the deadline (ES17). | Simulator (I8); `engine-server/test/guard.test.ts` |
 | Malformed | `checkResult` against the effect it answers: recorded as `EffectFailed` ("broke its contract"). | `boundary.test.ts` |
 | Duplicated | Recorded at most once: an effect already answered ignores a second answer (I4). | Simulator (I4) |
-| Late (after Stop, or after a restart gave it up) | Not recorded. | `engine.test.ts` ("Stop gives up what is in flight"), simulator |
+| Late (after Stop, or after a restart gave it up) | Not recorded. A stopped run counts the step as working only until that late answer comes, so an update never waits on a stopped run forever (FLOW-128). | `engine.test.ts` ("Stop gives up what is in flight"), `admission.test.ts`, `engine-server/test/host.test.ts` ("a stopped run counts its turn…"), simulator |
+| Never handed out (asked for, or waiting for room, when Stop lands) | Given up with the Stop; its ask for room goes back to the machine; Resume asks for it again. A log written before this rule folds the same way, with no migration (FLOW-128). | `admission.test.ts` ("Stop gives up the steps that asked for room…", "a log that stopped with steps waiting for room…") |
 | Out of order (answers in any order) | Each answer is matched to its effect by id; the fake workers in the simulator answer in a random order. | Simulator |
 | The worker throws | Recorded as `EffectFailed` with its message, or "The worker failed" when it has none. | `commands.test.ts` |
 

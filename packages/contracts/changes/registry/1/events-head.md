@@ -1,0 +1,1 @@
+`events.read` answers `head`, the newest seq the Registry holds (FLOW-120): where a reader that wants only what comes next starts the live stream's `registry` topic. Optional, so an older Registry's answer still reads.

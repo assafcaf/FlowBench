@@ -398,6 +398,10 @@ export class SqliteRegistryStore implements RegistryStore {
     );
   }
 
+  head(): Promise<number> {
+    return settle(() => proven(SeqSql, this.db.prepare('SELECT COALESCE(MAX(seq), 0) AS seq FROM events').get(), 'the last event seq').seq);
+  }
+
   events(after: number, limit: number): Promise<RegistryEvent[]> {
     return settle(() => {
       const rows = this.db.prepare('SELECT seq, body FROM events WHERE seq > ? ORDER BY seq LIMIT ?').all(after, limit);

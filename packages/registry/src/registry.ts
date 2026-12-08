@@ -651,7 +651,10 @@ export class Registry {
         const b = RegistryQueries[type].safeParse(raw);
         if (!b.success) return badQuery(type, b.error);
         const items = await s.events(b.data.after, b.data.limit);
-        const answer: RegistryAnswer<'events.read'> = { items, last: items.at(-1)?.seq ?? b.data.after };
+        const last = items.at(-1)?.seq ?? b.data.after;
+        // read after the items: a write between the two only moves the head on
+        const head = Math.max(await s.head(), items.at(-1)?.seq ?? 0);
+        const answer: RegistryAnswer<'events.read'> = { items, last, head };
         return ok(answer);
       }
     }

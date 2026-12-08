@@ -11,6 +11,11 @@
  * - Save version: `version.publish` with the note changeSummary gives.
  * - Discard draft: `draft.reset` to the newest version.
  * Switching needs no open draft.
+ *
+ * A change made elsewhere (another tab, person or the Assistant) reaches an open tab on the live
+ * stream's `registry` topic (`followRegistry`, FLOW-120): the list is read again, and so is the
+ * open project when its revision moved past the one this tab holds. Unsaved edits are never
+ * replaced: the tab says it changed elsewhere and offers Reload.
  */
 import type { Slug, WorkflowFile } from '@flowbench/schema';
 import { createStore, type StoreApi } from 'zustand/vanilla';
@@ -19,7 +24,8 @@ import { editor, type Draft, type EditorState } from './editor';
 import { changeSummary, exampleDoc, layoutOnly, type SavedVersion, type Verdict } from './persist';
 import { adoptDerived, newWorkflow } from '@flowbench/core';
 import { newLayout, slugify } from './ops';
-import { projectNameKey, republishReason } from '@flowbench/contracts';
+import { REGISTRY_TOPIC, RegistryEvent, isSkipped, projectNameKey, readEvent, republishReason } from '@flowbench/contracts';
+import type { Subscribe } from '@flowbench/gateway-client';
 import { versions } from './versions';
 import type { Route } from './route';
 import { fromDoc, registryClient, RegistryError, type RegistryClient } from '../registry/client';
@@ -211,7 +217,9 @@ export const useProjectName = (): string => useProjects((r) => r.items.find((p) 
  * the example), and read the project to open (`preferred`, else the one opened last, else the
  * first). Throws when the Registry can't be reached.
  */
-export async function bootRegistry(o: { storage?: KeyStore | undefined; preferred?: string | null } = {}): Promise<{ loaded: Loaded; report: ImportReport }> {
+export async function bootRegistry(o: { storage?: KeyStore | undefined; preferred?: string | null } = {}): Promise<{ loaded: Loaded; report: ImportReport; head: number }> {
+  // read before anything else: a change after it is followed (followRegistry), and one before it is in what is read below
+  const head = await client.eventsHead();
   const report = await importLegacy(client, o.storage, exampleDoc());
   await refreshProjects();
   if (!projects.getState().items.length) {
@@ -224,7 +232,7 @@ export async function bootRegistry(o: { storage?: KeyStore | undefined; preferre
   const want = [o.preferred, readText(KEYS.openProject)].find((x) => x && items.some((p) => p.id === x)) ?? items[0]!.id;
   const loaded = await readProject(want);
   projects.setState({ current: want });
-  return { loaded, report };
+  return { loaded, report, head };
 }
 
 /** Points the app at a read project (no write follows from it). */
@@ -397,6 +405,11 @@ export async function showAssistantDraft(turn: string): Promise<boolean> {
     if (!p || !editor().getState().draft) return;
     const d = await client.getDraft(p.id);
     const st = editor().getState();
+    // Already shown as a change from elsewhere (the Registry's event came first): it is shown.
+    if (d.revision === p.revision && shownElsewhere.has(d.revision) && st.doc === serverDoc) {
+      shown = true;
+      return;
+    }
     // The draft closed meanwhile: nothing to show it in (a later save conflicts and re-reads).
     if (d.revision === p.revision || !st.draft || open !== p) return;
     const doc = fromDoc(d.doc);
@@ -413,6 +426,91 @@ export async function showAssistantDraft(turn: string): Promise<boolean> {
   const again = (): void => void showAssistantDraft(turn);
   await enqueue(job, "The assistant's change could not be shown", again);
   return shown;
+}
+
+/** Revisions of the open project this tab showed as they came from elsewhere, while its draft was open. */
+const shownElsewhere = new Set<number>();
+/** The project list is being read again: one more read follows when another change came meanwhile. */
+let listing: Promise<void> | undefined;
+let listAgain = false;
+
+/** The list again, once for any number of changes heard while one read is out. */
+function relist(): void {
+  if (listing) {
+    listAgain = true;
+    return;
+  }
+  listing = refreshProjects()
+    .catch(() => undefined)
+    .finally(() => {
+      listing = undefined;
+      if (listAgain) {
+        listAgain = false;
+        relist();
+      }
+    });
+}
+
+/** Does this tab hold a change the Registry has not got yet? */
+const unsaved = (): boolean => pending || editor().getState().doc !== serverDoc;
+
+/**
+ * Project `id` is at `revision` in the Registry. The list is read again when it is behind; the open
+ * project is read again after the writes this tab already sent (its own saves are not news), and
+ * shown, unless the person has unsaved edits: those are kept, and the tab offers Reload (the
+ * revision they were made from is stale, so the Registry refuses them anyway, G12).
+ */
+function heard(id: string, revision: number): void {
+  const listed = projects.getState().items.find((p) => p.id === id);
+  if (listed === undefined || listed.revision < revision) relist();
+  if (open?.id !== id) return;
+  const job = async (): Promise<void> => {
+    const p = open;
+    if (p?.id !== id || revision <= p.revision) return;
+    const st = editor().getState();
+    if (unsaved()) {
+      st.toast('This project changed elsewhere (another tab, person or the assistant). Your unsaved change is still here.', { label: 'Reload', run: () => void reopen() });
+      return;
+    }
+    const l = await readProject(id);
+    if (open !== p || l.revision <= p.revision || unsaved()) return;
+    // the open draft stays a draft: what changed is one undo step, as the Assistant's are
+    if (st.draft && l.draft) {
+      p.revision = l.revision;
+      p.name = l.name;
+      serverDoc = l.doc;
+      versions.getState().set(l.versions);
+      shownElsewhere.add(l.revision);
+      applying = true;
+      try {
+        st.applyAgent(l.doc, `elsewhere:${String(l.revision)}`);
+      } finally {
+        applying = false;
+      }
+      return;
+    }
+    apply(l);
+  };
+  void enqueue(job, 'A change made elsewhere could not be shown', () => void reopen());
+}
+
+/**
+ * Follows the Registry's changes on the live stream from `after` (its head when this tab read
+ * the Registry), for as long as the tab lives. Returns the call that stops it.
+ */
+export function followRegistry(subscribe: Subscribe, after: number): () => void {
+  return subscribe(REGISTRY_TOPIC, after, (f) => {
+    if (f.kind !== 'event') return;
+    // ADR-0055: a kind of event a newer Registry added still says something changed
+    const e = readEvent(RegistryEvent, f.event);
+    if (!e.ok) return;
+    if (isSkipped(e.value)) {
+      relist();
+      if (open) heard(open.id, open.revision + 1);
+      return;
+    }
+    heard(e.value.body.project, e.value.body.revision);
+  });
 }
 
 /** Sends a change still waiting for its 300 ms and waits for every write sent. */

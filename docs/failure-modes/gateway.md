@@ -59,6 +59,9 @@ Rules D3 and A6 of `docs/engineering-standard.md`, for `packages/gateway` (`docs
 | A client that stops reading | Cut once 8 MiB are unsent (GA14); it reconnects and resumes each topic from its seq. | `live.test.ts` › "a slow client is cut…" |
 | The client goes away | Every topic's reader stops; the person's stream count drops. | `live.test.ts` › "bounds streams per person…" (a closed stream frees its place) |
 | Shutdown | Every live stream ends. | `live.test.ts` › "ends every live stream when it shuts down" |
+| The `registry` topic: the Registry refuses, throws or answers outside registry/1 when the topic opens | The topic ends with that refusal, or `unavailable` naming it; the stream goes on. | `registry-feed.test.ts` › "a Registry that refuses, throws or breaks its contract…" |
+| The `registry` topic: the Registry stops answering after it opened, or a reader waited GA20's bound with nothing new | The topic ends `unavailable`, retryable; the client subscribes again from its last seq and misses nothing. | `registry-feed.test.ts` › "a Registry that refuses…", "a reader woken IDLE_WAKES times…" |
+| The `registry` topic on a Gateway that does not follow the Registry, or asked as a single-topic stream | `not_found`, saying the page must be reloaded to see changes; the stream goes on. | `live.test.ts` › "is no single-topic stream…" |
 
 ### The Run dialog's repositories (`/v1/launch/folders…`, FLOW-76)
 

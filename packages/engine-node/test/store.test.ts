@@ -105,7 +105,7 @@ describe("the engine's clone is checked before a run's first effect (ADR-0062)",
     const back = empty(clone, blob);
     const e = await damage(clone, place);
     expect(e.part).toBe('object');
-    expect(e.message).toContain(`an object the run wrote, ${blob.slice(0, 7)}, cannot be read`);
+    expect(e.message).toContain(`an object the run stands on, ${blob.slice(0, 7)}, cannot be read`);
     // put back, the next check passes
     back();
     await expect(storeHolds(clone, place, 'org/app')).resolves.toBeUndefined();
@@ -174,7 +174,7 @@ describe("the engine's clone is checked before a run's first effect (ADR-0062)",
     // past the bound: not read
     await expect(storeHolds(clone, place, 'org/app')).resolves.toBeUndefined();
     // a wider bound reaches it
-    await expect(storeHolds(clone, place, 'org/app', undefined, { commits: STORE_CHECK_COMMITS + 3 })).rejects.toThrow(`an object the run wrote, ${old.slice(0, 7)}, cannot be read`);
+    await expect(storeHolds(clone, place, 'org/app', undefined, { commits: STORE_CHECK_COMMITS + 3 })).rejects.toThrow(`an object the run stands on, ${old.slice(0, 7)}, cannot be read`);
   });
 
   it("names what git says when it fails in another way, and a base commit that names no tree", async () => {
@@ -186,7 +186,7 @@ describe("the engine's clone is checked before a run's first effect (ADR-0062)",
     const refFails = answer((args) => (args[0] === 'cat-file' ? ok(`tree ${'b'.repeat(40)}\n`) : args[0] === 'ls-tree' ? ok('') : { code: 128, stdout: '', stderr: 'fatal: unable to read /data/clones/app.git/packed-refs\n' }));
     await expect(storeHolds('/data/clones/app.git', place, 'app', refFails)).rejects.toThrow('the branch flowbench/run-1 cannot be read (git: fatal: unable to read app/packed-refs)');
     const walkFails = answer((args) => (args[0] === 'cat-file' ? ok(`tree ${'b'.repeat(40)}\n`) : args[0] === 'rev-list' ? { code: 128, stdout: '', stderr: 'fatal: out of memory\n' } : ok(`${'c'.repeat(40)}\n`)));
-    await expect(storeHolds('/data/clones/app.git', place, 'app', walkFails)).rejects.toThrow('an object the run wrote cannot be read (git: fatal: out of memory)');
+    await expect(storeHolds('/data/clones/app.git', place, 'app', walkFails)).rejects.toThrow('an object the run stands on cannot be read (git: fatal: out of memory)');
     const silent = answer((args) => (args[0] === 'cat-file' ? { code: 128, stdout: '', stderr: '' } : ok('')));
     await expect(storeHolds('/data/clones/app.git', place, 'app', silent)).rejects.toThrow("the run's base commit aaaaaaa cannot be read (git: git exited 128)");
     // a place found only to read its files names no branch: the base alone is checked

@@ -9,7 +9,7 @@
  * - **Tips:** the run branch, and the branch of each attempt worktree under the run's folder, each
  *   a ref that reads (a torn ref is named as a ref) and points at a commit that reads.
  * - **The run's own objects:** `rev-list --objects --verify-objects` from the tips, not past the
- *   base, over the newest STORE_CHECK_COMMITS commits (W30): it parses and hashes what the run wrote
+ *   base, over the newest STORE_CHECK_COMMITS commits (W30): it parses and hashes what the run stands on
  *   and never walks the base's history.
  */
 import { existsSync, readdirSync } from 'node:fs';
@@ -94,13 +94,13 @@ export async function storeHolds(clone: string, place: RunPlace, repo: string, r
   }
   if (tips.length === 0) return;
 
-  // what the run wrote, newest first, up to the bound (W30); git ≤ 2.43 may say an object is broken and still exit 0
+  // what the run stands on, newest first, up to the bound (W30); git ≤ 2.43 may say an object is broken and still exit 0
   const max = o.commits ?? STORE_CHECK_COMMITS;
   const walked = await run(clone, ['rev-list', '--objects', '--verify-objects', '--quiet', `--max-count=${String(max)}`, ...new Set(tips), '--not', place.base]);
   const bad = troubled(walked);
   if (walked.code !== 0 || bad.length > 0) {
     const oid = objectIn(bad[0] ?? '');
-    throw damaged('object', `an object the run wrote${oid !== undefined ? `, ${short(oid)},` : ''} cannot be read`, walked);
+    throw damaged('object', `an object the run stands on${oid !== undefined ? `, ${short(oid)},` : ''} cannot be read`, walked);
   }
 }
 

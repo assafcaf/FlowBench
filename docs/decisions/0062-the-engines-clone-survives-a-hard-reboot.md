@@ -1,6 +1,6 @@
 # ADR-0062: The engine's clone is written durably and checked once at a run's first effect; damage halts, never repairs
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-08, tech lead review of FLOW-132)
 - **Date:** 2026-12-08
 - **Decided by:** the tech lead on assaf's delegation of 2026-12-06 (FLOW-132, the store half of FLOW-127; QA grill run, 2026-12-07).
 - **Builds on:**
@@ -37,6 +37,7 @@ At resume, the engine finds the run's checkout again and reads only the name of 
 
 - A power cut costs a few milliseconds per write in fsync, and a resume reads the run's newest 1,000 commits' objects once.
 - Damage is met at the first effect, named in one place, instead of in a later step in git's own words.
+- Retry only checks again: an object the run stands on that is truly lost is restored by the operator (runbook in `docs/failure-modes/engine.md`); the engine never repairs the clone itself.
 - Damage in run commits older than the bound, or in objects only the base reaches, is not met here; a later git command names it in its own words.
 - A torn index is not checked: the index is derived data, and with `index` in fsync it is rare. The next git command in that checkout halts its step in git's words ("index file corrupt").
 - Known gap: the end-of-run `work` effect failing does not halt the run (`decide.ts`), so a store damaged at the very end ends the run with no branch line. It is engine work, serial in the engine lane: FLOW-130.

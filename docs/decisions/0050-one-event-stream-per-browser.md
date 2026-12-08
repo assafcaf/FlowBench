@@ -23,3 +23,14 @@ Each open resource (a launch, a run) opened its own server-sent-event stream, in
 
 - **HTTP/2**: lifts the limit, but browsers speak it only over TLS, which a local install does not have.
 - **Polling**: no limit, but late updates and load that grows with tabs.
+
+## Amendment 1 (2026-12-08): the Registry's changes are a topic
+
+FLOW-120 and FLOW-121: a tab opened before a save elsewhere kept showing the old version, and a project made in another tab was unknown to it, until a reload. The stream carried only runs, conversations and the launch, so open tabs never heard of a Registry change.
+
+- **A `registry` topic** carries the Registry's own events (`RegistryEvent`, numbered by its seq, no gaps), from `after`, as any stored source does. A client that reconnects subscribes again from its last seq and misses nothing.
+- **Pushed by the write, never polled.** The Gateway reads `events.read` as the person, and every command the Registry accepts through the Gateway's Registry port wakes the topic's readers (assumption GA20). Every project is shared by everyone who signs in, so nothing is filtered; per-person projects would filter there.
+- **Where a tab starts.** `events.read` names the Registry's `head`; the tab reads it before it reads anything else, so a change after it comes on the topic and one before it is in what the tab read.
+- **The web app** follows the topic once per tab, over the browser's one stream. It reads the project list again when an event names a project it lacks or a newer revision, and the open project when its revision moved past the one the tab holds, after the writes the tab already sent (its own saves are not news). With no unsaved edit the tab shows the change (an open draft takes it as one undo step); with one, it keeps the edit and offers **Reload**: the stale revision makes the Registry refuse the edit's save anyway (G12).
+- Rejected: polling the list and the open project (late, and load that grows with tabs, as above); a `live` frame per write with no seq (a tab that reconnects would miss what changed meanwhile).
+

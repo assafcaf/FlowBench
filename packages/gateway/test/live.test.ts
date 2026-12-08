@@ -4,11 +4,11 @@
  * again starts over from its new `after`, and a topic ends with `ended`, retryable or not.
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { CONTRACT_HEADER, GATEWAY_CONTRACT, LIVE_LIMITS, ok, type Result, LIVE_PATH, LiveFrame, LiveHello, SseParser, assistantTopic, runTopic, type SseEvent } from '@flowbench/contracts';
+import { CONTRACT_HEADER, GATEWAY_CONTRACT, LIVE_LIMITS, REGISTRY_TOPIC, fail, ok, type RegistryEvent, type RequestEnvelope, type Result, LIVE_PATH, LiveFrame, LiveHello, SseParser, assistantTopic, runTopic, type SseEvent } from '@flowbench/contracts';
 import { checkLaunchGrant, urlOf } from '@flowbench/service-node';
 import { afterEach, describe, expect, it } from 'vitest';
 import { LiveHub, mapEvent } from '../src/live.js';
-import { newKey, reported, settled, startOf, world, type World } from './support.js';
+import { TableRegistry, newKey, reported, settled, startOf, world, type World } from './support.js';
 
 const worlds: World[] = [];
 const servers: Server[] = [];
@@ -496,5 +496,92 @@ describe('the live hub and its sources (GW17)', () => {
     expect(hub.count('assaf')).toBe(0);
     hub.close();
     expect(refused.at(-1)).toMatchObject({ code: 'unavailable', message: expect.stringContaining('shutting down') as unknown });
+  });
+});
+
+/** A Registry stand-in that keeps its own event stream: each `draft.save` writes a `DraftSaved`; a `refuse` save is refused and writes nothing. */
+function eventRegistry(): { registry: TableRegistry; events: RegistryEvent[] } {
+  const registry = new TableRegistry();
+  const events: RegistryEvent[] = [];
+  registry.answer = (r) => {
+    if (r.type === 'events.read') {
+      const b = r.body as { after: number; limit: number };
+      const items = events.filter((e) => e.seq > b.after).slice(0, b.limit);
+      return ok({ items, last: items.at(-1)?.seq ?? b.after, head: events.length });
+    }
+    if (r.type === 'draft.save') {
+      const b = r.body as { project: string; expectedRevision: number };
+      if (b.project === 'refuse') return fail('conflict', 'Stale.');
+      const revision = b.expectedRevision + 1;
+      events.push({ id: `e${String(events.length + 1)}`, v: 1, at: '2026-12-08T10:00:00.000Z', stream: 'registry', seq: events.length + 1, type: 'DraftSaved', body: { project: b.project, revision, hash: `sha256:${'2'.repeat(64)}` } });
+      return ok({ project: b.project, name: b.project, revision, latest: 1, basedOn: 1, draftChanged: true, createdAt: '2026-12-08T10:00:00.000Z', updatedAt: '2026-12-08T10:00:00.000Z' });
+    }
+    return fail('invalid', `The stand-in has no answer for ${r.type}.`);
+  };
+  return { registry, events };
+}
+
+const save = (w: World, session: string, project: string, expectedRevision: number): Promise<{ status: number; body: unknown }> =>
+  w.call('/v1/registry', { method: 'POST', session, key: newKey(), body: { type: 'draft.save', v: 1, body: { project, expectedRevision, doc: { format: 'flowbench.workflow/v1', harness: { name: 'h' }, library: {}, workflows: [], root: 'main' } } } });
+
+describe('the registry topic (GW17, FLOW-120)', () => {
+  it("one person's save reaches another person's open stream, pushed by the write, numbered by the Registry's seq", async () => {
+    const { registry, events } = eventRegistry();
+    const w = await world({ registry });
+    worlds.push(w);
+    const assaf = await w.signIn('assaf');
+    const dana = await w.signIn('dana');
+    expect((await save(w, assaf, 'p1', 1)).status).toBe(200);
+    // dana's tab was open before: it follows from the head the Registry names
+    const live = await Live.open(w, dana);
+    expect(await live.change({ subscribe: [{ topic: REGISTRY_TOPIC, after: 1 }] })).toEqual({ status: 200, body: { topics: [REGISTRY_TOPIC] } });
+    await live.until(() => live.of(REGISTRY_TOPIC).length === 1);
+    expect(live.of(REGISTRY_TOPIC)).toEqual([{ kind: 'subscribed', topic: REGISTRY_TOPIC, after: 1 }]);
+    // a refused command writes nothing, and wakes nobody into reading what is not there
+    expect((await save(w, assaf, 'refuse', 1)).status).not.toBe(200);
+    // assaf saves in another session: dana hears it on her open stream, with no reload and no poll
+    expect((await save(w, assaf, 'p1', 2)).status).toBe(200);
+    await live.until(() => live.seqs(REGISTRY_TOPIC).length === 1);
+    expect(live.of(REGISTRY_TOPIC)[1]).toEqual({ kind: 'event', topic: REGISTRY_TOPIC, seq: 2, event: events[1] });
+    // the Registry is read as the person, and only after a write (no poll while nothing changes)
+    const reads = (): RequestEnvelope[] => registry.requests.filter((r) => r.type === 'events.read');
+    expect(reads().every((r) => r.by.person === 'dana')).toBe(true);
+    const before = reads().length;
+    expect((await save(w, assaf, 'p2', 1)).status).toBe(200);
+    await live.until(() => live.seqs(REGISTRY_TOPIC).length === 2);
+    expect(live.seqs(REGISTRY_TOPIC)).toEqual([2, 3]);
+    expect(reads().length).toBe(before + 1);
+    // a tab that subscribes from an older seq gets every event after it, in order
+    const again = await Live.open(w, assaf);
+    await again.change({ subscribe: [{ topic: REGISTRY_TOPIC, after: 0 }] });
+    await again.until(() => again.seqs(REGISTRY_TOPIC).length === 3);
+    expect(again.seqs(REGISTRY_TOPIC)).toEqual([1, 2, 3]);
+    live.ctl.abort();
+    again.ctl.abort();
+  });
+
+  it('is no single-topic stream, a Gateway that does not follow the Registry says so, and its events are proven', async () => {
+    const hub = new LiveHub({ run: () => new Promise<Result<Response>>(() => undefined) }, () => undefined, 1_000_000);
+    const refused: unknown[] = [];
+    hub.view('assaf', REGISTRY_TOPIC, 0, sink().as, (e) => refused.push(e));
+    expect(refused).toEqual([expect.objectContaining({ code: 'not_found' })]);
+    const res = sink();
+    expect(hub.open('assaf', res.as).ok).toBe(true);
+    const id = (/"stream":"([^"]+)"/.exec(res.text()) ?? [])[1] ?? '';
+    hub.change('assaf', id, { subscribe: [{ topic: REGISTRY_TOPIC, after: 0 }], unsubscribe: [] });
+    await res.until(() => res.text().includes('"ended"'));
+    expect(res.text()).toContain('does not follow the Registry');
+    hub.close();
+    const of = { kind: 'registry' } as const;
+    const e = { id: 'e1', v: 1, at: '2026-12-08T10:00:00.000Z', stream: 'registry', seq: 1, type: 'ProjectRenamed', body: { project: 'p1', revision: 2, name: 'New' } };
+    const ev = (type: string, data: string, id = ''): SseEvent => ({ type, data, id });
+    expect(mapEvent(REGISTRY_TOPIC, of, ev('registry', JSON.stringify(e), '1'), 0)).toEqual({ frame: { kind: 'event', topic: REGISTRY_TOPIC, seq: 1, event: e }, seq: 1 });
+    expect(mapEvent(REGISTRY_TOPIC, of, ev('registry', JSON.stringify(e), '1'), 1)).toEqual({ broken: 'event 1 came after 1' });
+    expect(mapEvent(REGISTRY_TOPIC, of, ev('registry', JSON.stringify({ ...e, body: {} }), '1'), 0)).toHaveProperty('broken');
+    expect(mapEvent(REGISTRY_TOPIC, of, ev('registry', 'nope'), 0)).toEqual({ broken: 'an event is not JSON' });
+    expect(mapEvent(REGISTRY_TOPIC, of, ev('engine', '{}'), 0)).toEqual({ skip: true });
+    // ADR-0055: an event type a newer Registry added is passed on, numbered by its id
+    const future = { ...e, type: 'ProjectArchived' };
+    expect(mapEvent(REGISTRY_TOPIC, of, ev('registry', JSON.stringify(future), '1'), 0)).toEqual({ frame: { kind: 'event', topic: REGISTRY_TOPIC, seq: 1, event: future }, seq: 1 });
   });
 });

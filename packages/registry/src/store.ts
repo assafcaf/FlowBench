@@ -153,6 +153,8 @@ export interface RegistryStore {
   catalog(after: string | undefined, limit: number): Promise<CatalogRow[]>;
   /** Events after seq `after`, in order, at most `limit`. */
   events(after: number, limit: number): Promise<RegistryEvent[]>;
+  /** The newest event's seq, 0 when there is none. */
+  head(): Promise<number>;
   write(change: Write): Promise<WriteOutcome>;
   /** The build kept under the pin `harness`, or undefined when none is (ADR-0058). */
   build(harness: string): Promise<KeptBuild | undefined>;

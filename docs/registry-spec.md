@@ -41,7 +41,7 @@ Every request is an envelope (`RequestEnvelope`), proven first. Its `type` names
 | `version.plan` | A runnable version's run plan, proven again, with the hash and root it pins |
 | `version.build` | A runnable version's build (ADR-0058): the harness it was compiled to, kept under its pin, which a run dresses as it is |
 | `catalog.list` | Every live project at its newest version |
-| `events.read` | The events after a seq, in order |
+| `events.read` | The events after a seq, in order, and the `head`: the newest seq it holds (where a reader of what comes next starts, the live stream's `registry` topic) |
 
 Refusals use the one `ServiceError` shape. `invalid`: the request breaks the contract. `not_found`: no such project or version, or the project was deleted. `conflict`: the project moved on since the caller read it; read again, then decide (not retryable as sent). `refused`: an id is taken, the draft has nothing new to publish, a bound is reached, a key was reused, a version doesn't compile, or a version asked to be published again is not `plan-unreadable`. `unavailable`: the store or the compiler failed; nothing was changed. `incompatible`: another major, or another body version.
 
@@ -73,7 +73,7 @@ Inside a live project, the draft and the versions relate like this:
 
 - **Optimistic concurrency (G12).** Every command that changes a project names the revision it read (`expectedRevision`). The store checks it inside the write's transaction. When it no longer holds, the answer is `conflict` with the revision now. Nothing is merged and nothing is overwritten: two browsers, two tabs, or the assistant and a person can't lose each other's work (stress S44, the old catalog overwrite).
 - **Idempotency (G7).** A command's answer is kept under its key, in the same transaction as the change. The same key and the same request get the first answer, and the work is done once. The same key with another request is refused. A key is kept 7 days (`KEY_DAYS`, as the engine's P11); after that it names a new request.
-- **One stream (G13).** Every change writes one event in the same transaction. Its seq is the next one in the Registry's single stream, with no gaps. A client that reads `events.read` from its last seq sees every change, in order, once.
+- **One stream (G13).** Every change writes one event in the same transaction. Its seq is the next one in the Registry's single stream, with no gaps. A client that reads `events.read` from its last seq sees every change, in order, once; each answer names the `head`, so a client that wants only what comes next starts there.
 - **The compiler is a port.** `version.publish`, `project.create` and `project.import` ask the `Definitions` port to compile each new version. Its answer is proven, and a plan must pass `checkRunPlan`. A compiler that breaks this is a fault, so nothing is kept. The Registry doesn't depend on the compiler package; its composition root passes one in.
 
 ## 5. What the engine reads (for piece P4)
@@ -123,6 +123,7 @@ Each browser's storage is imported once with `project.import`, keyed by a hash o
 | REG14 | Import is refused when numbers do not rise, or the id is taken. | `packages/registry/test/registry.test.ts` › is refused when numbers do not rise, and when the id is taken (REG14) | — |
 | REG15 | The catalog is every live project at its newest version, never a draft; it is only read. | `packages/registry/test/registry.test.ts` › (REG15) | — |
 | REG16 | Events form one stream, seq 1, 2, 3 … with no gaps; each is a contract event (G13). | `packages/registry/test/registry.test.ts` › one stream, seq 1, 2, 3 … with no gaps, each one a contract event (REG16) | — |
+| REG16a | `events.read` names the `head`, the newest seq the Registry holds (0 when none), whatever page it answers (G13, FLOW-120). | `packages/registry/test/registry.test.ts` › every page names the head, where a reader of what comes next starts | — |
 | REG17 | No query writes, whether it is answered or refused (S42). | `packages/registry/test/queries.test.ts` › never write: every query type, answered or refused, leaves the store as it was (REG17) | — |
 | REG18 | The envelope is proven before anything reads it. | `packages/registry/test/refusals.test.ts` › is proven before anything reads it (REG18) | — |
 | REG19 | An unknown request type is refused, naming what the Registry knows. | `packages/registry/test/refusals.test.ts` › names an unknown type and what the Registry knows (REG19) | — |

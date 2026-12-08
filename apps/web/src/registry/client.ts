@@ -139,6 +139,11 @@ export function registryClient(transport: Transport = fetchTransport(), newKey: 
     getVersion: (project: string, version: number) => ask('version.get', { project, version }),
     /** A runnable version's plan (its entries are the workflows a run may start at). */
     getPlan: (project: string, version: number) => ask('version.plan', { project, version }),
+    /** The newest seq the Registry holds: where a tab that wants only what changes next follows its events from. */
+    eventsHead: async () => {
+      const r = await ask('events.read', { after: 0, limit: 1 });
+      return r.head ?? r.last;
+    },
     catalog: () => all<RegistryAnswer<'catalog.list'>['items'][number], string>((after) => ask('catalog.list', { limit: 100, ...(after ? { after } : {}) })),
   };
 }

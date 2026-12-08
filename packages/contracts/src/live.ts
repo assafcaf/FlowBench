@@ -14,7 +14,7 @@
  * Each topic starts with a `subscribed` frame naming where it starts. A topic whose source keeps
  * its events (a run, a conversation) then sends them as `event` frames, numbered by the source's
  * own seq, one after another with no gap: a client that reconnects subscribes again from the last
- * seq it holds. What a source does not keep (an Assistant's words before they are stored, the
+ * seq it holds. The Registry's topic is one such source: its events are the Registry's own. What a source does not keep (an Assistant's words before they are stored, the
  * Run dialog's launch progress) comes as `live` frames, which a reconnect does not replay. A topic
  * the source stops ends with `ended`: retryable means "subscribe again from your last seq".
  */
@@ -44,18 +44,25 @@ export const LAUNCH_TOPIC = 'launch';
 export const runTopic = (runId: string): string => `run:${runId}`;
 /** A conversation's events and words: `assistant:<conversation id>`. */
 export const assistantTopic = (conversation: string): string => `assistant:${conversation}`;
+/**
+ * The Registry's events (registry/1 `RegistryEvent`, numbered by its own seq): every project, draft
+ * and version change the person can see, so an open tab learns of a save made elsewhere
+ * (ADR-0050 amendment 1). A client starts it from the Registry's `head` (`events.read`).
+ */
+export const REGISTRY_TOPIC = 'registry';
 
 /** What a topic names. */
-export type TopicOf = { kind: 'run'; run: string } | { kind: 'assistant'; conversation: string } | { kind: 'launch' };
+export type TopicOf = { kind: 'run'; run: string } | { kind: 'assistant'; conversation: string } | { kind: 'launch' } | { kind: 'registry' };
 
-/** A topic's name, proven: `launch`, `run:<RunId>` or `assistant:<ConversationId>`. */
+/** A topic's name, proven: `launch`, `registry`, `run:<RunId>` or `assistant:<ConversationId>`. */
 export const Topic = z.string().superRefine((t, ctx) => {
-  if (parseTopic(t) === undefined) ctx.addIssue({ code: 'custom', message: `"${t.slice(0, 80)}" is not a topic: name "launch", "run:<run id>" or "assistant:<conversation id>"` });
+  if (parseTopic(t) === undefined) ctx.addIssue({ code: 'custom', message: `"${t.slice(0, 80)}" is not a topic: name "launch", "registry", "run:<run id>" or "assistant:<conversation id>"` });
 });
 
 /** What a topic names, or undefined when it names nothing this contract knows. */
 export function parseTopic(t: string): TopicOf | undefined {
   if (t === LAUNCH_TOPIC) return { kind: 'launch' };
+  if (t === REGISTRY_TOPIC) return { kind: 'registry' };
   if (t.startsWith('run:')) {
     const r = RunId.safeParse(t.slice('run:'.length));
     return r.success ? { kind: 'run', run: r.data } : undefined;

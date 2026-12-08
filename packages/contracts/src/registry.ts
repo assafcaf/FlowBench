@@ -315,7 +315,8 @@ export const RegistryAnswers = {
   'version.plan': VersionPlan,
   'version.build': VersionBuild,
   'catalog.list': pageOf(CatalogEntry, ProjectId),
-  'events.read': z.strictObject({ items: z.array(RegistryEvent).max(REGISTRY_LIMITS.page), last: z.number().int().min(0) }),
+  /** `head`: the newest seq the Registry holds (0 when it holds none), where a reader of what comes next starts; an older Registry leaves it out. */
+  'events.read': z.strictObject({ items: z.array(RegistryEvent).max(REGISTRY_LIMITS.page), last: z.number().int().min(0), head: z.number().int().min(0).optional() }),
 } as const satisfies Record<RegistryCommandType | RegistryQueryType, z.ZodType>;
 
 export type RegistryRequestType = RegistryCommandType | RegistryQueryType;

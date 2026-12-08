@@ -120,6 +120,7 @@ The React app: projects, the editor, the Run dialog (Compile â€º Agents ready â€
 - No internal ids or rule codes in visible text: problems are sentences, and the code is a field.
 - Every message that tells the person to do something carries that action's button.
 - `npm run gate` and `npm run ui` rewrite tracked screenshots. Restore them with `git checkout -- '*.png'` unless the change is visual.
+- An open tab hears Registry changes only on the live stream's `registry` topic (`followRegistry` in `store/projects.ts`, ADR-0050 amendment 1). A new way to write to the Registry must go through the Gateway's Registry port, or open tabs never hear of it (GA20).
 
 ## Integrations and agent harnesses (FLOW-35)
 

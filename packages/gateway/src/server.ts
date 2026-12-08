@@ -17,6 +17,7 @@ import { LauncherLink } from './launcher.js';
 import { LiveHub } from './live.js';
 import { libraryProbe, type LibraryPort } from './library.js';
 import { registryPlans, type RegistryPort } from './registry.js';
+import { RegistryFeed } from './registry-feed.js';
 import type { CompilerPort } from './dress.js';
 import { GatewayStore } from './store.js';
 
@@ -67,8 +68,11 @@ export async function startGateway(cfg: GatewayConfig, d: GatewayDeps): Promise<
     const hello = await engine.hello();
     if (!hello.ok && hello.error.code !== 'unavailable') throw new Error(`The engine at ${cfg.engineUrl} cannot be used: ${hello.error.message}`);
     if (!hello.ok) d.report('The engine does not answer yet; the Gateway starts and reports it on /readyz', new Error(hello.error.message));
-    const plans = registryPlans(d.registry, { now: d.now, requestId: d.uuid });
-    const gateway = new Gateway({ store, engine, plans, registry: d.registry, ...(d.library ? { library: d.library } : {}), ...(d.compiler ? { compiler: d.compiler } : {}), now: d.now, secret: d.secret, runId: () => `run-${d.uuid()}`, requestId: d.uuid, sessionMs: cfg.sessionMs });
+    // GW17: every command the Registry accepts through the Gateway wakes the live `registry` topic's readers
+    const feed = new RegistryFeed(d.registry, { now: d.now, requestId: d.uuid });
+    const registry = feed.watch();
+    const plans = registryPlans(registry, { now: d.now, requestId: d.uuid });
+    const gateway = new Gateway({ store, engine, plans, registry, ...(d.library ? { library: d.library } : {}), ...(d.compiler ? { compiler: d.compiler } : {}), now: d.now, secret: d.secret, runId: () => `run-${d.uuid()}`, requestId: d.uuid, sessionMs: cfg.sessionMs });
     const storeProbe = (): Probe => {
       try {
         gateway.sweep();
@@ -90,6 +94,7 @@ export async function startGateway(cfg: GatewayConfig, d: GatewayDeps): Promise<
         run: (person, runId, after, signal) => gateway.stream(person, runId, after, signal),
         ...(assistant !== undefined ? { assistant: (person: string, conversation: string, after: number, signal: AbortSignal) => assistant.open(person, conversation, after, signal) } : {}),
         ...(launcher !== undefined ? { launch: (person: string, signal: AbortSignal) => launcher.open(person, signal) } : {}),
+        registry: (person, after, signal) => feed.open(person, after, signal),
       },
       d.report,
     );

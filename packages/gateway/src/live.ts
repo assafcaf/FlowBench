@@ -2,7 +2,7 @@
  * The live stream (gateway/1.5, GW17, ADR-0050): one server-sent-event stream per client, split by
  * topic. The client opens it once and changes what it carries with `LiveChange` requests. Each
  * topic reads its own source (the engine's stream of a run, the Assistant's stream of a
- * conversation, the launcher's launch progress) for the stream's person, proves what the source
+ * conversation, the launcher's launch progress, the Registry's events) for the stream's person, proves what the source
  * sends against the source's contract (R4), and writes it as `LiveFrame`s.
  *
  * Order: a topic's `subscribed` frame is written before anything its reader sends, and a topic
@@ -22,6 +22,9 @@ import type { ServerResponse } from 'node:http';
 import {
   AssistantDelta,
   LIVE_EVENTS,
+  RegistryEvent,
+  isSkipped,
+  readEvent,
   LIVE_LIMITS,
   SseParser,
   fail,
@@ -51,6 +54,8 @@ export interface LiveSources {
   assistant?: (person: string, conversation: string, after: number, signal: AbortSignal) => Promise<Result<Response>>;
   /** The launcher's launch progress, when this Gateway has a launcher (GW14). */
   launch?: (person: string, signal: AbortSignal) => Promise<Result<Response>>;
+  /** The Registry's events the person can see, from `after` (`RegistryFeed`), when this Gateway follows them. */
+  registry?: (person: string, after: number, signal: AbortSignal) => Promise<Result<Response>>;
 }
 
 interface Stream {
@@ -151,7 +156,7 @@ export class LiveHub {
    */
   view(person: string, topic: string, after: number, res: ServerResponse, refuse: (error: ServiceError) => void): void {
     const of = parseTopic(topic);
-    if (of === undefined || of.kind === 'launch') {
+    if (of === undefined || of.kind === 'launch' || of.kind === 'registry') {
       refuse(fail('not_found', `There is no stream of ${topic}.`).error);
       return;
     }
@@ -242,6 +247,8 @@ export class LiveHub {
         return this.sources.assistant !== undefined ? this.sources.assistant(person, of.conversation, after, signal) : Promise.resolve(fail('not_found', 'This Gateway has no Assistant.'));
       case 'launch':
         return this.sources.launch !== undefined ? this.sources.launch(person, signal) : Promise.resolve(fail('not_found', 'This Gateway has no launcher, so there is no launch progress to follow.'));
+      case 'registry':
+        return this.sources.registry !== undefined ? this.sources.registry(person, after, signal) : Promise.resolve(fail('not_found', 'This Gateway does not follow the Registry, so there are no project changes to follow. Reload the page to see them.'));
     }
   }
 
@@ -305,7 +312,8 @@ export class LiveHub {
 /**
  * One SSE event of a topic's source as a frame. A run sends `engine` events (engine-api ES10) and a
  * conversation `assistant` events and `delta`s (assistant-api): each is proven, and stored events
- * must follow `last` with no gap. The launcher sends its own launch events as `data:` lines, passed
+ * must follow `last` with no gap. The Registry sends `registry` events (registry/1 `RegistryEvent`),
+ * proven and numbered the same way. The launcher sends its own launch events as `data:` lines, passed
  * on as they are (GW14).
  */
 export function mapEvent(topic: string, of: TopicOf, ev: SseEvent, last: number): Mapped {
@@ -342,6 +350,16 @@ export function mapEvent(topic: string, of: TopicOf, ev: SseEvent, last: number)
       if (!e.ok) return { broken: e.error.message };
       if (e.value.seq !== last + 1) return { broken: `event ${String(e.value.seq)} came after ${String(last)}` };
       return { frame: { kind: 'event', topic, seq: e.value.seq, event: json }, seq: e.value.seq };
+    }
+    case 'registry': {
+      if (ev.type !== 'registry') return { skip: true };
+      const bad = parse();
+      if (bad !== undefined) return { broken: bad };
+      const e = readEvent(RegistryEvent, json);
+      if (!e.ok) return { broken: e.error.message };
+      const seq = isSkipped(e.value) ? Number(ev.id) : e.value.seq;
+      if (!Number.isInteger(seq) || seq !== last + 1) return { broken: `event ${String(seq)} came after ${String(last)}` };
+      return { frame: { kind: 'event', topic, seq, event: json }, seq };
     }
     case 'launch': {
       if (ev.type !== 'message') return { skip: true };

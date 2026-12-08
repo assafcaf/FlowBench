@@ -465,11 +465,15 @@ export class RunHost {
     return [store, runs];
   }
 
-  /** ES3: close every run (its workers are told to stop), then give back each lease. */
+  /**
+   * ES3: close every run (its workers are told to stop), wait until each worker has let go, then give
+   * back each lease. The lease goes back only after: one given back while a worker still writes would
+   * let another engine dispatch into the same checkout. If P5 ends the process first, the lease runs out (ES14).
+   */
   async close(): Promise<void> {
     this.closed = true;
     await Promise.allSettled(this.opening.values());
-    for (const run of this.runs.values()) run.close();
+    await Promise.allSettled([...this.runs.values()].map((run) => run.shutdown()));
     for (const id of this.runs.keys()) {
       try {
         await this.o.store.release(id);

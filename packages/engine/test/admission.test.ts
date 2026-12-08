@@ -224,6 +224,39 @@ describe('room on the machine (ADR-0061)', () => {
   });
 });
 
+describe('an engine that shuts down waits for its workers (FLOW-135, ES3)', () => {
+  it('shutdown settles only once the worker told to stop has let go, and its slot is back by then', async () => {
+    const r = room(2);
+    const h = held(r.adm);
+    await h.run.open();
+    await h.run.start({ plan: planOf([agent('a')], [['a']]), ...PIN, workflow: 'main', params: {} });
+    await until(() => h.ends.length === 1);
+    const logged = h.run.events.length;
+    let down = false;
+    const shut = h.run.shutdown().then(() => {
+      down = true;
+    });
+    // told to stop at once, as close does; this worker goes on regardless, and shutdown waits for it
+    expect(h.turns[0]?.signal.aborted).toBe(true);
+    expect(h.run.live).toBe(false);
+    for (let i = 0; i < 20; i++) await new Promise<void>((res) => setImmediate(res));
+    expect(down).toBe(false);
+    expect(r.busy.size).toBe(1);
+    h.ends.at(0)();
+    await shut;
+    expect(r.busy.size).toBe(0);
+    // an answer after the engine let go is not recorded
+    expect(h.run.events).toHaveLength(logged);
+  });
+
+  it('shutdown with no worker at work settles at once', async () => {
+    const h = held(room(1).adm);
+    await h.run.open();
+    await h.run.shutdown();
+    expect(h.run.live).toBe(false);
+  });
+});
+
 describe('a stopped run counts no work it will never do (FLOW-128)', () => {
   it('Stop gives up the steps that asked for room and never began, gives their tickets back, and counts the begun one only until its worker lets go', async () => {
     const r = room(1);

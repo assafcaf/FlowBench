@@ -84,6 +84,35 @@ describe('the runs an engine holds (ES2, ES8, ES11–ES16)', () => {
     }
   });
 
+  it('shutdown gives back a lease only once the run\'s worker has let go, so no other engine works in that checkout meanwhile (FLOW-135, ES3)', async () => {
+    const held = heldRunner();
+    const data = tmp('fb-data-');
+    const c = clone();
+    const clock = new TestClock();
+    const a = await engine({ runner: held.runner, dataDir: data, clone: c, clock });
+    const b = await engine({ dataDir: data, clone: c, clock, cfg: { instance: 'engine-B' } });
+    try {
+      await a.send(command('start', 'run1', startBody(c.base)));
+      await held.started;
+      const order: string[] = [];
+      const closing = a.close().then(() => order.push('closed'));
+      // A has told its worker to stop; the worker has not let go (this one does not hurry), and A keeps the lease
+      for (let i = 0; i < 20; i++) await new Promise<void>((r) => setImmediate(r));
+      await b.host.sweep();
+      expect(b.host.holds('run1')).toBe(false);
+      order.push('let go');
+      held.go();
+      await closing;
+      expect(order).toEqual(['let go', 'closed']);
+      // the lease is back: B takes the run at once, no lease ran out
+      await b.host.sweep();
+      expect(b.host.holds('run1')).toBe(true);
+    } finally {
+      await a.close();
+      await b.close();
+    }
+  });
+
   it('while an update waits it answers reads, refuses new work with the reason, takes a stop, and lets a turn in flight finish (QA P16-1)', async () => {
     const held = heldRunner();
     let pending: string | undefined;
@@ -161,8 +190,10 @@ describe('the runs an engine holds (ES2, ES8, ES11–ES16)', () => {
     const a = await engine({ runner: held.runner, dataDir: data, clone: c, clock });
     await a.send(command('start', 'run1', startBody(c.base)));
     await held.started;
-    await a.close();
+    // A shuts down: its turn, told to stop, ends, and only then does A give the run back (FLOW-135)
+    const closing = a.close();
     held.go();
+    await closing;
     const b = await engine({ dataDir: data, clone: c, clock, cfg: { instance: 'engine-B' } });
     try {
       await settled(b, 'run1');
@@ -188,8 +219,9 @@ describe('the runs an engine holds (ES2, ES8, ES11–ES16)', () => {
     await a.send(command('start', 'run1', startBody(c.base)));
     await held.started;
     // the stack is taken down for an update: the old engine gives its runs back (ES3)
-    await a.close();
+    const closing = a.close();
     held.go();
+    await closing;
     await late; // the old engine's last turn has finished writing
     const files = (): Record<string, string> => Object.fromEntries(readdirSync(data, { recursive: true, encoding: 'utf8' }).filter((f) => lstatSync(join(data, f)).isFile()).sort().map((f) => [f, readFileSync(join(data, f)).toString('base64')]));
     const before = files();

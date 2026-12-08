@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { methods, RequestError, type McpServer } from '@agentclientprotocol/sdk';
 import type { TurnCall } from '@flowbench/engine-node';
 import { describe, expect, it, vi } from 'vitest';
-import { signInMethods, signInHelp, usableSignIn, AUTH_REQUIRED_CODE, AgentCommand, AgentCommands, ServerDefs, acpRunner, agentEnv, envSetup, toolServersOf, agentsByHarness, harnessClash, canSteer, envRefsOf, fillVars, harnessOf, pickChoice, execExit, probeHarness, serverFacts, serversFor, turnError, type Exec, usesRole, type AcpRunnerOptions } from '../src/index.js';
+import { signInMethods, signInHelp, usableSignIn, AUTH_REQUIRED_CODE, AgentCommand, AgentCommands, ServerDefs, acpRunner, agentEnv, envSetup, toolServersOf, agentsByHarness, harnessClash, canSteer, envRefsOf, fillVars, harnessOf, pickChoice, execExit, probeHarness, serverFacts, serversFor, turnError, type Exec, usesRole, type AcpRunnerOptions, type Connect } from '../src/index.js';
 import { ctx, fake, type Script } from './fake.js';
 
 const agent = AgentCommand.parse({ command: 'my-agent', args: ['--as', '{agent}'], env: { WHO: '{agent}' }, meta: { harness: { options: { agent: '{agent}', role: '{roleFile}', at: '{cwd}' } } } });
@@ -206,6 +206,61 @@ describe('one agent turn over ACP', () => {
     const before = new AbortController();
     before.abort();
     await expect(acpRunner(options(fake({}))).run(call(ctx({ signal: before.signal })))).rejects.toThrow('Stopped.');
+  });
+
+  it('a stopped turn settles only once its agent has been ended and has exited, and an error ending it is told (FLOW-135)', async () => {
+    const stop = new AbortController();
+    let working: () => void = () => undefined;
+    const started = new Promise<void>((r) => (working = r));
+    const f = fake({
+      prompt: async ({ log }) => {
+        working();
+        await log.when((l) => l.cancelled.length > 0);
+        return 'cancelled';
+      },
+    });
+    // its process exits only when the test lets it: the turn waits for that, never for a timer
+    let asked: () => void = () => undefined;
+    const closeAsked = new Promise<void>((r) => (asked = r));
+    let exit: () => void = () => undefined;
+    const exited = new Promise<void>((r) => (exit = r));
+    const connect: Connect = (app, l) => {
+      const conn = f.connect(app, l);
+      return {
+        ...conn,
+        close: async () => {
+          asked();
+          await exited;
+          await conn.close();
+        },
+      };
+    };
+    let settled = false;
+    const turn = acpRunner(options(f, { connect })).run(call(ctx({ signal: stop.signal }))).finally(() => {
+      settled = true;
+    });
+    await started;
+    stop.abort();
+    // the agent answered the cancel, so it is ended at once, without the grace; the turn waits for its exit
+    await closeAsked;
+    expect(settled).toBe(false);
+    exit();
+    await expect(turn).rejects.toThrow('Stopped.');
+    expect(f.log.closed).toBe(1);
+    // ending it failed: the stopped turn says so, never a silent Stopped
+    const g = fake({
+      prompt: async ({ log }) => {
+        working();
+        await log.when((l) => l.cancelled.length > 0);
+        return 'cancelled';
+      },
+    });
+    const again = new AbortController();
+    const broken: Connect = (app, l) => ({ ...g.connect(app, l), close: () => Promise.reject(new Error('could not end the agent')) });
+    const failing = acpRunner(options(g, { connect: broken })).run(call(ctx({ signal: again.signal })));
+    await g.log.when((l) => l.prompts.length > 0);
+    again.abort();
+    await expect(failing).rejects.toThrow('could not end the agent');
   });
 
   it('an agent that ends mid-turn fails the turn with its own words, and what it said is kept', async () => {

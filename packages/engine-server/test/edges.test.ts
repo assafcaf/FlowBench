@@ -95,9 +95,14 @@ describe('the engine at its edges', () => {
     const a = await engine({
       clone: c,
       dataDir,
-      runner: () => {
+      // a turn that works until it is told to stop, as an agent's does: the engine's close waits for it (FLOW-135)
+      runner: (call) => {
         started();
-        return new Promise(() => undefined);
+        return new Promise((_, stop) => {
+          call.ctx.signal.addEventListener('abort', () => {
+            stop(new Error('Stopped.'));
+          });
+        });
       },
     });
     await a.send(command('start', 'r1', startBody(c.base)));

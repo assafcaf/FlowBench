@@ -8,6 +8,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ENGINE_API_CONTRACT, RUN_LAYOUT, type Build, type CommandRequest, type EngineCommandType, type PlanAgent, type PlanStep, type Probe, type RunPlanContract, type StartRunInput } from '@flowbench/contracts';
+import type { Workers } from '@flowbench/engine';
 import { runFolder, type TurnCall, type TurnEnd, type TurnRunner } from '@flowbench/engine-node';
 import { serverFacts, ToolChecks, type CheckServer } from '@flowbench/agent-acp';
 import { afterEach, expect } from 'vitest';
@@ -265,3 +266,16 @@ export async function settled(e: RunningEngine, runId: string): Promise<void> {
 
 /** Where a run started now has its own folder (ADR-0049, layout 3): an opaque name, never `runs/<run>`. */
 export const placeOf = (dataDir: string, runId: string): string => runFolder(dataDir, runId, RUN_LAYOUT);
+
+/**
+ * Workers that never answer until they are told to stop, then let go at once, as a worker must
+ * (FLOW-135): every write in a test that uses them is one the test made, and a host's close waits for them.
+ */
+export const untilStopped = (): Workers => ({
+  perform: (_e, ctx) =>
+    new Promise<never>((_, stop) => {
+      ctx.signal.addEventListener('abort', () => {
+        stop(new Error('Stopped.'));
+      });
+    }),
+});

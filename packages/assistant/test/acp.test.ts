@@ -3,7 +3,7 @@
  * become ACP's shapes, and a turn runs end to end against a fake agent that speaks the protocol.
  */
 import { methods, type InitializeResponse } from '@agentclientprotocol/sdk';
-import type { AgentCommand } from '@flowbench/agent-acp';
+import type { AgentCommand, Connect } from '@flowbench/agent-acp';
 import { describe, expect, it } from 'vitest';
 import { Translator, acpCheck, acpTurns, contentOf, mcpServers, merge, pathsOf, resultOf, serverToolOf } from '../src/acp.js';
 import type { Ask, TurnCall, Update } from '../src/turns.js';
@@ -347,6 +347,52 @@ describe('acpTurns', () => {
     const idle = fakeAgent();
     await expect(run(idle, call({ signal: before.signal }))).rejects.toThrow('Stopped.');
     expect(idle.log.news).toEqual([]);
+  });
+
+  it('a stopped turn settles only once its agent has been ended and has exited, and an error ending it is told (FLOW-135)', async () => {
+    const cancelled = () =>
+      fakeAgent({
+        prompt: async ({ log }) => {
+          await log.when((l) => l.cancelled.length > 0);
+          return 'cancelled';
+        },
+      });
+    const f = cancelled();
+    // its process exits only when the test lets it: the turn waits for that, never for a timer
+    let asked: () => void = () => undefined;
+    const closeAsked = new Promise<void>((r) => (asked = r));
+    let exit: () => void = () => undefined;
+    const exited = new Promise<void>((r) => (exit = r));
+    const connect: Connect = (app, l) => {
+      const conn = f.connect(app, l);
+      return {
+        ...conn,
+        close: async () => {
+          asked();
+          await exited;
+          await conn.close();
+        },
+      };
+    };
+    const stop = new AbortController();
+    let settled = false;
+    const turn = acpTurns({ agent: AGENT, env: {}, connect })(call({ signal: stop.signal })).finally(() => {
+      settled = true;
+    });
+    await f.log.when((l) => l.prompts.length > 0);
+    stop.abort();
+    await closeAsked;
+    expect(settled).toBe(false);
+    exit();
+    await expect(turn).rejects.toThrow('Stopped.');
+    expect(f.log.closed).toBe(1);
+    // ending it failed: the stopped turn says so, never a silent Stopped
+    const g = cancelled();
+    const again = new AbortController();
+    const failing = acpTurns({ agent: AGENT, env: {}, connect: (app, l) => ({ ...g.connect(app, l), close: () => Promise.reject(new Error('could not end the agent')) }) })(call({ signal: again.signal }));
+    await g.log.when((l) => l.prompts.length > 0);
+    again.abort();
+    await expect(failing).rejects.toThrow('could not end the agent');
   });
 
   it('rejects with the agent\'s own reason when its process ends mid-turn, keeping what it said', async () => {

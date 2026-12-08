@@ -1,7 +1,8 @@
-/** Connection rules: C2, C1, F7, F8, C22, F21, C21, F9, F18, F10, C18, C19, F17. */
-import type { Connection, Step } from '@flowbench/schema';
-import { CHECK_FAIL, CHECK_PASS, decisionsOf, stagesOf } from '../graph/index.js';
+/** Connection rules: C2, C1, F7, F8, C22, F21, C21, F9, F18, F10, C18, C19, F17, F35, F36. */
+import type { Connection, Step, Workflow } from '@flowbench/schema';
+import { CHECK_FAIL, CHECK_PASS, STARTING_KINDS, decisionsOf, reachable, reaching, stagesOf } from '../graph/index.js';
 import { connAt, q, stepAt, type Ctx } from './context.js';
+import type { WorkflowGraph } from '../graph/index.js';
 import { must } from '../fault.js';
 
 export const MAX_ATTEMPTS = 20;
@@ -53,6 +54,8 @@ export function checkConnections(ctx: Ctx): void {
         }
       }
     });
+
+    checkKeptSessions(ctx, wf, wi, g);
 
     for (const s of g.steps) {
       // F8
@@ -225,5 +228,28 @@ export function checkPortTypes(ctx: Ctx): void {
         );
       }
     }
+  }
+}
+
+/**
+ * F35, F36 (ADR-0063): a step that keeps its session between a loop's tries. Each try of a
+ * worktree step has its own folder, so a session kept would work in a folder that is gone (F35).
+ * A step no loop of its workflow goes back over has no second try to keep it for (F36): the steps a
+ * loop runs again are the ones between where it goes back to and where it starts, as the plan's
+ * `resets` names them.
+ */
+function checkKeptSessions(ctx: Ctx, wf: Workflow, wi: number, g: WorkflowGraph): void {
+  const again = new Set<string>();
+  for (const c of wf.connections) {
+    if (c.kind !== 'loop') continue;
+    const back = reaching(g, [c.from.step], STARTING_KINDS);
+    for (const id of reachable(g, [c.to.step], STARTING_KINDS)) if (back.has(id)) again.add(id);
+  }
+  for (const s of g.steps) {
+    if (s.kind !== 'agent' || s.session !== 'keep') continue;
+    const at = stepAt(wf, wi, s, '/session');
+    if (ctx.agents.get(s.agent)?.workspace === 'worktree')
+      ctx.report('F35', at, `"${s.name}" keeps its session between tries, but its agent works in a worktree, and each try gets a new one. Start each try fresh, or give the agent a shared workspace.`);
+    if (!again.has(s.id)) ctx.report('F36', at, `"${s.name}" keeps its session between tries, but no loop goes back to it, so it has only one try. Connect a loop back to it, or start each try fresh.`);
   }
 }

@@ -44,6 +44,7 @@ Runs a published version on a repository. Each run is an append-only event log. 
 - [ADR-0059](../decisions/0059-continue-any-run-from-its-last-commit.md): Continue any run from its last commit; carry a step only when its compiled step and inputs are unchanged
 - [ADR-0060](../decisions/0060-a-person-steers-a-running-run-without-changing-what-it-runs.md): A person steers a running run's pace without changing what it runs
 - [ADR-0062](../decisions/0062-the-engines-clone-survives-a-hard-reboot.md): The engine's clone is written durably and checked once at a run's first effect; damage halts with Retry, never repaired (Proposed)
+- [ADR-0063](../decisions/0063-a-loops-re-entered-step-keeps-its-session-only-when-its-author-says-so.md): A loop's re-entered step keeps its session only when its author says so; a session that cannot be continued halts with Retry (Accepted)
 
 **Traps:**
 
@@ -55,6 +56,7 @@ Runs a published version on a repository. Each run is an append-only event log. 
 - After a hard reboot an object can be an empty file that is still *there*: `cat-file -e` and a fetch both take it as present. Read the object itself (`cat-file commit`, `ls-tree`, `rev-list --verify-objects`), and read git's `error:` lines too: up to 2.43 `rev-list --verify-objects` can report a broken object and exit 0 (ADR-0062).
 - `packages/engine` is pure (no fs, no clock). Side effects belong in `engine-node`.
 - Windows: a named pipe drops an answer on a half-closed connection, so answer on the newline. Closing an agent waits for its process to exit (EPERM otherwise).
+- A try a loop sends back starts a new session unless its block says `session: keep` (ADR-0063). A kept session is carried only through `LoopWentBack` and the next `InstanceReady` (`kept`); a turn that carries `keep: true` must never fall back to a new session in a runner: it fails (`SessionNotContinued`) and the step halts with Retry.
 - Shutdown waits for its workers (`Run.shutdown`, ES3, E27): a worker told to stop does nothing more in the checkout, and a stopped turn settles once its agent has exited. A new follow-up after a worker's work checks `ctx.signal` first (FLOW-135).
 
 ## Compiler and harness (FLOW-31)
@@ -75,12 +77,14 @@ Turns a workflow document into a run plan and a harness for each agent's harness
 - [ADR-0042](../decisions/0042-platform-plumbing-never-touches-the-users-definitions.md): Platform plumbing never touches the user's definitions
 - [ADR-0043](../decisions/0043-agents-name-their-harness-and-the-engine-runs-one-agent-per-harness.md): Agents name their harness; the engine runs one ACP agent per harness
 - [ADR-0058](../decisions/0058-a-published-version-freezes-its-build.md): A published version freezes its build; platform plumbing stays out of the pin
+- [ADR-0063](../decisions/0063-a-loops-re-entered-step-keeps-its-session-only-when-its-author-says-so.md): A loop's re-entered step keeps its session only when its author says so; a session that cannot be continued halts with Retry (Accepted)
 
 **Traps:**
 
 - A change to core changes compiled output: rebuild the kit (`npm run build -w @flowbench/kit`) and run `npm run golden:update`, then review the golden diff.
 - Classify compiled files by author: what the workflow declares is intent (in the pin); what enforces it is plumbing (laid at dress).
 - A rule the agent can't follow (for example it needs Bash it doesn't have) is a compile error, never a mid-run surprise.
+- A step with `session: keep` needs a harness that can continue a session (T11, `SESSION_RESUME`, proven by the pinned agents' recorded `initialize`; a new agent pin records it again) and an agent that never works in a worktree (F35). Only `keep` reaches the plan: a new default must add nothing to compiled output, or every stored build is re-pinned (ADR-0058).
 
 ## Registry, Library and authoring (FLOW-33)
 

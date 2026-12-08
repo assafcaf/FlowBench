@@ -2,7 +2,7 @@
  * compile(file, {kit, compilerVersion}) → CompileResult (04-architecture §4-5). Pure and
  * deterministic: the same input and kit always give the same FileTree bytes and hash.
  */
-import { parseWorkflow, type CompileOptions, type CompileResult, type FileEntry } from '@flowbench/schema';
+import { parseWorkflow, type CompileOptions, type CompileResult, type FileEntry, type WorkflowFile } from '@flowbench/schema';
 import { LineWriter, sourceHash } from '../text/index.js';
 import { hasErrors, validateWorkflow } from '../validate/index.js';
 import { byPath, entryOf, treeHash } from './files.js';
@@ -27,7 +27,8 @@ export { resolveTargets, targetConfigs, agentHarnesses, harnessOfAgent, runHarne
 export function compile(input: unknown, opts: CompileOptions): CompileResult {
   const parsed = parseWorkflow(input);
   if (!parsed.ok) return { ok: false, diagnostics: parsed.diagnostics };
-  const file = parsed.value;
+  // ADR-0063: `session: fresh` is the default said aloud: it compiles to the same bytes, and pin, as saying nothing
+  const file = withoutDefaultSessions(parsed.value);
   const diagnostics = validateWorkflow(file, opts.targets === undefined ? {} : { targets: opts.targets });
   if (hasErrors(diagnostics)) return { ok: false, diagnostics };
 
@@ -82,6 +83,23 @@ export { DRESSED_WORKFLOW } from './manifest.js';
 export const COMPILER_VERSION = '0.1.0';
 export { type PlanBrief } from './brief.js';
 export { RUN_PLAN_FORMAT, PLAN_MERGE_TRIES, runPlanOf, type RunPlan, type PlanWf, type PlanStep, type PlanAgent, type PlanScript, type PlanGate, type PlanWorkflow, type PlanEnd, type PlanTrigger, type PlanRoute, type PlanLoop, type PlanItems, type RunPolicy } from './plan.js';
+
+/** The file with every agent step's `session: fresh` left out: the default, so it changes nothing compiled (ADR-0063). */
+export function withoutDefaultSessions(file: WorkflowFile): WorkflowFile {
+  const said = file.workflows.some((w) => w.steps.some((s) => s.kind === 'agent' && s.session === 'fresh'));
+  if (!said) return file;
+  return {
+    ...file,
+    workflows: file.workflows.map((w) => ({
+      ...w,
+      steps: w.steps.map((s) => {
+        if (s.kind !== 'agent' || s.session !== 'fresh') return s;
+        const { session: _fresh, ...rest } = s;
+        return rest;
+      }),
+    })),
+  };
+}
 
 /** The run plan of a workflow file (plan.ts), or the diagnostics that stop it compiling. */
 export function runPlan(input: unknown, opts: { targets?: CompileOptions['targets'] } = {}): { ok: true; plan: RunPlan } | { ok: false; diagnostics: CompileResult['diagnostics'] } {

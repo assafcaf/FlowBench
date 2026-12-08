@@ -385,6 +385,10 @@ export interface AgentStep extends StepBase {
    *  optional}`). Each repo picks the plugin that fills it (a Library plugin that `provides` it);
    *  the engine gives that plugin's servers to this station's session only. */
   needs?: StepNeed[];
+  /** What each new try of this step works in when a loop sends the work back to it (ADR-0063):
+   *  `fresh` (default) a new session from its brief; `keep` the session its last try worked in,
+   *  told what the loop carries. Never inferred: absent is `fresh`. */
+  session?: 'fresh' | 'keep';
 }
 
 /** A need of an agent step: a word (required), or the word and `optional: true` (the station

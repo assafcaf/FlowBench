@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { methods, RequestError, type McpServer } from '@agentclientprotocol/sdk';
 import type { TurnCall } from '@flowbench/engine-node';
 import { describe, expect, it, vi } from 'vitest';
-import { signInMethods, signInHelp, usableSignIn, AUTH_REQUIRED_CODE, AgentCommand, AgentCommands, ServerDefs, acpRunner, agentEnv, envSetup, toolServersOf, agentsByHarness, harnessClash, canSteer, envRefsOf, fillVars, harnessOf, pickChoice, execExit, probeHarness, serverFacts, serversFor, turnError, type Exec, usesRole, type AcpRunnerOptions, type Connect } from '../src/index.js';
+import { signInMethods, signInHelp, usableSignIn, AUTH_REQUIRED_CODE, AgentCommand, AgentCommands, ServerDefs, acpRunner, agentEnv, envSetup, toolServersOf, agentsByHarness, harnessClash, canSteer, envRefsOf, fillVars, harnessOf, pickChoice, execExit, probeHarness, serverFacts, serversFor, turnError, SessionNotContinued, type Exec, usesRole, type AcpRunnerOptions, type Connect } from '../src/index.js';
 import { ctx, fake, type Script } from './fake.js';
 
 const agent = AgentCommand.parse({ command: 'my-agent', args: ['--as', '{agent}'], env: { WHO: '{agent}' }, meta: { harness: { options: { agent: '{agent}', role: '{roleFile}', at: '{cwd}' } } } });
@@ -122,6 +122,25 @@ describe('one agent turn over ACP', () => {
     const none = fake({});
     await acpRunner(options(none)).run(call(ctx(), { session: 's9' }));
     expect(none.log.prompts).toEqual(['You write notes.\n\nWrite s3cr3t into the notes.']);
+  });
+
+  it('a step that keeps its session never starts a new one: a session that cannot go on fails the turn, naming why (ADR-0063)', async () => {
+    const f = fake({ caps: { resume: true }, resumeFails: true });
+    const c = ctx();
+    const turn = acpRunner(options(f)).run(call(c, { session: 's9', keep: true }));
+    await expect(turn).rejects.toBeInstanceOf(SessionNotContinued);
+    await expect(turn).rejects.toThrow('write could not continue its earlier session: Internal error. Its block keeps its session between tries, so it does not start a new one on its own. Retry starts it again from its brief.');
+    expect(f.log.news).toEqual([]);
+    expect(f.log.prompts).toEqual([]);
+    expect(c.reports).toEqual([]);
+    // an agent that can neither resume nor load says so the same way
+    const none = fake({});
+    await expect(acpRunner(options(none)).run(call(ctx(), { session: 's9', keep: true }))).rejects.toThrow(/write could not continue its earlier session: the \S+ agent offers no way to continue a session\./);
+    expect(none.log.news).toEqual([]);
+    // one that can goes on in it, as any continued turn does
+    const ok = fake({ caps: { resume: true } });
+    expect(await acpRunner(options(ok)).run(call(ctx(), { session: 's9', keep: true }))).toMatchObject({ session: 's9' });
+    expect(ok.log.news).toEqual([]);
   });
 
   it('asks the person for each permission, and answers the agent with their choice or a cancel', async () => {

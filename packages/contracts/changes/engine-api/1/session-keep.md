@@ -1,0 +1,1 @@
+An agent step of a compiled plan may say `session: "keep"` (ADR-0063, FLOW-65): a try a loop sends back goes on in its last try's session. Absent: each try starts afresh, as before; a plan without it is unchanged.

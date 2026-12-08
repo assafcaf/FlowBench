@@ -196,6 +196,110 @@ describe('engine', () => {
     expect(prompts(before)).toEqual(['Do a.', 'Do a.\n\nNOT FIXED: a.md says nothing.']);
   });
 
+  describe('a step that keeps its session between a loop\'s tries (ADR-0063)', () => {
+    type Turn = Extract<EffectInput, { kind: 'turn' }>;
+    const AGAIN = { 'main.back': 'Try {attempt}, sent back by c: see `.work/runs/{run}/reports/c-{back}.md`.' };
+    /** a → check c, whose fail loops back to a once; `keep`: a keeps its session; `again`: a's brief says what it is told. */
+    const looped = (o: { keep?: boolean; again?: boolean; items?: boolean } = {}): RunPlan =>
+      planOf(
+        [
+          agent('a', {
+            ...(o.items ? { items: { list: 'l.md', max: 2, first: false } } : {}),
+            brief: { text: o.items ? 'Do a: {line}.' : 'Do a.', outputs: [o.items ? 'out/a-{item}.md' : 'out/a.md'], checks: [], params: [], ...(o.again ? { again: AGAIN } : {}) },
+            ...(o.keep ? { session: 'keep' as const } : {}),
+          }),
+          { id: 'c', key: 'main.c', name: 'c', kind: 'check', script: 'c.sh', args: [], tries: [], pass: { go: { skip: [] } }, fail: { loop: { key: 'main.back', max: 1, resets: ['main.a', 'main.c'], to: 'a', exhausted: 'halt' } }, failReport: 'reports/c-{attempt}.md' },
+        ],
+        [['a'], ['c']],
+      );
+    /** c fails once; `words`: its report, the loop's feedback. */
+    const failOnce = (words?: string) => {
+      let n = 0;
+      return (i: EffectInput): EffectResult | undefined => (i.kind === 'script' ? { kind: 'script', passed: (n += 1) > 1, output: '', ...(words !== undefined ? { report: words } : {}) } : undefined);
+    };
+    const turns = (d: Awaited<ReturnType<typeof drive>>): Turn[] => d.seen.filter((i): i is Turn => i.kind === 'turn');
+    const shape = (t: Turn) => ({ inst: t.inst, fresh: t.fresh, prompt: t.prompt, ...(t.session !== undefined ? { session: t.session } : {}), ...(t.say !== undefined ? { say: t.say } : {}), ...(t.keep !== undefined ? { keep: t.keep } : {}) });
+
+    it('the try sent back goes on in its last session, told the filled again, with keep set; the log alone folds the same', async () => {
+      const d = await drive(looped({ keep: true, again: true }), failOnce());
+      expect(d.run.state.ended?.result).toBe('success');
+      expect(turns(d).map(shape)).toEqual([
+        { inst: 'main:a', fresh: true, prompt: 'Do a.' },
+        { inst: 'main:a', fresh: false, prompt: 'Do a.', session: 's-main:a', say: 'Try 2, sent back by c: see `.work/runs/r1/reports/c-1.md`.', keep: true },
+      ]);
+      const again = fold(d.log.of('r1'));
+      expect(again.insts.get('main:a')?.session).toBe('s-main:a');
+      expect(again.kept.size).toBe(0);
+    });
+
+    it('with no again, it is told the loop\'s feedback; with neither, nothing is said, so it starts fresh (F1)', async () => {
+      const fed = await drive(looped({ keep: true }), failOnce('NOT FIXED: a.md says nothing.'));
+      expect(turns(fed).map(shape)[1]).toEqual({ inst: 'main:a', fresh: false, prompt: 'Do a.', session: 's-main:a', say: 'NOT FIXED: a.md says nothing.', keep: true });
+      // a gate's reject that takes no comment carries no words, and a has no again
+      const mute = await drive(
+        planOf(
+          [
+            agent('a', { session: 'keep' }),
+            { id: 'g', key: 'main.g', name: 'Review', kind: 'gate', question: 'Good?', answers: ['approve', 'reject'], commentOn: [], show: [], routes: { approve: { go: { skip: [] } }, reject: { loop: { key: 'main.back', max: 1, resets: ['main.a', 'main.g'], to: 'a', exhausted: 'halt' } } } },
+          ],
+          [['a'], ['g']],
+        ),
+      );
+      const ask = () => present([...mute.run.state.items.values()].find((x) => !x.answered), 'an open question');
+      await mute.run.answer({ item: ask().id, answer: 'reject' });
+      await mute.settle();
+      expect(turns(mute).map(shape)).toEqual([
+        { inst: 'main:a', fresh: true, prompt: 'Do a.' },
+        { inst: 'main:a', fresh: true, prompt: 'Do a.' },
+      ]);
+    });
+
+    it('a kept turn given up before it began is asked again in its session, never afresh', async () => {
+      const d = await drive(looped({ keep: true, again: true }), failOnce());
+      const evs = d.log.of('r1');
+      const at = evs.findIndex((e) => e.type === 'EffectRequested' && e.input.kind === 'turn' && e.input.keep === true);
+      expect(at).toBeGreaterThan(0);
+      const cut = evs.slice(0, at + 1);
+      const last = present(cut.at(-1), 'the kept turn asked for');
+      const s = fold([...cut, { type: 'Resumed', seq: last.seq + 1, at: last.at } as unknown as EngineEvent]);
+      expect(s.insts.get('main:a')).toMatchObject({ phase: 'resumed', session: 's-main:a' });
+    });
+
+    it('a step that does not say keep starts each try fresh, as before, and keeps nothing', async () => {
+      const d = await drive(looped({ again: true }), failOnce());
+      expect(turns(d).map(shape)[1]).toEqual({ inst: 'main:a', fresh: true, prompt: 'Do a.\n\nTry 2, sent back by c: see `.work/runs/r1/reports/c-1.md`.' });
+      expect(d.run.events.find((e) => e.type === 'LoopWentBack')).toBeDefined();
+      expect(fold(d.log.of('r1')).kept.size).toBe(0);
+    });
+
+    it('each item keeps its own session, never a sibling\'s', async () => {
+      const d = await drive(looped({ keep: true, again: true, items: true }), failOnce());
+      expect(d.run.state.ended?.result).toBe('success');
+      const second = turns(d).slice(5);
+      expect(second).toHaveLength(5);
+      for (const t of second) expect([t.fresh, t.session, t.keep]).toEqual([false, `s-${t.inst}`, true]);
+    });
+
+    it('a kept session the worker cannot continue halts the step once, naming why, with Retry alone; Retry starts afresh from the brief', async () => {
+      const d = await drive(looped({ keep: true, again: true }), (i) => {
+        if (i.kind === 'script') return { kind: 'script', passed: false, output: '' };
+        if (i.kind === 'turn' && i.keep === true) throw new Error('a could not continue its earlier session: no such session.');
+        return undefined;
+      });
+      const st = present(d.run.state.insts.get('main:a'), 'a');
+      expect(st.status).toBe('halted');
+      expect(st.halt?.kind).toBe('worker');
+      expect(st.halt?.why).toBe('a could not continue its earlier session: no such session.');
+      expect(st.session).toBeUndefined();
+      expect(haltActions(d.run.state, st)).toEqual([{ action: 'retry', note: 'optional' }]);
+      expect(d.run.events.filter((e) => e.type === 'Halted')).toHaveLength(1);
+      await d.run.resumeHalt({ halt: haltOf(d.run.state, 'main:a'), action: 'retry' });
+      await d.settle();
+      const t = turns(d);
+      expect(t.map(shape)[2]).toEqual({ inst: 'main:a', fresh: true, prompt: 'Do a.\n\nTry 2, sent back by c: see `.work/runs/r1/reports/c-1.md`.' });
+    });
+  });
+
   it('Stop gives up what is in flight; Resume asks for it again from the brief', async () => {
     let block = true;
     const d = await drive(planOf([agent('a')], [['a']]), (i) => (i.kind === 'turn' && block ? ({ kind: 'turn', stopReason: 'end_turn', last: '', hashes: {} } satisfies EffectResult) : undefined));

@@ -27,6 +27,8 @@ export interface TurnCall {
   text: string;
   /** Continue this session; absent: a new one. A runner that can no longer continue it starts a new one from `brief` + `text`. */
   session?: string;
+  /** ADR-0063: `session` must be continued: a runner that cannot fails the turn, naming why, and never starts a new session in its place. */
+  keep?: true;
   brief: string;
   item?: string;
   /** Kinds of outside tool it needs; the runner gives it the servers its repository picked. */
@@ -111,6 +113,7 @@ export async function runTurn(ws: Workspace, runner: TurnRunner, e: Extract<Effe
     cwd,
     text,
     ...(goOn === undefined ? {} : { session: goOn.session }),
+    ...(goOn !== undefined && e.keep === true ? { keep: true as const } : {}),
     brief,
     ...(e.item !== undefined ? { item: e.item } : {}),
     ...(e.needs !== undefined && e.needs.length > 0 ? { needs: e.needs } : {}),

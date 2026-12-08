@@ -38,6 +38,15 @@ describe('version diff', () => {
     expect(d.workflows.filter((x) => x.mark === 'same').length).toBe(a.workflows.length - 1);
   });
 
+  it('names a block keeping its session between tries in plain words (ADR-0063)', () => {
+    const a = exampleDoc();
+    const b = structuredClone(a);
+    const agent = b.workflows.find((x) => x.id === b.root)!.steps.find((s) => s.kind === 'agent')!;
+    if (agent.kind === 'agent') agent.session = 'keep';
+    const wd = diffDocs(a, b).workflows.find((x) => x.id === b.root)!;
+    expect(wd.blocks.find((x) => x.id === agent.id)!.fields.map((f) => f.field)).toEqual(['Each try']);
+  });
+
   it('says values briefly', () => {
     expect(brief(undefined)).toBe('—');
     expect(brief(['a', 'b'])).toBe('a, b');

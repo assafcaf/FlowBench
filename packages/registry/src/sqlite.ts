@@ -37,6 +37,8 @@ export class RegistryStoreError extends Error {
 
 // What SQLite gives back is outside input: each row is proven before it is used (R4).
 const SchemaRow = z.strictObject({ v: z.string() });
+/** The index that lets old request keys be forgotten; it names `requests.at`, which schema 1 lacks. */
+const REQUESTS_AT_INDEX = 'CREATE INDEX IF NOT EXISTS requests_at ON requests (at)';
 const ProjectSql = z.strictObject({
   project: z.string(),
   name: z.string(),
@@ -173,7 +175,8 @@ export class SqliteRegistryStore implements RegistryStore {
       this.db.pragma('synchronous = FULL');
       this.db.pragma('foreign_keys = ON');
       // one transaction: one sync to disk, not one per statement (each would wait on the disk, slow on Windows)
-      this.db.transaction(() => this.db.exec(`
+      this.db.transaction(() => {
+        this.db.exec(`
         CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
         INSERT OR IGNORE INTO meta (k, v) VALUES ('schema', '${SCHEMA_VERSION}');
         INSERT OR IGNORE INTO meta (k, v) VALUES ('service', 'registry');
@@ -219,14 +222,17 @@ export class SqliteRegistryStore implements RegistryStore {
           answer       TEXT NOT NULL,
           at           TEXT NOT NULL
         ) WITHOUT ROWID;
-      `))();
+      `);
+        // a new file gets its index in the same commit (FLOW-117); an older file's tables lack the column it names, so it gets it below, once its schema is proven
+        if (proven(SchemaRow, this.db.prepare(`SELECT v FROM meta WHERE k = 'schema'`).get(), 'its schema version').v === SCHEMA_VERSION) this.db.exec(REQUESTS_AT_INDEX);
+      })();
       let schema = proven(SchemaRow, this.db.prepare(`SELECT v FROM meta WHERE k = 'schema'`).get(), 'its schema version').v;
       const service = proven(SchemaRow, this.db.prepare(`SELECT v FROM meta WHERE k = 'service'`).get(), 'the service it belongs to').v;
       if (service !== 'registry') throw new RegistryStoreError(`The database ${path} belongs to the ${service} service, not the Registry. Each service keeps its own database.`);
       if (schema === '1' && opts.now !== undefined) schema = this.upgradeFrom1(path, opts.now());
       if (schema !== SCHEMA_VERSION) throw new RegistryStoreError(`The Registry database ${path} has schema ${schema}; this Registry reads schema ${SCHEMA_VERSION}.`);
-      // After the schema is proven: an older file's tables lack the columns this index names.
-      this.db.exec('CREATE INDEX IF NOT EXISTS requests_at ON requests (at)');
+      // After the schema is proven: an older file's tables lack the columns this index names (a new file has it already, and this writes nothing).
+      this.db.exec(REQUESTS_AT_INDEX);
     } catch (e) {
       this.db.close();
       throw e;

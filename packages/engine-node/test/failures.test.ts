@@ -332,9 +332,12 @@ describe('a command whose platform fails it', () => {
 
 describe('a step under memory pressure (ADR-0061)', () => {
   it.skipIf(process.platform !== 'linux')("a script's process is the kernel's first choice under OOM, never the engine", async () => {
+    // The engine's own score is read before and after, not compared with the step's: these tests may
+    // themselves run inside a step (the gate as a workflow's script), whose score they then inherit (FLOW-153).
+    const own = readFileSync('/proc/self/oom_score_adj', 'utf8').trim();
     const r = await run([BASH, '-c', 'sleep 0.3; cat /proc/$$/oom_score_adj'], tmp(), { signal: new AbortController().signal, env: { PATH: process.env['PATH'] ?? '' } });
     expect(r.output.trim()).toBe(String(STEP_OOM_SCORE));
-    expect(readFileSync('/proc/self/oom_score_adj', 'utf8').trim()).not.toBe(String(STEP_OOM_SCORE));
+    expect(readFileSync('/proc/self/oom_score_adj', 'utf8').trim()).toBe(own);
   });
 
   it('marks only on Linux, and a process already gone is no news', () => {

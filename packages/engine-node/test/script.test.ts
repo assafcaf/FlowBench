@@ -234,15 +234,21 @@ describe('stopping a bash script through its hand-off script (W18)', () => {
   // Windows cannot find the processes a Git Bash script started, so the hand-off script ends them
   const win: MachineTools = { platform: 'win32', bash: BASH, python: null };
   /**
-   * A bash script, started through the hand-off script, that leaves `sleep 30` running and records its pid.
-   * With `holdOutput` the sleep keeps the script's output open, so `run` ends only once the sleep has
-   * ended too: that end is the signal it is gone (T8, R8), and a sleep that outlives its kill fails
-   * the test by the test's own timeout.
+   * How long a sleep that holds the output runs if nothing ends it. It must outlive `testTimeout` on
+   * every platform (30 s, or 120 s on Windows; `vitest.config.ts`), so a sleep that survives its kill
+   * times the test out instead of ending on its own and letting the test pass.
+   */
+  const HELD_SLEEP_S = 600;
+  /**
+   * A bash script, started through the hand-off script, that leaves a `sleep` running and records its pid.
+   * With `holdOutput` the sleep (of `HELD_SLEEP_S`) keeps the script's output open, so `run` ends only
+   * once the sleep has ended too: that end is the signal it is gone (T8, R8), and a sleep that outlives
+   * its kill fails the test by the test's own timeout.
    */
   function leaver(body: string, holdOutput = false): { argv: [string, ...string[]]; env: Record<string, string>; stopByInput: boolean; dir: string; pid: string } {
     const dir = tmp();
     const script = join(dir, 'leave.sh');
-    writeFileSync(script, `sleep 30 ${holdOutput ? '' : '>/dev/null '}2>/dev/null </dev/null &\necho $! > pid\n${body}`);
+    writeFileSync(script, `${holdOutput ? `sleep ${String(HELD_SLEEP_S)} ` : 'sleep 30 >/dev/null '}2>/dev/null </dev/null &\necho $! > pid\n${body}`);
     return { ...exactCommand([BASH, script], [], env, win), dir, pid: join(dir, 'pid') };
   }
   /** Whether bash's process `pid` is running (bash's own pids: Git Bash's are not Windows'). A killed process a container's init never reaps stays a zombie: that is ended. */

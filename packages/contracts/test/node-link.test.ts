@@ -4,9 +4,9 @@ import { NODE_LINK_CONTRACT, NODE_LINK_SERVICE, NodeHandshake, NodeChallengeRepl
 
 const NONCE = 'n'.repeat(43);
 
-describe('node-link/1', () => {
+describe('node-link/2', () => {
   it('names itself as a service contract, with a heartbeat every 10 s', () => {
-    expect(parseVersion(NODE_LINK_CONTRACT)).toMatchObject({ service: NODE_LINK_SERVICE, major: 1 });
+    expect(parseVersion(NODE_LINK_CONTRACT)).toMatchObject({ service: NODE_LINK_SERVICE, major: 2 });
     expect(NODE_HEARTBEAT_SECONDS).toBe(10);
   });
 

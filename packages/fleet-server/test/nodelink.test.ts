@@ -1,5 +1,5 @@
 /**
- * The `node-link/1` handshake, Fleet's side (ADR-0058), message by message with real keys: an
+ * The `node-link/2` handshake, Fleet's side (ADR-0058), message by message with real keys: an
  * enrolled key that signs the challenge is welcomed; anything else is refused and closed. The
  * node's side, wired back to back with this one, is proven in packages/node-agent/test/link.test.ts.
  */
@@ -80,8 +80,8 @@ describe("Fleet's side of the handshake", () => {
 
   it('refuses a hello without a nonce by the schema', () => {
     const { nonce: _n, ...bare } = hello(node);
-    refusedWith(last(run(bare)), /not node-link\/1.*nonce/);
-    refusedWith(last(run('not an object')), /not node-link\/1/);
+    refusedWith(last(run(bare)), /not node-link\/2.*nonce/);
+    refusedWith(last(run('not an object')), /not node-link\/2/);
   });
 
   it('refuses messages out of order: a reply or heartbeat before hello, a second hello, a heartbeat before welcome', () => {

@@ -1,5 +1,5 @@
 /**
- * The `node-link/1` handshake, the node's side (FLOW-5, ADR-0058): a state machine with no
+ * The `node-link/2` handshake, the node's side (FLOW-5, ADR-0058): a state machine with no
  * transport. `openLink` gives the hello with a fresh nonce; each message from Fleet goes through
  * `nodeStep`, which says what to send back and whether to close.
  *
@@ -57,7 +57,7 @@ export function answerChallenge(identity: SigningKey, pin: FleetPin, nonce: stri
 export function nodeStep(state: NodeLinkState, message: unknown, identity: SigningKey, pin: FleetPin): NodeLinkStep {
   if (state.kind === 'refused') return { state, send: [], close: true };
   const m = check(FleetToNode, message);
-  if (!m.ok) return refuse(`Fleet sent a message that is not node-link/1: ${m.error.message}`);
+  if (!m.ok) return refuse(`Fleet sent a message that is not node-link/2: ${m.error.message}`);
   if (m.value.type === 'refused') return refuse(`Fleet refused this machine: ${m.value.reason}`);
   switch (state.kind) {
     case 'awaiting-challenge': {

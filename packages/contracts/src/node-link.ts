@@ -1,5 +1,5 @@
 /**
- * `node-link/1`: the WebSocket between Fleet and a node agent. The handshake names the node's
+ * `node-link/2`: the WebSocket between Fleet and a node agent. The handshake names the node's
  * public key, slots, harnesses and a fresh nonce; Fleet answers with a challenge it signs over
  * that nonce, the node signs the challenge, and Fleet welcomes or refuses it (ADR-0058). A
  * heartbeat follows every 10 s; `worker/1` messages travel in a `{machine, message}` envelope.
@@ -12,7 +12,7 @@ import { SignInState } from './engine-api.js';
 import { HarnessId } from './machine.js';
 import { ToWorker, FromWorker } from './worker.js';
 
-export const NODE_LINK_CONTRACT = 'node-link/1.0';
+export const NODE_LINK_CONTRACT = 'node-link/2.0';
 export const NODE_LINK_SERVICE = 'node-link';
 export const NODE_HEARTBEAT_SECONDS = 10;
 

@@ -66,7 +66,7 @@ describe("the node's checks", () => {
   });
 
   it('refuses a challenge with no fleetSignature', () => {
-    expect(nodeStep(start, { type: 'challenge', challenge }, node, pin)).toMatchObject({ state: { kind: 'refused', reason: expect.stringMatching(/not node-link\/1/) as unknown }, send: [], close: true });
+    expect(nodeStep(start, { type: 'challenge', challenge }, node, pin)).toMatchObject({ state: { kind: 'refused', reason: expect.stringMatching(/not node-link\/2/) as unknown }, send: [], close: true });
   });
 
   it('refuses a fleetSignature over another nonce (a replay from an earlier connection) or another challenge', () => {

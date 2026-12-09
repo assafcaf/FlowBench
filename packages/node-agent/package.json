@@ -4,7 +4,7 @@
   "license": "SEE LICENSE IN LICENSE.md",
   "private": true,
   "type": "module",
-  "description": "The node agent on a machine Fleet runs work on: its Ed25519 identity, enrolment (flowbench-node enrol) and its side of the node-link/1 handshake",
+  "description": "The node agent on a machine Fleet runs work on: its Ed25519 identity, enrolment (flowbench-node enrol) and its side of the node-link/2 handshake",
   "bin": {
     "flowbench-node": "src/bin.ts"
   },

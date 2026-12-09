@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { CONTRACT_FILES, NOT_CONTRACT_FILES, contractShapes, partTitle, readAnswer, readAssistantEvent, readAssistantEventPage, sameMajor, tolerant, unreadable } from '../src/index.js';
+import { CONTRACT_FILES, NOT_CONTRACT_FILES, contractShapes, partName, partTitle, readAnswer, readAssistantEvent, readAssistantEventPage, sameMajor, tolerant, unreadable } from '../src/index.js';
 
 const at = '2026-12-06T10:00:00.000Z';
 const head = { seq: 1, at, conversation: 'c-1', turn: 't-1' };
@@ -76,5 +76,7 @@ describe('shapes and names', () => {
   it('names parts plainly', () => {
     expect(partTitle('gateway')).toBe('The Gateway');
     expect(partTitle('robot')).toBe('"robot"');
+    expect(partName('fleet-api')).toBe('Fleet');
+    expect(partTitle('fleet')).toBe('Fleet');
   });
 });

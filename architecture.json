@@ -326,6 +326,39 @@
         ]
       }
     },
+    "packages/fleet-server": {
+      "name": "@flowbench/fleet-server",
+      "role": "Fleet as its own process (ADR-0057): its SQLite store and fleet-api/1 over HTTP to its two clients, the Gateway and the engine, each with its own service token. It decides nothing itself yet: placement, queue and usage arrive with later slices.",
+      "src": {
+        "packages": [
+          "@flowbench/contracts",
+          "@flowbench/service-node",
+          "better-sqlite3",
+          "zod"
+        ],
+        "builtins": [
+          "node:fs",
+          "node:http",
+          "node:os",
+          "node:path"
+        ]
+      },
+      "tooling": {
+        "packages": [
+          "@flowbench/service-node",
+          "vitest"
+        ],
+        "builtins": [
+          "node:child_process",
+          "node:fs",
+          "node:http",
+          "node:os",
+          "node:path",
+          "node:stream",
+          "node:url"
+        ]
+      }
+    },
     "packages/gateway": {
       "name": "@flowbench/gateway",
       "role": "How people reach FlowBench (ADR-0024): access tokens and sessions, each person to their own runs, runs started from published versions through the Registry, the engine's answers and events passed through. It keeps who may do what; everything about a run is the engine's.",

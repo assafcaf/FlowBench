@@ -359,6 +359,7 @@
           "node:crypto",
           "node:fs",
           "node:http",
+          "node:net",
           "node:os",
           "node:path",
           "node:stream",

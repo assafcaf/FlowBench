@@ -6,6 +6,7 @@
  */
 import { keyFromPem, newKeyPem, newNonce, signedText, type SigningKey } from '@flowbench/fleet';
 import { CONTRACT_HEADER, FLEET_API_CONTRACT, NODE_LINK_CONTRACT, NODE_LINK_PATH, type FleetMachineList } from '@flowbench/contracts';
+import { connect } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import { CLOSE, NODE_LINK_FRAME_BYTES, startFleet, tokens, type FleetDeps, type LinkRecord, type RunningFleet } from '../src/index.js';
@@ -232,6 +233,23 @@ describe('upgrades, in the door\'s order (FL5, ADR-0059)', () => {
     expect(major).toMatchObject({ status: 400, contract: NODE_LINK_CONTRACT, body: { code: 'incompatible', message: 'The node agent speaks node-link 3, Fleet speaks 2: restart Fleet so both run the same FlowBench version.' } });
     const other = await refusedUpgrade(NODE_LINK_PATH, { [CONTRACT_HEADER]: FLEET_API_CONTRACT });
     expect(other).toMatchObject({ status: 400, contract: NODE_LINK_CONTRACT, body: { code: 'incompatible' } });
+  });
+
+  it('keeps serving when a peer resets during a refused upgrade: tokenless to another path, or a link upgrade with no contract', async () => {
+    const resetDuring = (path: string): Promise<void> => new Promise((resolve, reject) => {
+      const { port } = new URL(fleet.url);
+      const s = connect(Number(port), '127.0.0.1', () => {
+        s.write(`GET ${path} HTTP/1.1\r\nHost: fleet\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ${Buffer.alloc(16).toString('base64')}\r\n\r\n`, () => { s.resetAndDestroy(); });
+      });
+      s.on('error', reject);
+      s.on('close', () => { resolve(); });
+    });
+    for (let i = 0; i < 25; i += 1) {
+      await resetDuring('/v1/nope');
+      await resetDuring(NODE_LINK_PATH);
+    }
+    expect((await fetch(`${fleet.url}/livez`)).status).toBe(200);
+    expect(reports).toEqual([]);
   });
 
   it('answers a plain request to the link path at the door: 401 without a token, 404 with one', async () => {

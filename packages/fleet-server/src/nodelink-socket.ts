@@ -13,7 +13,8 @@
  *
  * A refused upgrade is written to the raw socket by `refuseUpgrade`: the status the caller gives
  * (never looked up from the error's code), the headers `service-node`'s `send()` writes, the
- * contract it is in, and the `ServiceError` body.
+ * contract it is in, and the `ServiceError` body. Every upgrade's socket is given an error listener
+ * first (`guard`): a peer that resets it is destroyed quietly, and Fleet keeps serving.
  *
  * Once open, each text frame is JSON through `linkStep`; a binary frame, a frame that is not JSON,
  * or one over `NODE_LINK_FRAME_BYTES` is refused and the link closed. A link must be welcomed within
@@ -64,6 +65,7 @@ export interface NodeLinks {
 
 /** Answers a refused upgrade on the raw socket, as the door would answer the request, and ends it. */
 export function refuseUpgrade(socket: Duplex, contract: string, r: Refusal): void {
+  guard(socket);
   const body = JSON.stringify(r.error);
   const head = [
     `HTTP/1.1 ${String(r.status)} ${STATUS_CODES[r.status] ?? ''}`,
@@ -127,6 +129,8 @@ export function nodeLinks(o: NodeLinkOptions): NodeLinks {
 
   return {
     upgrade(req, socket, head) {
+      // node:http drops its own error listener on an upgrade, and ws adds one only in handleUpgrade
+      guard(socket);
       const path = new URL(req.url ?? '/', 'http://fleet').pathname;
       const method = req.method ?? 'GET';
       // 1. the open link path: its contract, then the handshake is the credential
@@ -154,6 +158,20 @@ export function nodeLinks(o: NodeLinkOptions): NodeLinks {
       wss.close();
     },
   };
+}
+
+/** The upgrade sockets already given an error listener. */
+const guarded = new WeakSet<Duplex>();
+
+/**
+ * Gives an upgrade's raw socket an error listener, once: a peer that resets it (ECONNRESET) is not
+ * Fleet's fault, so the socket is destroyed and nothing is reported. Without one, the error would be
+ * uncaught and end Fleet's process.
+ */
+function guard(socket: Duplex): void {
+  if (guarded.has(socket)) return;
+  guarded.add(socket);
+  socket.on('error', () => socket.destroy());
 }
 
 /**

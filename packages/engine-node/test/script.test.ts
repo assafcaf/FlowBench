@@ -233,18 +233,23 @@ describe('stopping a bash script through its hand-off script (W18)', () => {
   // the hand-off script runs on every platform, so this proves on Linux what Windows relies on:
   // Windows cannot find the processes a Git Bash script started, so the hand-off script ends them
   const win: MachineTools = { platform: 'win32', bash: BASH, python: null };
-  /** A bash script, started through the hand-off script, that leaves `sleep 30` running and records its pid. */
-  function leaver(body: string): { argv: [string, ...string[]]; env: Record<string, string>; stopByInput: boolean; dir: string; pid: string } {
+  /**
+   * A bash script, started through the hand-off script, that leaves `sleep 30` running and records its pid.
+   * With `holdOutput` the sleep keeps the script's output open, so `run` ends only once the sleep has
+   * ended too: that end is the signal it is gone (T8, R8), and a sleep that outlives its kill fails
+   * the test by the test's own timeout.
+   */
+  function leaver(body: string, holdOutput = false): { argv: [string, ...string[]]; env: Record<string, string>; stopByInput: boolean; dir: string; pid: string } {
     const dir = tmp();
     const script = join(dir, 'leave.sh');
-    writeFileSync(script, `sleep 30 >/dev/null 2>&1 </dev/null &\necho $! > pid\n${body}`);
+    writeFileSync(script, `sleep 30 ${holdOutput ? '' : '>/dev/null '}2>/dev/null </dev/null &\necho $! > pid\n${body}`);
     return { ...exactCommand([BASH, script], [], env, win), dir, pid: join(dir, 'pid') };
   }
   /** Whether bash's process `pid` is running (bash's own pids: Git Bash's are not Windows'). A killed process a container's init never reaps stays a zombie: that is ended. */
   const alive = async (pid: string) => (await run([BASH, '-c', `kill -0 ${pid} 2>/dev/null || exit 1; ! grep -q '^State:[[:space:]]*Z' /proc/${pid}/status 2>/dev/null`], tmp(), { signal: never, env })).code === 0;
 
   it('a stop at once (as the engine may, while the script is still starting) ends the script and all it started', async () => {
-    const c = leaver('wait\n');
+    const c = leaver('wait\n', true);
     const stop = new AbortController();
     const p = run(c.argv, c.dir, { signal: stop.signal, env: c.env, stopByInput: true });
     stop.abort();
@@ -255,7 +260,7 @@ describe('stopping a bash script through its hand-off script (W18)', () => {
   });
 
   it('a script past its time is ended with all it started, and says so without the shell\'s job notice', async () => {
-    const c = leaver('wait\n');
+    const c = leaver('wait\n', true);
     const r = await run(c.argv, c.dir, { signal: never, env: c.env, stopByInput: true, timeout: 1 });
     expect(r).toMatchObject({ timedOut: true, code: 124, output: '\nTimed out after 1s.\n' });
     expect(await alive(readFileSync(c.pid, 'utf8').trim())).toBe(false);

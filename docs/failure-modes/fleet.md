@@ -38,12 +38,12 @@ Rules D3 and A6 of `docs/engineering-standard.md`. This page covers Fleet as a s
 | The same key enrolled again | Same id, the first enrolment time, the new name (FL8). | `enrol.test.ts` › "keeps the id when the same key enrols again…" |
 | A handler that fails | 500 `unavailable`, reported in the log; the service stays up. | `http.test.ts` › "a failing handler" |
 
-### The handshake (`node-link/1`)
+### The handshake (`node-link/2`)
 
 | Case | What happens | Proven by |
 |---|---|---|
 | A hello from a key that is not enrolled, or not Ed25519 | Fleet sends `refused` and closes. | `nodelink.test.ts` › "refuses a key that is not enrolled…" |
-| A hello without a nonce, or any message that is not `node-link/1` | Refused by the schema, and closed. | `nodelink.test.ts` › "refuses a hello without a nonce by the schema" |
+| A hello without a nonce, or any message that is not `node-link/2` | Refused by the schema, and closed. | `nodelink.test.ts` › "refuses a hello without a nonce by the schema" |
 | A reply signed by another key, over another challenge, or over Fleet's text | Refused and closed. | `nodelink.test.ts` › "refuses a reply signed by another key…" |
 | Out of order: a reply or heartbeat before hello, a second hello, a heartbeat before welcome, a replayed reply once linked | Refused and closed; each challenge is used once. | `nodelink.test.ts` › "refuses messages out of order…", "uses each challenge once…" |
 | Anything after a refusal | Nothing more is sent; the link stays closed. | `nodelink.test.ts` › "stays refused…" |
@@ -75,4 +75,4 @@ Rules D3 and A6 of `docs/engineering-standard.md`. This page covers Fleet as a s
 | **Partition** from a client | That client's requests do not arrive; the clients' own handling arrives with FLOW-7 and FLOW-24. | Open |
 | **Two Fleets on one data folder** | Not supported: one process owns its database. | Recorded |
 
-Readiness (`/readyz`): the store answers. It names `fleet-api/1.0` and the image's build.
+Readiness (`/readyz`): the store answers. It names `fleet-api/1.1` and the image's build.

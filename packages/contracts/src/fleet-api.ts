@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { HarnessId } from './machine.js';
 import { LinkNonce } from './node-link.js';
 
-export const FLEET_API_CONTRACT = 'fleet-api/1.0';
+export const FLEET_API_CONTRACT = 'fleet-api/1.1';
 export const FLEET_API_SERVICE = 'fleet-api';
 
 const id = z.string().min(1).max(200);

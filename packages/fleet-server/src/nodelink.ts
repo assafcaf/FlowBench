@@ -1,5 +1,5 @@
 /**
- * The `node-link/1` handshake, Fleet's side (FLOW-5, ADR-0058): a state machine with no transport.
+ * The `node-link/2` handshake, Fleet's side (FLOW-5, ADR-0058): a state machine with no transport.
  * Each message from the node goes through `linkStep`, which says what to send back and whether to
  * close. A node proves its enrolled key on every connection; there is no stored token.
  *
@@ -57,7 +57,7 @@ const stay = (state: LinkState): LinkStep => ({ state, send: [], close: false })
 export function linkStep(state: LinkState, message: unknown, d: LinkDeps): LinkStep {
   if (state.kind === 'refused') return { state, send: [], close: true };
   const m = check(NodeToFleet, message);
-  if (!m.ok) return refuse(`This message is not node-link/1: ${m.error.message}`);
+  if (!m.ok) return refuse(`This message is not node-link/2: ${m.error.message}`);
   return apply(state, m.value, d);
 }
 

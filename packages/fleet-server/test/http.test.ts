@@ -33,7 +33,7 @@ const body = async (r: Response): Promise<{ code?: string; message?: string; ok?
 const OTHER_MAJOR = 'fleet-api/2.0';
 
 describe('health', () => {
-  it('answers /livez and /readyz without a token, naming fleet-api/1.0, the store check and the build', async () => {
+  it('answers /livez and /readyz without a token, naming fleet-api/1.1, the store check and the build', async () => {
     const live = await fetch(`${fleet.url}/livez`);
     expect(live.status).toBe(200);
     expect(live.headers.get(CONTRACT_HEADER)).toBe(FLEET_API_CONTRACT);

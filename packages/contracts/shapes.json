@@ -121,7 +121,7 @@
     }
   },
   "fleet-api.ts": {
-    "version": "fleet-api/1.0",
+    "version": "fleet-api/1.1",
     "schemas": {
       "FleetEnrolAnswer": {"$schema":"https://json-schema.org/draft/2020-12/schema","additionalProperties":false,"direction":"command","properties":{"fleetPublicKey":{"maxLength":2000,"minLength":1,"type":"string"},"fleetSignature":{"maxLength":200,"minLength":1,"type":"string"},"machine":{"pattern":"^[0-9a-f]{64}$","type":"string"}},"required":["machine","fleetPublicKey","fleetSignature"],"type":"object"},
       "FleetEnrolCode": {"$schema":"https://json-schema.org/draft/2020-12/schema","additionalProperties":false,"properties":{"code":{"maxLength":200,"minLength":1,"type":"string"},"command":{"maxLength":2000,"minLength":1,"type":"string"},"expiresAt":{"format":"date-time","pattern":"^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$","type":"string"},"fingerprint":{"pattern":"^[0-9a-f]{64}$","type":"string"}},"required":["code","fingerprint","expiresAt","command"],"type":"object"},
@@ -225,7 +225,7 @@
     }
   },
   "node-link.ts": {
-    "version": "node-link/1.0",
+    "version": "node-link/2.0",
     "schemas": {
       "FleetToNode": {"$schema":"https://json-schema.org/draft/2020-12/schema","direction":"command","oneOf":[{"additionalProperties":false,"properties":{"challenge":{"maxLength":200,"minLength":1,"type":"string"},"fleetSignature":{"maxLength":200,"minLength":1,"type":"string"},"type":{"const":"challenge","type":"string"}},"required":["type","challenge","fleetSignature"],"type":"object"},{"additionalProperties":false,"properties":{"machine":{"maxLength":200,"minLength":1,"type":"string"},"type":{"const":"welcome","type":"string"}},"required":["type","machine"],"type":"object"},{"additionalProperties":false,"properties":{"reason":{"maxLength":500,"minLength":1,"type":"string"},"type":{"const":"refused","type":"string"}},"required":["type","reason"],"type":"object"}]},
       "LinkNonce": {"$schema":"https://json-schema.org/draft/2020-12/schema","pattern":"^[A-Za-z0-9_-]{22,64}$","type":"string"},

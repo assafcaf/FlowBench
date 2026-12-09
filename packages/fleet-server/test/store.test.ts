@@ -65,4 +65,58 @@ describe("Fleet's store", () => {
     s.close();
     expect(s.probe()).toEqual({ name: 'store', ok: false, reason: 'The Fleet database is closed.' });
   });
+
+  describe('enrolment rows (R4: proven when written and when read back)', () => {
+    const hash = 'a'.repeat(64);
+    const id = 'b'.repeat(64);
+
+    it('keeps a code by its hash, marks it used once, and reads it back', () => {
+      const s = openStore(tmp());
+      s.addCode({ hash, name: 'build-01', expiresAt: 1000, used: false });
+      expect(s.code(hash)).toEqual({ hash, name: 'build-01', expiresAt: 1000, used: false });
+      expect(s.code('c'.repeat(64))).toBeUndefined();
+      expect(s.useCode(hash)).toBe(true);
+      expect(s.useCode(hash)).toBe(false);
+      expect(s.useCode('c'.repeat(64))).toBe(false);
+      expect(s.code(hash)?.used).toBe(true);
+      s.close();
+    });
+
+    it('refuses to write a row its reader would refuse', () => {
+      const s = openStore(tmp());
+      expect(() => { s.addCode({ hash: 'not-a-hash', name: 'x', expiresAt: 1, used: false }); }).toThrow(StoreFault);
+      expect(() => s.enrol({ id, name: '', publicKey: 'k', enrolledAt: '2026-12-06T12:00:00.000Z' })).toThrow(/cannot read/);
+      s.close();
+    });
+
+    it('enrols a machine, and the same id again keeps its first enrolment and takes the new name', () => {
+      const s = openStore(tmp());
+      expect(s.enrol({ id, name: 'one', publicKey: 'k1', enrolledAt: '2026-12-06T12:00:00.000Z' })).toEqual({ id, name: 'one', publicKey: 'k1', enrolledAt: '2026-12-06T12:00:00.000Z' });
+      expect(s.enrol({ id, name: 'two', publicKey: 'k1', enrolledAt: '2026-12-07T12:00:00.000Z' })).toEqual({ id, name: 'two', publicKey: 'k1', enrolledAt: '2026-12-06T12:00:00.000Z' });
+      expect(s.machine(id)?.name).toBe('two');
+      expect(s.machine('c'.repeat(64))).toBeUndefined();
+      s.close();
+    });
+
+    it('writes all of a transaction or none of it', () => {
+      const s = openStore(tmp());
+      s.addCode({ hash, name: 'x', expiresAt: 1, used: false });
+      expect(() => s.transaction(() => { s.useCode(hash); throw new Error('midway'); })).toThrow('midway');
+      expect(s.code(hash)?.used).toBe(false);
+      s.close();
+    });
+
+    it('names a row it holds but cannot read, never serving it', () => {
+      const dir = tmp();
+      openStore(dir).close();
+      const db = new Database(join(dir, 'fleet.db'));
+      db.prepare("INSERT INTO machines (id, name, public_key, enrolled_at) VALUES (?, 'm', 'k', 'yesterday')").run(id);
+      db.prepare("INSERT INTO enrol_codes (hash, name, expires_at, used) VALUES (?, 'x', 1, 7)").run(hash);
+      db.close();
+      const s = openStore(dir);
+      expect(() => s.machine(id)).toThrow('The Fleet database holds a machine it cannot read');
+      expect(() => s.code(hash)).toThrow('The Fleet database holds an enrolment code it cannot read');
+      s.close();
+    });
+  });
 });

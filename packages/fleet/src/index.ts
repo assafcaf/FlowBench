@@ -1,4 +1,4 @@
-import { createHash, createPublicKey, randomBytes, verify } from 'node:crypto';
+import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, sign, verify, type KeyObject } from 'node:crypto';
 
 export const CODE_TTL_MINUTES = 15;
 
@@ -11,15 +11,16 @@ export interface CodeRecord {
 
 export type Redeemed = { ok: true; record: CodeRecord } | { ok: false; reason: 'wrong' | 'expired' | 'used' };
 
-const hashOf = (code: string): string => createHash('sha256').update(code).digest('hex');
+/** The only place an enrolment code is hashed: what Fleet stores and looks a code up by. */
+export const codeHashOf = (code: string): string => createHash('sha256').update(code).digest('hex');
 
 export function issueCode(now: number): { code: string; record: CodeRecord } {
   const code = randomBytes(12).toString('base64url');
-  return { code, record: { hash: hashOf(code), expiresAt: now + CODE_TTL_MINUTES * 60_000, used: false } };
+  return { code, record: { hash: codeHashOf(code), expiresAt: now + CODE_TTL_MINUTES * 60_000, used: false } };
 }
 
 export function redeemCode(record: CodeRecord, code: string, now: number): Redeemed {
-  if (hashOf(code) !== record.hash) return { ok: false, reason: 'wrong' };
+  if (codeHashOf(code) !== record.hash) return { ok: false, reason: 'wrong' };
   if (record.used) return { ok: false, reason: 'used' };
   if (now > record.expiresAt) return { ok: false, reason: 'expired' };
   return { ok: true, record: { ...record, used: true } };
@@ -35,6 +36,79 @@ export function verifyChallenge(publicKeyPem: string, challenge: string, signatu
   } catch {
     return false;
   }
+}
+
+// ----------------------------------------------------------------- identity (ADR-0058)
+
+/** A key that cannot be used as an identity: not PEM, not Ed25519, or not a private key. */
+export class KeyFault extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'KeyFault';
+  }
+}
+
+const ed25519 = (key: KeyObject, what: string): KeyObject => {
+  if (key.asymmetricKeyType !== 'ed25519') throw new KeyFault(`${what} is a ${key.asymmetricKeyType ?? 'symmetric'} key; FlowBench identities are Ed25519.`);
+  return key;
+};
+
+/**
+ * A machine's id (and Fleet's fingerprint): the SHA-256 of its Ed25519 public key in DER (SPKI),
+ * as hex. The DER, not the PEM text, so line endings cannot change an id.
+ */
+export function machineIdOf(publicKeyPem: string): string {
+  let key: KeyObject;
+  try {
+    key = createPublicKey(publicKeyPem);
+  } catch {
+    throw new KeyFault('The public key is not a PEM key.');
+  }
+  const der = ed25519(key, 'The public key').export({ type: 'spki', format: 'der' });
+  return createHash('sha256').update(der).digest('hex');
+}
+
+/**
+ * The exact text each side signs (ADR-0058). Base64url never holds `:`, so no text of one kind can
+ * be read as another, and a node's signature never passes as Fleet's.
+ */
+export type Signed = { role: 'fleet'; nonce: string; challenge?: never } | { role: 'fleet'; nonce: string; challenge: string } | { role: 'node'; challenge: string };
+
+export function signedText(s: Signed): string {
+  switch (s.role) {
+    case 'node':
+      return `node:${s.challenge}`;
+    case 'fleet':
+      return s.challenge === undefined ? `fleet:${s.nonce}` : `fleet:${s.nonce}:${s.challenge}`;
+  }
+}
+
+/** A nonce: base64url, 22 to 64 characters (the contracts use the same bound). */
+export const NONCE = /^[A-Za-z0-9_-]{22,64}$/;
+/** A fresh nonce, one per enrolment and per connection. */
+export const newNonce = (): string => randomBytes(32).toString('base64url');
+
+/** A key that can sign: its public half as PEM, its id, and signing as base64. */
+export interface SigningKey {
+  readonly publicKeyPem: string;
+  readonly id: string;
+  sign(text: string): string;
+}
+
+/** A new Ed25519 private key, PKCS#8 PEM. */
+export const newKeyPem = (): string => generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+
+/** The signing key in `privatePem`, or a `KeyFault` naming what is wrong with it. */
+export function keyFromPem(privatePem: string): SigningKey {
+  let key: KeyObject;
+  try {
+    key = createPrivateKey(privatePem);
+  } catch {
+    throw new KeyFault('The key is not a PEM private key.');
+  }
+  const priv = ed25519(key, 'The key');
+  const publicKeyPem = createPublicKey(priv).export({ type: 'spki', format: 'pem' }).toString();
+  return { publicKeyPem, id: machineIdOf(publicKeyPem), sign: (text) => sign(null, Buffer.from(text), priv).toString('base64') };
 }
 
 // ---------------------------------------------------------------- placement

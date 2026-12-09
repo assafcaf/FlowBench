@@ -47,6 +47,7 @@
     "@flowbench/assistant": "0.1.0",
     "@flowbench/compiler": "0.1.0",
     "@flowbench/engine-server": "0.1.0",
+    "@flowbench/fleet-server": "0.1.0",
     "@flowbench/kit": "0.7.0",
     "@types/better-sqlite3": "9.6.0",
     "@types/node": "24.19.4",

@@ -7,14 +7,14 @@ import { CONTRACT_HEADER, FLEET_API_CONTRACT, type Probe } from '@flowbench/cont
 import { urlOf } from '@flowbench/service-node';
 import { send } from '@flowbench/service-node';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { startFleet, tokens, type FleetRoute, type RunningFleet } from '../src/index.js';
+import { startFleet, tokens, type ClosedRoute, type RunningFleet } from '../src/index.js';
 import { FLEET_BODY_BYTES, fleetApi, helloRoute } from '../src/http.js';
 import { ENGINE_TOKEN, GATEWAY_TOKEN, headers, helloBody, tmp } from './support.js';
 
 const t = tokens(GATEWAY_TOKEN, ENGINE_TOKEN);
 if (!t.ok) throw new Error(t.error.message);
 
-const route = (path: string, clients: FleetRoute['clients']): FleetRoute => ({ method: 'GET', path, clients, handle: async (_req, res, client) => Promise.resolve(send(res, 200, { client })) });
+const route = (path: string, clients: ClosedRoute['clients']): ClosedRoute => ({ method: 'GET', path, clients, handle: async (_req, res, client) => Promise.resolve(send(res, 200, { client })) });
 const routes = [route('/v1/for-gateway', ['gateway']), route('/v1/for-engine', ['engine'])];
 
 let fleet: RunningFleet;
@@ -133,6 +133,43 @@ describe('door order', () => {
   });
 });
 
+describe('the open route (ADR-0058, FL5)', () => {
+  const enrol = (h: Record<string, string>) => fetch(`${fleet.url}/v1/enrol`, { method: 'POST', headers: h, body: '{}' });
+
+  it('reads no token on POST /v1/enrol, but still names the contract', async () => {
+    const ok = await enrol(headers(undefined));
+    // past the door: the handler refuses the empty body, not the missing token
+    expect(ok.status).toBe(400);
+    expect(await body(ok)).toMatchObject({ code: 'invalid' });
+    const missing = await enrol(headers(undefined, null));
+    expect(missing.status).toBe(400);
+    expect(await body(missing)).toMatchObject({ code: 'incompatible', message: `Name your contract in the ${CONTRACT_HEADER} header; Fleet speaks ${FLEET_API_CONTRACT}.` });
+    const other = await enrol(headers(undefined, OTHER_MAJOR));
+    expect(other.status).toBe(400);
+    expect(await body(other)).toMatchObject({ code: 'incompatible', message: 'The node agent speaks fleet-api 2, Fleet speaks 1: restart Fleet so both run the same FlowBench version.' });
+  });
+
+  it('answers any other request without a token with 401, never 404: an unknown path, GET /v1/enrol, the Gateway\'s code route', async () => {
+    const asked: [string, string][] = [['GET', '/v1/nothing'], ['POST', '/v1/nothing'], ['GET', '/v1/enrol'], ['POST', '/v1/enrol/code'], ['POST', '/v1/enrol/']];
+    for (const [method, path] of asked) {
+      const r = await fetch(`${fleet.url}${path}`, { method, headers: headers(undefined), ...(method === 'POST' ? { body: '{}' } : {}) });
+      expect(r.status, `${method} ${path}`).toBe(401);
+    }
+  });
+
+  it('keeps the code route for the Gateway: the engine\'s token is 403', async () => {
+    const r = await fetch(`${fleet.url}/v1/enrol/code`, { method: 'POST', headers: headers(ENGINE_TOKEN), body: JSON.stringify({ name: 'x' }) });
+    expect(r.status).toBe(403);
+    expect(await body(r)).toMatchObject({ code: 'refused', message: "This route is for the Gateway; the engine's token cannot use it." });
+  });
+
+  it('answers a known token on the open path with another method as 405, naming POST', async () => {
+    const r = await fetch(`${fleet.url}/v1/enrol`, { headers: headers(GATEWAY_TOKEN) });
+    expect(r.status).toBe(405);
+    expect(r.headers.get('allow')).toBe('POST');
+  });
+});
+
 describe('each route answers its own clients', () => {
   it('refuses a known token on the other client\'s route with 403, naming whose route it is', async () => {
     const e = await fetch(`${fleet.url}/v1/for-gateway`, { headers: headers(ENGINE_TOKEN) });
@@ -156,7 +193,7 @@ describe('each route answers its own clients', () => {
 
 describe('a failing handler', () => {
   it('answers 500, reported, and stays up', async () => {
-    const broken: FleetRoute = { method: 'GET', path: '/v1/broken', clients: ['gateway'], handle: () => Promise.reject(new Error('boom')) };
+    const broken: ClosedRoute = { method: 'GET', path: '/v1/broken', clients: ['gateway'], handle: () => Promise.reject(new Error('boom')) };
     const f = await startFleet({ dataDir: tmp(), host: '127.0.0.1', port: 0 }, { tokens: t.value, routes: [broken], report: (what) => reports.push(what) });
     try {
       const r = await fetch(`${f.url}/v1/broken`, { headers: headers(GATEWAY_TOKEN) });
@@ -172,7 +209,7 @@ describe('a failing handler', () => {
   });
 
   it('cuts the connection when the handler fails after it began answering', async () => {
-    const half: FleetRoute = { method: 'GET', path: '/v1/half', clients: ['engine'], handle: (_req, res) => { res.writeHead(200); res.write('{'); return Promise.reject(new Error('late')); } };
+    const half: ClosedRoute = { method: 'GET', path: '/v1/half', clients: ['engine'], handle: (_req, res) => { res.writeHead(200); res.write('{'); return Promise.reject(new Error('late')); } };
     const f = await startFleet({ dataDir: tmp(), host: '127.0.0.1', port: 0 }, { tokens: t.value, routes: [half], report: (what) => reports.push(what) });
     try {
       await expect(fetch(`${f.url}/v1/half`, { headers: headers(ENGINE_TOKEN) }).then((r) => r.text())).rejects.toThrow();

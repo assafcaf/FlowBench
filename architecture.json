@@ -14,7 +14,9 @@
         "packages": [
           "vitest"
         ],
-        "builtins": []
+        "builtins": [
+          "node:fs"
+        ]
       }
     },
     "packages/engine": {
@@ -332,6 +334,7 @@
       "src": {
         "packages": [
           "@flowbench/contracts",
+          "@flowbench/fleet",
           "@flowbench/service-node",
           "better-sqlite3",
           "zod"
@@ -350,11 +353,41 @@
         ],
         "builtins": [
           "node:child_process",
+          "node:crypto",
           "node:fs",
           "node:http",
           "node:os",
           "node:path",
           "node:stream",
+          "node:url"
+        ]
+      }
+    },
+    "packages/node-agent": {
+      "name": "@flowbench/node-agent",
+      "role": "The node agent on a machine Fleet runs work on (ADR-0058): its Ed25519 identity (node.key) and its pinned Fleet (fleet.json), enrolment with a one-time code (flowbench-node enrol), and its side of the node-link/1 handshake. The transport and the work it runs arrive with later slices.",
+      "src": {
+        "packages": [
+          "@flowbench/contracts",
+          "@flowbench/fleet",
+          "zod"
+        ],
+        "builtins": [
+          "node:fs",
+          "node:os",
+          "node:path"
+        ]
+      },
+      "tooling": {
+        "packages": [
+          "@flowbench/fleet-server",
+          "vitest"
+        ],
+        "builtins": [
+          "node:child_process",
+          "node:fs",
+          "node:os",
+          "node:path",
           "node:url"
         ]
       }
@@ -608,6 +641,7 @@
     "@flowbench/assistant",
     "@flowbench/compiler",
     "@flowbench/engine-server",
+    "@flowbench/fleet-server",
     "@flowbench/kit",
     "vitest"
   ],

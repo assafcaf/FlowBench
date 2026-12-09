@@ -1,14 +1,17 @@
 /**
  * Fleet's HTTP API (`fleet-api/1`): `node:http`, no framework (ADR-0020). Every request is proven
- * at the door, in this order (ADR-0057, the same as the engine's, ADR-0055):
+ * at the door, in this order (ADR-0057, the same as the engine's, ADR-0055; step 3 is ADR-0058):
  *
  * 1. every answer names the contract it is in;
  * 2. `/livez` and `/readyz` need no token;
- * 3. the token says which client is asking (401 when it is neither's);
- * 4. the contract, for that client, before any route is looked up;
- * 5. the route (404, 405);
- * 6. whether the route is that client's (403);
- * 7. the route's handler.
+ * 3. an open route (today only `POST /v1/enrol`, where the enrolment code is the credential),
+ *    matched exactly by method and path: its contract, then its handler, and no token is read;
+ * 4. the token says which client is asking (401 when it is neither's), so without a token any
+ *    other path, known or not, is 401 and never 404 (FL5);
+ * 5. the contract, for that client, before any route is looked up;
+ * 6. the route (404, 405);
+ * 7. whether the route is that client's (403);
+ * 8. the route's handler.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { CONTRACT_HEADER, FLEET_API_CONTRACT, FLEET_API_SERVICE, HEALTH_PATHS, HTTP_STATUS, Hello, check, fail, readiness, welcome, type Probe } from '@flowbench/contracts';
@@ -22,7 +25,10 @@ export const FLEET_SPEAKS = [FLEET_API_CONTRACT] as const;
 export const FLEET_BODY_BYTES = 1024 * 1024;
 
 /** One route of the API: later slices add theirs through `FleetDeps.routes`. */
-export interface FleetRoute {
+export type FleetRoute = ClosedRoute | OpenRoute;
+
+/** A route for Fleet's clients, each known by its token. */
+export interface ClosedRoute {
   method: 'GET' | 'POST' | 'PUT' | 'DELETE';
   path: string;
   /** The clients this route answers; another known client gets 403. */
@@ -30,6 +36,17 @@ export interface FleetRoute {
   /** Answers the request; `client` is the one its token belongs to, never what the request says. */
   handle: (req: IncomingMessage, res: ServerResponse, client: FleetClient) => Promise<Answered>;
 }
+
+/** A route that takes no token, because what it is sent is the credential (ADR-0058, FL5). */
+export interface OpenRoute {
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE';
+  path: string;
+  clients: 'open';
+  handle: (req: IncomingMessage, res: ServerResponse) => Promise<Answered>;
+}
+
+const isOpen = (r: FleetRoute): r is OpenRoute => r.clients === 'open';
+const isClosed = (r: FleetRoute): r is ClosedRoute => r.clients !== 'open';
 
 export interface ApiOptions {
   tokens: Tokens;
@@ -44,7 +61,7 @@ export interface ApiOptions {
 const refused = (res: ServerResponse, status: 401 | 403, message: string): Answered => send(res, status, fail('refused', message).error);
 
 /** `POST /v1/hello`, for both clients: a token cannot say hello as the other client. */
-export const helloRoute: FleetRoute = {
+export const helloRoute: ClosedRoute = {
   method: 'POST',
   path: '/v1/hello',
   clients: ['gateway', 'engine'],
@@ -87,25 +104,38 @@ async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse):
     return send(res, r.value.ready ? 200 : 503, r.value);
   }
 
-  // 3. FL3: an unknown token is 401, and the answer never holds what was sent
+  // 3. FL5: an open route, matched exactly; it reads no token, but still names its contract
+  const open = o.routes.filter(isOpen).find((r) => r.path === path && r.method === method);
+  if (open !== undefined) {
+    const spoken = contractOf(req, res, 'node');
+    return spoken === ANSWERED ? spoken : open.handle(req, res);
+  }
+
+  // 4. FL3: an unknown token is 401, and the answer never holds what was sent
   const client = clientOf(o.tokens, req);
   if (client === undefined) return refused(res, 401, 'Sign in: Fleet answers only the Gateway and the engine.');
 
-  // 4. the contract, for the client the token names (never the request): before any route is looked up
+  // 5. the contract, for the client the token names (never the request): before any route is looked up
+  const spoken = contractOf(req, res, client);
+  if (spoken === ANSWERED) return spoken;
+
+  // 6. the route
+  const at = o.routes.filter((r) => r.path === path);
+  if (at.length === 0) return error(res, fail('not_found', `There is nothing at ${method} ${path}.`).error);
+  const route = at.filter(isClosed).find((r) => r.method === method);
+  if (route === undefined) return wrongMethod(res, [...new Set(at.map((r) => r.method))].join(', '));
+
+  // 7. FL3: a known token on another client's route is 403, naming whose route it is
+  if (!allowed(route.clients, client)) return refused(res, 403, `This route is for ${route.clients.map((c) => CLIENT_NAMES[c]).join(' and ')}; ${CLIENT_NAMES[client]}'s token cannot use it.`);
+
+  // 8. the handler
+  return route.handle(req, res, client);
+}
+
+/** The contract the request names, for `client`: `true` when Fleet speaks it, else answered `incompatible`. */
+function contractOf(req: IncomingMessage, res: ServerResponse, client: string): true | Answered {
   const contract = header(req, CONTRACT_HEADER);
   if (contract === undefined) return error(res, fail('incompatible', `Name your contract in the ${CONTRACT_HEADER} header; Fleet speaks ${FLEET_API_CONTRACT}.`).error);
   const hello = welcome({ service: FLEET_API_SERVICE, contract, client, capabilities: [] }, FLEET_API_CONTRACT);
-  if (!hello.ok) return error(res, hello.error);
-
-  // 5. the route
-  const at = o.routes.filter((r) => r.path === path);
-  if (at.length === 0) return error(res, fail('not_found', `There is nothing at ${method} ${path}.`).error);
-  const route = at.find((r) => r.method === method);
-  if (route === undefined) return wrongMethod(res, [...new Set(at.map((r) => r.method))].join(', '));
-
-  // 6. FL3: a known token on another client's route is 403, naming whose route it is
-  if (!allowed(route.clients, client)) return refused(res, 403, `This route is for ${route.clients.map((c) => CLIENT_NAMES[c]).join(' and ')}; ${CLIENT_NAMES[client]}'s token cannot use it.`);
-
-  // 7. the handler
-  return route.handle(req, res, client);
+  return hello.ok ? true : error(res, hello.error);
 }

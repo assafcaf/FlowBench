@@ -1,6 +1,6 @@
 # Failure modes: Fleet
 
-Rules D3 and A6 of `docs/engineering-standard.md`. This page covers Fleet as a service (`packages/fleet-server`, ADR-0057): what happens when its configuration, its token files, its store or a request is not right, and its failure model; and enrolment and the node handshake (ADR-0058), on Fleet's side and the node's (`packages/node-agent`). Fleet's other domain routes (placement, slots, usage) arrive with later slices, and each adds its rows here.
+Rules D3 and A6 of `docs/engineering-standard.md`. This page covers Fleet as a service (`packages/fleet-server`, ADR-0057): what happens when its configuration, its token files, its store or a request is not right, and its failure model; enrolment and the node handshake (ADR-0058), and the node link and liveness (ADR-0059), on Fleet's side and the node's (`packages/node-agent`). Fleet's other domain routes (placement, slots, usage) arrive with later slices, and each adds its rows here.
 
 ## Inputs
 
@@ -28,7 +28,13 @@ Rules D3 and A6 of `docs/engineering-standard.md`. This page covers Fleet as a s
 | A known token on the other client's route, or a hello as the other client | 403 `refused`, naming whose route or token it is (FL3). | `http.test.ts` › "each route answers its own clients", "refuses a hello as the other client…" |
 | A body over 1 MiB | 413, unread. | `http.test.ts` › "bounds" |
 | `POST /v1/enrol` without a token | Taken: the code is the credential (FL5). Without the contract header, or at another major: `incompatible`. | `http.test.ts` › "the open route" |
-| Any other request without a token, known path or not (`GET /v1/enrol`, `/v1/enrol/code`, an unknown path) | 401, never 404 (FL5). | `http.test.ts` › "answers any other request without a token with 401…" |
+| Any other request without a token, known path or not (`GET /v1/enrol`, `/v1/enrol/code`, an unknown path), or an upgrade to any other path | 401, never 404 (FL5). | `http.test.ts` › "answers any other request without a token with 401…"; `nodelink-socket.test.ts` › "upgrades, in the door's order" |
+| An upgrade without a token to another path, a known route or a probe (`/livez`, `/readyz`) | Exactly 401 `refused` (not 422), the door's words, `flowbench-contract: fleet-api/1.2`. | `nodelink-socket.test.ts` › "answers a tokenless upgrade…" (two tests) |
+| An upgrade with a known token to another path | Its contract first (400 `incompatible`), then 404 `not_found`: no route takes an upgrade. | `nodelink-socket.test.ts` › "answers an upgrade with a known token…" |
+| A link upgrade with no contract header, another major, or another contract | 400 `incompatible`, `flowbench-contract: node-link/2.0`; no socket opens. | `nodelink-socket.test.ts` › "refuses a link upgrade with no contract…" |
+| `GET /v1/machines` or `POST /v1/machines/settings` from the engine, or without a token | 403 / 401. | `machines.test.ts` › "is the Gateway's…" |
+| Settings: slots above what the node offers | 400 `invalid`, naming the node's number; nothing is changed. | `machines.test.ts` › "refuses slots above what the node offers…" |
+| Settings: slots of 0, grace outside 0–3600 s, an unknown field, a body that is not JSON or over 4 KiB, an unknown machine | 400 `invalid` (413 over 4 KiB; 404 for the machine). | `machines.test.ts` › "refuses slots of 0…" |
 | `POST /v1/enrol/code` from the engine | 403 `refused`: it is the Gateway's route. | `http.test.ts` › "keeps the code route for the Gateway…" |
 | An enrolment code that is wrong, used, expired, or not `<secret>.<fingerprint>` | 403 `refused`, the same bytes for each; the reason is logged, never the code. | `enrol.test.ts` › "answers wrong, used, expired and malformed codes with the same bytes…" |
 | A code redeemed twice, or twice at once | The first is taken; the second is refused (the `used = 0` guard). | `enrol.test.ts` › "takes a code once…", "lets exactly one of two concurrent redeems…" |
@@ -47,10 +53,27 @@ Rules D3 and A6 of `docs/engineering-standard.md`. This page covers Fleet as a s
 | A reply signed by another key, over another challenge, or over Fleet's text | Refused and closed. | `nodelink.test.ts` › "refuses a reply signed by another key…" |
 | Out of order: a reply or heartbeat before hello, a second hello, a heartbeat before welcome, a replayed reply once linked | Refused and closed; each challenge is used once. | `nodelink.test.ts` › "refuses messages out of order…", "uses each challenge once…" |
 | Anything after a refusal | Nothing more is sent; the link stays closed. | `nodelink.test.ts` › "stays refused…" |
-| Late: no answer within the handshake's time | Open: the timeout arrives with the transport (FLOW-6). | — |
+| Late: no answer within the handshake's time | Closed with 4001 after 10 s (FL13); a welcomed link is not. | `nodelink-socket.test.ts` › "closes a link not welcomed within the handshake time" |
+| A frame that is not JSON, or binary | `refused`, then closed (1008). | `nodelink-socket.test.ts` › "refuses a frame that is not JSON…" |
+| A frame over 64 KiB | Closed by its bound (1009, FL17). | `nodelink-socket.test.ts` › "refuses a frame that is not JSON…" |
+| A second link for the same machine | The older is closed with 4000; the newer stays registered after the older's close (FL15). | `nodelink-socket.test.ts` › "keeps one link per machine…" |
+| A heartbeat Fleet cannot keep | Reported in the log; the link is closed (1011). | `nodelink-socket.test.ts` › "reports and closes a link whose record cannot be kept" |
+| A node gone silent | Offline once more than 30 s pass after its last heartbeat, `offlineSince` when the window ran out; derived on read (FL14). | `machines.test.ts` › "derives status on read…"; `fleet/test/liveness.test.ts` |
 | (node) A challenge with no `fleetSignature`, or signed over another nonce (a replay) or another challenge | The node refuses and closes, signing nothing. | `node-agent/test/link.test.ts` › "refuses a challenge with no fleetSignature", "refuses a fleetSignature over another nonce…" |
 | (node) A Fleet whose key is not the one pinned | The node refuses it; it never signs the challenge. | `node-agent/test/link.test.ts` › "refuses an impostor Fleet…" |
 | (node) A welcome for another machine, or anything once linked | Refused and closed. | `node-agent/test/link.test.ts` › "refuses Fleet out of order…" |
+
+### `flowbench-node run` (the node)
+
+| Case | What happens | Proven by |
+|---|---|---|
+| Not enrolled, a pin it cannot read, or a key that is not the enrolled one | Exit 1, naming what to do; nothing is dialled. | `cli.test.ts` › "flowbench-node run" |
+| A bad `--slots` (not 1 to 1000) or an unknown option | Usage, exit 2. | `cli.test.ts` › "prints usage and exits 2 for a bad --slots…" |
+| Fleet refuses the machine, or is not the pinned Fleet | Exit 1 with the reason; it does not try again. | `socket.test.ts` › "stops without retrying when Fleet refuses it…" |
+| Fleet unreachable, or refusing the upgrade (an older Fleet) | Logged with Fleet's words; dialled again after 1 s doubling to 30 s, with jitter. | `socket.test.ts` › "retries a Fleet it cannot reach…", "says what a refused upgrade said…" |
+| Replaced by a newer link for the same machine | Logged (4000); dialled again with the backoff. | `socket.test.ts` › "is told when a newer link for its machine replaced it…" |
+| The machine's figures cannot be read | The heartbeat goes without them. | `socket.test.ts` › "still beats when the machine's figures cannot be read" |
+| SIGINT / SIGTERM | The link is closed, nothing more is dialled; exit 0. | `socket.test.ts` › "links after enrol…" |
 
 ### `flowbench-node enrol` (the node)
 
@@ -70,9 +93,9 @@ Rules D3 and A6 of `docs/engineering-standard.md`. This page covers Fleet as a s
 | Event | What happens | Built |
 |---|---|---|
 | **Crash** | Nothing is held in memory but the token digests and Fleet's key (read from `fleet.key`); the store is SQLite with WAL and synchronous FULL. A crash during redemption leaves the code unused and no machine, or both written (one transaction). The node writes its key and its pin whole, by link or rename, so a crash leaves the old file or the new one. | Yes |
-| **Restart** | The store opens at its version, and migrations already run are not run again. | Yes (`store.test.ts`) |
-| **Shutdown** (SIGTERM) | Stops listening, closes the store, within `SHUTDOWN_MS`; exit 0, or 70 when late. | Yes (`process.test.ts`) |
+| **Restart** | The store opens at its version, and migrations already run are not run again (a version 2 database gains migration 3 and keeps its machines). Nodes dial again with their backoff and link to the restarted Fleet; their status is derived from the last heartbeat, so nothing is lost. | Yes (`store.test.ts`; `node-agent/test/socket.test.ts` › "links again after Fleet restarts…") |
+| **Shutdown** (SIGTERM) | Ends every node link, stops listening, closes the store, within `SHUTDOWN_MS`; exit 0, or 70 when late. | Yes (`process.test.ts`; `nodelink-socket.test.ts` › "ends open links when Fleet closes") |
 | **Partition** from a client | That client's requests do not arrive; the clients' own handling arrives with FLOW-7 and FLOW-24. | Open |
 | **Two Fleets on one data folder** | Not supported: one process owns its database. | Recorded |
 
-Readiness (`/readyz`): the store answers. It names `fleet-api/1.1` and the image's build.
+Readiness (`/readyz`): the store answers. It names `fleet-api/1.2`, `node-link/2.0` and the image's build.

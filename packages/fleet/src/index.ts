@@ -252,3 +252,43 @@ export function matchLimit(text: string): { limited: false } | { limited: true; 
 export function reprobeDue(limit: { limitedAt: string; resetsAt: string | undefined }, now: number): boolean {
   return limit.resetsAt === undefined && now - Date.parse(limit.limitedAt) >= REPROBE_MS;
 }
+
+// ----------------------------------------------------------------- liveness (FLOW-6, ADR-0059)
+
+/** A machine with no heartbeat for longer than this is offline (US-4). */
+export const NODE_OFFLINE_SECONDS = 30;
+
+/** What Fleet knows of a machine's link, in ms since the epoch: all of it undefined before it first linked. */
+export interface LinkFacts {
+  /** When its last hello or heartbeat arrived. */
+  readonly lastSeenAt: number | undefined;
+  /** The slots the node offered in its hello. */
+  readonly slotsOffered: number | undefined;
+  /** The admin's cap, which can only lower the slots (US-7). */
+  readonly slotsCap: number | undefined;
+  /** The slots in use, from the last heartbeat. */
+  readonly slotsUsed: number | undefined;
+}
+
+/** The fields of `Machine` that liveness decides, and when the machine was last seen. */
+export interface Liveness extends Pick<Machine, 'status' | 'slots' | 'busy' | 'offlineSince'> {
+  readonly lastSeen: string | undefined;
+}
+
+const iso = (ms: number): string => new Date(ms).toISOString();
+
+/**
+ * A machine's status, derived whenever it is read from its last heartbeat and the clock; never
+ * stored, so it cannot go stale. Offline when never seen, or seen more than `offlineMs` ago; then
+ * `offlineSince` is when the window ran out (undefined when never seen). Busy when every slot is
+ * in use. Its times are ISO strings, as `place()` reads them.
+ */
+export function livenessOf(m: LinkFacts, now: number, offlineMs: number = NODE_OFFLINE_SECONDS * 1000): Liveness {
+  const offered = m.slotsOffered ?? 0;
+  const slots = Math.min(offered, m.slotsCap ?? offered);
+  const busy = m.slotsUsed ?? 0;
+  if (m.lastSeenAt === undefined) return { status: 'offline', slots, busy, lastSeen: undefined, offlineSince: undefined };
+  const lastSeen = iso(m.lastSeenAt);
+  if (now - m.lastSeenAt > offlineMs) return { status: 'offline', slots, busy, lastSeen, offlineSince: iso(m.lastSeenAt + offlineMs) };
+  return { status: busy >= slots ? 'busy' : 'online', slots, busy, lastSeen, offlineSince: undefined };
+}

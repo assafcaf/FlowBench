@@ -46,12 +46,13 @@ describe("Fleet's side of the handshake", () => {
   it("challenges an enrolled key with its own signature over the node's nonce and the challenge, then welcomes a signed reply", () => {
     const nonce = newNonce();
     const [first, second] = run(hello(node, nonce), reply(node, signedText({ role: 'node', challenge: CHALLENGE })));
-    expect(first?.state).toEqual({ kind: 'awaiting-reply', machine: enrolled, challenge: CHALLENGE });
+    expect(first?.state).toEqual({ kind: 'awaiting-reply', machine: enrolled, challenge: CHALLENGE, hello: { slots: 2, harnesses: [{ id: 'claude', installed: true, signedIn: 'signed-in' }] } });
     const challenge = first?.send[0];
     expect(challenge).toMatchObject({ type: 'challenge', challenge: CHALLENGE });
     if (challenge?.type !== 'challenge') throw new Error('no challenge');
     expect(verifyChallenge(fleetKey.publicKeyPem, signedText({ role: 'fleet', nonce, challenge: CHALLENGE }), challenge.fleetSignature)).toBe(true);
-    expect(second).toEqual({ state: { kind: 'linked', machine: node.id }, send: [{ type: 'welcome', machine: node.id }], close: false });
+    // the welcome carries the hello's slots and harnesses for the socket layer to keep
+    expect(second).toEqual({ state: { kind: 'linked', machine: node.id }, send: [{ type: 'welcome', machine: node.id }], close: false, record: { kind: 'linked', machine: node.id, hello: { slots: 2, harnesses: [{ id: 'claude', installed: true, signedIn: 'signed-in' }] } } });
   });
 
   it('makes a fresh challenge for each link by default', () => {
@@ -90,11 +91,15 @@ describe("Fleet's side of the handshake", () => {
     refusedWith(last(run(heartbeat)), /Say hello first; this was heartbeat/);
     refusedWith(last(run(hello(node), hello(node))), /Answer the challenge first; this was hello/);
     refusedWith(last(run(hello(node), heartbeat)), /Answer the challenge first; this was heartbeat/);
+    // nothing is kept for a refused step
+    expect(last(run(hello(node), heartbeat)).record).toBeUndefined();
   });
 
   it('uses each challenge once: once linked, takes heartbeats, and refuses a second hello or a replayed reply', () => {
     const signed = reply(node, signedText({ role: 'node', challenge: CHALLENGE }));
-    expect(last(run(hello(node), signed, heartbeat))).toEqual({ state: { kind: 'linked', machine: node.id }, send: [], close: false });
+    expect(last(run(hello(node), signed, heartbeat))).toEqual({ state: { kind: 'linked', machine: node.id }, send: [], close: false, record: { kind: 'heartbeat', machine: node.id, heartbeat } });
+    const full = { type: 'heartbeat', slotsUsed: 1, cpuFree: 0.5, memoryFreeMb: 100, diskFreeMb: 200 };
+    expect(last(run(hello(node), signed, heartbeat, full)).record).toEqual({ kind: 'heartbeat', machine: node.id, heartbeat: full });
     refusedWith(last(run(hello(node), signed, signed)), /already open; challenge-reply comes only once/);
     refusedWith(last(run(hello(node), signed, hello(node))), /already open; hello comes only once/);
   });

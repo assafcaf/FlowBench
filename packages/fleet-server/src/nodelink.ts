@@ -12,8 +12,9 @@
  * it pinned; the node signs `node:<challenge>`. Over `ws://` this proves both keys at the start of
  * the link, not the link itself: only `wss://` stops a relay and keeps traffic secret (FL9).
  *
- * FLOW-6 hands off: the `ws` transport and the handshake's timeout; a heartbeat's liveness and
- * slots; and `NodeEnvelope`, which FLOW-6 reads strictly and must then mark a command (ADR-0055).
+ * A step may carry a `record` for the socket layer (`nodelink-socket.ts`, FLOW-6) to keep: the
+ * hello's slots and harnesses on welcome, and each heartbeat once linked (ADR-0059). The state
+ * machine itself stays pure. `NodeEnvelope` is FLOW-7's (ADR-0059 amends ADR-0058 there).
  * This file is not one `check:standard` scans as a request door (REQUEST_DOORS): the shapes it
  * reads strictly are marked commands in `node-link.ts`, and the contract tests prove it.
  */
@@ -24,14 +25,21 @@ import type { MachineRow } from './store.js';
 
 export type LinkState =
   | { kind: 'awaiting-hello' }
-  | { kind: 'awaiting-reply'; machine: MachineRow; challenge: string }
+  | { kind: 'awaiting-reply'; machine: MachineRow; challenge: string; hello: LinkHello }
   | { kind: 'linked'; machine: string }
   | { kind: 'refused' };
+
+/** What a hello says of the machine, kept once the link is welcomed. */
+export type LinkHello = Pick<NodeHandshake, 'slots' | 'harnesses'>;
+
+/** What the socket layer keeps for a step: the link welcomed, or a heartbeat on it. */
+export type LinkRecord = { kind: 'linked'; machine: string; hello: LinkHello } | { kind: 'heartbeat'; machine: string; heartbeat: NodeHeartbeat };
 
 export interface LinkStep {
   state: LinkState;
   send: FleetToNode[];
   close: boolean;
+  record?: LinkRecord;
 }
 
 export interface LinkDeps {
@@ -51,7 +59,6 @@ type NodeToFleet = z.infer<typeof NodeToFleet>;
 
 const REASON_CHARS = 500;
 const refuse = (reason: string): LinkStep => ({ state: { kind: 'refused' }, send: [{ type: 'refused', reason: reason.slice(0, REASON_CHARS) }], close: true });
-const stay = (state: LinkState): LinkStep => ({ state, send: [], close: false });
 
 /** Applies one message from the node to `state`. */
 export function linkStep(state: LinkState, message: unknown, d: LinkDeps): LinkStep {
@@ -69,11 +76,11 @@ function apply(state: Exclude<LinkState, { kind: 'refused' }>, m: NodeToFleet, d
       if (m.type !== 'challenge-reply') return refuse(`Answer the challenge first; this was ${m.type}.`);
       const signed = verifyChallenge(state.machine.publicKey, signedText({ role: 'node', challenge: state.challenge }), m.signature);
       if (!signed) return refuse("The challenge was not signed by this machine's enrolled key.");
-      return { state: { kind: 'linked', machine: state.machine.id }, send: [{ type: 'welcome', machine: state.machine.id }], close: false };
+      const machine = state.machine.id;
+      return { state: { kind: 'linked', machine }, send: [{ type: 'welcome', machine }], close: false, record: { kind: 'linked', machine, hello: state.hello } };
     }
     case 'linked':
-      // FLOW-6 takes the heartbeat's liveness and slots
-      return m.type === 'heartbeat' ? stay(state) : refuse(`This link is already open; ${m.type} comes only once.`);
+      return m.type === 'heartbeat' ? { state, send: [], close: false, record: { kind: 'heartbeat', machine: state.machine, heartbeat: m } } : refuse(`This link is already open; ${m.type} comes only once.`);
   }
 }
 
@@ -89,5 +96,5 @@ function hello(m: NodeHandshake, d: LinkDeps): LinkStep {
   if (machine === undefined) return refuse('This machine is not enrolled with this Fleet. Enrol it with flowbench-node enrol <fleet-url> <code>.');
   const challenge = (d.challenge ?? newChallenge)();
   const fleetSignature = d.key.sign(signedText({ role: 'fleet', nonce: m.nonce, challenge }));
-  return { state: { kind: 'awaiting-reply', machine, challenge }, send: [{ type: 'challenge', challenge, fleetSignature }], close: false };
+  return { state: { kind: 'awaiting-reply', machine, challenge, hello: { slots: m.slots, harnesses: m.harnesses } }, send: [{ type: 'challenge', challenge, fleetSignature }], close: false };
 }

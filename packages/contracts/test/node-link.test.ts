@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { NODE_LINK_CONTRACT, NODE_LINK_SERVICE, NodeHandshake, NodeChallengeReply, NodeHeartbeat, NodeEnvelope, FleetToNode, NODE_HEARTBEAT_SECONDS, readEvent, readCommand, parseVersion, tolerant } from '../src/index.js';
+import { NODE_LINK_CONTRACT, NODE_LINK_SERVICE, NodeHandshake, NodeChallengeReply, NodeHeartbeat, NodeEnvelope, FleetToNode, NODE_HEARTBEAT_SECONDS, NODE_LINK_PATH, readEvent, readCommand, parseVersion, tolerant } from '../src/index.js';
 
 const NONCE = 'n'.repeat(43);
 
@@ -8,6 +8,7 @@ describe('node-link/2', () => {
   it('names itself as a service contract, with a heartbeat every 10 s', () => {
     expect(parseVersion(NODE_LINK_CONTRACT)).toMatchObject({ service: NODE_LINK_SERVICE, major: 2 });
     expect(NODE_HEARTBEAT_SECONDS).toBe(10);
+    expect(NODE_LINK_PATH).toBe('/v1/node-link');
   });
 
   it('opens with the public key, slots and harnesses, then a signed challenge', () => {

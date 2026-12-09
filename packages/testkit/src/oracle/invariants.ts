@@ -220,13 +220,16 @@ export function checkRun(input: OracleInput): OracleReport {
         if (!inst) break;
         const a = e.attempt;
         const before = attempts.get(inst);
+        const lic = new Set([...(licence.get(inst) ?? []), ...(licence.get(ownerId(inst)) ?? [])]);
         if (before !== undefined && a > before) {
-          const lic = new Set([...(licence.get(inst) ?? []), ...(licence.get(ownerId(inst)) ?? [])]);
           if (!lic.has('loop') && !lic.has('retry')) bad('no-invention', seq, `${inst} started try ${a} with no loop or Retry sending it back`);
         }
         if (before !== undefined && a < before) bad('honest-status', seq, `${inst} try went back from ${before} to ${a}`);
         attempts.set(inst, a);
         licence.delete(inst);
+        // ADR-0063: a step that keeps its session goes on in it on the try a loop sent back, told what the loop carries
+        const kept = stepOf(inst);
+        if (lic.has('loop') && kept?.kind === 'agent' && kept.session === 'keep') grant(inst, 'loop');
         setStatus(inst, 'ready', seq, ['pending', 'ready', 'done', 'skipped']);
         // order (I5): every earlier stage of its scope is done or skipped, unless a jump sent the run here
         const p = parseInstId(inst);
@@ -481,6 +484,10 @@ export function checkRun(input: OracleInput): OracleReport {
         inFlight.clear();
         break;
       }
+      case 'EffectWaiting':
+        // ADR-0061: an effect waits for room on the machine before it starts, never after
+        if (!effects.has(e.id)) bad('exactly-once', seq, `effect ${e.id} waits, but nobody asked for it`);
+        break;
       case 'EffectStarted': {
         const ef = effects.get(e.id);
         if (!ef) {
@@ -538,6 +545,18 @@ export function checkRun(input: OracleInput): OracleReport {
           if (e.type === 'MessageDelivered' && n === 0) bad('honest-status', seq, `${inst}'s note to ${e.to} is reported delivered, but no worker delivered it`);
           if (n > 0) deliveries.set(k, n - 1);
         }
+        break;
+      // ADR-0051 amendment 2: the run's own halt and its way on name no step (anything after the end is a 'log' fault above)
+      case 'RunHalted':
+      case 'RunHaltResumed':
+        break;
+      case 'RunControlled':
+        // ADR-0060: a control paces a live run; an ended run has nothing left to pace
+        if (ended !== undefined) bad('honest-status', seq, 'a run control after the run ended');
+        break;
+      case 'WorkCommitted':
+        // a person's commit of an ended run's work: a fact about its branch, after the end only
+        if (ended === undefined) bad('honest-status', seq, 'a commit of the work of a run that has not ended');
         break;
       case 'RunEnded':
         ended = e.result;
@@ -697,6 +716,7 @@ export function outcomeOf(events: readonly unknown[]): { ended?: string; done: s
       case 'InstanceReady':
       case 'WaitingForSlot':
       case 'EffectStarted':
+      case 'EffectWaiting':
       case 'MessageDelivered':
       case 'MessageDropped':
       case 'SlotTaken':
@@ -711,9 +731,13 @@ export function outcomeOf(events: readonly unknown[]): { ended?: string; done: s
       case 'Halted':
       case 'RetryPressed':
       case 'HaltResumed':
+      case 'RunHalted':
+      case 'RunHaltResumed':
       case 'Stopped':
       case 'Resumed':
       case 'RunFaulted':
+      case 'WorkCommitted':
+      case 'RunControlled':
         break;
     }
   }

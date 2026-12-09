@@ -295,7 +295,7 @@ describe('failures that are not the caller\'s', () => {
   it('a store that fails answers unavailable, reports it, and is not ready (REG31)', async () => {
     const store = new SqliteRegistryStore(':memory:');
     const errors: Error[] = [];
-    const registry = new Registry({ store, definitions: goldenDefinitions(), now: clock(), newId: ids(), onError: (e) => errors.push(e), version: '0.1.0' });
+    const registry = new Registry({ store, definitions: goldenDefinitions(), now: clock(), newId: ids(), onError: (e) => errors.push(e), version: '0.1.0', upgrade: () => undefined });
     expect(await registry.ready()).toEqual({ ok: true, value: { service: 'registry', version: '0.1.0', ready: true, checks: [{ name: 'database', ok: true }], contracts: [REGISTRY_CONTRACT] } });
     store.close();
     const r = await registry.handle(envelope('project.list', {}));
@@ -304,7 +304,7 @@ describe('failures that are not the caller\'s', () => {
     const ready = await registry.ready();
     expect(ready.ok && ready.value.ready).toBe(false);
     const broken: RegistryStore = Object.assign(Object.create(store) as SqliteRegistryStore, { check: () => Promise.reject(new Error('gone')) });
-    const r2 = new Registry({ store: broken, definitions: goldenDefinitions(), now: clock(), newId: ids(), onError: () => undefined, version: '0.1.0' });
+    const r2 = new Registry({ store: broken, definitions: goldenDefinitions(), now: clock(), newId: ids(), onError: () => undefined, version: '0.1.0', upgrade: () => undefined });
     expect(await r2.ready()).toMatchObject({ ok: true, value: { ready: false, checks: [{ name: 'database', ok: false, reason: 'The Registry database does not answer: gone' }] } });
   });
 

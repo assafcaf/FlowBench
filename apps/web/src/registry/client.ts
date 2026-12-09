@@ -133,8 +133,17 @@ export function registryClient(transport: Transport = fetchTransport(), newKey: 
     saveDraft: (project: string, expectedRevision: number, doc: WorkflowFile) => ask('draft.save', { project, expectedRevision, doc: asDoc(doc) }),
     resetDraft: (project: string, expectedRevision: number, version: number) => ask('draft.reset', { project, expectedRevision, version }),
     publish: (project: string, expectedRevision: number, note: string) => ask('version.publish', { project, expectedRevision, note }),
+    /** P7-2: a `plan-unreadable` version published again, unchanged, as the next version with today's build. */
+    republish: (project: string, expectedRevision: number, version: number) => ask('version.republish', { project, expectedRevision, version }),
     listVersions: (project: string) => all<RegistryAnswer<'version.list'>['items'][number], number>((before) => ask('version.list', { project, limit: 100, ...(before ? { before } : {}) })),
     getVersion: (project: string, version: number) => ask('version.get', { project, version }),
+    /** A runnable version's plan (its entries are the workflows a run may start at). */
+    getPlan: (project: string, version: number) => ask('version.plan', { project, version }),
+    /** The newest seq the Registry holds: where a tab that wants only what changes next follows its events from. */
+    eventsHead: async () => {
+      const r = await ask('events.read', { after: 0, limit: 1 });
+      return r.head ?? r.last;
+    },
     catalog: () => all<RegistryAnswer<'catalog.list'>['items'][number], string>((after) => ask('catalog.list', { limit: 100, ...(after ? { after } : {}) })),
   };
 }

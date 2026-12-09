@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { LAUNCH_TOPIC, LIVE_LIMITS, LiveChange, LiveFrame, LiveHello, LiveTopics, Topic, assistantTopic, parseTopic, runTopic } from '../src/index.js';
+import { LAUNCH_TOPIC, LIVE_LIMITS, REGISTRY_TOPIC, LiveChange, LiveFrame, LiveHello, LiveTopics, Topic, assistantTopic, parseTopic, runTopic } from '../src/index.js';
 
 describe('the live stream (gateway/1.5, ADR-0050)', () => {
-  it('names three kinds of topic and nothing else', () => {
+  it('names four kinds of topic and nothing else', () => {
     expect(parseTopic(LAUNCH_TOPIC)).toEqual({ kind: 'launch' });
+    expect(parseTopic(REGISTRY_TOPIC)).toEqual({ kind: 'registry' });
+    expect(Topic.safeParse('registry').success).toBe(true);
+    expect(LiveChange.safeParse({ subscribe: [{ topic: REGISTRY_TOPIC, after: 12 }] }).success).toBe(true);
     expect(parseTopic(runTopic('run-1'))).toEqual({ kind: 'run', run: 'run-1' });
     expect(parseTopic(assistantTopic('c_1'))).toEqual({ kind: 'assistant', conversation: 'c_1' });
-    for (const bad of ['', 'run:', 'assistant:', 'assistant:a b', 'runs:x', 'launch:1', 'run:../x']) {
+    for (const bad of ['', 'run:', 'assistant:', 'assistant:a b', 'runs:x', 'launch:1', 'run:../x', 'registry:p1', 'registries', 'Registry']) {
       expect(parseTopic(bad), bad).toBeUndefined();
       expect(Topic.safeParse(bad).success, bad).toBe(false);
     }

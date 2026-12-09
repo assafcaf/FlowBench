@@ -8,12 +8,12 @@ A run keeps the version it started with. When a newer version of its workflow is
 
 | Fate | When | In the new run |
 |---|---|---|
-| ✓ Kept | Finished, unchanged, and every step it waits on is kept | Carried over: not done again |
-| ↺ Runs again | Finished, but it changed (with why: its instructions, its agent's definition, its script, its question…) or a step before it changed | Done again |
+| ✓ Kept | Finished, its compiled step unchanged, and every input it read carried | Carried over: not done again |
+| ↺ Runs again | Finished, but its compiled step changed (with why: its instructions, its agent's definition, its script, its question…, or "its compiled step"), an input it read is not carried, or the person chose to run it again | Done again |
 | + New | Not in the old version | Done when the run gets there |
 | − Removed | Had progress, not in the new version | Dropped |
 
-It says where the new run picks up ("Picks up at Build · 4 finished steps carried over"). A step that changed *itself* has a **Keep** box: the person can say the change does not touch the work it already did, and then what follows it holds too.
+It says where the new run picks up ("Picks up at Build · 4 finished steps carried over"). **ADR-0059 (2026-12-07):** every kept step has a ticked **Carry** box. Unticking it runs that step again, and every step after it. A step the rule runs again has no box: nobody can carry a step whose compiled step changed or whose inputs are not carried (the old **Keep** box, which carried a changed step on the person's word, is gone).
 
 **Continue on vN** checks the repository as Run does (the stages compile, check, start; nothing is written there), then starts a **new run, linked to the old one**, from the old run's work with vN's harness laid on its branch:
 
@@ -23,11 +23,23 @@ It says where the new run picks up ("Picks up at Build · 4 finished steps carri
    Records a harness keeps **in git under the run id** carry too: every ref outside branches, tags and remotes with a path segment equal to the old run id (e.g. PAD's `refs/pad/spec/<run>`, `refs/pad/failed/<run>/<child>`) is copied with that segment renamed to the new id. Whole segments only, so a child run's own `<run>-w1-T1` records stay with it. A record that named the old branch's last commit (a "tip") names the new branch's head, the old work plus the merge. A name the new run already has is left alone. (Found when a Trello2 run continued on v7: its carried "Write the spec" and "Plan" steps had saved their records as refs under the old id, so "Prepare the next wave" could not find them.)
 4. Its first turn is a fresh session (the old one has the old skill in its context), told that it continues the old run and that fb.sh state holds what still holds.
 
-The old run is not touched: it stays stopped and can still resume on its own version. The two link both ways ("Continues #3" / "Continued as #4"). Uncommitted changes in the old run's worktree stay there; the dialog says how many.
+The old run is not touched: it stays as it is (stopped, or ended). The two link both ways ("Continues #3" / "Continued as #4"). Uncommitted changes in the old run's worktree stay there; the dialog says how many.
 
-It is refused while the run is working (stop it first), when it is finished, already continued, has no branch or no checkout left, or already works with this version.
+**Any run that is not running continues (ADR-0059):** stopped, waiting on a person, done, failed, cancelled or abandoned. It is refused while the run is working (stop it first), when it is already continued, has no branch, or when it already works with this version. **ADR-0059 amendment 1:** it starts from where the old run's checkout last stood, as the engine recorded it at a step's end or the run's end (`head`), which may be a branch the workflow moved to. A run from before that record offers no default: the dialog asks under **Start from**, listing the run's branch and the branches holding its commits. The dialog names the start in every case: "Starts from <branch> @ <short sha>". The carried steps' run files are copied into the new run's folder before it starts, each checked against what the old log recorded; one that is gone or changed is named at Check.
 
-MCP: `continue_run` (dry run first; `keep` takes the step keys to keep). See docs/runs-mcp.md.
+MCP: `continue_run` (dry run first; `rerun` takes the step keys of kept steps to run again). See docs/runs-mcp.md.
+
+## Start from (ADR-0059 item 6)
+
+The Run dialog's **Start from** picks the commit a new run starts from:
+
+| Pick | The run starts from | `fb.sh base` / `base --branch` |
+|---|---|---|
+| The checked-out branch (default) | its head | that commit / the branch |
+| Another of the folder's branches (not `flowbench/…`) | that branch's head | that commit / that branch |
+| A past run of the same repository | where its checkout last stood, as the engine recorded it (ADR-0059 amendment 1); a run without that record is refused: pick its branch | that commit / empty |
+
+A branch that is not there, a run of another repository, a run that cannot be read, or a run whose branch is gone is refused at Check with the reason ("Pick another place to start from."); nothing falls back to another commit. A past run as the start point together with a run to continue is a 400; a branch is sent only for a run from before the recorded head, from the branches Continue offers. `fb.sh default-branch` keeps its meaning (where the work will land); `fb.sh base` says where this run's work starts.
 
 ## On the engine service (2026-12-03)
 
@@ -39,13 +51,14 @@ The run's state is the engine's log now, so the carry is computed from it and th
 
 | Rule | What | Test |
 |---|---|---|
-| CARRY1 | A step carries only when it is in the new version and unchanged: kind, agent and its definition file, script and its text, nested workflow, inputs and outputs, brief, a gate's question and answers, report line | packages/run-view/test/carry.test.ts "names each kind of change", "a changed agent definition…" |
-| CARRY2 | Every step it waits on over a waking connection carries too; a nested step waits on what its block waits on | carry.test.ts "a change inside makes the block run again…", "a block that changed itself…" |
-| CARRY3 | `force` (Keep) forgives only the step's own change | carry.test.ts "the person keeps a changed step" |
+| CARRY1 | A step carries only when it is in the new version and its compiled step is unchanged: its run-plan step (all but its name), its manifest definition, a gate's question and answers, its agent's and script's text, and its servers' entries, compared whole (`stepIdentity`) | packages/run-view/test/carry.test.ts "names each kind of change", "a change only in the run plan…", "a renamed step is the same step" |
+| CARRY2 | Every input it read is carried: every connection into it of any kind (read included) but a loop back; a nested step reads what its block reads | carry.test.ts "a read connection counts as an input", "a change inside makes the block run again…" |
+| CARRY3 | `rerun` (an unticked Carry) runs a kept step again, and what follows; it never carries a step the rule runs again | carry.test.ts "untick…"; packages/studio/test/continue.test.ts CONT1 |
 | CARRY4 | Only done (not a failed script) or skipped work carries; items one by one; a block that carries takes what is inside it | carry.test.ts "only finished work carries" |
 | CARRY5 | Rows keep / again / new / todo / gone and where the run picks up | carry.test.ts "steps added and removed" |
 | CONT1 | The same rule against real compiles, through the launch plan | packages/studio/test/continue.test.ts CONT1 |
-| CONT2 | Refused while working, when finished, continued already, on this version, without the engine, branch gone, old version not compiling, nothing finished | continue.test.ts CONT2 |
+| CONT2 | Refused while working, continued already, on this version, without the engine, last commit gone, old version not compiling, nothing finished; an ended run (done, failed, cancelled, abandoned) continues | continue.test.ts CONT2 |
+| START | Start from the checked-out branch, another branch, or a past run's last commit; each refusal (branch missing, run of another repository, run unreadable, branch gone, with `continues`, a malformed start point) | continue.test.ts START; packages/stack/test/start.test.ts; packages/engine-node/test/run-kit.test.ts (`fb.sh base`) |
 | CONT3 | The start: base = vN's dress + the old branch merged, old run's input, `continues` with the old branch head and the carry | continue.test.ts CONT3–4; packages/stack/test/continue.test.ts START4 |
 | CONT4 | A conflict between the run's work and vN stops the start, naming the files | continue.test.ts CONT3–4 |
 | RUNS1–4 | The studio reads the run's log and folder, a newer run that continues it, a version's document, and the harness the engine's agent reads, through the Gateway | packages/stack/test/continue.test.ts |
@@ -71,7 +84,7 @@ Two things none of them do and FlowBench avoids: rewriting a running run's harne
 
 ## How "unchanged" is decided (`packages/run-view/src/carry.ts`)
 
-A step is compared by its manifest definition (kind, agent, nested workflow, script, inputs, outputs, report line) and by the text of the files it runs: its job file, its agent's file, its script, and for a gate its question and answers. Names and stages may change freely. A step inherits a change from any step before it over a waking connection (handoff, dispatch, message, after; loops are not "before"), and a nested step from what its workflow step waits on. A workflow step whose inside changed is not done as a whole any more.
+ADR-0059: a step is compared whole, by one canonical string of what compiles it (`stepIdentity`): its run-plan step without its name, its manifest definition, a gate's question and answers, the text of its agent's file and its script, and the entries of the servers it binds. The words in the row ("its instructions", "its agent's definition"…) only explain; when the identity differs and no word applies, the row says "its compiled step". Names may change freely. A step runs again when any step it reads from runs again, over any connection but a loop back (handoff, dispatch, message, after, read), and a nested step when its workflow step does. A workflow step whose inside changed is not done as a whole any more.
 
 ## Also in this change
 

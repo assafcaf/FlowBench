@@ -20,6 +20,7 @@ export interface StepRow {
   gate?: { decision: string; comment?: string };        // from GATE
   outputs?: string[];          // repo-relative paths of the step's manifest outputs, {run} replaced
   made?: string[];             // the outputs this run has written so far (a run-folder file that exists; elsewhere, one changed since the run began)
+  unchanged?: Array<{ path: string; since?: number }>; // made outputs the last try left as they were: since before the step, or since try `since` (ADR-0051 amendment 1)
 }
 
 /** One copy of a nested workflow that a block runs once per item (docs/runs-copies.md). */
@@ -109,6 +110,8 @@ export interface RunSummary {
   workflow: string;            // manifest workflow name: "Feature"
   branch?: string;
   state: RunState;
+  /** The engine's own status of the run, as its API gives it (one derivation, `runStatus`; QA P11-1). Absent for a run the app reads from elsewhere. */
+  engineStatus?: 'running' | 'halted' | 'stopped' | 'ended' | 'faulted';
   current?: string;            // name of the step with status start (first of them)
   note?: string;               // halt reason · "Interrupted when the server stopped" · abandon reason · last error
   startedAt: string;
@@ -130,10 +133,13 @@ export interface RunSummary {
   continuedAs?: string;        // the rid that continues this one on a newer version
   /**
    * What an ended run left uncommitted in its checkout (ADR-0048 item 6), as the engine last read
-   * it: the count, the first files, and the name of the last step that worked, for the commit
-   * message. `committing`: a person's commit of it is under way. Absent: nothing is left.
+   * it: the count, the first files, the author the repository's own git settings give (absent: the
+   * person is asked), and `committing` while a commit asked as an effect (logs before engine/1.9) is
+   * under way. Absent: nothing is left.
    */
-  uncommitted?: { n: number; files: string[]; step?: string; committing?: true };
+  uncommitted?: { n: number; files: string[]; author?: { name: string; email: string }; committing?: true };
+  /** The last commit a person made of what the run left: the commit, who, their words. */
+  committed?: { commit?: string; by?: string; message: string; at: string };
   engineFolder?: string;       // where the engine keeps the run on its own disk (ADR-0049), for an operator; never shown to an agent
   match?: { where: string; text: string };   // on a search: where a word matched, when not on the row
   driver?: 'engine';           // the app walks the run itself (docs/engine.md): each agent step is its own session, no orchestrator
@@ -207,6 +213,19 @@ export interface RunView extends RunSummary {
    *  `<wf>.<step>`: the name the plan gave it when the run was compiled (ADR-0052). Absent for a
    *  run imported from before the plan (its step rows carry its names). */
   names?: Record<string, string>;
+  /** The run controls in force (ADR-0060): when its steps start, set by a person through the run's orchestrator. Absent when none is. */
+  controls?: RunControlView[];
+}
+
+/** One run control in force (ADR-0060), in words, with the seq to undo it by when it can be undone. */
+export interface RunControlView {
+  /** Which setting: `cap|` (the run), `cap|<wf>.<step>`, `pause`, `hold|<copy>`, `priority`. */
+  setting: string;
+  text: string;                // "At most 2 at once", "At most 1 at once in Slices", "New starts paused", "Slices · 2 held", "Priority high"
+  at: string;                  // when it was set
+  by?: string;                 // who set it
+  via?: 'orchestrator';        // said in words to the run's orchestrator, which set it for them
+  undo?: number;               // the seq of the control that set it: `control {undo}` puts back what it replaced. Absent when an undo put it back.
 }
 
 export interface TranscriptLine {
@@ -279,14 +298,15 @@ export type RunEvent =
 
 /* ─────────── Run this workflow (design-2 §1.3, §4.1) ─────────── */
 
-export type LaunchStage = 'compile' | 'check' | 'start';
+export type LaunchStage = 'compile' | 'agents' | 'check' | 'start';
 export type StageState = 'todo' | 'running' | 'done' | 'skip' | 'failed';
 /**
  * The one action a stage's fix names, drawn as its button next to the words (QA P5-4): `look`
  * plans again, `replace` plans again running on the workflow's version of the conflicting files,
  * `workflow` opens the workflow's editor, `settings` opens Settings › Runs.
  */
-export type LaunchAct = 'look' | 'replace' | 'workflow' | 'settings';
+/** What a stage's fix does (QA P5-4): `draft` opens the version as a draft, `republish` publishes it again as the next version (ADR-0058, P7-2). */
+export type LaunchAct = 'look' | 'replace' | 'workflow' | 'settings' | 'draft' | 'republish';
 export interface LaunchStep {
   stage: LaunchStage; state: StageState; text: string; output?: string;
   /** What the person does about a failed stage, and the action that does it. */
@@ -299,6 +319,12 @@ export interface LaunchPlan {
   folder: string; folderName: string; branch?: string;
   /** The commit the run starts from (ADR-0048): the branch's head, or the continued run's work. */
   base?: string;
+  /** ADR-0059 item 6: the folder's own branches a new run may start from (not the platform's flowbench/ ones). */
+  branches?: string[];
+  /** Where the run starts when not the checked-out branch: another branch's head, or a past run's last commit. */
+  from?: { branch: string } | { run: string };
+  /** ADR-0059 amendment 1: the start, as the dialog says it ("Starts from <branch> @ <short sha>"): the commit, and the branch it is the head of or was recorded on (absent: none). */
+  startsFrom?: { commit: string; branch?: string };
   harness: { name: string; version: string; hash: string };
   command: string; workflowName: string;
   inputs: Array<{ port: string; artifact?: string; path: string; label: string }>;
@@ -313,11 +339,25 @@ export interface LaunchPlan {
   settings?: Array<{
     name: string;
     description?: string;
-    /** A step's need (`use_<need>`): the person picks one of `choices`; `hint` = the one the repo already points at. */
+    /** A step's need (`use_<need>`): the person picks one of `choices`. `hint` (P17-1): the pick, or the value, given at this project's last start on this repository; nothing else is preselected. */
     need?: string;
     choices?: Array<{ name: string; description: string }>;
     hint?: string;
   }>;
+  /**
+   * ADR-0047 amendment 1: every credential the run's agents will hold, per tool server, as the
+   * engine read them; starting the run consents to them. `limitedTo`: the server is given the
+   * run's repository (`repository`) and keeps to it.
+   */
+  credentials?: Array<{ server: string; usedBy: string; secrets: Array<{ name: string; reach?: string }>; limitedTo?: string }>;
+  /** The run's repository as its host names it (`owner/name`), from the origin of the repository its branch is made in. */
+  repository?: string;
+  /**
+   * ADR-0048 amendment 5: where the run can push (its repository's origin) and the machine secrets
+   * the person can grant for it (`host`: the host a credential is asked for; absent where git asks
+   * none). Absent: the repository has no origin. The start carries the one picked, by name.
+   */
+  push?: { origin: string; host?: string; secrets: Array<{ name: string; reach?: string }> };
   steps: LaunchStep[];     // the three, in order; one 'failed' = cannot run
   ok: boolean;             // no failed step
   /** Continue a run on this version (docs/runs-update.md): what carries over. */
@@ -334,7 +374,8 @@ export interface CarryRow {
   was?: StepStatus;
   why?: string;
   own?: true;
-  forced?: true;
+  /** ADR-0059: the person unticked its carry, so it runs again (and what follows it). */
+  rerun?: true;
 }
 
 /** What continuing a run on a new version does to its work (docs/runs-update.md). */
@@ -348,6 +389,12 @@ export interface UpdatePlan {
   blocked?: string;            // why it cannot continue now
   /** The action `blocked` asks for, drawn as its button (QA P5-4): restart from scratch, stop the run, or look again. */
   act?: 'restart' | 'stop' | 'look';
+  /**
+   * ADR-0059 amendment 1: the branches the person picks from when the old run recorded no place of
+   * its checkout (a run from before the engine recorded it): its own branch and the branches its
+   * commits reach. Absent when the run recorded one: it continues from there.
+   */
+  pick?: string[];
 }
 
 /** A repository the app is cloning into the repositories folder, or failed to (ADR-0044); `GET /runs/folders` `clones`. */
@@ -366,10 +413,29 @@ export interface FolderInfo {
   dressed: boolean;
   recent?: true;               // in runs.recent[project]
   added?: true;                // added in the app (config.json runs.repos), so it can be taken off the list there
-  git: { repo: boolean; branch?: string; dirty: number; base?: string; outside?: string }; // base: the default branch, when on a run branch; outside: `.git` points outside the folder (a worktree or submodule) and git can't follow it: can't run here
+  git: FolderGit;
   harness?: { name: string; version: string; hash?: string };   // hash from .flowbench/lock.json
   open?: { rid: string; runId: string; state: RunState; count: number };  // the newest unfinished run here, and how many there are (a new run still starts: each has its own worktree)
   commands: FolderCommand[];
+}
+
+/** A folder's git state: a `FolderInfo`'s `git`, and what `GET /runs/folders/state?folder=` answers for one folder (FLOW-76). */
+export interface FolderGit {
+  repo: boolean;
+  branch?: string;
+  dirty: number;
+  base?: string;               // the default branch, when on a run branch
+  outside?: string;            // `.git` points outside the folder (a worktree or submodule) and git can't follow it: can't run here
+}
+
+/** `GET /runs/folders?git=later` rows (FLOW-76): a `FolderInfo` with no git asked, so the list answers at once; each row's git comes from `/runs/folders/state`. */
+export type FolderRow = Omit<FolderInfo, 'git'>;
+
+/** `GET /runs/folders/state?folder=<path>`: one listed folder's git state, asked on its own so no row waits for another. */
+export interface FolderStateAnswer {
+  ok: true;
+  path: string;
+  git: FolderGit;
 }
 
 /** A workflow command a dressed repo offers, with the Trigger inputs it asks for. */

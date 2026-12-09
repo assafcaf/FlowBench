@@ -3,7 +3,7 @@
 import { createStore } from 'zustand/vanilla';
 import { useStore } from 'zustand';
 import { editor } from './editor';
-import type { SavedVersion } from './persist';
+import type { SavedVersion, Verdict } from './persist';
 
 export const versions = createStore<{ list: SavedVersion[]; set: (list: SavedVersion[]) => void }>()((set) => ({
   list: [],
@@ -11,6 +11,16 @@ export const versions = createStore<{ list: SavedVersion[]; set: (list: SavedVer
 }));
 
 export const useVersions = (): SavedVersion[] => useStore(versions, (s) => s.list);
+
+/**
+ * Why saved version `n` won't run, in the Registry's own words (undefined: it runs). The one
+ * sentence the Run button and the version's page say; never worked out from the document here.
+ */
+export function wontRun(n: number, verdict: Verdict): string | undefined {
+  if (verdict.runnable) return undefined;
+  const first = verdict.problems[0];
+  return `v${String(n)} won't run yet${first ? `: ${first.message}` : ''}`;
+}
 
 /** One version by number (undefined when it is not kept). */
 export const versionOf = (list: SavedVersion[], n: number): SavedVersion | undefined => list.find((v) => v.n === n);
@@ -39,5 +49,24 @@ export function openAsDraft(n: number): boolean {
   doc.harness = { ...doc.harness, version: st.doc.harness.version };
   st.applyAgent(doc, `restore-v${n}`);
   st.toast(`v${n} is open as a draft. Save version makes it v${(list[0]?.n ?? 0) + 1}.`);
+  return true;
+}
+
+/**
+ * ADR-0058, P7-2: version `n`, which cannot run as it is kept and does not compile today, opened in
+ * the editor as a draft to fix: an earlier version on top of the latest, the latest as Edit opens
+ * it. A draft already open stays as it is (the person's own work is never replaced); answers
+ * whether a draft is open now.
+ */
+export function draftToFix(n: number): boolean {
+  const st = editor().getState();
+  if (st.draft) {
+    // the person's own draft is never replaced: it opens, and says so
+    st.toast(`Your open draft is shown: change what v${n}'s problem names there, and save a version.`);
+    return true;
+  }
+  if (cannotOpenAsDraft(n) === undefined) return openAsDraft(n);
+  if (versions.getState().list[0]?.n !== n) return false;
+  st.startDraft();
   return true;
 }

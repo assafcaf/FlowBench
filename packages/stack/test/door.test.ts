@@ -1,5 +1,9 @@
-import { GATEWAY_CONTRACT } from '@flowbench/contracts';
+import { CONTRACT_HEADER, GATEWAY_CONTRACT, OAUTH_CALLBACK_PATH } from '@flowbench/contracts';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { readSecretFile } from '@flowbench/service-node';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { gatewayDoor, type DoorOptions } from '../src/door.js';
@@ -42,14 +46,14 @@ async function fakeGateway(answer: (s: Seen, res: ServerResponse) => void, opts:
         const ok = (JSON.parse(s.body) as { token: string }).token === (opts.token ?? 't');
         n++;
         res.writeHead(ok ? 200 : 401, { 'content-type': 'application/json' });
-        res.end(JSON.stringify(ok ? { session: `s${String(n)}`, person: 'ana', expiresAt: AT } : { code: 'invalid', message: 'no', retryable: false }));
+        res.end(JSON.stringify(ok ? { session: `s${String(n)}`, person: 'ana', expiresAt: AT } : { code: 'refused', message: 'This access token was not issued by this Gateway.', retryable: false, reason: 'token' }));
         return;
       }
       seen.push(s);
       // the session the Gateway forgot: s1 after `forget` requests
       if (opts.forget !== undefined && seen.length > opts.forget && s.headers.authorization === 'Bearer s1') {
         res.writeHead(401, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ code: 'invalid', message: 'sign in', retryable: false }));
+        res.end(JSON.stringify({ code: 'refused', message: 'sign in', retryable: false, reason: 'session' }));
         return;
       }
       answer(s, res);
@@ -154,13 +158,31 @@ describe('the web door (DOOR1–DOOR4)', () => {
     expect(g.seen).toHaveLength(1);
   });
 
+  it("ADR-0057: a sign-in's return needs no client header and no session; only its four fields go on, and the page comes back as the Gateway made it", async () => {
+    const g = await fakeGateway((_, res) => {
+      res.writeHead(400, { 'content-type': 'text/html; charset=utf-8' });
+      res.end('<p>did not finish</p>');
+    });
+    const d = await door(g.url);
+    const r = await fetch(`${d.url}/__flowbench/gateway${OAUTH_CALLBACK_PATH}?state=s1&code=c1&iss=https%3A%2F%2Fauth.example&error=x&session=steal&next=https://evil.example`);
+    expect(r.status).toBe(400);
+    expect(await r.text()).toBe('<p>did not finish</p>');
+    expect(r.headers.get('cache-control')).toBe('no-store');
+    expect(r.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(g.seen).toEqual([expect.objectContaining({ method: 'GET', url: `${OAUTH_CALLBACK_PATH}?code=c1&state=s1&iss=https%3A%2F%2Fauth.example&error=x` })]);
+    expect(g.seen[0]?.headers['authorization']).toBeUndefined();
+    expect(g.seen[0]?.headers[CONTRACT_HEADER]).toBe(GATEWAY_CONTRACT);
+    // any other method on that path is the door's usual business: refused without the client header
+    expect((await fetch(`${d.url}/__flowbench/gateway${OAUTH_CALLBACK_PATH}`, { method: 'POST' })).status).toBe(403);
+  });
+
   it('DOOR4: what is not under the prefix goes on; a Gateway that cannot be reached, or a token it refuses, is a 503 that says why', async () => {
     const g = await fakeGateway(() => undefined, { token: 'other' });
     const d = await door(g.url);
     expect(await (await fetch(`${d.url}/__flowbench/gatewayx`)).text()).toBe('not the door');
     const r = await fetch(`${d.url}/__flowbench/gateway/v1/me`, { headers: web });
     expect(r.status).toBe(503);
-    expect(((await r.json()) as { message: string }).message).toMatch(/refused the access token/);
+    expect(((await r.json()) as { message: string }).message).toBe(`FlowBench's Gateway cannot be reached: This access token was not issued by this Gateway. Issue a new one: npm run token -w @flowbench/gateway -- create <person>.`);
     expect(d.reports).toHaveLength(1);
 
     const down = await door('http://127.0.0.1:9');
@@ -172,6 +194,32 @@ describe('the web door (DOOR1–DOOR4)', () => {
     });
     const b = await fetch(`${garbled.url}/__flowbench/gateway/v1/me`, { headers: web });
     expect(((await b.json()) as { message: string }).message).toMatch(/outside gateway/);
+  });
+
+  it('DOOR1: explains a refusal from the reason the Gateway gives, never from the status (ADR-0055)', async () => {
+    // a Gateway under another deployment setup refuses everything, sign-in too: its words, no token advice
+    const setup = { code: 'unavailable', message: 'FlowBench was set up for deployment 2; this service knows 1.', retryable: false, reason: 'deployment' };
+    const old = await door('http://gw', { fetch: () => Promise.resolve(Response.json(setup, { status: 503 })) });
+    const r = await fetch(`${old.url}/__flowbench/gateway/v1/me`, { headers: web });
+    expect(((await r.json()) as { message: string }).message).toBe(`FlowBench's Gateway cannot be reached: ${setup.message}`);
+    // a sign-in answer with no refusal in the contract's shape is named as such
+    const odd = await door('http://gw', { fetch: () => Promise.resolve(new Response('busy', { status: 401 })) });
+    expect(((await (await fetch(`${odd.url}/__flowbench/gateway/v1/me`, { headers: web })).json()) as { message: string }).message).toMatch(/answered sign-in with HTTP 401 and no reason/);
+    // a 401 for another cause than the session is passed on as said: no second sign-in
+    let signIns = 0;
+    const other = await door('http://gw', {
+      fetch: (url) => {
+        if (url.endsWith('/v1/sign-in')) {
+          signIns++;
+          return Promise.resolve(Response.json({ session: 's1', person: 'ana', expiresAt: AT }));
+        }
+        return Promise.resolve(Response.json({ code: 'refused', message: 'Not yours.', retryable: false }, { status: 401 }));
+      },
+    });
+    const o = await fetch(`${other.url}/__flowbench/gateway/v1/runs/r`, { headers: web });
+    expect(o.status).toBe(401);
+    expect(await o.json()).toEqual({ code: 'refused', message: 'Not yours.', retryable: false });
+    expect(signIns).toBe(1);
   });
 
   it('DOOR4: a Gateway that breaks a stream midway cuts the browser’s too; a failed sign-in is tried again next time', async () => {
@@ -218,5 +266,26 @@ describe('the web door (DOOR1–DOOR4)', () => {
     // the head may not have left yet: either the answer or its body fails
     await expect(fetch(`${text.url}/__flowbench/gateway/v1/runs/r/stream`, { headers: web }).then((s) => s.text())).rejects.toThrow();
     expect(text.reports).toHaveLength(1);
+  });
+
+  it('APP5: a request before the token file is written (the web server starts before the Gateway) is a 503 that says so; the next one, after, signs in', async () => {
+    const g = await fakeGateway((_s, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('{"person":"ana"}');
+    });
+    const dir = mkdtempSync(join(tmpdir(), 'fb-door-'));
+    try {
+      const file = join(dir, 'web.token');
+      const d = await door(g.url, { token: () => readSecretFile(file, process.platform !== 'win32') });
+      const before = await fetch(`${d.url}/__flowbench/gateway/v1/me`, { headers: web });
+      expect(before.status).toBe(503);
+      expect(((await before.json()) as { message: string }).message).toMatch(/web\.token does not exist/);
+      writeFileSync(file, 't\n', { mode: 0o600 });
+      const after = await fetch(`${d.url}/__flowbench/gateway/v1/me`, { headers: web });
+      expect([after.status, await after.json()]).toEqual([200, { person: 'ana' }]);
+      expect(g.signIns()).toBe(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

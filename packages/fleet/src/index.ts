@@ -38,7 +38,7 @@ export function verifyChallenge(publicKeyPem: string, challenge: string, signatu
   }
 }
 
-// ----------------------------------------------------------------- identity (ADR-0058)
+// ----------------------------------------------------------------- identity (ADR-0065)
 
 /** A key that cannot be used as an identity: not PEM, not Ed25519, or not a private key. */
 export class KeyFault extends Error {
@@ -69,7 +69,7 @@ export function machineIdOf(publicKeyPem: string): string {
 }
 
 /**
- * The exact text each side signs (ADR-0058). Base64url never holds `:`, so no text of one kind can
+ * The exact text each side signs (ADR-0065). Base64url never holds `:`, so no text of one kind can
  * be read as another, and a node's signature never passes as Fleet's.
  */
 export type Signed = { role: 'fleet'; nonce: string; challenge?: never } | { role: 'fleet'; nonce: string; challenge: string } | { role: 'node'; challenge: string };
@@ -253,7 +253,7 @@ export function reprobeDue(limit: { limitedAt: string; resetsAt: string | undefi
   return limit.resetsAt === undefined && now - Date.parse(limit.limitedAt) >= REPROBE_MS;
 }
 
-// ----------------------------------------------------------------- liveness (FLOW-6, ADR-0059)
+// ----------------------------------------------------------------- liveness (FLOW-6, ADR-0066)
 
 /** A machine with no heartbeat for longer than this is offline (US-4). */
 export const NODE_OFFLINE_SECONDS = 30;

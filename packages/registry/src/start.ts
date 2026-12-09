@@ -10,7 +10,7 @@ import { isAbsolute, join } from 'node:path';
 import { checkRuntime, fail, ok, readConfig, type Result } from '@flowbench/contracts';
 import { z } from 'zod';
 import type { Definitions } from './definitions.js';
-import { Registry } from './registry.js';
+import { Registry, type Upgrade } from './registry.js';
 import { SqliteRegistryStore } from './sqlite.js';
 
 export const REGISTRY_ENV_PREFIX = 'FLOWBENCH_REGISTRY_';
@@ -39,6 +39,8 @@ export interface StartInput {
   newId: () => string;
   onError: (error: Error) => void;
   version: string;
+  /** The format upgrade (`RegistryOptions.upgrade`). */
+  upgrade: Upgrade;
 }
 
 /** Start the Registry, or say why it cannot. */
@@ -54,5 +56,5 @@ export function openRegistry(i: StartInput): Result<OpenedRegistry> {
   } catch (e) {
     return fail('unavailable', `The Registry cannot open its database ${database}: ${String(e)}`);
   }
-  return ok({ registry: new Registry({ store, definitions: i.definitions, now: i.now, newId: i.newId, onError: i.onError, version: i.version }), store, database });
+  return ok({ registry: new Registry({ store, definitions: i.definitions, now: i.now, newId: i.newId, onError: i.onError, version: i.version, upgrade: i.upgrade }), store, database });
 }

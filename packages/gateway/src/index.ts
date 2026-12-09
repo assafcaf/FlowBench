@@ -12,4 +12,5 @@ export * from './tokens.js';
 export * from './assistant.js';
 export * from './dress.js';
 export * from './live.js';
+export * from './registry-feed.js';
 export * from './launcher.js';

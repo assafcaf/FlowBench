@@ -63,12 +63,22 @@ async function launcher(seen: Seen[]): Promise<string> {
         res.end('{"ok":false}');
         return;
       }
+      if (req.url === '/fb/said/runs/stream') {
+        res.writeHead(403, { 'content-type': 'application/json' });
+        res.end('{"ok":false,"error":"Runs can only be changed from the FlowBench app."}');
+        return;
+      }
       if (req.url === '/fb/runs/launch') {
         res.writeHead(409, { 'content-type': 'application/json' });
         res.end('{"ok":false,"error":"The repo changed since you looked."}');
         return;
       }
-      if (req.url?.startsWith('/fb/runs/folders/fix') === true) {
+      if (req.url?.startsWith('/fb/runs/folders/state?') === true) {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, path: '/r/a b', git: { repo: true, branch: 'main', dirty: 0 } }));
+        return;
+      }
+      if (req.url?.startsWith('/fb/runs/folders/clone/dismiss') === true) {
         res.writeHead(200, { 'content-type': 'text/plain' });
         res.end('not json');
         return;
@@ -102,6 +112,18 @@ describe('the Run dialog through the Gateway (GW14)', () => {
     expect(checkLaunchGrant(KEY, seen[0]?.grant ?? '', { method: 'GET', path: '/runs/folders' }, w.clock.t).ok).toBe(false);
   });
 
+  it('FLOW-76: passes the rows with no git and one folder\'s git state on, each with its own grant', async () => {
+    const seen: Seen[] = [];
+    const { w, s } = await gw(await launcher(seen));
+    expect(await w.call('/v1/launch/folders?git=later&project=p1', { session: s })).toEqual({ status: 200, body: { ok: true, folders: [] } });
+    expect(await w.call('/v1/launch/folders/state?folder=%2Fr%2Fa%20b', { session: s })).toEqual({ status: 200, body: { ok: true, path: '/r/a b', git: { repo: true, branch: 'main', dirty: 0 } } });
+    expect(seen.map((x) => `${x.method} ${x.url}`)).toEqual(['GET /fb/runs/folders?git=later&project=p1', 'GET /fb/runs/folders/state?folder=%2Fr%2Fa%20b']);
+    expect(checkLaunchGrant(KEY, seen[1]?.grant ?? '', { method: 'GET', path: '/runs/folders/state?folder=%2Fr%2Fa%20b' }, w.clock.t)).toEqual({ ok: true, person: 'assaf' });
+    // the state is a read: a POST to it is not passed on
+    expect(await w.call('/v1/launch/folders/state', { method: 'POST', session: s, body: {} })).toMatchObject({ status: 405 });
+    expect(seen).toHaveLength(2);
+  });
+
   it('serves the launch progress only as the live stream\'s launch topic (gateway/1.5, ADR-0050)', async () => {
     const { w, s } = await gw(await launcher([]));
     expect(await w.call('/v1/launch/stream', { session: s })).toMatchObject({ status: 404, body: { code: 'not_found' } });
@@ -115,7 +137,11 @@ describe('the Run dialog through the Gateway (GW14)', () => {
     expect(up.ok && (await up.value.text())).toBe('data: {"type":"launch"}\n\n');
     expect(seen.map((x) => [x.url, x.grant])).toEqual([['/fb/runs/stream', 'assaf GET /runs/stream']]);
     const json = new LauncherLink(`${url}/elsewhere`, () => 'g');
-    expect(await json.open('assaf', new AbortController().signal)).toMatchObject({ ok: false, error: { code: 'refused', message: expect.stringContaining('HTTP 403') as unknown } });
+    // no words in its answer: what came is named, never a cause guessed from the 403 (A10)
+    expect(await json.open('assaf', new AbortController().signal)).toMatchObject({ ok: false, error: { code: 'unavailable', message: expect.stringContaining('HTTP 403') as unknown } });
+    // its own words: passed on as its refusal
+    const said = new LauncherLink(`${url}/said`, () => 'g');
+    expect(await said.open('assaf', new AbortController().signal)).toEqual({ ok: false, error: { code: 'refused', message: 'Runs can only be changed from the FlowBench app.', retryable: false } });
     const other = new LauncherLink(`${url}/other`, () => 'g');
     expect(await other.open('assaf', new AbortController().signal)).toMatchObject({ ok: false, error: { code: 'unavailable', message: expect.stringContaining('no stream') as unknown } });
     const down = new LauncherLink('http://127.0.0.1:1/fb', () => 'g');
@@ -126,10 +152,12 @@ describe('the Run dialog through the Gateway (GW14)', () => {
     const seen: Seen[] = [];
     const { w, s } = await gw(await launcher(seen));
     expect(await w.call('/v1/launch/folders/add', { method: 'POST', session: s, body: {} })).toMatchObject({ status: 404, body: { code: 'not_found' } });
+    // ADR-0048 item 4: the dialog changes nothing in a repository, so the old fix route no longer passes.
+    expect(await w.call('/v1/launch/folders/fix', { method: 'POST', session: s, body: {} })).toMatchObject({ status: 404, body: { code: 'not_found' } });
     expect(await w.call('/v1/launch/launch', { session: s })).toMatchObject({ status: 405 });
     expect(await w.call('/v1/launch/folders')).toMatchObject({ status: 401 });
-    expect(await w.call('/v1/launch/folders/fix', { method: 'POST', session: s, body: {} })).toMatchObject({ status: 503, body: { code: 'unavailable', message: expect.stringContaining('no JSON') as unknown } });
-    expect(seen.map((x) => x.url)).toEqual(['/fb/runs/folders/fix']);
+    expect(await w.call('/v1/launch/folders/clone/dismiss', { method: 'POST', session: s, body: {} })).toMatchObject({ status: 503, body: { code: 'unavailable', message: expect.stringContaining('no JSON') as unknown } });
+    expect(seen.map((x) => x.url)).toEqual(['/fb/runs/folders/clone/dismiss']);
   });
 
   it('refuses an answer over its bound, a method it does not pass, and an answer that breaks', async () => {

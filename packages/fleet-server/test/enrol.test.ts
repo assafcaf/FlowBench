@@ -1,5 +1,5 @@
 /**
- * Enrolment over real HTTP (FLOW-5, ADR-0058): the Gateway gets a one-time code; a node redeems it
+ * Enrolment over real HTTP (FLOW-5, ADR-0065): the Gateway gets a one-time code; a node redeems it
  * on the open route with its public key and a nonce, and gets its id, Fleet's key and Fleet's
  * signature over its nonce. The clock is injected; the keys are real.
  */

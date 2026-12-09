@@ -7,8 +7,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { NODE_MINIMUM } from '@flowbench/contracts';
-import { CheckFault, formatFindings } from '../src/findings.js';
-import { checkJoined } from '../src/joined.js';
+import { CheckFault, formatFindings, type Finding } from '../src/findings.js';
+import { HANG_ONLY_LINE, checkJoined } from '../src/joined.js';
 import { main } from '../src/main.js';
 import { WALK_LIMITS, decisionFiles, fileOnMain, sourceFiles, tsFiles, workspaceDirs } from '../src/tree.js';
 import { contracts } from '../src/run.js';
@@ -30,7 +30,7 @@ function repo(files: Record<string, string>): string {
 
 const json = (v: unknown): string => JSON.stringify(v, null, 2);
 const engines = { node: `>=${NODE_MINIMUM}` };
-const THRESHOLDS = "export default { test: { coverage: { thresholds: { lines: 95, branches: 90, functions: 95, statements: 95 } } } };\n";
+const THRESHOLDS = `${HANG_ONLY_LINE}\nexport default { test: { ...HANG_ONLY, coverage: { thresholds: { lines: 95, branches: 90, functions: 95, statements: 95 } } } };\n`;
 const ADR = `# ADR-0001: Record decisions\n\n- **Status:** Accepted\n- **Date:** 2026-12-02\n- **Decided by:** assaf\n\n## Context\n\nx\n\n## Decision\n\nx\n\n## Consequences\n\nx\n\n## Alternatives considered\n\nx\n`;
 
 function cleanRepo(over: Record<string, string> = {}): string {
@@ -75,7 +75,7 @@ function run(args: string[], root: string): { code: number; out: string; err: st
 describe('the checks on a whole tree', () => {
   it('pass a clean tree and say so', () => {
     const r = run([], cleanRepo());
-    expect(r).toEqual({ code: 0, out: 'architecture: clean\ncontracts: clean\ndecisions: clean\ndeployment: clean\nstack: clean\noverlays: clean\nwaiting for assaf: 0 decisions and 0 assumptions.\n', err: '' });
+    expect(r).toEqual({ code: 0, out: 'architecture: clean\ncontracts: clean\ndecisions: clean\ndeployment: clean\nstack: clean\noverlays: clean\nreasons: clean\nwaiting for assaf: 0 decisions and 0 assumptions.\n', err: '' });
   });
 
   it('report findings and exit 1', () => {
@@ -94,7 +94,7 @@ describe('the checks on a whole tree', () => {
     let written = '';
     const code = main(['contracts', '--write'], cleanRepo(), { out: () => undefined, err: () => undefined, writeShapes: (t) => (written = t) });
     expect(code).toBe(0);
-    expect(written).toMatch(/^\{\n {2}"assistant-api\.ts": \{\n {4}"version": "assistant-api\/1\./);
+    expect(written).toMatch(/^\{\n {2}"assistant-api\.ts": \{\n {4}"version": "assistant-api\/1",/);
     expect(run(['contracts', '--write'], cleanRepo())).toMatchObject({ code: 2, err: expect.stringMatching(/needs a place to write/) as unknown });
   });
 
@@ -224,10 +224,37 @@ describe('reading the tree', () => {
 });
 
 describe('joining the standard', () => {
-  it('wants the strict tsconfig, the strict lint globs and the coverage thresholds', () => {
+  const COVERAGE = "coverage: { provider: 'v8', thresholds: { lines: 95, branches: 90, functions: 95, statements: 95 } }";
+  const joined = { tsconfig: '{ "extends": "../../tsconfig.strict.json" }', eslintConfig: "'packages/a/**/*.ts'" };
+  const config = (body: string): string => `import { defineConfig } from 'vitest/config';\n\n${HANG_ONLY_LINE}\n\nexport default defineConfig({\n  test: {\n${body}\n  },\n});\n`;
+  const r8 = (vitestConfig: string | undefined): Finding[] => checkJoined('packages/a', { ...joined, vitestConfig }).filter((f) => f.rule === 'R8');
+
+  it('wants the strict tsconfig, the strict lint globs, the coverage thresholds and the hang-only limit', () => {
     const out = checkJoined('packages/a', { tsconfig: '{}', vitestConfig: undefined, eslintConfig: '' });
-    expect(out.map((f) => f.rule)).toEqual(['R1', 'R2', 'R9']);
-    expect(checkJoined('packages/a', { tsconfig: undefined, vitestConfig: 'thresholds: { lines: 80 }', eslintConfig: "'packages/a/**/*.ts'" }).map((f) => f.rule)).toEqual(['R1', 'R9']);
+    expect(out.map((f) => f.rule)).toEqual(['R1', 'R2', 'R9', 'R8']);
+    expect(checkJoined('packages/a', { tsconfig: undefined, vitestConfig: 'thresholds: { lines: 80 }', eslintConfig: "'packages/a/**/*.ts'" }).map((f) => f.rule)).toEqual(['R1', 'R9', 'R8']);
+  });
+
+  it('takes a config that defines the one hang-only line and spreads it', () => {
+    expect(checkJoined('packages/a', { ...joined, vitestConfig: config(`    ...HANG_ONLY,\n    ${COVERAGE},`) })).toEqual([]);
+  });
+
+  it('refuses a missing config', () => {
+    const out = r8(undefined);
+    expect(out.map((f) => f.where)).toEqual(['packages/a/vitest.config.ts']);
+    expect(out[0]?.message).toContain(HANG_ONLY_LINE);
+  });
+
+  it('refuses a config that sets its own testTimeout instead of spreading the line', () => {
+    const own = `import { defineConfig } from 'vitest/config';\nconst slow = process.platform === 'win32';\nexport default defineConfig({ test: { testTimeout: slow ? 120_000 : 30_000, hookTimeout: slow ? 120_000 : 30_000, ${COVERAGE} } });\n`;
+    expect(r8(own)).toHaveLength(1);
+    expect(r8(config(`    ...HANG_ONLY,\n    testTimeout: 60_000,`))).toHaveLength(1);
+    expect(r8(config(`    ...HANG_ONLY,\n    hookTimeout: 60_000,`))).toHaveLength(1);
+  });
+
+  it('refuses a config that defines the line but never spreads it, or changes its numbers', () => {
+    expect(r8(config(`    ${COVERAGE},`))).toHaveLength(1);
+    expect(r8(config('    ...HANG_ONLY,').replace('120_000', '60_000'))).toHaveLength(1);
   });
 
   it('prints findings in a stable order', () => {

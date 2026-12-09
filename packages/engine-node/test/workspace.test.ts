@@ -1,6 +1,7 @@
 /** The workspace worker on real git repos: every answer, and every failure named (R6). */
 import { DRESS_LIMITS, RUN_LAYOUT } from '@flowbench/contracts';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -89,7 +90,8 @@ describe('the workspace', () => {
     // layout 3: the run's folder names neither runs/ nor the run, so no path an agent sees shares a segment with a plan path
     const opaque = runFolder(join(p.dir, 'data'), 'r1', RUN_LAYOUT);
     expect(opaque).toMatch(/[/\\]places[/\\][0-9a-f]{12}$/);
-    expect(opaque).not.toMatch(/r1|[/\\]runs[/\\]/);
+    // only the part the engine names is checked: the temporary folder above it is random and may hold 'r1'
+    expect(opaque.slice(join(p.dir, 'data').length)).not.toMatch(/r1|[/\\]runs[/\\]/);
     expect(runFolder(join(p.dir, 'data'), 'r1', RUN_LAYOUT)).toBe(opaque);
     expect(runFolder(join(p.dir, 'data'), 'r1', 2)).toBe(join(p.dir, 'data', 'runs', 'r1'));
     expect(runFolder(join(p.dir, 'data'), 'r1', undefined)).toBe(join(p.dir, 'data', 'runs', 'r1'));
@@ -111,7 +113,11 @@ describe('the workspace', () => {
   it('copies and writes start files; a source that is not there fails (W5)', async () => {
     const p = repo();
     const ws = new Workspace(p);
-    await ws.perform({ kind: 'files', inst: 'main:n', copy: [{ from: 'shared.md', to: '.work/runs/r1/in.md' }], write: [{ to: '.work/runs/r1/b.md', text: 'brief' }] });
+    // ADR-0059 amendment 1: what it wrote, hashed, so a run that carries this step can prove it
+    expect(await ws.perform({ kind: 'files', inst: 'main:n', copy: [{ from: 'shared.md', to: '.work/runs/r1/in.md' }], write: [{ to: '.work/runs/r1/b.md', text: 'brief' }] })).toEqual({
+      kind: 'files',
+      hashes: { '.work/runs/r1/in.md': createHash('sha256').update('base\n').digest('hex'), '.work/runs/r1/b.md': createHash('sha256').update('brief').digest('hex') },
+    });
     expect(readFileSync(join(p.dir, '.work', 'runs', 'r1', 'in.md'), 'utf8')).toBe('base\n');
     expect(ws.read('.work/runs/r1/b.md')).toBe('brief');
     await expect(ws.perform({ kind: 'files', inst: 'main:n', copy: [{ from: 'gone.md', to: 'x.md' }], write: [] })).rejects.toThrow('gone.md is not there to copy to x.md.');
@@ -152,13 +158,13 @@ describe('the workspace', () => {
     expect(readFileSync(join(p.dir, 'n.md'), 'utf8')).toBe('n\n');
   });
 
-  it('a folder where the worktree should be that is not it is an error naming both', async () => {
+  it('a worktree asked again on another branch is a worktree off its branch, naming both (FLOW-133)', async () => {
     const p = repo();
     const ws = new Workspace(p);
     const a = await ws.perform({ kind: 'worktree', inst: 'x', attempt: 1 });
     if (a.kind !== 'worktree') throw new Error('expected a worktree');
     sh(a.dir, 'checkout', '-qb', 'other');
-    await expect(ws.perform({ kind: 'worktree', inst: 'x', attempt: 1 })).rejects.toThrow(`${a.dir} is there but is not the worktree of x (attempt 1): it is on other, not flowbench/r1-x-a1.`);
+    await expect(ws.perform({ kind: 'worktree', inst: 'x', attempt: 1 })).rejects.toMatchObject({ offBranch: { expected: 'flowbench/r1-x-a1', on: 'other', commits: 0 }, message: 'A worktree of the run is on other, not on its branch flowbench/r1-x-a1.' });
   });
 
   it('a worktree that git refuses is an error naming the instance', async () => {
@@ -190,7 +196,11 @@ describe('the workspace', () => {
     const ws = new Workspace(p);
     await expect(ws.perform({ kind: 'integrate', inst: 'main:w', branches: ['nope'] })).rejects.toThrow('There is no branch "nope" to integrate.');
     sh(p.dir, 'checkout', '-q', '--detach');
-    await expect(ws.perform({ kind: 'integrate', inst: 'main:w', branches: ['main'] })).rejects.toThrow(/is not on a branch/);
+    // ADR-0049 amendment 3: a run checkout on no branch is off the run branch, named so
+    await expect(ws.perform({ kind: 'integrate', inst: 'main:w', branches: ['main'] })).rejects.toThrow('The run checkout is on no branch, not on the run branch run-1.');
+    // a place with no run branch (found only to read its files) still never merges onto no branch
+    const { branch: _none, ...unpinned } = p;
+    await expect(new Workspace(unpinned).perform({ kind: 'integrate', inst: 'main:w', branches: ['main'] })).rejects.toThrow(/is not on a branch/);
   });
 
   it('fills settings into the files an agent reads, where the workflow named them, and no commit takes them (ADR-0041)', async () => {
@@ -241,7 +251,7 @@ describe('the workspace', () => {
     const ws = new Workspace(p);
     ws.write('.work/runs/r1/c1.md', 'one\n\n');
     ws.write('.work/runs/r1/c2.md', 'two');
-    expect(await ws.perform({ kind: 'gather', inst: 'main:g', out: 'all.md', tpl: 'c{n}.md', copies: [{ n: 1, line: '- first' }, { n: 2 }] })).toEqual({ kind: 'gather', ok: true });
+    expect(await ws.perform({ kind: 'gather', inst: 'main:g', out: 'all.md', tpl: 'c{n}.md', copies: [{ n: 1, line: '- first' }, { n: 2 }] })).toEqual({ kind: 'gather', ok: true, hashes: { '.work/runs/r1/all.md': createHash('sha256').update('## first\n\none\n\n## Item 2\n\ntwo\n').digest('hex') } });
     expect(ws.read('.work/runs/r1/all.md')).toBe('## first\n\none\n\n## Item 2\n\ntwo\n');
     ws.write('.work/runs/r1/j1.json', ' {"a":1} ');
     ws.write('.work/runs/r1/j2.json', '{"a":2}');
@@ -269,9 +279,31 @@ describe('the workspace', () => {
     await commitAll(p.dir, 'x');
     writeFileSync(join(p.dir, 'dirty.md'), 'd\n');
     ws.write('.work/runs/r1/ignored.md', 'i');
-    expect(await ws.perform({ kind: 'work' })).toEqual({ kind: 'work', branch: 'run-1', dirty: 1, commits: 1, files: ['dirty.md'] });
+    const author = { name: 't', email: 't@t' };
+    expect(await ws.perform({ kind: 'work' })).toEqual({ kind: 'work', branch: 'run-1', dirty: 1, commits: 1, files: ['dirty.md'], author });
     sh(p.dir, 'checkout', '-q', '--detach');
+    expect(await ws.perform({ kind: 'work' })).toEqual({ kind: 'work', dirty: 1, files: ['dirty.md'], author });
+    // a repository that names no author, or only half of one, gives none
+    sh(p.dir, 'config', '--unset', 'user.email');
     expect(await ws.perform({ kind: 'work' })).toEqual({ kind: 'work', dirty: 1, files: ['dirty.md'] });
+  });
+
+  it('a person\'s commit: the author they give, else the repository\'s; the committer FlowBench; nothing staged commits nothing', async () => {
+    const p = repo();
+    const ws = new Workspace(p);
+    writeFileSync(join(p.dir, 'left.md'), 'l\n');
+    const r = await ws.perform({ kind: 'work', commit: { message: 'Keep it', by: 'dana' } });
+    expect(r).toMatchObject({ kind: 'work', dirty: 0, commit: sh(p.dir, 'rev-parse', 'HEAD').trim() });
+    expect(sh(p.dir, 'log', '-1', '--format=%an <%ae>|%cn <%ce>|%s').trim()).toBe('t <t@t>|FlowBench <noreply@flowbench.invalid>|Keep it');
+    writeFileSync(join(p.dir, 'more.md'), 'm\n');
+    await ws.perform({ kind: 'work', commit: { message: 'More', author: { name: 'Dana Q', email: 'dana@example.com' } } });
+    expect(sh(p.dir, 'log', '-1', '--format=%an <%ae>|%cn <%ce>').trim()).toBe('Dana Q <dana@example.com>|FlowBench <noreply@flowbench.invalid>');
+    // nothing left to stage: no commit, and the reading says so
+    expect(await ws.perform({ kind: 'work', commit: { message: 'Empty', author: { name: 'Dana Q', email: 'dana@example.com' } } })).not.toHaveProperty('commit');
+    // no author given and none in the repository: refused, never made up
+    sh(p.dir, 'config', '--unset', 'user.name');
+    writeFileSync(join(p.dir, 'x.md'), 'x\n');
+    await expect(ws.perform({ kind: 'work', commit: { message: 'Nobody' } })).rejects.toThrow(/name no author/);
   });
 
   it('names every kind of uncommitted change once, a rename by its new path, and at most the limit of them', async () => {
@@ -312,7 +344,7 @@ describe("the run's own folder (ADR-0022)", () => {
   it('makes the checkout as a worktree of the clone on the run branch, from the base, and the files folder beside it', async () => {
     const c = clone();
     const place = await makeRunPlace(c.clone, c.dir, 'r1', { base: c.base, branch: 'flowbench/r1', layout: RUN_LAYOUT });
-    expect(place).toEqual(runPlaceIn(c.dir, 'r1', c.base, RUN_LAYOUT));
+    expect(place).toEqual(runPlaceIn(c.dir, 'r1', c.base, RUN_LAYOUT, undefined, 'flowbench/r1'));
     expect(sh(place.checkout, 'rev-parse', '--abbrev-ref', 'HEAD').trim()).toBe('flowbench/r1');
     expect(sh(place.checkout, 'rev-parse', 'HEAD').trim()).toBe(c.base);
     expect(existsSync(place.files)).toBe(true);

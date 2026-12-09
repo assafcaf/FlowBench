@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import { SCHEMA_VERSION, SqliteRegistryStore, RegistryStoreError } from '../src/index.js';
 import { changed, clock, doc, rig } from './support.js';
 
@@ -96,6 +97,19 @@ describe('the database file', () => {
     asSchema1(path);
     new SqliteRegistryStore(path, { now }).close();
     new SqliteRegistryStore(path, { now }).close();
+  });
+
+  it('makes a new file in one commit, its request index included (REG60, G9)', () => {
+    const path = file();
+    const store = new SqliteRegistryStore(path);
+    // read beside the open store, before its close folds the log into the file: one commit writes each page once
+    const db = raw(path);
+    const [log] = z.array(z.strictObject({ busy: z.number(), log: z.number(), checkpointed: z.number() })).parse(db.pragma('wal_checkpoint(PASSIVE)'));
+    const pages = z.number().parse(db.pragma('page_count', { simple: true }));
+    expect(db.prepare(`SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'requests_at'`).get()).toEqual({ name: 'requests_at' });
+    db.close();
+    store.close();
+    expect(log?.log).toBe(pages);
   });
 
   it('still refuses a schema it does not know, even with the clock (REG60, G9)', () => {

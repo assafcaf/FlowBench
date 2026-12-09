@@ -1,6 +1,6 @@
 /**
  * Fleet's own Ed25519 key (`fleet.key` in its data folder, 0600), made at first start and kept
- * (ADR-0058). Its fingerprint, `machineIdOf` of its public key, travels in every enrolment code,
+ * (ADR-0065). Its fingerprint, `machineIdOf` of its public key, travels in every enrolment code,
  * and the node pins it; Fleet signs every enrolment and every handshake challenge with it.
  *
  * A key file that does not parse is a named fault and is never overwritten: a new key would make

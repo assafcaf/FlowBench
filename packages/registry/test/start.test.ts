@@ -17,7 +17,7 @@ function dir(): string {
   return d;
 }
 
-const input = (env: Record<string, string | undefined>, nodeVersion = NODE_MINIMUM): StartInput => ({ nodeVersion, env, definitions: goldenDefinitions(), now: clock(), newId: ids(), onError: () => undefined, version: '0.1.0' });
+const input = (env: Record<string, string | undefined>, nodeVersion = NODE_MINIMUM): StartInput => ({ nodeVersion, env, definitions: goldenDefinitions(), now: clock(), newId: ids(), onError: () => undefined, version: '0.1.0', upgrade: () => undefined });
 
 describe('openRegistry', () => {
   it('opens its own database in its data folder and is ready (REG43)', async () => {

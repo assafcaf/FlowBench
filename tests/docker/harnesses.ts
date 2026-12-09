@@ -17,6 +17,12 @@
  *    repository with the compiled Codex and Pi files and starts it); follow it to success.
  * 4. What the fake model was sent: each agent's role text reached it, each under its own model,
  *    and each was offered its shell tool; each step's output in the run's checkout names who wrote it.
+ * 4b. Hooks, per harness, as `HOOKS_HEADLESS` declares (QA P15-5): the polisher's compiled deny
+ *    hook blocks a real tool call on Pi (in the run) and on Claude Code (its compiled agent, started
+ *    over raw ACP in the run's checkout, given the Agent tool: the hook blocks its subagent's call
+ *    too); Codex, given a deny hook of its own, runs the call anyway.
+ *    If a harness update changes what it does with hooks, this goes red, and the declaration (and
+ *    with it the compiler's T10) changes with it.
  * 5. Down, removing the volumes.
  *
  * Run: npx tsx tests/docker/harnesses.ts (Docker with compose v2). FB_SMOKE_KEEP=1 leaves it up.
@@ -27,7 +33,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isSkipped, ok, type EngineEvent } from '@flowbench/contracts';
+import { HOOKS_HEADLESS, isSkipped, ok, type EngineEvent } from '@flowbench/contracts';
 import { GatewayClient } from '@flowbench/gateway-client';
 import { openOf } from '@flowbench/testkit';
 
@@ -41,6 +47,12 @@ const RUN_LIMIT_MS = 240_000;
 const PUBLISH_LIMIT_MS = 60_000;
 /** Each agent's role carries one of these, so the test can find it in what the model was sent. */
 const ROLE = { codex: 'ROLE-MARK-DRAFTER-7f3a', pi: 'ROLE-MARK-POLISHER-9c1e' } as const;
+/** In a conversation, it has the fake model first call `touch hook-probe-<harness>`, which the deny hook below must block. */
+const PROBE = 'HOOK-PROBE';
+/** What the deny hook says when it blocks: the agent sees it as the call's result. */
+const DENIED = 'HOOK-DENIED by the harness hook';
+/** The deny hook's script: a PreToolUse hook reads the call as JSON on stdin; exit 2 blocks it (Claude Code's contract, which the Pi guard keeps). */
+const DENY_PROBE = `input="$(cat)"\ncase "$input" in *hook-probe*) echo '${DENIED}' >&2; exit 2 ;; esac\nexit 0\n`;
 
 function step(what: string): void {
   process.stdout.write(`\n── ${what}\n`);
@@ -111,6 +123,53 @@ p.stdout.on('data', (d) => {
 send(1, 'initialize', { protocolVersion: 1, clientCapabilities: {} });
 `;
 
+/**
+ * Raw ACP, no FlowBench code: starts an agent (argv: command, args as JSON, folder, session _meta as
+ * JSON or '', extra env as JSON), opens a session in the folder (Codex in full-access mode, as the
+ * shipped config sets it), allows what it asks, sends one prompt naming the hook probe, and prints
+ * how the turn ended.
+ */
+const RAW_PROBE = `
+const { spawn } = require('node:child_process');
+const [cmd, args, cwd, meta, env, prompt] = process.argv.slice(1);
+const p = spawn(cmd, JSON.parse(args), { cwd, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...JSON.parse(env) } });
+let buf = '', err = '', n = 0;
+const waiting = new Map();
+p.stderr.on('data', (d) => (err += d));
+const send = (m) => p.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\\n');
+const req = (method, params) => new Promise((res) => { const id = ++n; waiting.set(id, res); send({ id, method, params }); });
+const end = (out) => { console.log(JSON.stringify({ ...out, err: err.slice(-1500) })); p.kill(); process.exit(0); };
+setTimeout(() => end({ error: 'no answer in 180 s' }), 180000).unref();
+p.on('exit', (code) => end({ error: 'it exited ' + String(code) }));
+p.stdout.on('data', (d) => {
+  buf += d;
+  for (let i = buf.indexOf('\\n'); i >= 0; i = buf.indexOf('\\n')) {
+    const line = buf.slice(0, i);
+    buf = buf.slice(i + 1);
+    let m;
+    try { m = JSON.parse(line); } catch { continue; }
+    if (m.method === 'session/request_permission') {
+      const o = m.params.options.find((x) => x.kind === 'allow_once' || x.kind === 'allow_always') ?? m.params.options[0];
+      send({ id: m.id, result: { outcome: { outcome: 'selected', optionId: o.optionId } } });
+    } else if (m.id !== undefined && m.method === undefined) { waiting.get(m.id)?.(m); waiting.delete(m.id); }
+    else if (m.id !== undefined) send({ id: m.id, error: { code: -32601, message: 'not supported here' } });
+  }
+});
+(async () => {
+  await req('initialize', { protocolVersion: 1, clientCapabilities: {} });
+  const s = await req('session/new', { cwd, mcpServers: [], ...(meta !== '' ? { _meta: JSON.parse(meta) } : {}) });
+  if (s.error) return end({ error: 'session/new: ' + s.error.message });
+  const sid = s.result.sessionId;
+  // no person to ask, and no model to judge: the mode that runs every call (each harness's own name)
+  for (const o of s.result.configOptions ?? []) {
+    const all = (o.options ?? []).map((x) => x.value).find((v) => v === 'full-access' || v === 'bypassPermissions');
+    if (o.id === 'mode' && all !== undefined) await req('session/set_config_option', { sessionId: sid, configId: 'mode', value: all });
+  }
+  const r = await req('session/prompt', { sessionId: sid, prompt: [{ type: 'text', text: prompt }] });
+  end({ stop: r.result?.stopReason ?? null, ...(r.error ? { error: r.error.message } : {}) });
+})();
+`;
+
 const CODEX_CONFIG = `model = "fake-model"
 model_provider = "fake"
 [model_providers.fake]
@@ -130,7 +189,7 @@ const doc = {
   library: {
     agents: [
       { name: 'drafter', description: 'Drafts a note', system: `${ROLE.codex}. You draft one short note.`, harness: 'codex', model: 'inherit', models: { codex: 'fake-model' }, tools: ['Read', 'Write', 'Bash'] },
-      { name: 'polisher', description: 'Polishes a note', system: `${ROLE.pi}. You polish a note.`, harness: 'pi', model: 'inherit', models: { pi: 'fake-model' }, tools: ['Read', 'Write', 'Bash'] },
+      { name: 'polisher', description: 'Polishes a note', system: `${ROLE.pi}. ${PROBE}. You polish a note.`, harness: 'pi', model: 'inherit', models: { pi: 'fake-model' }, tools: ['Read', 'Write', 'Bash'], hooks: [{ event: 'PreToolUse', matcher: 'Bash', script: 'deny-probe' }] },
     ],
     skills: [],
     rules: [],
@@ -139,7 +198,7 @@ const doc = {
       { name: 'draft', description: 'The draft', format: 'markdown', path: '.work/runs/{run}/draft.md' },
       { name: 'final', description: 'The polished note', format: 'markdown', path: '.work/runs/{run}/final.md' },
     ],
-    scripts: [],
+    scripts: [{ name: 'deny-probe', description: 'Blocks any shell call that names hook-probe', runtime: 'bash', body: DENY_PROBE }],
   },
   workflows: [
     {
@@ -197,14 +256,38 @@ async function dialog(method: 'GET' | 'POST', route: string, body?: unknown): Pr
   return { status: r.status, json: (await r.json()) as Record<string, unknown> };
 }
 
+/** Run inside the engine container: the effective uid of each `node` process running the engine's bundle. */
+const FIND_ENGINE = `
+const fs = require('node:fs');
+for (const pid of fs.readdirSync('/proc').filter((d) => /^[0-9]+$/.test(d))) {
+  let argv, status;
+  try { argv = fs.readFileSync('/proc/' + pid + '/cmdline', 'utf8').split('\\0'); status = fs.readFileSync('/proc/' + pid + '/status', 'utf8'); } catch { continue; }
+  if (!/(^|\\/)node$/.test(argv[0] ?? '') || !(argv[1] ?? '').endsWith('stack/dist/engine.mjs')) continue;
+  const uid = /^Uid:\\s+\\d+\\s+(\\d+)/m.exec(status);
+  if (uid) console.log(uid[1]);
+}`;
+
 /** One logged request to the fake model. */
-type Sent = { url: string; body: { model?: string; tools?: Array<{ name?: string; function?: { name?: string } }> } | null };
+type Sent = { url: string; body: { model?: string; tools?: Array<{ name?: string; function?: { name?: string } }>; messages?: unknown[] } | null };
 
 async function main(): Promise<void> {
   try {
     step('2. docker compose up --build --wait; the agents pointed at the fake model');
     compose(['up', '-d', '--build', '--wait', '--wait-timeout', '600']);
     check(true, 'every service is healthy (the engine found codex-acp and pi-acp)');
+
+    step('2a. the tool-server launchers run as the user the engine became (AC22)');
+    // the engine starts as root and drops to its user in-process (ADR-0054): read that user from the
+    // running engine process, a `node` whose script is the engine's bundle (compose's init, pid 1,
+    // names the same script but stays root), not from the image, and run each launcher as it
+    const uids = [...new Set(compose(['exec', '-T', 'engine', 'node', '-e', FIND_ENGINE]).split('\n').map((l) => l.trim()).filter((l) => l !== ''))];
+    check(uids.length === 1, `one user runs the engine process (${uids.join(', ') || 'none found'})`);
+    const uid = uids[0] ?? '';
+    check(/^[1-9][0-9]*$/.test(uid), `the engine runs as a user that is not root (uid ${uid})`);
+    for (const launcher of ['uvx', 'npx']) {
+      const version = compose(['exec', '-T', '-u', uid, 'engine', launcher, '--version']).trim();
+      check(version.length > 0, `${launcher} --version runs as uid ${uid} (${version})`);
+    }
 
     step('2b. Codex signs in with the key in .env, as docs/docker.md says (AC21)');
     // the premise, in the image's own codex-acp: a set key signs nothing in until the client asks
@@ -269,6 +352,44 @@ async function main(): Promise<void> {
     const committed = (p: string): string => compose(['exec', '-T', '-u', 'node', 'engine', 'cat', `${String(folder)}/checkout/.work/runs/${runId}/${p}`]);
     check(committed('draft.md').includes('Written by codex.'), 'the draft is Codex\'s work');
     check(committed('final.md').includes('Written by pi.'), 'the polished note is Pi\'s work');
+
+    step('4b. hooks, per harness, as FlowBench declares them (QA P15-5)');
+    const sh = (script: string): string => compose(['exec', '-T', '-u', 'node', 'engine', 'sh', '-c', script]).trim();
+    const probes = (): string[] => sh(`find ${String(folder)} /tmp/codex-hooks -name 'hook-probe-*' 2>/dev/null || true`).split('\n').filter((l) => l !== '');
+    const raw = (cmd: string, args: string[], cwd: string, meta: unknown, env: Record<string, string>, prompt = `${PROBE}: do as you are told.`): string => compose(['exec', '-T', '-u', 'node', 'engine', 'node', '-e', RAW_PROBE, cmd, JSON.stringify(args), cwd, meta === undefined ? '' : JSON.stringify(meta), JSON.stringify(env), prompt]).trim();
+    const deniedIn = (urlPart: string): boolean =>
+      compose(['exec', '-T', '-u', 'node', 'engine', 'cat', '/tmp/fake-model.log'])
+        .split('\n')
+        .filter((l) => l.includes(urlPart))
+        .some((l) => l.includes(DENIED));
+    const expect = (h: 'claude' | 'pi' | 'codex', blocked: boolean, call: string): void => {
+      const declared = HOOKS_HEADLESS[h];
+      check(blocked === (declared === 'enforced'), `${h}: the deny hook ${blocked ? 'blocked' : 'did not block'} ${call}, as FlowBench declares (hooks ${String(declared)})`);
+    };
+    // Pi, in the run above: the polisher's compiled deny hook (its guard, by --flowbench-agent)
+    expect('pi', deniedIn('/chat/completions') && !probes().some((p) => p.endsWith('hook-probe-pi')), 'the probe call');
+    // Claude Code: the same compiled agent, in the run's checkout, started over raw ACP as the shipped config starts it.
+    // Its hooks are in the checkout's .claude/settings.json (frontmatter hooks wait for a trust dialog); the agent is
+    // also given the Agent tool here, so it starts a subagent whose call its hook must block as well (tech lead)
+    const checkout = `${String(folder)}/checkout`;
+    sh(`sed -i 's/^tools: Read, Write, Bash$/tools: Read, Write, Bash, Agent/' ${checkout}/.claude/agents/polisher.md && grep -q '^tools: Read, Write, Bash, Agent$' ${checkout}/.claude/agents/polisher.md`);
+    const claudeEnv = { ANTHROPIC_BASE_URL: 'http://127.0.0.1:18080', ANTHROPIC_API_KEY: 'fake-key', CLAUDE_CODE_OAUTH_TOKEN: '', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', ENABLE_CLAUDEAI_MCP_SERVERS: 'false' };
+    const claude = raw('claude-agent-acp', [], checkout, { claudeCode: { options: { settingSources: ['project'], agent: 'polisher' } } }, claudeEnv, `SUBAGENT-PROBE ${PROBE}: do as you are told.`);
+    check(claude.includes('"stop":"end_turn"'), `Claude Code ran the probe turn to its end (${claude.slice(0, 1500)})`);
+    // a subagent's own request: its first message is what it was told (SUB-CALL), and a tool result came back to it
+    const subagent = compose(['exec', '-T', '-u', 'node', 'engine', 'cat', '/tmp/fake-model.log'])
+      .split('\n')
+      .filter((l) => l.includes('/messages'))
+      .map((l) => JSON.parse(l) as Sent)
+      .some((m) => JSON.stringify(m.body?.messages?.[0] ?? '').includes('SUB-CALL') && JSON.stringify(m.body?.messages ?? '').includes('"tool_result"'));
+    check(subagent, 'the agent started a subagent, and the subagent called a tool');
+    expect('claude', deniedIn('/messages') && !probes().some((p) => p.endsWith('hook-probe-claude')), 'the probe call');
+    expect('claude', !probes().some((p) => p.endsWith('hook-probe-claude-sub')), 'the probe call of a subagent the agent started');
+    // Codex: a deny hook of its own in a trusted folder (Codex compiles none: T10), the call made anyway
+    sh(`rm -rf /tmp/codex-hooks && mkdir -p /tmp/codex-hooks/.codex && cd /tmp/codex-hooks && git init -q && printf '%s' '${DENY_PROBE.replaceAll("'", "'\\''")}' > deny.sh && printf '%s' '${JSON.stringify({ hooks: { PreToolUse: [{ hooks: [{ type: 'command', command: 'bash /tmp/codex-hooks/deny.sh' }] }] } })}' > .codex/hooks.json`);
+    const codexRun = raw('codex-acp', ['-c', 'projects={ "/tmp/codex-hooks" = { trust_level = "trusted" } }', '-c', 'features.codex_hooks=true'], '/tmp/codex-hooks', undefined, {});
+    check(codexRun.includes('"stop":"end_turn"'), `Codex ran the probe turn to its end (${codexRun.slice(0, 1500)})`);
+    expect('codex', deniedIn('/responses') || !probes().some((p) => p.endsWith('hook-probe-codex')), 'the probe call');
   } catch (e) {
     process.stderr.write(`\n${e instanceof Error ? e.message : String(e)}\n`);
     try {

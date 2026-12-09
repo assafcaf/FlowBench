@@ -25,9 +25,14 @@ import {
   MyRunPageQuery,
   HarnessId,
   ReadinessAsk,
+  OAUTH_CALLBACK_PATH,
+  OAuthCallback,
+  OAuthForget,
+  OAuthStart,
   RegistryCall,
   SecretName,
   SecretWrite,
+  CapacityWrite,
   SetupHarness,
   RunCommand,
   RunDeleteQuery,
@@ -36,6 +41,7 @@ import {
   RunId,
   SignIn,
   StartRequest,
+  InstallRequest,
   PreflightRequest,
   StreamFrom,
   assistantTopic,
@@ -43,12 +49,13 @@ import {
   check,
   fail,
   ok,
+  REASONS,
+  refuse,
   readiness,
   welcome,
   type Probe,
-  type Result,
-} from '@flowbench/contracts';
-import { ANSWERED, bearer, error, header, query, readBody, send, wrongMethod, type Answered } from '@flowbench/service-node';
+  type Result, type Build } from '@flowbench/contracts';
+import { ANSWERED, bearer, error, header, pendingField, query, readBody, send, wrongMethod, type Answered } from '@flowbench/service-node';
 import { ASSISTANT_PREFIX, type AssistantLink } from './assistant.js';
 import { GRANT_CALLS, type Acting, type Gateway } from './gateway.js';
 import type { LauncherLink } from './launcher.js';
@@ -66,7 +73,9 @@ export interface ApiOptions {
   /** Readiness checks: the store, the engine, the Registry. */
   probes: () => Promise<Probe[]>;
   /** The commit this service's image was built from, named in `/readyz` (ADR-0055). */
-  build?: string;
+  build?: () => Build;
+  /** Set while an update waits to be applied (ADR-0055 item 5, QA P16-1): reads are answered, new work is refused. */
+  pending?: () => string | undefined;
   report: (what: string, error: unknown) => void;
   /** The Assistant, when this Gateway has one (docs/assistant-spec.md §6). */
   assistant?: AssistantLink;
@@ -74,14 +83,41 @@ export interface ApiOptions {
   launcher?: LauncherLink;
   /** The live streams (GW17, ADR-0050), and every single-topic stream as a view of them. */
   live: LiveHub;
+  /** The clock (ms) the sign-in callback's rate limit counts by. */
+  now?: () => number;
+}
+
+/** ADR-0057 condition 2: at most this many sign-in returns a minute, from anywhere; a sign-in is a person's click, so this is far above use. */
+export const SIGN_IN_RETURNS_PER_MINUTE = 30;
+
+/** The one page a sign-in's return answers: it says how it ended and never shows what it was sent. */
+export function signInPage(done: boolean): string {
+  const say = done ? 'Signed in. You can close this tab and go back to FlowBench.' : 'The sign-in did not finish. Go back to FlowBench, Settings › Runs, and start it again.';
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>FlowBench sign-in</title></head><body><p>${say}</p></body></html>`;
+}
+
+/** A fixed window: at most `max` in each minute. */
+function perMinute(max: number, now: () => number): () => boolean {
+  let window = -1;
+  let used = 0;
+  return () => {
+    const w = Math.floor(now() / 60_000);
+    if (w !== window) {
+      window = w;
+      used = 0;
+    }
+    used += 1;
+    return used <= max;
+  };
 }
 
 /** The request handler for `http.createServer`. */
 export function gatewayApi(o: ApiOptions): (req: IncomingMessage, res: ServerResponse) => void {
+  const returns = perMinute(SIGN_IN_RETURNS_PER_MINUTE, o.now ?? (() => Date.now()));
   return (req, res) => {
     // ADR-0055: every answer names the contract it is in, so a reader that cannot read it says why
     res.setHeader(CONTRACT_HEADER, GATEWAY_CONTRACT);
-    handle(o, req, res).catch((e: unknown) => {
+    handle(o, req, res, returns).catch((e: unknown) => {
       o.report(`${req.method ?? '?'} ${req.url ?? '?'}`, e);
       if (!res.headersSent) send(res, 500, { code: 'unavailable', message: 'The Gateway failed while answering. It is in the Gateway log; try again.', retryable: true });
       else res.destroy();
@@ -89,7 +125,7 @@ export function gatewayApi(o: ApiOptions): (req: IncomingMessage, res: ServerRes
   };
 }
 
-async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse): Promise<Answered> {
+async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse, returns: () => boolean): Promise<Answered> {
   const url = new URL(req.url ?? '/', 'http://gateway');
   const path = url.pathname;
   const method = req.method ?? 'GET';
@@ -97,9 +133,10 @@ async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse):
   // GW1: the probes need no session and no contract
   if (path === HEALTH_PATHS.live && method === 'GET') return send(res, 200, { live: true });
   if (path === HEALTH_PATHS.ready && method === 'GET') {
-    const r = readiness(GATEWAY_SERVICE, GATEWAY_VERSION, await o.probes(), GATEWAY_SPEAKS, o.build);
+    const r = readiness(GATEWAY_SERVICE, GATEWAY_VERSION, await o.probes(), GATEWAY_SPEAKS, o.build?.());
     if (!r.ok) throw new Error(r.error.message);
-    return send(res, r.value.ready ? 200 : 503, r.value);
+    // QA P16-1: the web app's banner reads `pending` here
+    return send(res, r.value.ready ? 200 : 503, { ...r.value, ...pendingField(o.pending?.()) });
   }
 
   // the contract: the same major, at the same or an older minor
@@ -118,6 +155,27 @@ async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse):
     if (!h.ok) return error(res, h.error);
     const a = welcome(h.value, GATEWAY_CONTRACT);
     return send(res, a.ok ? 200 : 400, a);
+  }
+
+  // ADR-0057 condition 2: the browser's return from a tool server's sign-in, the one route with no
+  // session. It reads only code, state, iss and error, is rate limited, and answers one fixed page;
+  // the engine refuses a state it did not make, one that expired, or one already used
+  if (path === OAUTH_CALLBACK_PATH) {
+    if (method !== 'GET') return wrongMethod(res, 'GET');
+    const page = (done: boolean, status: number): Answered => {
+      res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'content-security-policy': "default-src 'none'" });
+      res.end(signInPage(done));
+      return ANSWERED;
+    };
+    if (!returns()) return page(false, 429);
+    const pick = (k: string): Record<string, string> => {
+      const v = url.searchParams.get(k);
+      return v === null ? {} : { [k]: v };
+    };
+    const c = check(OAuthCallback, { ...pick('state'), ...pick('code'), ...pick('iss'), ...pick('error') });
+    if (!c.ok) return page(false, 400);
+    const done = await o.gateway.engineSignInFinish(c.value);
+    return done.ok ? page(true, 200) : page(false, 400);
   }
 
   if (path === '/v1/sign-in') {
@@ -139,7 +197,10 @@ async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse):
     const granted = o.gateway.grantee(session);
     if (!granted.ok) return send(res, 401, me.error);
     if (!client.ok) return error(res, client.error);
-    return asGranted(o, req, res, path, method, { person: granted.value, client: client.value });
+    const acting = { person: granted.value.person, client: client.value };
+    // GW21: a run talk's grant reaches that one run's controls and reads, and nothing else
+    if (granted.value.run !== undefined) return asRunGranted(o, req, res, url, path, method, acting, granted.value.run);
+    return asGranted(o, req, res, path, method, acting);
   }
   const person = me.value.person;
   if (!client.ok) return error(res, client.error);
@@ -170,6 +231,16 @@ async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse):
     return reply(res, await o.gateway.engineSetup());
   }
 
+  // ADR-0061: how many steps run at once on the machine, as the person sets it
+  if (path === '/v1/engine/setup/capacity') {
+    if (method !== 'PUT') return wrongMethod(res, 'PUT');
+    const body = await readBody(req, res, GATEWAY_LIMITS.bodyBytes);
+    if (body === ANSWERED) return body;
+    const w = check(CapacityWrite, body.json);
+    if (!w.ok) return error(res, w.error);
+    return reply(res, await o.gateway.engineCapacity(w.value));
+  }
+
   const setup = /^\/v1\/engine\/setup\/(?<kind>harnesses|secrets)\/(?<name>[^/]+)$/.exec(path)?.groups;
   if (setup?.['kind'] !== undefined && setup['name'] !== undefined) {
     if (method !== 'PUT' && method !== 'DELETE') return wrongMethod(res, 'PUT, DELETE');
@@ -182,6 +253,21 @@ async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse):
     const w = kind === 'harnesses' ? check(SetupHarness, body.json) : check(SecretWrite, body.json);
     if (!w.ok) return error(res, w.error);
     return reply(res, await o.gateway.engineSetupWrite(kind, name.value, w.value));
+  }
+
+  // ADR-0057: a tool server's sign-in, started and forgotten by a signed-in person
+  if (path === '/v1/engine/oauth/start' || path === '/v1/engine/oauth/forget') {
+    if (method !== 'POST') return wrongMethod(res, 'POST');
+    const body = await readBody(req, res, GATEWAY_LIMITS.bodyBytes);
+    if (body === ANSWERED) return body;
+    if (path === '/v1/engine/oauth/start') {
+      const s = check(OAuthStart, body.json);
+      if (!s.ok) return error(res, s.error);
+      return reply(res, await o.gateway.engineSignInStart(s.value));
+    }
+    const f = check(OAuthForget, body.json);
+    if (!f.ok) return error(res, f.error);
+    return reply(res, await o.gateway.engineSignInForget(f.value.url));
   }
 
   if (path === '/v1/sign-out') {
@@ -254,7 +340,7 @@ async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse):
     if (method === 'GET') {
       const q = check(MyRunPageQuery, query(url));
       if (!q.ok) return error(res, q.error);
-      return reply(res, await o.gateway.runs(person, q.value.before, q.value.limit));
+      return reply(res, q.value.only === 'elsewhere' ? await o.gateway.runsElsewhere(person, q.value.before, q.value.limit) : await o.gateway.runs(person, q.value.before, q.value.limit));
     }
     if (method !== 'POST') return wrongMethod(res, 'GET, POST');
     const key = idempotencyKey(req);
@@ -274,6 +360,16 @@ async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse):
     const q = check(PreflightRequest, body.json);
     if (!q.ok) return error(res, q.error);
     return reply(res, await o.gateway.preflight(q.value));
+  }
+
+  if (path === '/v1/installs') {
+    // part 2b: a version's installable harness, one commit on its own branch, through the engine's clone and mirror
+    if (method !== 'POST') return wrongMethod(res, 'POST');
+    const body = await readBody(req, res, GATEWAY_LIMITS.bodyBytes);
+    if (body === ANSWERED) return body;
+    const q = check(InstallRequest, body.json);
+    if (!q.ok) return error(res, q.error);
+    return reply(res, await o.gateway.install(q.value));
   }
 
   if (path === '/v1/runs/import') {
@@ -347,15 +443,43 @@ function optionalKey(req: IncomingMessage): Result<string | undefined> {
 /** A request made with a grant (GW13): only `POST /v1/registry` for a call in `GRANT_CALLS`. */
 async function asGranted(o: ApiOptions, req: IncomingMessage, res: ServerResponse, path: string, method: string, by: Acting): Promise<Answered> {
   const only = `A grant reaches only the project draft: POST /v1/registry with ${[...GRANT_CALLS].join(' or ')}.`;
-  if (path !== '/v1/registry' || method !== 'POST') return send(res, 403, fail('refused', only).error);
+  if (path !== '/v1/registry' || method !== 'POST') return send(res, 403, refuse(REASONS.grantScope, 'refused', only).error);
   const key = optionalKey(req);
   if (!key.ok) return error(res, key.error);
   const body = await readBody(req, res, GATEWAY_LIMITS.bodyBytes);
   if (body === ANSWERED) return body;
   const call = check(RegistryCall, body.json);
   if (!call.ok) return error(res, call.error);
-  if (!GRANT_CALLS.has(call.value.type)) return send(res, 403, fail('refused', only).error);
+  if (!GRANT_CALLS.has(call.value.type)) return send(res, 403, refuse(REASONS.grantScope, 'refused', only).error);
   return reply(res, await o.gateway.registry(by, key.value, call.value));
+}
+
+/**
+ * A request made with a run talk's grant (GW21, ADR-0060): `POST /v1/runs/<run>/commands` of type
+ * `control` only, sent as the person through the orchestrator, and `GET /v1/runs/<run>` and its
+ * events. The grant reaches no draft, no other run and no other command.
+ */
+async function asRunGranted(o: ApiOptions, req: IncomingMessage, res: ServerResponse, url: URL, path: string, method: string, by: Acting, run: string): Promise<Answered> {
+  const at = `/v1/runs/${encodeURIComponent(run)}`;
+  const only = `The run talk's grant reaches only run ${run}: POST ${at}/commands with type control, GET ${at} and GET ${at}/events.`;
+  if (path === `${at}/commands`) {
+    if (method !== 'POST') return wrongMethod(res, 'POST');
+    const key = idempotencyKey(req);
+    if (!key.ok) return error(res, key.error);
+    const body = await readBody(req, res, GATEWAY_LIMITS.bodyBytes);
+    if (body === ANSWERED) return body;
+    const c = check(RunCommand, body.json);
+    if (!c.ok) return error(res, c.error);
+    if (c.value.type !== 'control') return send(res, 403, refuse(REASONS.grantScope, 'refused', only).error);
+    return reply(res, await o.gateway.command(by, key.value, run, c.value, 'orchestrator'));
+  }
+  if (method === 'GET' && path === at) return reply(res, await o.gateway.run(by.person, run));
+  if (method === 'GET' && path === `${at}/events`) {
+    const q = check(EventPageQuery, query(url));
+    if (!q.ok) return error(res, q.error);
+    return reply(res, await o.gateway.events(by.person, run, q.value.after, q.value.limit));
+  }
+  return send(res, 403, refuse(REASONS.grantScope, 'refused', only).error);
 }
 
 function idempotencyKey(req: IncomingMessage): Result<string> {

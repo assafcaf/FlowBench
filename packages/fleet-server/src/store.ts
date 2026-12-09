@@ -16,11 +16,11 @@ import { z } from 'zod';
 const MIGRATIONS: readonly string[] = [
   // 1: the skeleton: the store opens and says which version it holds
   'CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);',
-  // 2: enrolment (FLOW-5, ADR-0058): codes kept only as their hash, and each machine's identity.
+  // 2: enrolment (FLOW-5, ADR-0065): codes kept only as their hash, and each machine's identity.
   // A machine's link and its settings are migration 3's.
   `CREATE TABLE enrol_codes (hash TEXT PRIMARY KEY, name TEXT NOT NULL, expires_at INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0);
    CREATE TABLE machines (id TEXT PRIMARY KEY, name TEXT NOT NULL, public_key TEXT NOT NULL, enrolled_at TEXT NOT NULL);`,
-  // 3: the node link (FLOW-6, ADR-0059): what the link last said (written only by the link), and
+  // 3: the node link (FLOW-6, ADR-0066): what the link last said (written only by the link), and
   // what the admin set (written only by the settings route). Status is derived on read, never kept.
   `CREATE TABLE machine_link (id TEXT PRIMARY KEY REFERENCES machines (id), slots_offered INTEGER NOT NULL, harnesses TEXT NOT NULL, last_seen INTEGER NOT NULL,
      slots_used INTEGER NOT NULL DEFAULT 0, cpu_free REAL, memory_free_mb REAL, disk_free_mb REAL);
@@ -42,7 +42,7 @@ const hex64 = z.string().regex(/^[0-9a-f]{64}$/u);
 /** An enrolment code as stored: its hash, never the code (R4: proven when written and when read). */
 export const CodeRow = z.strictObject({ hash: hex64, name: z.string().min(1).max(100), expiresAt: z.number().int().nonnegative(), used: z.boolean() });
 export type CodeRow = z.infer<typeof CodeRow>;
-/** An enrolled machine: its id is the hash of its public key (ADR-0058). */
+/** An enrolled machine: its id is the hash of its public key (ADR-0065). */
 export const MachineRow = z.strictObject({ id: hex64, name: z.string().min(1).max(100), publicKey: z.string().min(1).max(2000), enrolledAt: z.iso.datetime() });
 export type MachineRow = z.infer<typeof MachineRow>;
 

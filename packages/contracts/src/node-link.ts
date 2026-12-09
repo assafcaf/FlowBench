@@ -1,21 +1,23 @@
 /**
  * `node-link/2`: the WebSocket between Fleet and a node agent. The handshake names the node's
  * public key, slots, harnesses and a fresh nonce; Fleet answers with a challenge it signs over
- * that nonce, the node signs the challenge, and Fleet welcomes or refuses it (ADR-0058). A
+ * that nonce, the node signs the challenge, and Fleet welcomes or refuses it (ADR-0065). A
  * heartbeat follows every 10 s; `worker/1` messages travel in a `{machine, message}` envelope.
  *
  * Each side reads what the other sends strictly, so every message is a command (ADR-0055):
  * Node → Fleet each on its own, Fleet → node as the one union `FleetToNode`.
  */
 import { z } from 'zod';
+import { VERSIONS } from './versions.gen.js';
 import { SignInState } from './engine-api.js';
 import { HarnessId } from './machine.js';
 import { ToWorker, FromWorker } from './worker.js';
 
-export const NODE_LINK_CONTRACT = 'node-link/2.0';
+// The version is worked out from changes/node-link/ (ADR-0055 item 7).
+export const NODE_LINK_CONTRACT = VERSIONS['node-link'];
 export const NODE_LINK_SERVICE = 'node-link';
 export const NODE_HEARTBEAT_SECONDS = 10;
-/** Where a node opens its link on Fleet's port: a WebSocket upgrade, with no token (ADR-0059). */
+/** Where a node opens its link on Fleet's port: a WebSocket upgrade, with no token (ADR-0066). */
 export const NODE_LINK_PATH = '/v1/node-link';
 
 /** A nonce: base64url, 22 to 64 characters (`NONCE` in `@flowbench/fleet`). */

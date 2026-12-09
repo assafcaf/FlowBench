@@ -6,7 +6,8 @@ const pinned = { harness: `sha256:${'0'.repeat(64)}`, place: { repo: 'demo', bas
 
 describe('worker/1 (F16)', () => {
   it('names itself as a service contract the handshake can read', () => {
-    expect(parseVersion(WORKER_CONTRACT)).toEqual({ service: WORKER_SERVICE, major: 1, minor: 8 });
+    // the minor is worked out from the change files (ADR-0055 item 7), never typed here
+    expect(parseVersion(WORKER_CONTRACT)).toMatchObject({ service: WORKER_SERVICE, major: 1 });
     expect(WorkerHello.safeParse({ type: 'hello', service: 'worker', contract: WORKER_CONTRACT, client: 'node', capabilities: ['turn'] }).success).toBe(true);
     expect(WorkerHello.safeParse({ type: 'hello', service: 'engine', contract: WORKER_CONTRACT, client: 'node', capabilities: [] }).success).toBe(false);
   });
@@ -51,7 +52,7 @@ describe('worker/1 (F16)', () => {
     for (const m of bad) expect(FromWorker.safeParse(m).success).toBe(false);
   });
 
-  it('worker/1.8 carries a per-call login env, a limited failure and per-call message numbers', () => {
+  it('worker/1 carries a per-call login env, a limited failure and per-call message numbers', () => {
     const pin = pinned;
     const perform = { type: 'perform', call: 'e1', runId: 'r1', effect: { kind: 'commit', message: 'm' }, pinned: pin, env: { CLAUDE_CODE_OAUTH_TOKEN: 'tok' } };
     expect(ToWorker.safeParse(perform).success).toBe(true);

@@ -4,10 +4,12 @@
  *
  * 1. `docker compose -f compose.yaml -f compose.dev.yaml watch`, on the mock agent; the Gateway answers.
  * 2. A comment is appended to a Gateway source file: `watch` copies it into the containers, and
- *    `tsx watch` restarts the Gateway (it says `listening` once more) and it answers again.
+ *    docker/dev-run.mjs restarts the Gateway (it says `listening` once more) and it answers again.
  * 3. The web app's container has the edited file too (Vite serves what is there), and the next
  *    request through its Gateway door loads its server-side code again (ADR-0055).
- * 4. The file is put back; everything stops and its volumes are removed.
+ * 4. A comment is appended to packages/contracts, twice: the engine, the Gateway and the Assistant
+ *    each start again both times (QA P14-1: compose watch replaces a synced file).
+ * 5. The files are put back; everything stops and its volumes are removed.
  *
  * Run: npx tsx tests/docker/dev-smoke.ts. Each wait is bounded and names what it waited for.
  */
@@ -26,6 +28,8 @@ const START_LIMIT_MS = 900_000;
 /** From an edit to the restarted service answering. */
 const RELOAD_LIMIT_MS = 120_000;
 const EDITED = join(ROOT, 'packages/gateway/src/index.ts');
+/** A shared package every service imports (QA P14-1): a change to it restarts each of them, every time. */
+const SHARED = join(ROOT, 'packages/contracts/src/engine.ts');
 
 function step(what: string): void {
   process.stdout.write(`\n── ${what}\n`);
@@ -68,9 +72,11 @@ const answers = async (): Promise<boolean> => {
     return false;
   }
 };
-const listened = (): number => compose('logs', '--no-color', 'gateway').split('\n').filter((l) => l.includes('"what":"listening"')).length;
+const listenedBy = (service: string): number => compose('logs', '--no-color', service).split('\n').filter((l) => l.includes('"what":"listening"')).length;
+const listened = (): number => listenedBy('gateway');
 
 const original = readFileSync(EDITED, 'utf8');
+const sharedOriginal = readFileSync(SHARED, 'utf8');
 const watch = spawn('docker', ['compose', ...FILES, 'watch'], { cwd: ROOT, env, stdio: ['ignore', 'inherit', 'inherit'] });
 let failed = false;
 try {
@@ -113,6 +119,18 @@ try {
     return reloaded() > loads;
   });
   check(true, 'the web app\'s server-side code (Gateway door, Run dialog) runs the edit, with no restart by hand');
+
+  step('4. a change to the contracts restarts every service that imports them, every time (QA P14-1)');
+  // twice: compose watch replaces the file it syncs, and a watch on the file itself saw only the first
+  for (const round of [1, 2]) {
+    const was = { engine: listenedBy('engine'), gateway: listenedBy('gateway'), assistant: listenedBy('assistant') };
+    writeFileSync(SHARED, `${sharedOriginal}// dev-smoke contracts ${String(round)} ${String(Date.now())}\n`);
+    for (const service of ['engine', 'gateway', 'assistant'] as const) {
+      await until(`the ${service} restarted after contracts change ${String(round)}`, RELOAD_LIMIT_MS, () => Promise.resolve(listenedBy(service) > was[service]));
+    }
+    check(true, `contracts change ${String(round)}: the engine, the Gateway and the Assistant each started again`);
+    await until('the Gateway answers after its restart', RELOAD_LIMIT_MS, answers);
+  }
 } catch (e) {
   failed = true;
   process.stderr.write(`\n${e instanceof Error ? e.message : String(e)}\n`);
@@ -122,8 +140,9 @@ try {
     /* the logs are a help, not the result */
   }
 } finally {
-  step('4. put the file back, stop, remove the volumes');
+  step('5. put the files back, stop, remove the volumes');
   writeFileSync(EDITED, original);
+  writeFileSync(SHARED, sharedOriginal);
   watch.kill('SIGINT');
   compose('down', '-v');
 }

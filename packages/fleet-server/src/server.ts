@@ -2,11 +2,12 @@
  * Fleet's process, put together: its store in its own data folder and its HTTP API. `main.ts`
  * calls this with the real machine; tests call it on port 0 with a temporary folder.
  *
- * Order at start: Fleet's key is read (or made, ADR-0058), the store opens, and only then does it
- * listen, for requests and for node links (ADR-0059). At shutdown: end every node link, stop
+ * Order at start: Fleet's key is read (or made, ADR-0065), the store opens, and only then does it
+ * listen, for requests and for node links (ADR-0066). At shutdown: end every node link, stop
  * listening, then close the store.
  */
 import { createServer, type Server } from 'node:http';
+import type { Build } from '@flowbench/contracts';
 import { NODE_OFFLINE_SECONDS } from '@flowbench/fleet';
 import { urlOf } from '@flowbench/service-node';
 import type { Tokens } from './auth.js';
@@ -25,7 +26,7 @@ export interface FleetDeps {
   /** Routes besides the built-in ones: how later slices plug in theirs. */
   routes?: readonly FleetRoute[];
   /** The commit this process's image was built from (`FLOWBENCH_COMMIT`), named in `/readyz`. */
-  build?: string;
+  build?: Build;
   /** The clock, in ms since the epoch (default `Date.now`); tests pass their own. */
   now?: () => number;
   /** How long a node link has to be welcomed (default 10 s, FL13). */

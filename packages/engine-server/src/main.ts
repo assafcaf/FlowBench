@@ -14,7 +14,7 @@ import { findPython } from '@flowbench/engine-node';
 import { DEFAULT_HOST, DEFAULT_PORT, engineConfig } from './config.js';
 import { ENGINE_VERSION } from './http.js';
 import { machineOf } from './machine.js';
-import { deploymentOf, dropFirst, readSecretFile, refuseOldSetup } from '@flowbench/service-node';
+import { buildOf, checkSetup, dropFirst, readSecretFile } from '@flowbench/service-node';
 import { startEngine, type Every } from './server.js';
 
 const EX_CONFIG = 78;
@@ -37,8 +37,9 @@ const every: Every = (ms, f) => {
 async function main(): Promise<void> {
   // root is given up before anything is opened: the data, the agents, the scripts (ADR-0040, ADR-0054)
   if (!dropFirst('engine')) return;
-  // ADR-0055: a setup older or newer than this code is refused before the configuration is read
-  if (await refuseOldSetup({ service: 'engine', version: ENGINE_VERSION, env: process.env, prefix: 'FLOWBENCH_ENGINE_', host: DEFAULT_HOST, port: DEFAULT_PORT, log: (what) => { log('error', what); } })) return;
+  // ADR-0055 item 5, QA P16-1: under a setup older or newer than this code the service still serves reads, and refuses new work
+  const setup = await checkSetup({ service: 'engine', version: ENGINE_VERSION, env: process.env, prefix: 'FLOWBENCH_ENGINE_', host: DEFAULT_HOST, port: DEFAULT_PORT, log: (what) => { log('error', what); } });
+  if (setup === 'refused') return;
   const runtime = checkRuntime(process.versions.node);
   if (!runtime.ok) {
     log('error', runtime.error.message);
@@ -62,12 +63,15 @@ async function main(): Promise<void> {
     return;
   }
   // ADR-0046: what this machine runs, seeded from the environment; the runner reads it every turn
-  const machine = machineOf(cfg, process.env, process.platform);
+  // ADR-0057 condition 3: a sign-in's log line names the server's address and what happened, never a token
+  const machine = machineOf(cfg, process.env, process.platform, (e) => {
+    log('info', `Tool server sign-in ${e.kind}: ${e.url}${e.why !== undefined ? ` (${e.why})` : ''}`);
+  });
   const make = (secretsOf: (call: string) => ReadonlyMap<string, string>) =>
-    acpRunner({ setup: machine, servers: cfg.servers, secretsOf, env: process.env, installed: async (a) => (await findProgram(a.command, process.env, process.platform)) !== undefined });
-  const build = deploymentOf(process.env).build;
+    acpRunner({ setup: machine, servers: cfg.servers, secretsOf, env: process.env, toolCheck: (spec) => machine.checkTool(spec), signedIn: (spec) => machine.signedIn(spec), installed: async (a) => (await findProgram(a.command, process.env, process.platform)) !== undefined });
   const engine = await startEngine(cfg, {
-    ...(build !== undefined ? { build } : {}),
+    build: () => buildOf(process.env),
+    pending: () => setup.pending,
     runner: (calls) => make((id) => calls.of(id)).run,
     runnerReady: () => make(() => new Map()).ready(),
     machine,

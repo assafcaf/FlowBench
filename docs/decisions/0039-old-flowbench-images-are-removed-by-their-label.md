@@ -1,8 +1,8 @@
 # ADR-0039: Old FlowBench images are removed by their label, and only theirs
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-03
-- **Decided by:** asked by assaf (2026-12-03: "make sure that each new version will not create a new image without deleting the old one"); the design is proposed here for the independent reviewer on his standing delegation (2026-12-02). It meets the core principles: platform-owned (the repository builds the label and runs the cleanup), generic (any machine, any compose project name), and it touches nothing outside FlowBench's own untagged images.
+- **Decided by:** asked by assaf (2026-12-03: "make sure that each new version will not create a new image without deleting the old one"); the design is proposed here for the independent reviewer on his standing delegation (2026-12-02). It meets the core principles: platform-owned (the repository builds the label and runs the cleanup), generic (any machine, any compose project name), and it touches nothing outside FlowBench's own untagged images. Accepted by the tech lead on assaf's delegation of 2026-12-06 (FLOW-108, 2026-12-08): the label is set in every root stage of the Dockerfile and `docker:prune`, `docker:up` and `docker:dev` run the filtered prune as written.
 
 ## Context
 

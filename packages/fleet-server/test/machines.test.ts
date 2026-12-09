@@ -1,5 +1,5 @@
 /**
- * The machine routes over real HTTP (FLOW-6, ADR-0059, US-4, US-7), on an injected clock: status
+ * The machine routes over real HTTP (FLOW-6, ADR-0066, US-4, US-7), on an injected clock: status
  * goes online → busy → offline after 30 s of silence; the Gateway lowers slots and sets grace; the
  * engine and a caller with no token are kept out.
  */

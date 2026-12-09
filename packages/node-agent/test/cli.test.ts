@@ -1,5 +1,5 @@
 /**
- * `flowbench-node enrol` end to end against a real Fleet (ADR-0058): it makes the key, enrols it,
+ * `flowbench-node enrol` end to end against a real Fleet (ADR-0065): it makes the key, enrols it,
  * pins Fleet by the fingerprint in the code, and the saved identity and pin then complete the
  * handshake. On any failure it saves no pin, and it never prints the code.
  */

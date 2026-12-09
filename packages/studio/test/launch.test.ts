@@ -153,7 +153,7 @@ const untouched = (d: string) => sh(d, 'for-each-ref', '--format=%(refname) %(ob
 
 /** QA P5-4: words that tell the person to do something belong in a fix, with its action. */
 const ORDERS = /\b(then (run|look) again|look again|fix (it|them)|set it|pick (a|the)|add it|commit (it|them)|check that|switch to|remove it)\b/i;
-const ACTS = ['look', 'replace', 'workflow', 'settings'];
+const ACTS = ['look', 'replace', 'workflow', 'settings', 'draft', 'republish'];
 /** Every failed stage names its fix and the action that does it; no other words of a stage give orders. */
 function actionable(steps: LaunchStep[]): void {
   for (const s of steps) {
@@ -164,18 +164,20 @@ function actionable(steps: LaunchStep[]): void {
 }
 
 describe('POST /runs/launch/plan', { timeout: 60_000 }, () => { // real compiles and git: slow on Windows CI
-  it('plans a clean repo in three stages through the Gateway preflight, and writes nothing', async () => {
+  it('plans a clean repo in four stages through the Gateway preflight, and writes nothing', async () => {
     const d = repo();
     const { launcher, asked, calls } = setup([d]);
     const before = untouched(d);
     const p = await launcher.plan(body(d));
-    expect(p.steps.map((s) => s.stage)).toEqual(['compile', 'check', 'start']);
+    expect(p.steps.map((s) => s.stage)).toEqual(['compile', 'agents', 'check', 'start']);
     expect(p.ok).toBe(true);
     expect(p.command).toBe('/mini');
     expect(p.workflowName).toBe('Mini');
     expect(p.inputs.map((i) => i.port)).toEqual(['request']);
     expect(p.base).toBe(headOf(d));
     expect(stage(p, 'compile')).toMatchObject({ state: 'done', text: `v4 compiles (#${p.harness.hash.slice(0, 8)})` });
+    // no engine reader to ask about the machine's agents: the stage is skipped
+    expect(stage(p, 'agents')).toMatchObject({ state: 'skip', text: 'No engine to ask' });
     expect(stage(p, 'check')).toMatchObject({ state: 'done', text: `${basename(d)} · main at ${headOf(d).slice(0, 8)}` });
     expect(stage(p, 'start')).toMatchObject({ state: 'todo', text: 'Starts /mini on a new branch · the harness laid on its branch (2 files)', output: 'create .claude/agents/writer.md\ncreate .flowbench/config.env' });
     expect(p.files).toEqual(LAID);
@@ -186,9 +188,42 @@ describe('POST /runs/launch/plan', { timeout: 60_000 }, () => { // real compiles
     actionable(p.steps);
   });
 
+  it("lists every credential the run's agents will hold, and the run's repository, in the plan a start consents to (ADR-0047 amendment 1)", async () => {
+    const d = repo();
+    const credentials = [{ server: 'github', usedBy: "the run's tracker", secrets: [{ name: 'GITHUB_TOKEN', reach: 'every repository its owner can reach' }], limitedTo: 'acme/shop' }];
+    const { launcher } = setup([d], { answer: () => ({ credentials, repository: 'acme/shop' }) });
+    const p = await launcher.plan(body(d));
+    expect(p.credentials).toEqual(credentials);
+    expect(p.repository).toBe('acme/shop');
+    // a plan with other credentials is another plan: its token changes, so a start consents to what it showed
+    const other = setup([d], { answer: () => ({ credentials: [{ ...credentials[0]!, secrets: [{ name: 'GITHUB_TOKEN' }] }], repository: 'acme/shop' }) });
+    expect((await other.launcher.plan(body(d))).token).not.toBe(p.token);
+    // none: no list
+    expect((await setup([d]).launcher.plan(body(d))).credentials).toBeUndefined();
+  });
+
+  it('says where the run can push and starts with the push credential the person picked, only one the check offered (ADR-0048 amendment 5)', async () => {
+    const d = repo();
+    const push = { origin: 'https://github.com/acme/shop.git', host: 'https://github.com', secrets: [{ name: 'GH_PUSH' }, { name: 'GITHUB_TOKEN', reach: 'every repository its owner can reach' }] };
+    const { launcher, started } = setup([d], { answer: () => ({ push }) });
+    const p = await launcher.plan(body(d));
+    expect(p.push).toEqual(push);
+    await expect(launcher.launch({ token: p.token, inputs: { request: 'x' }, push: 'OTHER' })).rejects.toThrow('Pick the push credential from GH_PUSH, GITHUB_TOKEN.');
+    expect(await launcher.launch({ token: p.token, inputs: { request: 'x' }, push: 'GH_PUSH' })).toMatchObject({ ok: true });
+    expect(started[0]?.push).toEqual({ secret: 'GH_PUSH' });
+    // none picked: no grant, nothing filled in
+    const q = await launcher.plan(body(d));
+    expect(await launcher.launch({ token: q.token, inputs: { request: 'x' } })).toMatchObject({ ok: true });
+    expect(started[1]?.push).toBeUndefined();
+    // an origin git asks no credential for: nothing can be granted
+    const ssh = setup([d], { answer: () => ({ push: { origin: 'git@github.com:acme/shop.git', secrets: [] } }) });
+    const r = await ssh.launcher.plan(body(d));
+    await expect(ssh.launcher.launch({ token: r.token, inputs: { request: 'x' }, push: 'GH_PUSH' })).rejects.toThrow('This repository takes no push credential. Start without one.');
+  });
+
   it('checks the version against the machine\'s readiness, by the compiler\'s rules (ADR-0046)', async () => {
     const d = repo();
-    const { runs, preflight } = setup([d]);
+    const { runs, preflight, asked: preAsked } = setup([d]);
     const before = untouched(d);
     const at = '2026-12-06T10:00:00.000Z';
     const h = (harness: string, o: Partial<HarnessReadiness> = {}): HarnessReadiness => ({ harness, command: `${harness}-acp`, found: true, started: true, transports: { http: true, sse: true }, authMethods: [], signIn: 'signed-in', signInBy: 'agent', from: 'environment', checkedAt: at, ...o });
@@ -203,19 +238,59 @@ describe('POST /runs/launch/plan', { timeout: 60_000 }, () => { // real compiles
     });
     const asked = (harnesses: HarnessReadiness[]) => createLauncher(runs, { start: fakeStart().start, preflight, engine: reader(() => Promise.resolve({ harnesses, secrets: [], programs: [], servers: [], checkedAt: at })) }).plan(body(d));
     // MINI's agents run on Claude Code
-    expect(stage(await asked([h('claude')]), 'compile').state).toBe('done');
+    const fine = await asked([h('claude')]);
+    expect(stage(fine, 'compile').state).toBe('done');
+    expect(stage(fine, 'agents')).toMatchObject({ state: 'done', text: 'Claude Code is set up and signed in' });
     expect(asks[0]).toEqual({ secrets: [], programs: [], harnesses: ['claude'], fresh: false });
     const none = await asked([h('codex')]);
     expect(none.ok).toBe(false);
-    expect(stage(none, 'compile')).toMatchObject({ state: 'failed', text: 'v4 cannot run on this machine yet', fix: { text: 'Set it up in Settings › Runs.', act: 'settings' }, output: 'This workflow runs agents on Claude Code, and this machine runs no Claude Code agent. Add it in Settings › Runs (or FLOWBENCH_ENGINE_AGENTS).' });
+    expect(stage(none, 'compile').state).toBe('done');
+    expect(stage(none, 'agents')).toMatchObject({ state: 'failed', text: "v4's agents cannot run on this machine yet", fix: { text: 'Set it up in Settings › Runs.', act: 'settings' }, output: 'This workflow runs agents on Claude Code, and this machine runs no Claude Code agent. Add it in Settings › Runs (or FLOWBENCH_ENGINE_AGENTS).' });
+    // one read, one row: a gap Agents ready shows stops the plan there, so Check never asks the preflight (which would name it again)
+    expect(stage(none, 'check').state).toBe('todo');
+    expect(preAsked).toHaveLength(1);
     const out = await asked([h('claude', { signIn: 'signed-out' }), h('codex')]);
-    expect(stage(out, 'compile')).toMatchObject({ state: 'failed', output: 'Claude Code is not signed in where FlowBench runs it. Sign it in (docs/docker.md, "Sign in"), then check again in Settings › Runs.' });
+    expect(stage(out, 'agents')).toMatchObject({ state: 'failed', output: 'Claude Code is not signed in where FlowBench runs it. Sign it in (docs/docker.md, "Sign in"), then check again in Settings › Runs.' });
     // an agent that cannot say is a note, never "ready"; a harness this version does not use stops nothing
     const unknown = await asked([h('claude', { signIn: 'unknown', signInBy: 'none' }), h('codex', { signIn: 'signed-out' })]);
-    expect(stage(unknown, 'compile')).toMatchObject({ state: 'done', note: "FlowBench can't tell if Claude Code is signed in. If it is not, its first step stops. Give it a readiness command in Settings › Runs to check." });
+    expect(stage(unknown, 'agents')).toMatchObject({ state: 'done', text: 'Claude Code is set up', note: "FlowBench can't tell if Claude Code is signed in. If it is not, its first step stops. Give it a readiness command in Settings › Runs to check." });
+    // a key it was signed in with is set, not proven: no model call checks it, the first step does
+    const keyed = await asked([h('claude', { signedInWith: ['ANTHROPIC_API_KEY'] })]);
+    expect(stage(keyed, 'agents')).toMatchObject({ state: 'done', text: 'Claude Code is set up', note: "Claude Code has a key set (ANTHROPIC_API_KEY); it's checked when a step first runs." });
     const down = await createLauncher(runs, { start: fakeStart().start, preflight, engine: reader(() => Promise.reject(new Error('The Gateway does not answer.'))) }).plan(body(d));
-    expect(stage(down, 'compile')).toMatchObject({ state: 'failed', text: 'FlowBench could not check the machine it runs on: The Gateway does not answer.', fix: { act: 'look' } });
+    expect(stage(down, 'agents')).toMatchObject({ state: 'failed', text: 'FlowBench could not check the machine it runs on: The Gateway does not answer.', fix: { act: 'look' } });
     expect(untouched(d)).toBe(before);
+  });
+
+  it('a gap the preflight reads after Agents ready said ready shows on Agents ready, and Check stops there (the newer read wins)', async () => {
+    const d = repo();
+    const at = '2026-12-06T10:00:00.000Z';
+    const signedOut = 'Claude Code is not signed in where FlowBench runs it. Sign it in (docs/docker.md, "Sign in"), then check again in Settings › Runs.';
+    const claude = (signIn: HarnessReadiness['signIn']): MachineReadiness => ({ harnesses: [{ harness: 'claude', command: 'claude-acp', found: true, started: true, transports: { http: true, sse: true }, authMethods: [], signIn, signInBy: 'agent', from: 'environment', checkedAt: at }], secrets: [], programs: [], servers: [], checkedAt: at });
+    // signed in at the first read, signed out by the preflight's
+    const reads: ReadinessAsk[] = [];
+    const engine: EngineReader = {
+      run: () => Promise.reject(new Error('unused')),
+      version: () => Promise.reject(new Error('unused')),
+      readiness: (ask) => {
+        reads.push(ask);
+        return Promise.resolve(claude(reads.length === 1 ? 'signed-in' : 'signed-out'));
+      },
+    };
+    const plan = (problems: string[]) => {
+      reads.length = 0;
+      const { runs, preflight } = setup([d], { answer: () => ({ problems }) });
+      return createLauncher(runs, { start: fakeStart().start, preflight, engine }).plan(body(d));
+    };
+    const p = await plan([signedOut]);
+    expect(p.ok).toBe(false);
+    expect(stage(p, 'agents')).toMatchObject({ state: 'failed', text: "v4's agents cannot run on this machine yet", fix: { act: 'settings' }, output: signedOut });
+    expect(stage(p, 'check')).toMatchObject({ state: 'skip', text: 'Stopped at Agents ready' });
+    expect(reads.map((r) => r.fresh)).toEqual([false, true]);
+    // anything else the preflight says stays on Check, once
+    const both = await plan([signedOut, 'The secret JIRA_TOKEN is not set on this machine.']);
+    expect(stage(both, 'agents')).toMatchObject({ state: 'failed', output: signedOut });
+    expect(stage(both, 'check')).toMatchObject({ state: 'failed', text: 'The secret JIRA_TOKEN is not set on this machine.' });
   });
 
   it('fails the stage that cannot pass, with its fix and the action that does it (QA P5-4)', async () => {
@@ -255,6 +330,21 @@ describe('POST /runs/launch/plan', { timeout: 60_000 }, () => { // real compiles
     // the dress cannot be planned on the branch
     p = await setup([d], { answer: () => ({ blockers: ['.claude/settings.json is not valid JSON.'] }) }).launcher.plan(body(d));
     expect(stage(p, 'check')).toMatchObject({ state: 'failed', text: '.claude/settings.json is not valid JSON.', fix: { act: 'look' } });
+
+    // ADR-0058, P7-2: the Registry refuses the plan of a version that cannot run as it is kept; the reason in its details picks the way on
+    const refused = (republish: string, problems = [{ message: 'v4 keeps a run plan in the format flowbench.runplan/v9.' }]) =>
+      createLauncher(setup([d]).runs, { start: fakeStart().start, preflight: () => Promise.reject(Object.assign(new Error('the Registry\'s own words'), { service: { code: 'refused', message: 'the Registry\'s own words', retryable: false, details: { republish, problems } } })) }).plan(body(d));
+    p = await refused('plan-unreadable');
+    expect(stage(p, 'check')).toMatchObject({ state: 'failed', text: 'v4 keeps a run plan in a format this FlowBench cannot read', fix: { act: 'republish' }, output: 'v4 keeps a run plan in the format flowbench.runplan/v9.' });
+    actionable(p.steps);
+    p = await refused('does-not-compile', [{ message: 'The step "write" names no agent.' }]);
+    expect(stage(p, 'check')).toMatchObject({ state: 'failed', text: 'v4 cannot run as it is kept, and today\'s compiler cannot build it: The step "write" names no agent.', fix: { act: 'draft' } });
+    actionable(p.steps);
+    // an older Registry's word for it
+    expect(stage(await refused('build-missing'), 'check').fix?.act).toBe('draft');
+    // a reason this FlowBench does not know is never read as one it does
+    p = await refused('needs-a-new-thing');
+    expect(stage(p, 'check')).toMatchObject({ state: 'failed', text: expect.stringContaining('update FlowBench') as string, fix: { act: 'look' } });
 
     // the Gateway does not answer
     const down = createLauncher(setup([d]).runs, { start: fakeStart().start, preflight: () => Promise.reject(new Error('The Gateway does not answer.')) });
@@ -341,10 +431,72 @@ describe('POST /runs/launch', { timeout: 60_000 }, () => {
     const r = await launcher.launch({ token: p.token, inputs: { request: 'Tea.' }, settings: { use_tracker: 'linear' } });
     expect(r).toEqual({ ok: true, rid: 'run-10000000' });
     // the optional need the repo did not pick is left out; the picked plugin's servers, in its order
-    expect(started[0]?.bindings).toEqual([{ capability: 'tracker', servers: ['linear-mcp', 'linear-docs'] }]);
+    expect(started[0]?.bindings).toEqual([{ capability: 'tracker', servers: ['linear-mcp', 'linear-docs'], plugin: 'linear' }]);
     // the pick travels with the run: a config.env the dress makes holds it; the repository is not written
     expect(started[0]?.dress).toEqual({ set: { use_tracker: 'linear' } });
     expect(status(d)).toBe('');
+  });
+
+  it('offers again the plugin picked at the project\'s last start on this repository, and checks the run with it (P17-1)', async () => {
+    const doc = structuredClone(MINI) as unknown as { library: { plugins?: unknown[] }; workflows: Array<{ steps: Array<{ id: string; needs?: unknown[] }> }> };
+    doc.library.plugins = [
+      { name: 'jira', description: 'Jira issues', servers: [{ name: 'atlassian', transport: 'http', url: 'https://mcp.atlassian.com/v2/mcp' }], provides: ['tracker'] },
+      { name: 'linear', description: 'Linear issues', servers: [{ name: 'linear-mcp', transport: 'http', url: 'https://mcp.linear.app/mcp' }], provides: ['tracker'] },
+    ];
+    const write = doc.workflows[0]?.steps.find((x) => x.id === 'write');
+    if (!write) throw new Error('MINI has no write step');
+    write.needs = ['tracker'];
+    const d = repo();
+    // the engine keeps linear for p1 on this repository; and a plugin no longer in the Library is not offered
+    const { launcher, asked, started } = setup([d], { answer: () => ({ picks: [{ capability: 'tracker', plugin: 'linear' }, { capability: 'chat', plugin: 'slack' }] }) });
+    const p = await launcher.plan(body(d, doc as unknown as WorkflowFile));
+    expect(p.settings).toEqual([expect.objectContaining({ name: 'use_tracker', need: 'tracker', hint: 'linear' })]);
+    // asked once with what the repository picks (nothing), then again with the kept pick bound
+    expect(asked.map((a) => a.bindings)).toEqual([[], [{ capability: 'tracker', servers: ['linear-mcp'], plugin: 'linear' }]]);
+    const r = await launcher.launch({ token: p.token, inputs: { request: 'Tea.' }, settings: { use_tracker: 'linear' } });
+    expect(r.ok).toBe(true);
+    expect(started[0]?.bindings).toEqual([{ capability: 'tracker', servers: ['linear-mcp'], plugin: 'linear' }]);
+    // a kept pick that is no longer one of the choices is not offered, and the plan asks once
+    const gone = setup([d], { answer: () => ({ picks: [{ capability: 'tracker', plugin: 'asana' }] }) });
+    const q = await gone.launcher.plan(body(d, doc as unknown as WorkflowFile));
+    expect(q.settings?.[0]?.hint).toBeUndefined();
+    expect(gone.asked).toHaveLength(1);
+  });
+
+  it('fills in each setting as given at the project\'s last start here, and preselects nothing the person did not pick: never a guess from the repository (P17-1)', async () => {
+    const doc = structuredClone(MINI) as unknown as { params: unknown[]; harness: { version: string }; library: { plugins?: unknown[] }; workflows: Array<{ steps: Array<{ id: string; needs?: unknown[] }> }> };
+    doc.library.plugins = [
+      { name: 'github', description: 'GitHub issues', servers: [{ name: 'github', transport: 'http', url: 'https://api.githubcopilot.com/mcp/' }], provides: ['tracker'] },
+      { name: 'atlassian', description: 'Jira issues', servers: [{ name: 'atlassian', transport: 'http', url: 'https://mcp.atlassian.com/v2/mcp' }], provides: ['tracker'] },
+    ];
+    doc.params = [{ name: 'test_command', description: 'Runs the tests', scope: 'target' }];
+    doc.harness.version = '0.1.9';
+    const write = doc.workflows[0]?.steps.find((x) => x.id === 'write');
+    if (!write) throw new Error('MINI has no write step');
+    write.needs = ['tracker'];
+    // a repository on github.com that already points at the GitHub server: still not a pick
+    const d = repo();
+    sh(d, 'remote', 'add', 'origin', 'https://github.com/acme/app.git');
+    writeFileSync(join(d, '.mcp.json'), JSON.stringify({ mcpServers: { github: { type: 'http', url: 'https://api.githubcopilot.com/mcp/' } } }));
+    sh(d, 'add', '-A');
+    sh(d, 'commit', '-qm', 'mcp');
+    const fresh = setup([d]);
+    const p = await fresh.launcher.plan(body(d, doc as unknown as WorkflowFile));
+    expect(p.settings?.map((x) => [x.name, x.hint])).toEqual([
+      ['test_command', undefined],
+      ['use_tracker', undefined],
+    ]);
+    // the engine kept atlassian and the test command: both come back as given; a kept value never answers a need
+    const kept = setup([d], { answer: () => ({ picks: [{ capability: 'tracker', plugin: 'atlassian' }], values: [{ name: 'test_command', value: 'npm run gate' }, { name: 'use_tracker', value: 'github' }, { name: 'unasked', value: 'x' }] }) });
+    const q = await kept.launcher.plan(body(d, doc as unknown as WorkflowFile));
+    expect(q.settings?.map((x) => [x.name, x.hint])).toEqual([
+      ['test_command', 'npm run gate'],
+      ['use_tracker', 'atlassian'],
+    ]);
+    expect(kept.asked.at(-1)?.bindings).toEqual([{ capability: 'tracker', servers: ['atlassian'], plugin: 'atlassian' }]);
+    const r = await kept.launcher.launch({ token: q.token, inputs: { request: 'Tea.' }, settings: { test_command: 'npm run gate', use_tracker: 'atlassian' } });
+    expect(r.ok).toBe(true);
+    expect(kept.started[0]).toMatchObject({ params: { test_command: 'npm run gate', use_tracker: 'atlassian' }, bindings: [{ capability: 'tracker', servers: ['atlassian'], plugin: 'atlassian' }] });
   });
 
   it('starts on the engine from the commit the plan checked, and the repository stays as it was', async () => {
@@ -358,7 +510,7 @@ describe('POST /runs/launch', { timeout: 60_000 }, () => {
     expect(calls).toEqual([]);
 
     // the engine starts the published version, in this repository, from its commit, with the inputs
-    expect(started).toEqual([{ dir: d, project: 'p1', version: 4, inputs: { request: 'A note about tea.' }, params: {}, bindings: [], workflow: 'main', base: headOf(d) }]);
+    expect(started).toEqual([{ dir: d, project: 'p1', version: 4, baseRef: 'main', inputs: { request: 'A note about tea.' }, params: {}, bindings: [], workflow: 'main', base: headOf(d) }]);
 
     // launch events in stage order, each stage ending done
     const ls = events.filter((e): e is Extract<RunEvent, { type: 'launch' }> => e.type === 'launch' && e.token === p.token);
@@ -494,12 +646,12 @@ describe('the MCP run tools', { timeout: 60_000 }, () => {
     r = await tool('start_run', { repo: basename(d), input: 'tea' });
     expect(r).toMatchObject({ ok: false, error: expect.stringContaining('saved version of a project') });
 
-    // dry run: the three stages, nothing written
+    // dry run: the four stages, nothing written
     const before = status(d);
     r = await tool('start_run', { repo: d, file: 'mini.workflow.json', dryRun: true });
     // a file is not a published version: it plans, but only a saved project version starts on the engine
     expect(r).toMatchObject({ ok: false, command: '/mini', inputs: [{ port: 'request' }], missing: ['request (request)'] });
-    expect(r.stages).toHaveLength(3);
+    expect(r.stages).toHaveLength(4);
     expect(r.stages.at(-1)).toContain('start: failed · Only a published version of a project can run.');
     expect(status(d)).toBe(before);
 
@@ -648,5 +800,34 @@ describe('settings per workflow', { timeout: 60_000 }, () => {
     expect(p.ok).toBe(true);
     expect(p.settings).toBeUndefined();
     expect(await launcher.launch({ token: p.token, inputs: {} })).toMatchObject({ ok: true });
+  });
+});
+
+describe('Install harness (part 2b)', () => {
+  const answer = { ok: true, branch: 'flowbench/install-p1-main-v4', commit: 'a'.repeat(40), made: true, files: [], conflicts: [], blockers: [] };
+
+  it('asks the Gateway from the commit the folder is on, with the author when given, and changes nothing in the folder', async () => {
+    const d = repo();
+    const asked: unknown[] = [];
+    const { runs } = setup([d]);
+    const before = untouched(d);
+    const l = createLauncher(runs, { install: (s) => (asked.push(s), Promise.resolve(answer)) });
+    expect(await l.install({ project: 'p1', version: 4, folder: d })).toEqual(answer);
+    expect(await l.install({ project: 'p1', version: 4, folder: d, author: { name: 'Dana', email: 'dana@example.invalid' } })).toEqual(answer);
+    expect(asked).toEqual([
+      { dir: d, project: 'p1', version: 4, at: headOf(d) },
+      { dir: d, project: 'p1', version: 4, at: headOf(d), author: { name: 'Dana', email: 'dana@example.invalid' } },
+    ]);
+    expect(untouched(d)).toBe(before);
+  });
+
+  it('refuses what it cannot send: no engine, a folder not open to FlowBench, a bad author or version', async () => {
+    const d = repo();
+    const { runs } = setup([d]);
+    const ok = createLauncher(runs, { install: () => Promise.resolve(answer) });
+    await expect(createLauncher(runs).install({ project: 'p1', version: 4, folder: d })).rejects.toMatchObject({ status: 503 });
+    await expect(ok.install({ project: 'p1', version: 4, folder: join(TMP, 'elsewhere') })).rejects.toMatchObject({ status: 404 });
+    await expect(ok.install({ project: 'p1', version: 4, folder: d, author: { name: 'A <x>', email: 'a' } })).rejects.toMatchObject({ status: 400 });
+    await expect(ok.install({ project: 'p1', version: 0, folder: d })).rejects.toMatchObject({ status: 400 });
   });
 });

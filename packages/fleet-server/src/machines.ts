@@ -1,5 +1,5 @@
 /**
- * The machine routes (FLOW-6, `fleet-api/1.2`, ADR-0059), both the Gateway's:
+ * The machine routes (FLOW-6, `fleet-api/1.2`, ADR-0066), both the Gateway's:
  *
  * - `GET /v1/machines`: every enrolled machine with its status, derived now from its last heartbeat
  *   (`livenessOf`: offline after 30 s of silence), its slots and the machine's free resources;

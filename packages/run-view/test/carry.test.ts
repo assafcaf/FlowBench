@@ -20,6 +20,8 @@ interface S {
   inputs?: string[];
   outputs?: string[];
   report?: string;
+  /** A workflow block's copies, as the run plan holds them. */
+  copies?: Record<string, unknown>;
 }
 interface W {
   steps: S[];
@@ -94,7 +96,7 @@ function side(v: V): CarrySide {
           steps: Object.fromEntries(
             w.steps
               .filter((s) => !(v.planLacks ?? []).includes(`${id}.${s.id}`))
-              .map((s) => [s.id, s.kind === 'agent' ? { id: s.id, kind: 'agent', brief: { text: s.brief ?? 'Do it.' } } : s.kind === 'workflow' ? { id: s.id, kind: 'workflow', workflow: s.workflow } : { id: s.id, kind: s.kind }]),
+              .map((s) => [s.id, s.kind === 'agent' ? { id: s.id, kind: 'agent', brief: { text: s.brief ?? 'Do it.' } } : s.kind === 'workflow' ? { id: s.id, kind: 'workflow', workflow: s.workflow, ...(s.copies !== undefined ? { copies: s.copies } : {}) } : { id: s.id, kind: s.kind }]),
           ),
         },
       ]),
@@ -149,7 +151,7 @@ const stepOf = (v: V, wf: string, id: string): S => {
 const inst = (id: string, status: CarryInst['status'], last?: CarryInst['last']): CarryInst => ({ id, status, ...(last ? { last } : {}) });
 const RAN = [inst('main:start', 'done'), inst('main:write', 'done'), inst('main:read', 'done'), inst('main:ok', 'waiting-person')];
 const fates = (rows: Array<{ key: string; fate: string }>) => Object.fromEntries(rows.map((r) => [r.key, r.fate]));
-const go = (next: V, insts: CarryInst[] = RAN, force?: string[], old: V = MINI) => planContinue({ old: side(old), next: side(next), root: 'main', insts, ...(force ? { force } : {}) });
+const go = (next: V, insts: CarryInst[] = RAN, rerun?: string[], old: V = MINI) => planContinue({ old: side(old), next: side(next), root: 'main', insts, ...(rerun ? { rerun } : {}) });
 
 describe('what carries over (CARRY1, CARRY2)', () => {
   it('the same version keeps every finished step and carries its instances, the trigger too', () => {
@@ -222,18 +224,59 @@ describe('what carries over (CARRY1, CARRY2)', () => {
   });
 });
 
-describe('the person keeps a changed step (CARRY3)', () => {
-  it("forgives only the step's own change: what follows then holds too", () => {
+describe('the person unticks a carry (CARRY3, ADR-0059)', () => {
+  it('a step that would carry runs again, and so does everything after it', () => {
+    const p = go(MINI, RAN, ['main.write']);
+    expect(fates(p.rows)).toMatchObject({ 'main.write': 'again', 'main.read': 'again' });
+    expect(p.rows.find((r) => r.key === 'main.write')).toMatchObject({ why: 'you chose to run it again', own: true, rerun: true });
+    expect(p.rows.find((r) => r.key === 'main.read')).toMatchObject({ why: 'Write note changed' });
+    expect(p.carry).toEqual(['main:start']);
+    expect(p.startsAt).toBe('Write note');
+  });
+  it('nothing makes a step carry that the rule refuses: unticking a changed step changes nothing', () => {
     const next = edit(MINI, (v) => (stepOf(v, 'main', 'write').brief = 'Write three sentences.'));
     const p = go(next, RAN, ['main.write']);
-    expect(fates(p.rows)).toMatchObject({ 'main.write': 'keep', 'main.read': 'keep' });
-    expect(p.rows.find((r) => r.key === 'main.write')).toMatchObject({ forced: true });
-    expect(p.carry).toEqual(['main:read', 'main:start', 'main:write']);
+    expect(p.rows.find((r) => r.key === 'main.write')).toMatchObject({ fate: 'again', why: 'its instructions' });
+    expect(p.rows.find((r) => r.key === 'main.write')).not.toHaveProperty('rerun');
+    expect(p.carry).toEqual(['main:start']);
   });
-  it('a change before the kept step still counts', () => {
-    const next = edit(MINI, (v) => (stepOf(v, 'main', 'write').brief = 'Changed.'));
-    const p = go(next, RAN, ['main.read']);
-    expect(fates(p.rows)).toMatchObject({ 'main.write': 'again', 'main.read': 'again' });
+  it('a step unticked after an earlier carry leaves the earlier one carried', () => {
+    const p = go(MINI, RAN, ['main.read']);
+    expect(fates(p.rows)).toMatchObject({ 'main.write': 'keep', 'main.read': 'again' });
+    expect(p.carry).toEqual(['main:start', 'main:write']);
+  });
+});
+
+describe('every input it read is a carried output (CARRY2, ADR-0059)', () => {
+  it('a read connection counts as an input: its sender runs again, so does the reader', () => {
+    const base = edit(MINI, (v) => wfOf(v).edges?.push(['start', 'read', 'read']));
+    const extra = edit(base, (v) => {
+      wfOf(v).steps.splice(1, 0, { id: 'notes', kind: 'agent', name: 'Notes', agent: 'noter', brief: 'Note.' });
+      wfOf(v).edges?.push(['start', 'notes'], ['notes', 'read', 'read']);
+    });
+    const was = edit(extra, (v) => (stepOf(v, 'main', 'notes').brief = 'Old note.'));
+    const ran = [...RAN, inst('main:notes', 'done')];
+    const p = planContinue({ old: side(was), next: side(extra), root: 'main', insts: ran });
+    expect(fates(p.rows)).toMatchObject({ 'main.notes': 'again', 'main.write': 'keep', 'main.read': 'again' });
+    expect(p.rows.find((r) => r.key === 'main.read')).toMatchObject({ why: 'Notes changed' });
+  });
+});
+
+describe('a step is compared by what it is, compiled (CARRY1, ADR-0059)', () => {
+  it('a change only the run plan holds (not the harness files) runs the step again', () => {
+    const old = side(MINI);
+    const next = side(MINI);
+    const steps = next.plan.workflows['main']?.steps;
+    const write = steps?.['write'];
+    if (steps === undefined || write?.kind !== 'agent') throw new Error('no write step');
+    steps['write'] = { ...write, model: 'opus' };
+    const p = planContinue({ old, next, root: 'main', insts: RAN });
+    expect(p.rows.find((r) => r.key === 'main.write')).toMatchObject({ fate: 'again', why: 'its compiled step' });
+    expect(p.rows.find((r) => r.key === 'main.read')).toMatchObject({ fate: 'again' });
+  });
+  it('a renamed step is the same step', () => {
+    const p = go(edit(MINI, (v) => (stepOf(v, 'main', 'write').name = 'Write the note')));
+    expect(p.rows.find((r) => r.key === 'main.write')).toMatchObject({ fate: 'keep', name: 'Write the note' });
   });
 });
 
@@ -261,9 +304,10 @@ describe('only finished work carries (CARRY4)', () => {
     expect(p.carry).toEqual(['main:start']);
   });
 
-  it('a step the new plan lacks is not carried, even when its manifest row holds', () => {
+  it('a step the new plan lacks is not carried, even when its manifest row holds, and what reads it runs again (ADR-0059)', () => {
     const p = go(edit(MINI, (v) => (v.planLacks = ['main.start'])));
-    expect(p.carry).toEqual(['main:read', 'main:write']);
+    expect(p.carry).toEqual([]);
+    expect(fates(p.rows)).toMatchObject({ 'main.write': 'again', 'main.read': 'again' });
   });
 });
 
@@ -345,6 +389,23 @@ describe('nested workflows', () => {
     expect(p.carry).toEqual(['main/b#1:code', 'main:spec', 'main:start']);
   });
 
+  it('ADR-0059 amendment 1: copies carry per copy only while the copies are unchanged; a changed count reruns every copy, saying why', () => {
+    const copies = (max: number): V => edit(NESTED, (v) => (stepOf(v, 'main', 'b').copies = { runner: 'r', me: 'r', skill: 's', items: { from: 'spec' }, max, first: false, gather: [] }));
+    const ran = [...IN.slice(0, 3), inst('main:b#1', 'done'), inst('main/b#1:go', 'done'), inst('main/b#1:code', 'done'), inst('main:b#2', 'working'), inst('main/b#2:go', 'done'), inst('main/b#2:code', 'done')];
+    // the same copies: each copy's finished steps carry, a finished copy as a whole
+    const same = go(copies(2), ran, undefined, copies(2));
+    expect(same.carry).toEqual(['main/b#2:code', 'main/b#2:go', 'main:b#1', 'main:spec', 'main:start']);
+    // how many copies run at once changed: every copy runs again, and the block says why
+    const more = go(copies(3), ran, undefined, copies(2));
+    expect(more.rows.find((r) => r.key === 'main.b')).toMatchObject({ why: 'how it runs its copies', own: true });
+    expect(more.rows.find((r) => r.key === 'inner.code')).toMatchObject({ fate: 'again', why: 'Build changed' });
+    expect(more.carry).toEqual(['main:spec', 'main:start']);
+    // the list the copies are made from is written again: so is every copy
+    const list = go(edit(copies(2), (v) => (stepOf(v, 'main', 'spec').brief = 'New.')), ran, undefined, copies(2));
+    expect(list.rows.find((r) => r.key === 'inner.code')).toMatchObject({ fate: 'again', why: 'Spec changed' });
+    expect(list.carry).toEqual(['main:start']);
+  });
+
   it('a nested workflow the new version adds is new inside', () => {
     const old: V = edit(NESTED, (v) => {
       delete v.wfs['inner'];
@@ -401,14 +462,12 @@ describe('what cannot be compared', () => {
 });
 
 describe('whyNotContinue', () => {
-  const run = { state: 'stopped', working: false, version: 3, branch: 'flowbench/run-1' };
-  it('says why a run cannot continue now, and nothing when it can', () => {
+  const run = { working: false, version: 3, branch: 'flowbench/run-1' };
+  it('says why a run cannot continue now, and nothing when it can: any run not running continues (ADR-0059)', () => {
     expect(whyNotContinue(run, 4)).toBeUndefined();
-    expect(whyNotContinue({ ...run, state: 'needs-you' }, 4)).toBeUndefined();
     expect(whyNotContinue({ ...run, working: true }, 4)).toMatch(/Stop it first/);
-    for (const state of ['done', 'failed', 'abandoned']) expect(whyNotContinue({ ...run, state }, 4)).toMatch(/finished/);
     expect(whyNotContinue({ ...run, continuedAs: 'r2' }, 4)).toMatch(/already continued/);
     expect(whyNotContinue(run, 3)).toMatch(/already works with this version/);
-    expect(whyNotContinue({ state: 'stopped', working: false, version: 3 }, 4)).toMatch(/no branch/);
+    expect(whyNotContinue({ working: false, version: 3 }, 4)).toMatch(/no branch/);
   });
 });

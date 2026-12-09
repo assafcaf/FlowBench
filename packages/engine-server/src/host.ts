@@ -7,8 +7,8 @@
  * The host keeps nothing a restart needs: the log and the leases are in the store (R11). Its maps
  * are only which `Run` objects are open now.
  */
-import { ContractError, EngineCommands, StartRun, checkEvent, check, fail, ok, type CommandRequest, type EngineCommandType, type EngineEvent, type Probe, type ImportAnswer, type ImportPart, type Result, type RunDeleted, type RunLayout, type RunSummary, type StartDress, RunImported, checkImported } from '@flowbench/contracts';
-import { EngineFault, Run, type Workers } from '@flowbench/engine';
+import { ContractError, EngineCommands, REASONS, StartRun, checkEvent, check, fail, ok, refuse, type CommandRequest, type EngineStore, type RunFound, type EngineCommandType, type EngineEvent, type Probe, type ImportAnswer, type ImportPart, type Result, type RunDeleted, type RunLayout, type RunSummary, type StartDress, RunImported, checkImported } from '@flowbench/contracts';
+import { EngineFault, Run, runStatus, statusOf, type Admission, type Workers } from '@flowbench/engine';
 import { LeaseLost, type RunHead, type SqliteLogStore } from '@flowbench/engine-node';
 import type { CommandResult } from './commands.js';
 import type { z } from 'zod';
@@ -33,10 +33,15 @@ export interface HostOptions {
   leaseMs: number;
   /** Every error nobody asked about (a worker's write that failed, a renewal that failed): the process log. Required (R6). */
   report: (what: string, error: unknown) => void;
+  /** ADR-0061: the machine's room every run shares for its turns and scripts. */
+  admission?: Admission;
   /** Each batch a held run appends (the stream). */
   onEvents?: (runId: string, events: readonly EngineEvent[]) => void;
-  /** Whether this engine can run a start as asked (its repository is one it knows): a refusal names why. */
-  admit: (start: z.infer<typeof StartBody>) => Promise<Result<undefined>>;
+  /**
+   * Whether this engine can run a start as asked (its repository is one it knows): a refusal names
+   * why. An admitted start answers the run's repository as the engine reads it (ADR-0047 amendment 1).
+   */
+  admit: (start: z.infer<typeof StartBody>) => Promise<Result<{ repository?: string; push?: { secret: string; origin: string } }>>;
   /**
    * ADR-0048: make the run's checkout from the engine's clone and lay its harness over it, hidden
    * from git, before the run's log exists. Answers the dress laid (RunStarted records it), or why it
@@ -131,6 +136,7 @@ export class RunHost {
       log: this.o.store,
       workers: { perform: (e, ctx) => (cache ??= this.o.workers(id)).perform(e, ctx) },
       now: () => this.o.clock.iso(),
+      ...(this.o.admission !== undefined ? { admission: this.o.admission } : {}),
       ...(this.o.onEvents !== undefined ? { onEvents: this.o.onEvents } : {}),
       onError: (runId, e) => {
         this.onRunError(runId, run, e);
@@ -213,6 +219,12 @@ export class RunHost {
     if (proven.value.type === 'start') {
       const a = await this.o.admit(proven.value.body);
       if (!a.ok) return a;
+      // ADR-0047 amendment 1: the run's repository is the engine's own reading, never what a client sent
+      if (a.value.repository !== undefined) proven.value.body.repository = a.value.repository;
+      else delete proven.value.body.repository;
+      // ADR-0048 amendment 5: the origin a push grant is for is the engine's own reading too
+      if (a.value.push !== undefined) proven.value.body.push = a.value.push;
+      else delete proven.value.body.push;
     }
     // a run that closed itself between two commands (a failed write) is opened again once, here
     for (let attempt = 0; ; attempt++) {
@@ -382,6 +394,23 @@ export class RunHost {
     return (await this.o.store.headsOf(runIds)).map((h) => this.summary(h));
   }
 
+  /** Which store this engine writes (engine-api 1.17). */
+  store(): EngineStore {
+    return this.o.store.identity;
+  }
+
+  /**
+   * One run (engine-api 1.17), or why not. Only a store with no line of the run and no part of an
+   * import of it answers "no such run", by its reason and naming itself: what a client makes of that
+   * depends on whether this store existed when the client recorded the run.
+   */
+  async find(runId: string): Promise<Result<RunFound>> {
+    const [run] = await this.lookup([runId]);
+    if (run !== undefined) return ok({ run, store: this.store() });
+    if (await this.o.store.traces(runId)) return fail('not_found', `Run ${runId} is still being imported; it shows once whole.`);
+    return refuse(REASONS.noRun, 'not_found', `There is no run ${runId}.`, { store: this.store() });
+  }
+
   private summary(h: RunHead): RunSummary {
     if (h.imported) {
       const r = check(RunImported, withoutAt(h.first, 'seq'));
@@ -392,10 +421,12 @@ export class RunHost {
     const first = checkEvent(h.first);
     if (!first.ok || first.value.type !== 'RunStarted') throw new EngineFault(h.run, `the first line of its log is not a valid RunStarted: ${first.ok ? first.value.type : first.error.message}`);
     const held = this.runs.get(h.run);
-    // halted (1.3): a step halted and waits on the person's Retry or Abandon; the held state says so
-    // whatever came after, a run held elsewhere only by its last event
-    const halted = held !== undefined ? [...held.state.insts.values()].some((st) => st.status === 'halted') : h.lastType === 'Halted';
-    const status = h.lastType === 'RunEnded' ? 'ended' : h.lastType === 'RunFaulted' ? 'faulted' : held?.state.stopped === true || h.lastType === 'Stopped' ? 'stopped' : halted ? 'halted' : 'running';
+    // one derivation of a run's status (QA P11-1), the run view's too: the held state when this
+    // engine holds the run, else the store's facts (the line that finished it, wherever it is; a run
+    // held elsewhere is halted or stopped by its last line)
+    const status = held !== undefined && held.state.runId !== ''
+      ? runStatus(held.state)
+      : statusOf({ faulted: h.final === 'RunFaulted', ended: h.final === 'RunEnded', stopped: h.lastType === 'Stopped', halted: h.lastType === 'Halted' || h.lastType === 'RunHalted' });
     return { runId: h.run, status, seq: h.seq, workflow: first.value.workflow, project: first.value.project, startedAt: first.value.at, folder: this.o.folderOf(h.run, first.value.layout) };
   }
 
@@ -419,6 +450,13 @@ export class RunHost {
     return this.runs.get(runId);
   }
 
+  /** The steps a worker is doing a turn or a script for, in the runs this process holds (`Run.working`): a restart would halt them. */
+  working(): number {
+    let n = 0;
+    for (const run of this.runs.values()) n += run.working();
+    return n;
+  }
+
   /** ES4: the `store` and `runs` readiness checks. */
   probes(): Probe[] {
     const store: Probe = this.storeFault === undefined ? { name: 'store', ok: true } : { name: 'store', ok: false, reason: `The engine store failed: ${this.storeFault}` };
@@ -427,11 +465,15 @@ export class RunHost {
     return [store, runs];
   }
 
-  /** ES3: close every run (its workers are told to stop), then give back each lease. */
+  /**
+   * ES3: close every run (its workers are told to stop), wait until each worker has let go, then give
+   * back each lease. The lease goes back only after: one given back while a worker still writes would
+   * let another engine dispatch into the same checkout. If P5 ends the process first, the lease runs out (ES14).
+   */
   async close(): Promise<void> {
     this.closed = true;
     await Promise.allSettled(this.opening.values());
-    for (const run of this.runs.values()) run.close();
+    await Promise.allSettled([...this.runs.values()].map((run) => run.shutdown()));
     for (const id of this.runs.keys()) {
       try {
         await this.o.store.release(id);
@@ -452,6 +494,7 @@ type Proven =
   | { type: 'message'; body: z.infer<typeof EngineCommands.message> }
   | { type: 'abandon'; body: z.infer<typeof EngineCommands.abandon> }
   | { type: 'commitWork'; body: z.infer<typeof EngineCommands.commitWork> }
+  | { type: 'control'; body: z.infer<typeof EngineCommands.control> }
   | { type: 'stop' }
   | { type: 'resume' };
 
@@ -496,6 +539,10 @@ function prove(type: EngineCommandType, req: CommandRequest): Result<Proven> {
       const r = check(EngineCommands.commitWork, req.body);
       return r.ok ? ok({ type, body: r.value }) : r;
     }
+    case 'control': {
+      const r = check(EngineCommands.control, req.body);
+      return r.ok ? ok({ type, body: r.value }) : r;
+    }
     case 'stop': {
       const r = check(EngineCommands.stop, req.body);
       return r.ok ? ok({ type }) : r;
@@ -524,6 +571,8 @@ function apply(run: Run, c: Proven, by: string, key: string): Promise<void> {
       return run.abandon({ ...c.body, by, key });
     case 'commitWork':
       return run.commitWork({ ...c.body, by, key });
+    case 'control':
+      return run.control({ ...c.body, by, key });
     case 'stop':
       return run.stop({ key });
     case 'resume':

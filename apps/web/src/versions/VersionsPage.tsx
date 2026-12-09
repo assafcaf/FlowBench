@@ -9,7 +9,7 @@ import { useMemo, useState } from 'react';
 import { useEditor } from '../store/editor';
 import type { SavedVersion } from '../store/persist';
 import { href, versionHref, workflowHref } from '../store/route';
-import { cannotOpenAsDraft, openAsDraft, useVersions, versionBefore, versionOf } from '../store/versions';
+import { cannotOpenAsDraft, openAsDraft, useVersions, versionBefore, versionOf, wontRun } from '../store/versions';
 import { Chip } from '../ui/Chip';
 import { Icon, TypeIcon } from '../ui/Icon';
 import { PageHead } from '../ui/PageHead';
@@ -19,6 +19,10 @@ import { MiniGraph } from '../home/MiniGraph';
 import { blockSummary, diffDocs, type DocDiff, type Mark, type WorkflowDiff } from './diff';
 import './versions.css';
 import { asShown } from '../store/names';
+import { InstallHarness } from './InstallHarness';
+import { Button } from '../ui/controls';
+import { versionWord } from '../ui/stateWords';
+import { republishVersion } from '../store/projects';
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const MARK_WORD: Record<Mark, string> = { added: 'Added', removed: 'Removed', changed: 'Changed', same: 'Same' };
@@ -90,6 +94,8 @@ export function VersionsPage() {
                   {ago(v.at)}
                 </span>
                 {i === 0 && rows.length > 1 ? <span className="x-when">latest</span> : null}
+                <VerdictNote v={v} />
+                <BuildNote v={v} />
               </span>
               {diff ? <ChangeStrip diff={diff} /> : null}
             </a>
@@ -144,10 +150,88 @@ function ChangeStrip({ diff }: { diff: DocDiff }) {
   );
 }
 
+/**
+ * ADR-0058: a version whose build the one-time upgrade recorded says so, and one that must be
+ * published again to run says that. `full`: the sentence on the version's own page.
+ */
+export function BuildNote({ v, full = false }: { v: SavedVersion; full?: boolean }) {
+  // a build the sweep recorded; one it could not build says so in VerdictNote, the one rule for versions that cannot run
+  if (v.rebuilt === undefined || !v.verdict.runnable) return null;
+  const said = `Build recorded on ${v.rebuilt.compiler} at upgrade, ${when(v.rebuilt.at)}`;
+  return full ? (
+    <p className="fb-buildnote" role="note">
+      {said}. It was published before builds were kept; runs of it dress this build.
+    </p>
+  ) : (
+    <span className="fb-buildnote" title={said}>
+      Build recorded at upgrade
+    </span>
+  );
+}
+
+/**
+ * A version that cannot run says why, in the Registry's words (QA P13-1 follow-up). One rule for
+ * every such version, whether it never compiled or the Registry found it cannot run as it is kept
+ * (ADR-0058, `republish`): on its page, a note with every problem the Registry keeps; on its row, a
+ * "Won't run" mark with the reason as its tooltip. The way on follows the reason (P7-2): a version
+ * whose kept plan this FlowBench cannot read, and that compiles today, is published again as the
+ * next version; any other is fixed in a draft.
+ */
+export function VerdictNote({ v, full = false }: { v: SavedVersion; full?: boolean }) {
+  const next = (useVersions()[0]?.n ?? v.n) + 1;
+  const [again, setAgain] = useState<{ busy: boolean; said?: string }>({ busy: false });
+  const why = wontRun(v.n, v.verdict);
+  if (why === undefined || v.verdict.runnable) return null;
+  if (!full)
+    return (
+      <span className="fb-buildnote is-republish" data-verdict="not-runnable" title={why}>
+        <Icon name="error" size={14} /> Won't run
+      </span>
+    );
+  const rest = v.verdict.problems.slice(1);
+  return (
+    <div className="fb-buildnote is-republish" role="note" data-verdict="not-runnable">
+      <p>
+        <Icon name="error" size={14} /> {why}
+      </p>
+      {v.republish === 'does-not-compile' ? <p>It cannot run as it is kept, and today's compiler cannot build it.</p> : null}
+      {rest.length ? (
+        <ul>
+          {rest.map((p, i) => (
+            <li key={i}>{p.message}</li>
+          ))}
+        </ul>
+      ) : null}
+      {v.republish === 'plan-unreadable' ? (
+        <div className="x-again" data-republish>
+          <p>Its workflow compiles today: publishing it again keeps the workflow as it is and builds it with today's compiler.</p>
+          <Button
+            size="md"
+            disabled={again.busy}
+            onClick={() => {
+              setAgain({ busy: true });
+              republishVersion(v.n).then(
+                (n) => setAgain({ busy: false, said: `Saved ${versionWord(n.n)}.` }),
+                (e: unknown) => setAgain({ busy: false, said: e instanceof Error ? e.message : `${versionWord(v.n)} was not published again.` }),
+              );
+            }}
+          >
+            {again.busy ? 'Publishing…' : `Publish again as ${versionWord(next)}`}
+          </Button>
+          {again.said !== undefined ? <p role="status">{again.said}</p> : null}
+        </div>
+      ) : (
+        <p>Fix it in a draft and save a new version: the same document fails the same way.</p>
+      )}
+    </div>
+  );
+}
+
 /* ───────── one version ───────── */
 
 export function VersionPage({ n, vs }: { n: number; vs?: number | undefined }) {
   const list = useVersions();
+  const [installing, setInstalling] = useState(false);
   const v = versionOf(list, n);
   const base = vs !== undefined ? versionOf(list, vs) : v ? versionBefore(list, v.n) : undefined;
   const diff = useMemo(() => (v && base ? diffDocs(base.doc, v.doc) : undefined), [v, base]);
@@ -179,9 +263,15 @@ export function VersionPage({ n, vs }: { n: number; vs?: number | undefined }) {
           <>
             {list.length > 1 ? <ComparePicker list={list} b={v.n} {...(base ? { a: base.n } : {})} /> : null}
             {!latest ? <OpenAsDraft n={v.n} /> : null}
+            <button type="button" className="fb-btn is-small is-quiet" aria-expanded={installing} title="Put this version's harness on its own branch of a repository, for Claude Code used directly" onClick={() => setInstalling((x) => !x)}>
+              <Icon name="branch" size={14} /> Install harness
+            </button>
           </>
         }
       />
+      <VerdictNote v={v} full />
+      <BuildNote v={v} full />
+      {installing ? <InstallHarness n={v.n} onClose={() => setInstalling(false)} /> : null}
       {diff ? <DiffView diff={diff} doc={v.doc} /> : <Snapshot doc={v.doc} />}
     </div>
   );

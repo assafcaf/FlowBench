@@ -25,8 +25,10 @@ import { DeleteDialog, RestartDialog } from './RunActions';
 import { UpdateDialog } from './RunUpdate';
 import { updateOffer } from './updateModel';
 import { useVersions, versionOf } from '../store/versions';
+import { BuildNote } from '../versions/VersionsPage';
 import { Workspace } from './Workspace';
 import { CommitWork } from './CommitWork';
+import { RunControls } from './RunControls';
 import { runName } from './history';
 import { TalkPanel } from './TalkPanel';
 import { RunReview } from './RunReview';
@@ -39,6 +41,7 @@ import { asRun } from '../store/names';
 import { RUN_STATE, agoWord, between, clock, runEnd, isFinished, size, tokensTitle, tokensWord } from './words';
 
 import './runs.css';
+import { usePending } from '../shell/pending';
 
 type Tab = 'transcript' | 'files';
 
@@ -135,18 +138,28 @@ function useLinkedRequest(item: string | undefined, run: RunView | undefined) {
       toast(it?.answered ? `Already answered: ${it.answered.label || it.answered.answer}` : 'That request is no longer open.');
       return;
     }
-    const el = document.getElementById(needDomId(item));
-    if (!el) return;
-    el.scrollIntoView({ block: 'center', behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-    el.focus({ preventScroll: true });
-    el.classList.remove('is-linked');
-    void el.offsetWidth;
-    el.classList.add('is-linked');
+    // a link on the open page first moves the page to the request's own place: its card shows on the next draw
+    const t = setTimeout(() => {
+      const el = document.getElementById(needDomId(item));
+      if (el) land(el);
+    }, 0);
+    return () => clearTimeout(t);
     // Once per link (keyed on `ready`, not `run`): a refetch of the same run does not land again.
   }, [item, ready]);
 }
 
+/** Brings a request's card into view and focus, marked as the one the link named. */
+function land(el: HTMLElement): void {
+  el.scrollIntoView({ block: 'center', behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  el.focus({ preventScroll: true });
+  el.classList.remove('is-linked');
+  void el.offsetWidth;
+  el.classList.add('is-linked');
+}
+
 export function RunPage({ rid, item, review }: { rid: string; item?: string; review?: boolean }) {
+  // QA P16-3: while an update waits, a button that starts work says so instead of failing on click
+  const waiting = usePending();
   useEffect(() => {
     void loadView(rid);
     return () => closeView();
@@ -184,6 +197,8 @@ export function RunPage({ rid, item, review }: { rid: string; item?: string; rev
   const [shown, setShown] = useState<string | undefined>();
   /** The talk panel: closed, or open on a talk / about an item / new (`n` re-focuses on each open). */
   const [talk, setTalk] = useState<{ tid?: string; about?: string; n: number } | null>(null);
+  /** Counts the page's asks to open the run's talk inside the workspace. */
+  const [askNow, setAskNow] = useState(0);
   const talkAbout = (item: NeedsItem) => setTalk((t) => ({ about: item.id, n: (t?.n ?? 0) + 1 }));
   const talks = view?.talks ?? [];
   // A stopped run's unfinished steps read "Stopped during this step" everywhere on the page.
@@ -226,7 +241,7 @@ export function RunPage({ rid, item, review }: { rid: string; item?: string; rev
         <Icon name="stop" size={14} /> Stop
       </Button>
     ) : run.state === 'stopped' ? (
-      <Button kind="primary" disabled={busy} onClick={() => void act(() => resumeRun(rid), 'The run did not resume.')}>
+      <Button kind="primary" disabled={busy || waiting !== undefined} title={waiting} onClick={() => void act(() => resumeRun(rid), 'The run did not resume.')}>
         Resume
       </Button>
     ) : null;
@@ -249,7 +264,8 @@ export function RunPage({ rid, item, review }: { rid: string; item?: string; rev
   // The workspace needs the run's workflow (its graph): its saved version, else the definition the
   // run is pinned to (a run started from a workflow file has no saved version); without either the
   // page keeps the step list.
-  const pinnedRaw = ownVersion(run)?.doc ?? pinnedDoc;
+  const savedVersion = ownVersion(run);
+  const pinnedRaw = savedVersion?.doc ?? pinnedDoc;
   // every block named as the run's plan named it when it was compiled (ADR-0052), so the
   // workspace reads `name` and an old run keeps its names
   const doc = pinnedRaw ? asRun(pinnedRaw, run) : undefined;
@@ -306,6 +322,7 @@ export function RunPage({ rid, item, review }: { rid: string; item?: string; rev
                 v{pinned.version}
               </a>
             ) : null}
+            {savedVersion ? <BuildNote v={savedVersion} /> : null}
             {newer ? (
               <button type="button" className="fb-link x-newer" title={`v${newer.n} was saved after this run started. See what carries over before anything changes.`} onClick={() => setHist('update')}>
                 v{newer.n} available · Continue on it
@@ -348,7 +365,8 @@ export function RunPage({ rid, item, review }: { rid: string; item?: string; rev
         }
       />
       {run.note && !open.length && !review ? <p className="fb-rnote">{run.note}</p> : null}
-      {run.uncommitted && !run.imported && !review ? <CommitWork key={`${rid}:${String(run.uncommitted.n)}`} run={run} /> : null}
+      {!isFinished(run.state) && !run.imported && !review ? <RunControls run={run} onTalk={() => (doc && root ? setAskNow((n) => n + 1) : setTalk((t) => t ?? { ...(talks[0] ? { tid: talks[0].id } : {}), n: 1 }))} /> : null}
+      {(run.uncommitted || run.committed) && !run.imported && !review ? <CommitWork key={rid} run={run} /> : null}
       {review ? (
         <RunReview
           run={run}
@@ -372,6 +390,7 @@ export function RunPage({ rid, item, review }: { rid: string; item?: string; rev
           show={shown}
           onFile={setFile}
           onAbandon={(it) => setAbandon({ item: it })}
+          askNow={askNow}
         />
       ) : (
         <>

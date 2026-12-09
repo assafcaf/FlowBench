@@ -27,6 +27,8 @@ export interface TurnCall {
   text: string;
   /** Continue this session; absent: a new one. A runner that can no longer continue it starts a new one from `brief` + `text`. */
   session?: string;
+  /** ADR-0063: `session` must be continued: a runner that cannot fails the turn, naming why, and never starts a new session in its place. */
+  keep?: true;
   brief: string;
   item?: string;
   /** Kinds of outside tool it needs; the runner gives it the servers its repository picked. */
@@ -35,12 +37,14 @@ export interface TurnCall {
   bindings?: Binding[];
   /** Every tool server the turn is given (ADR-0047): by session name, its server, the plan's definition when pinned. */
   servers?: Array<{ as: string; server: string; def?: PlanServer | undefined }>;
+  /** The run's repository as its host names it (ADR-0047 amendment 1): what a server's `${FLOWBENCH_REPOSITORY}` is filled with. */
+  repository?: string;
   /** `{param:<name>}` left in the text and brief, to fill from the secret store under `secret`; never logged. */
   secrets?: Array<{ param: string; secret: string }>;
+  /** Secrets the agent's process never inherits from the machine, by name (ADR-0048 amendment 5: the run's push credential). */
+  withheld?: readonly string[];
   /** Folders the agent may read besides its own (the run's files live in the main checkout). */
   readDirs: string[];
-  /** Variables the agent's process gets on top of the runner's own: the run kit's (ADR-0035), so the harness's fb.sh reaches its run. */
-  env: Record<string, string>;
   ctx: WorkerCtx;
 }
 
@@ -84,7 +88,7 @@ export function readDirsOf(place: RunPlace, cwd: string): string[] {
   return cwd === place.checkout ? [cwd] : [cwd, place.files];
 }
 
-export async function runTurn(ws: Workspace, runner: TurnRunner, e: Extract<EffectInput, { kind: 'turn' }>, ctx: WorkerCtx): Promise<EffectResult> {
+export async function runTurn(ws: Workspace, runner: TurnRunner, e: Extract<EffectInput, { kind: 'turn' }>, ctx: WorkerCtx, withheld: readonly string[] = []): Promise<EffectResult> {
   const cwd = e.cwd ?? ws.place.checkout;
   // the brief and the person's words go to the agent exactly as the engine wrote them: a run path
   // (`.work/runs/<run>/…`) names the run's files from wherever the agent works (ADR-0035)
@@ -109,14 +113,16 @@ export async function runTurn(ws: Workspace, runner: TurnRunner, e: Extract<Effe
     cwd,
     text,
     ...(goOn === undefined ? {} : { session: goOn.session }),
+    ...(goOn !== undefined && e.keep === true ? { keep: true as const } : {}),
     brief,
     ...(e.item !== undefined ? { item: e.item } : {}),
     ...(e.needs !== undefined && e.needs.length > 0 ? { needs: e.needs } : {}),
     ...(e.bindings !== undefined && e.bindings.length > 0 ? { bindings: e.bindings } : {}),
     ...(e.servers !== undefined && e.servers.length > 0 ? { servers: e.servers } : {}),
+    ...(e.repository !== undefined ? { repository: e.repository } : {}),
     ...(e.secrets !== undefined && e.secrets.length > 0 ? { secrets: e.secrets } : {}),
+    ...(withheld.length > 0 ? { withheld } : {}),
     readDirs,
-    env: ws.kitEnv,
     ctx,
   });
   if (ctx.signal.aborted) throw new Error('Stopped.');

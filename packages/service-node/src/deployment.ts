@@ -2,24 +2,31 @@
  * The deployment shape is a versioned contract too (ADR-0055 item 5). The compose files, the
  * environment variables they set and the folders they mount change with FlowBench, and a running
  * `docker compose up --watch` keeps the setup it started with while it rebuilds images and syncs
- * sources. A service that runs newer code under that older setup quietly loses what the setup gave
- * it (a mount, a variable), so it refuses to serve instead, and says what to do.
+ * sources. A service that runs newer code under that older setup may miss what the new setup gives
+ * it (a mount, a variable), so it starts no new work under it. It is never down for it (QA P16-1):
+ * it answers every read, lets work in flight finish, refuses only commands that start or change
+ * work (`deployment-pending`), and names the fix on /readyz (`pending`) for the web app's banner.
+ * Only a service that cannot start at all under that setup serves the refusal alone.
  *
  * - `DEPLOYMENT_VERSION` is the shape this code expects. Any change to compose*.yaml or
  *   .env*.example bumps it (`check:standard deployment` refuses a change without one), and
  *   compose.yaml passes the same number to every service as `FLOWBENCH_DEPLOYMENT`.
  * - `FLOWBENCH_COMMIT` is the commit an image was built from (a build argument, also its
- *   `io.flowbench.commit` label); each service names it in `/readyz` as `build`.
+ *   `io.flowbench.commit` label); each service names it in `/readyz` as `image` (and `build`).
+ * - `FLOWBENCH_CODE_FILE` (dev mode only) names a synced file holding the commit of the checkout
+ *   the code was synced from: `npm run docker:dev` writes it, so `/readyz` names the code a service
+ *   runs (`code`), which moves ahead of its image between rebuilds.
  *
  * Off containers (npm scripts, tests) nothing sets `FLOWBENCH_DEPLOYMENT`, and nothing is checked.
  * A FlowBench image always sets `FLOWBENCH_OWN` (ADR-0054), so a container started by a compose
  * file from before this rule (no `FLOWBENCH_DEPLOYMENT`) counts as deployment 0: an old setup.
  */
+import { readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
-import { HEALTH_PATHS, type Readiness, type ServiceError } from '@flowbench/contracts';
+import { HEALTH_PATHS, REASONS, UPDATE_PENDING, buildFields, type Build, type Readiness, type ServiceError } from '@flowbench/contracts';
 
 /** The deployment shape this code expects. Bump it with any change to compose*.yaml or .env*.example. */
-export const DEPLOYMENT_VERSION = 2;
+export const DEPLOYMENT_VERSION = 7;
 
 /** The variable compose sets on every service: the deployment shape it started them with. */
 export const DEPLOYMENT_VAR = 'FLOWBENCH_DEPLOYMENT';
@@ -27,6 +34,31 @@ export const DEPLOYMENT_VAR = 'FLOWBENCH_DEPLOYMENT';
 const IMAGE_VAR = 'FLOWBENCH_OWN';
 /** The variable an image carries: the commit it was built from. */
 export const COMMIT_VAR = 'FLOWBENCH_COMMIT';
+/** Dev mode: the synced file that holds the commit of the checkout the code came from. */
+export const CODE_FILE_VAR = 'FLOWBENCH_CODE_FILE';
+
+const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
+
+/**
+ * The commits this process runs, read now (the synced code moves while it runs): its image's, and
+ * its code's from `FLOWBENCH_CODE_FILE` when that names one, else the image's.
+ */
+export function buildOf(env: Readonly<Record<string, string | undefined>>, read: (path: string) => string = (p) => readFileSync(p, 'utf8')): Build {
+  const image = deploymentOf(env).build;
+  const file = env[CODE_FILE_VAR];
+  let code: string | undefined;
+  if (file !== undefined && file !== '') {
+    try {
+      const said = read(file).trim();
+      code = COMMIT.test(said) ? said : undefined;
+    } catch {
+      // not written yet (docker:dev writes it): the image's commit is all that is known
+      code = undefined;
+    }
+  }
+  const runs = code ?? image;
+  return { ...(image !== undefined ? { image } : {}), ...(runs !== undefined ? { code: runs } : {}) };
+}
 
 /** What this process knows about how it was deployed. */
 export interface Deployment {
@@ -54,17 +86,33 @@ export function deploymentOf(env: Readonly<Record<string, string | undefined>>):
 export function deploymentProblem(env: Readonly<Record<string, string | undefined>>, expected: number = DEPLOYMENT_VERSION): string | undefined {
   const d = deploymentOf(env);
   if (d.raw === undefined) return undefined;
-  if (d.setUp === undefined) return `${DEPLOYMENT_VAR} is "${d.raw}", not a deployment version. Start FlowBench with npm run docker:up (or npm run docker:dev) from its folder.`;
+  if (d.setUp === undefined) return `${DEPLOYMENT_VAR} is "${d.raw}", not a deployment version. Start FlowBench with npm run update from its folder.`;
   if (d.setUp < expected)
-    return `FlowBench was updated but started with its old setup (deployment ${String(d.setUp)}, this code needs ${String(expected)}): run npm run docker:dev (or npm run docker:up) again.`;
+    return `FlowBench was updated but started with its old setup (deployment ${String(d.setUp)}, this code needs ${String(expected)}): run npm run update in FlowBench's folder, which starts it again with the new setup.`;
   if (d.setUp > expected)
-    return `FlowBench's setup is newer than this service's code (deployment ${String(d.setUp)}, this code knows ${String(expected)}): its image is older than the checkout. Run npm run docker:up (or npm run docker:dev) again, which builds the images.`;
+    return `FlowBench's setup is newer than this service's code (deployment ${String(d.setUp)}, this code knows ${String(expected)}): its image is older than the checkout. Run npm run update in FlowBench's folder, which builds the images.`;
   return undefined;
 }
 
+/**
+ * While the code runs ahead of (or behind) its setup: the reason in full, for the log, and nothing
+ * else changes until a request asks for new work. Undefined when the setup is this code's.
+ */
+export function updatePending(env: Readonly<Record<string, string | undefined>>, expected: number = DEPLOYMENT_VERSION): string | undefined {
+  return deploymentProblem(env, expected);
+}
+
+/** What a service answers a command that would start or change work while an update waits (QA P16-1). */
+export function pendingRefusal(): ServiceError {
+  return { code: 'unavailable', message: UPDATE_PENDING, retryable: false, reason: REASONS.deploymentPending };
+}
+
+/** `/readyz`'s `pending` while an update waits, else nothing: spread into the readiness answer. */
+export const pendingField = (pending: string | undefined): { pending?: string } => (pending !== undefined ? { pending: UPDATE_PENDING } : {});
+
 /** The readiness answer of a service that refuses to serve: not ready, with the reason. */
-export function refusedReadiness(service: string, version: string, reason: string, build: string | undefined): Readiness {
-  return { service, version, ready: false, checks: [{ name: 'deployment', ok: false, reason }], ...(build !== undefined ? { build } : {}) };
+export function refusedReadiness(service: string, version: string, reason: string, build: Build): Readiness {
+  return { service, version, ready: false, checks: [{ name: 'deployment', ok: false, reason }], ...buildFields(build) };
 }
 
 /**
@@ -72,8 +120,8 @@ export function refusedReadiness(service: string, version: string, reason: strin
  * process is up, so it is not restarted in a loop), `/readyz` is not ready and says why, every other
  * request is refused (503) with the same words, so the Gateway, Settings and the web app show them.
  */
-export function serveRefusal(o: { service: string; version: string; reason: string; build: string | undefined; host: string; port: number }): Promise<Server> {
-  const error: ServiceError = { code: 'unavailable', message: o.reason, retryable: false };
+export function serveRefusal(o: { service: string; version: string; reason: string; build: Build; host: string; port: number }): Promise<Server> {
+  const error: ServiceError = { code: 'unavailable', message: o.reason, retryable: false, reason: REASONS.deployment };
   const server = createServer((req, res) => {
     const path = (req.url ?? '/').split('?')[0];
     if (path === HEALTH_PATHS.live) {
@@ -105,7 +153,7 @@ function refusalPage(reason: string): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>FlowBench needs a restart</title></head><body style="font:16px/1.5 system-ui,sans-serif;max-width:40rem;margin:4rem auto;padding:0 1rem"><h1 style="font-size:1.25rem">FlowBench needs a restart</h1><p>${escape(reason)}</p></body></html>`;
 }
 
-/** What a composition root passes to `refuseOldSetup`. */
+/** What a composition root passes to `checkSetup`. */
 export interface RefuseOptions {
   /** The service's name in `/readyz` ("engine"). */
   readonly service: string;
@@ -122,21 +170,31 @@ export interface RefuseOptions {
 }
 
 /**
- * Called first by every service's composition root, before its configuration is read (the setup
- * the configuration comes from is what is in question). When the setup is older or newer than this
- * code it logs the reason, serves only the refusal (`serveRefusal`) until SIGTERM or SIGINT, and
- * answers true: the caller returns without starting the service. Otherwise it answers false.
+ * Called first by every service's composition root. When the setup is this code's it answers
+ * undefined. When an update waits it logs why and answers the words: the service starts as usual
+ * and refuses only new work (`pendingRefusal`, QA P16-1). A setup it cannot read at all (not a
+ * number) is refused outright: the service serves only that refusal until it is stopped.
  */
-export async function refuseOldSetup(o: RefuseOptions): Promise<boolean> {
+export async function checkSetup(o: RefuseOptions): Promise<{ pending: string | undefined } | 'refused'> {
+  const d = deploymentOf(o.env);
   const reason = deploymentProblem(o.env);
-  if (reason === undefined) return false;
+  if (reason === undefined) return { pending: undefined };
+  if (d.setUp === undefined) {
+    await cannotStart(o, reason);
+    return 'refused';
+  }
+  o.log(`${reason} Until then this service answers reads and starts no new work.`);
+  return { pending: reason };
+}
+
+/** Serves only the refusal (`serveRefusal`) until SIGTERM or SIGINT: the setup can't be read at all. */
+async function cannotStart(o: RefuseOptions, reason: string): Promise<void> {
   o.log(reason);
   const portText = o.env[`${o.prefix}PORT`];
   const port = portText !== undefined && /^\d+$/u.test(portText) ? Number(portText) : o.port;
-  const server = await serveRefusal({ service: o.service, version: o.version, reason, build: deploymentOf(o.env).build, host: o.env[`${o.prefix}HOST`] ?? o.host, port });
+  const server = await serveRefusal({ service: o.service, version: o.version, reason, build: buildOf(o.env), host: o.env[`${o.prefix}HOST`] ?? o.host, port });
   await (o.until ?? signalled());
   await new Promise((resolve) => server.close(resolve));
-  return true;
 }
 
 /** Resolves on the first SIGTERM or SIGINT `proc` hears. */

@@ -163,16 +163,52 @@ export type ErrorCode = (typeof ERROR_CODES)[number];
  */
 export const retryable = (code: ErrorCode): boolean => code === 'unavailable';
 
-/** One shape everywhere. `message` is plain words and says how to fix it. */
+/**
+ * Why a service refused, for a client that acts on the cause or words it in its own place
+ * (ADR-0055): a client explains a failure from this, or shows `message`, and never guesses the cause
+ * from the HTTP status. Open: a client that meets a reason it does not know shows `message`.
+ */
+export const REASONS = {
+  /** The service runs under another deployment setup than its code's and cannot start: the stack needs a restart. */
+  deployment: 'deployment',
+  /**
+   * The code was updated past the setup it runs under (ADR-0055 item 5, QA P16-1): the service
+   * answers every read and lets work in flight finish, but starts no new work until the update is
+   * applied (`npm run update`). Its message is `UPDATE_PENDING`.
+   */
+  deploymentPending: 'deployment-pending',
+  /** A token was not accepted: the person's access token, or the service token between services. */
+  token: 'token',
+  /** The credential a request carried (a person's session, or a conversation's grant) is unknown or has ended. */
+  session: 'session',
+  /**
+   * engine-api 1.17 (QA P6-4): the engine's store holds no line of the run, nor an import of it. It
+   * says nothing about a client's own record of the run unless the store already existed when that
+   * record was made: the refusal names the store (`details.store`, `EngineStore`).
+   */
+  noRun: 'no-such-run',
+  /**
+   * gateway/1 (GW21): a conversation's grant does not reach this request. A draft grant reaches only
+   * the project draft; a run talk's grant only that run's controls and reads.
+   */
+  grantScope: 'grant-scope',
+} as const;
+export type Reason = (typeof REASONS)[keyof typeof REASONS];
+
+/** The one line FlowBench shows while an update waits to be applied (REASONS.deploymentPending). */
+export const UPDATE_PENDING = 'An update is waiting: run npm run update in FlowBench\'s folder. Until then FlowBench shows everything but starts no new work.';
+
+/** One shape everywhere. `message` is plain words and says how to fix it; `reason` names the cause. */
 export interface ServiceError {
   code: ErrorCode;
   message: string;
   retryable: boolean;
+  reason?: string;
   details?: Record<string, unknown>;
 }
 
 /** A `ServiceError` as it travels, for a client to prove what a service answered (R4). */
-export const ServiceErrorSchema = z.strictObject({ code: z.enum(ERROR_CODES), message: z.string().min(1), retryable: z.boolean(), details: z.record(z.string(), z.unknown()).optional() });
+export const ServiceErrorSchema = z.strictObject({ code: z.enum(ERROR_CODES), message: z.string().min(1), retryable: z.boolean(), reason: z.string().min(1).max(40).optional(), details: z.record(z.string(), z.unknown()).optional() });
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: ServiceError };
 
@@ -180,6 +216,24 @@ export const ok = <T>(value: T): Result<T> => ({ ok: true, value });
 export const fail = (code: ErrorCode, message: string, details?: Record<string, unknown>): { ok: false; error: ServiceError } => ({
   ok: false,
   error: { code, message, retryable: retryable(code), ...(details ? { details } : {}) },
+});
+
+/** A refusal whose cause a client acts on: `fail` with its `reason`. */
+export const refuse = (reason: Reason, code: ErrorCode, message: string, details?: Record<string, unknown>): { ok: false; error: ServiceError } => ({
+  ok: false,
+  error: { ...fail(code, message, details).error, reason },
+});
+
+/** Whether `e` was refused for `reason` (read from the answer's body, never from its HTTP status). */
+export const refusedFor = (e: { readonly reason?: string | undefined } | undefined, reason: Reason): boolean => e?.reason === reason;
+
+/** A refusal as `ServiceErrorSchema` reads it, as the one `ServiceError` shape (no optional field left `undefined`). */
+export const asServiceError = (e: z.infer<typeof ServiceErrorSchema>): ServiceError => ({
+  code: e.code,
+  message: e.message,
+  retryable: e.retryable,
+  ...(e.reason !== undefined ? { reason: e.reason } : {}),
+  ...(e.details !== undefined ? { details: e.details } : {}),
 });
 
 /** An error a service throws inside its own code, carried out as a ServiceError. */

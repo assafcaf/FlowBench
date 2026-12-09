@@ -1,10 +1,10 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { methods, RequestError } from '@agentclientprotocol/sdk';
+import { methods, RequestError, type McpServer } from '@agentclientprotocol/sdk';
 import type { TurnCall } from '@flowbench/engine-node';
-import { describe, expect, it } from 'vitest';
-import { signInMethods, signInHelp, usableSignIn, AUTH_REQUIRED_CODE, AgentCommand, AgentCommands, ServerDefs, acpRunner, agentEnv, envSetup, toolServersOf, agentsByHarness, harnessClash, canSteer, envRefsOf, fillVars, harnessOf, pickChoice, execExit, probeHarness, serverFacts, serversFor, turnError, type Exec, usesRole, type AcpRunnerOptions } from '../src/index.js';
+import { describe, expect, it, vi } from 'vitest';
+import { signInMethods, signInHelp, usableSignIn, AUTH_REQUIRED_CODE, AgentCommand, AgentCommands, ServerDefs, acpRunner, agentEnv, envSetup, toolServersOf, agentsByHarness, harnessClash, canSteer, envRefsOf, fillVars, harnessOf, pickChoice, execExit, probeHarness, serverFacts, serversFor, turnError, SessionNotContinued, type Exec, usesRole, type AcpRunnerOptions, type Connect } from '../src/index.js';
 import { ctx, fake, type Script } from './fake.js';
 
 const agent = AgentCommand.parse({ command: 'my-agent', args: ['--as', '{agent}'], env: { WHO: '{agent}' }, meta: { harness: { options: { agent: '{agent}', role: '{roleFile}', at: '{cwd}' } } } });
@@ -17,7 +17,7 @@ function options(f: ReturnType<typeof fake>, extra: Partial<AcpRunnerOptions> & 
 }
 
 function call(c: ReturnType<typeof ctx>, extra: Partial<TurnCall> = {}): TurnCall {
-  return { runId: 'r1', inst: 'main:write', agent: 'writer', step: 'write', cwd: '/runs/r1/checkout', text: 'Write {param:token} into the notes.', brief: 'You write notes.', readDirs: ['/runs/r1/checkout', '/runs/r1/files'], env: {}, ctx: c, ...extra };
+  return { runId: 'r1', inst: 'main:write', agent: 'writer', step: 'write', cwd: '/runs/r1/checkout', text: 'Write {param:token} into the notes.', brief: 'You write notes.', readDirs: ['/runs/r1/checkout', '/runs/r1/files'], ctx: c, ...extra };
 }
 
 describe('the harness an agent reads', () => {
@@ -54,7 +54,7 @@ describe('one agent turn over ACP', () => {
       tokens: { input: 10, output: 5, cacheRead: 2 },
       model: 'small',
     });
-    expect(f.log.launches).toEqual([{ command: 'my-agent', args: ['--as', 'writer'], cwd: '/runs/r1/checkout', env: { HOME: '/home/x', WHO: 'writer' } }]);
+    expect(f.log.launches).toEqual([{ command: 'my-agent', args: ['--as', 'writer'], cwd: '/runs/r1/checkout', env: { HOME: '/home/x', GIT_TERMINAL_PROMPT: '0', WHO: 'writer' } }]);
     expect(f.log.news[0]).toMatchObject({
       cwd: '/runs/r1/checkout',
       additionalDirectories: ['/runs/r1/files'],
@@ -122,6 +122,25 @@ describe('one agent turn over ACP', () => {
     const none = fake({});
     await acpRunner(options(none)).run(call(ctx(), { session: 's9' }));
     expect(none.log.prompts).toEqual(['You write notes.\n\nWrite s3cr3t into the notes.']);
+  });
+
+  it('a step that keeps its session never starts a new one: a session that cannot go on fails the turn, naming why (ADR-0063)', async () => {
+    const f = fake({ caps: { resume: true }, resumeFails: true });
+    const c = ctx();
+    const turn = acpRunner(options(f)).run(call(c, { session: 's9', keep: true }));
+    await expect(turn).rejects.toBeInstanceOf(SessionNotContinued);
+    await expect(turn).rejects.toThrow('write could not continue its earlier session: Internal error. Its block keeps its session between tries, so it does not start a new one on its own. Retry starts it again from its brief.');
+    expect(f.log.news).toEqual([]);
+    expect(f.log.prompts).toEqual([]);
+    expect(c.reports).toEqual([]);
+    // an agent that can neither resume nor load says so the same way
+    const none = fake({});
+    await expect(acpRunner(options(none)).run(call(ctx(), { session: 's9', keep: true }))).rejects.toThrow(/write could not continue its earlier session: the \S+ agent offers no way to continue a session\./);
+    expect(none.log.news).toEqual([]);
+    // one that can goes on in it, as any continued turn does
+    const ok = fake({ caps: { resume: true } });
+    expect(await acpRunner(options(ok)).run(call(ctx(), { session: 's9', keep: true }))).toMatchObject({ session: 's9' });
+    expect(ok.log.news).toEqual([]);
   });
 
   it('asks the person for each permission, and answers the agent with their choice or a cancel', async () => {
@@ -208,6 +227,61 @@ describe('one agent turn over ACP', () => {
     await expect(acpRunner(options(fake({}))).run(call(ctx({ signal: before.signal })))).rejects.toThrow('Stopped.');
   });
 
+  it('a stopped turn settles only once its agent has been ended and has exited, and an error ending it is told (FLOW-135)', async () => {
+    const stop = new AbortController();
+    let working: () => void = () => undefined;
+    const started = new Promise<void>((r) => (working = r));
+    const f = fake({
+      prompt: async ({ log }) => {
+        working();
+        await log.when((l) => l.cancelled.length > 0);
+        return 'cancelled';
+      },
+    });
+    // its process exits only when the test lets it: the turn waits for that, never for a timer
+    let asked: () => void = () => undefined;
+    const closeAsked = new Promise<void>((r) => (asked = r));
+    let exit: () => void = () => undefined;
+    const exited = new Promise<void>((r) => (exit = r));
+    const connect: Connect = (app, l) => {
+      const conn = f.connect(app, l);
+      return {
+        ...conn,
+        close: async () => {
+          asked();
+          await exited;
+          await conn.close();
+        },
+      };
+    };
+    let settled = false;
+    const turn = acpRunner(options(f, { connect })).run(call(ctx({ signal: stop.signal }))).finally(() => {
+      settled = true;
+    });
+    await started;
+    stop.abort();
+    // the agent answered the cancel, so it is ended at once, without the grace; the turn waits for its exit
+    await closeAsked;
+    expect(settled).toBe(false);
+    exit();
+    await expect(turn).rejects.toThrow('Stopped.');
+    expect(f.log.closed).toBe(1);
+    // ending it failed: the stopped turn says so, never a silent Stopped
+    const g = fake({
+      prompt: async ({ log }) => {
+        working();
+        await log.when((l) => l.cancelled.length > 0);
+        return 'cancelled';
+      },
+    });
+    const again = new AbortController();
+    const broken: Connect = (app, l) => ({ ...g.connect(app, l), close: () => Promise.reject(new Error('could not end the agent')) });
+    const failing = acpRunner(options(g, { connect: broken })).run(call(ctx({ signal: again.signal })));
+    await g.log.when((l) => l.prompts.length > 0);
+    again.abort();
+    await expect(failing).rejects.toThrow('could not end the agent');
+  });
+
   it('an agent that ends mid-turn fails the turn with its own words, and what it said is kept', async () => {
     const f = fake({
       prompt: async ({ sessionId, client }) => {
@@ -237,7 +311,7 @@ describe('an engine with an agent per harness (ADR-0043)', () => {
   const codex = AgentCommand.parse({
     command: 'codex-acp',
     args: ['-c', 'developer_instructions={role|json}', '-c', 'projects.{cwd|json}.trust_level="trusted"'],
-    env: { FLOWBENCH_AGENT: '{agent}' },
+    env: { AGENT_NAME: '{agent}', FLOWBENCH_AGENT: '{agent}', FLOWBENCH_RUN: 'declared' },
     options: { mode: 'auto' },
   });
   const modes = { id: 'mode', name: 'Approval Preset', category: 'mode', type: 'select' as const, currentValue: 'read-only', options: [{ value: 'read-only', name: 'Read Only' }, { value: 'auto', name: 'Default' }] };
@@ -250,7 +324,9 @@ describe('an engine with an agent per harness (ADR-0043)', () => {
   it('starts the agent of the step\'s harness, its role file\'s text filled in, and sets the session as configured and as the step asks', async () => {
     const f = fake({ options: [modes, models, effort] });
     const end = await acpRunner(options(f, { agents: { codex } })).run(call(ctx(), { cwd: role, harness: 'codex', model: 'gpt-5.5', effort: 'high' }));
-    expect(f.log.launches[0]).toMatchObject({ command: 'codex-acp', args: ['-c', `developer_instructions=${JSON.stringify('You write "notes".\nShort ones.\n')}`, '-c', `projects.${JSON.stringify(role)}.trust_level="trusted"`], env: { HOME: '/home/x', FLOWBENCH_AGENT: 'writer' } });
+    expect(f.log.launches[0]).toMatchObject({ command: 'codex-acp', args: ['-c', `developer_instructions=${JSON.stringify('You write "notes".\nShort ones.\n')}`, '-c', `projects.${JSON.stringify(role)}.trust_level="trusted"`], env: { HOME: '/home/x', AGENT_NAME: 'writer' } });
+    // no engine variable reaches the agent's process, whatever its command declares (QA P15-5, WEB19)
+    expect(Object.keys(f.log.launches[0]?.env ?? {}).filter((k) => k.startsWith('FLOWBENCH_'))).toEqual([]);
     expect(f.log.sets).toEqual([{ configId: 'mode', value: 'auto' }, { configId: 'model', value: 'gpt-5.5' }, { configId: 'reasoning', value: 'high' }]);
     expect(end.model).toBe('gpt-5.5');
   });
@@ -353,6 +429,15 @@ describe('the tool servers of a turn', () => {
     expect(() => serversFor({}, { agent: { toolServers: 'stdio' }, servers: [{ as: 'tracker', server: 'jira', def: pinned.jira }] }, sse, secrets, () => 't')).toThrow('takes only local servers');
   });
 
+  it("fills ${FLOWBENCH_REPOSITORY} with the run's repository, never a value of the machine's (ADR-0047 amendment 1)", () => {
+    const gh = { transport: 'stdio' as const, command: 'github-mcp-server', args: ['stdio', '--repository', '${FLOWBENCH_REPOSITORY}'], env: { GITHUB_PERSONAL_ACCESS_TOKEN: '${GITHUB_TOKEN}' } };
+    const given = [{ as: 'tracker', server: 'github', def: gh }];
+    const machine = (n: string) => (n === 'GITHUB_TOKEN' ? 't' : n === 'FLOWBENCH_REPOSITORY' ? 'machine/other' : undefined);
+    expect(serversFor({}, { servers: given, repository: 'acme/shop' }, init(true), secrets, machine)).toEqual([{ name: 'tracker', command: 'github-mcp-server', args: ['stdio', '--repository', 'acme/shop'], env: [{ name: 'GITHUB_PERSONAL_ACCESS_TOKEN', value: 't' }] }]);
+    // a run with no repository on a host gets no stand-in: the turn fails naming why
+    expect(() => serversFor({}, { servers: given }, init(true), secrets, machine)).toThrow('is limited to the run\'s repository, and this run has none on a host');
+  });
+
   it('takes what ACP promises: stdio plus what initialize announces; a configuration may declare less, never more (ADR-0047)', () => {
     expect(toolServersOf({ toolServers: 'none' }, { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true } } })).toBe('none');
     expect(toolServersOf({ toolServers: 'stdio' }, { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true } } })).toBe('stdio');
@@ -392,7 +477,14 @@ describe('the tool servers of a turn', () => {
   it('an agent inherits the engine\'s environment without the engine\'s own variables or the servers\' secret ones', () => {
     const defs = ServerDefs.parse({ gh: { type: 'http', url: 'https://gh.example/mcp', headers: { Authorization: 'Bearer ${GH_TOKEN}' } } });
     const machine = { PATH: '/bin', HOME: '/home/x', CLAUDE_CODE_OAUTH_TOKEN: 'agent-own', GH_TOKEN: 'ghp_x', FLOWBENCH_ENGINE_SERVERS: '{"gh":{"headers":{"Authorization":"Bearer literal"}}}', FLOWBENCH_ENGINE_TOKEN_FILE: '/k', flowbench_other: 'x', GONE: undefined };
-    expect(agentEnv(machine, envRefsOf(defs))).toEqual({ PATH: '/bin', HOME: '/home/x', CLAUDE_CODE_OAUTH_TOKEN: 'agent-own' });
+    expect(agentEnv(machine, envRefsOf(defs))).toEqual({ PATH: '/bin', HOME: '/home/x', CLAUDE_CODE_OAUTH_TOKEN: 'agent-own', GIT_TERMINAL_PROMPT: '0' });
+  });
+
+  it('a run\'s push credential is withheld from its agents: only git is given it (ADR-0048 amendment 5)', async () => {
+    const f = fake({ prompt: () => Promise.resolve('end_turn') });
+    const env = { HOME: '/home/x', GH_PUSH: 'ghp_push_value' };
+    await acpRunner(options(f, { env, setup: envSetup(agent, {}, env) })).run(call(ctx(), { withheld: ['GH_PUSH'] }));
+    expect(f.log.launches[0]?.env).toEqual({ HOME: '/home/x', GIT_TERMINAL_PROMPT: '0', WHO: 'writer' });
   });
 
   it('reads steering support from the agent\'s own words only', () => {
@@ -407,8 +499,8 @@ describe('one harness\'s agent checked now (ADR-0046)', () => {
 
   it('says what the agent said in initialize, and its own answer to auth/status, asked with no session and no prompt', async () => {
     const out = fake({ auth: 'unauthenticated', caps: { http: true } });
-    expect(await probeHarness(options(out), 'claude', agent, out.connect, '/data/sign-in')).toEqual({ harness: 'claude', command: 'my-agent', found: true, started: true, transports: { http: true, sse: false }, toolServers: 'http', authMethods: [], signIn: 'signed-out', signInBy: 'agent' });
-    expect(out.log.launches).toEqual([{ command: 'my-agent', args: ['--as', ''], cwd: '/data/sign-in', env: { HOME: '/home/x', WHO: '' } }]);
+    expect(await probeHarness(options(out), 'claude', agent, out.connect, '/data/sign-in')).toEqual({ harness: 'claude', command: 'my-agent', found: true, started: true, transports: { http: true, sse: false }, toolServers: 'http', authMethods: [], hooks: 'enforced', signIn: 'signed-out', signInBy: 'agent' });
+    expect(out.log.launches).toEqual([{ command: 'my-agent', args: ['--as', ''], cwd: '/data/sign-in', env: { HOME: '/home/x', GIT_TERMINAL_PROMPT: '0', WHO: '' } }]);
     expect(out.log.news).toEqual([]);
     expect(out.log.prompts).toEqual([]);
     expect(out.log.closed).toBe(1);
@@ -485,7 +577,10 @@ describe('one harness\'s agent checked now (ADR-0046)', () => {
   });
 
   it('is unknown, never signed out, when the agent cannot be asked: not installed, failing, gone, or late', async () => {
-    expect(await probe(fake({}), agent, { installed: () => Promise.resolve(false) })).toEqual({ harness: 'claude', command: 'my-agent', found: false, started: false, authMethods: [], signIn: 'unknown', signInBy: 'none', reason: '"my-agent" is not on this machine.' });
+    expect(await probe(fake({}), agent, { installed: () => Promise.resolve(false) })).toEqual({ harness: 'claude', command: 'my-agent', found: false, started: false, authMethods: [], hooks: 'enforced', signIn: 'unknown', signInBy: 'none', reason: '"my-agent" is not on this machine.' });
+    // whether its hooks run is a fact of the harness FlowBench proved, said even when it is not there (QA P15-5)
+    expect(await probe(fake({}), AgentCommand.parse({ ...agent, target: 'codex' }), { installed: () => Promise.resolve(false) })).toMatchObject({ hooks: 'none' });
+    expect(await probe(fake({}), AgentCommand.parse({ ...agent, target: 'gemini' }), { installed: () => Promise.resolve(false) })).not.toHaveProperty('hooks');
     expect(await probe(fake({ auth: 'fail' }))).toMatchObject({ found: true, started: false, signIn: 'unknown', reason: expect.stringContaining('it did not start') as string });
     const gone = fake({ auth: 'authenticated' });
     gone.exit(new Error('The agent stopped (exit 1).'));
@@ -493,6 +588,18 @@ describe('one harness\'s agent checked now (ADR-0046)', () => {
     const late = fake({ auth: 'hang' });
     expect(await probe(late, agent, {}, undefined, 10)).toMatchObject({ signIn: 'unknown', reason: expect.stringContaining('did not answer within') as string });
     expect(late.log.closed).toBe(1);
+    // the engine stopping ends a check at once, its agent with it, however long its deadline
+    const stopping = new AbortController();
+    const hung = fake({ auth: 'hang' });
+    const checking = probeHarness(options(hung), 'claude', agent, hung.connect, '/d', 3_600_000, undefined, stopping.signal);
+    await vi.waitFor(() => { expect(hung.log.launches).toHaveLength(1); });
+    stopping.abort();
+    expect(await checking).toMatchObject({ started: false, signIn: 'unknown', reason: 'it did not start: the engine is stopping' });
+    expect(hung.log.closed).toBe(1);
+    // already stopping: no agent is started at all
+    const never = fake({ auth: 'authenticated' });
+    expect(await probeHarness(options(never), 'claude', agent, never.connect, '/d', undefined, undefined, stopping.signal)).toMatchObject({ started: false, reason: 'it did not start: the engine is stopping' });
+    expect(never.log.closed).toBe(0);
     const cannot: ReturnType<typeof fake>['connect'] = () => {
       throw new Error('spawn my-agent ENOENT');
     };
@@ -505,6 +612,11 @@ describe('one harness\'s agent checked now (ADR-0046)', () => {
     expect(await execExit({ command: process.execPath, ...l, args: ['-e', 'process.exit(3)'] }, 10_000)).toBe(3);
     expect(await execExit({ command: join(tmpdir(), 'no-such-program'), ...l }, 10_000)).toBeUndefined();
     expect(await execExit({ command: process.execPath, ...l, args: ['-e', 'setTimeout(() => {}, 60000)'] }, 50)).toBeUndefined();
+    // a stop ends it before its deadline
+    const stop = new AbortController();
+    const running = execExit({ command: process.execPath, ...l, args: ['-e', 'setTimeout(() => {}, 60000)'] }, 3_600_000, stop.signal);
+    stop.abort();
+    expect(await running).toBeUndefined();
   });
 
   it('a turn whose agent asks for a sign-in is signed in with a key it reads, once, and the run\'s log says so (AC21)', async () => {
@@ -523,6 +635,32 @@ describe('one harness\'s agent checked now (ADR-0046)', () => {
     await expect(acpRunner(options(none)).run(call(ctx()))).rejects.toThrow('Set OPENAI_API_KEY for the engine (.env, or a secret in Settings › Runs), or sign in with "Login with ChatGPT" (docs/docker.md, "Sign in"), then Retry.');
   });
 
+  it('a step whose tool server cannot serve stops before its turn, naming it; one that can is given it (P7-3)', async () => {
+    const asked: unknown[] = [];
+    const f = fake({ caps: { http: true } });
+    const run = (state: 'reachable' | 'needs-sign-in') => acpRunner(options(f, { toolCheck: (spec) => (asked.push(spec), Promise.resolve({ state, ...(state === 'reachable' ? { tools: 1 } : { reason: 'it answers HTTP 401' }), at: 0 })) })).run(call(ctx(), { bindings: [{ capability: 'tracker', servers: ['web'] }] }));
+    await expect(run('needs-sign-in')).rejects.toThrow('The tool server "tracker" isn\'t usable: it needs a sign-in (it answers HTTP 401). Sign in to it, or set its token, in Settings › Runs, then Retry.');
+    expect(f.log.news).toEqual([]);
+    // the server checked is the one the agent would be given, values filled
+    expect(asked).toEqual([{ type: 'http', name: 'tracker', url: 'https://tools.example/mcp', headers: [{ name: 'authorization', value: 'Bearer s3cr3t' }] }]);
+    await expect(run('reachable')).resolves.toMatchObject({ stopReason: 'end_turn' });
+    expect(f.log.news).toHaveLength(1);
+  });
+
+  it('a server is checked and given as signed in: the engine\'s token for its address, never one the check has not seen (ADR-0057)', async () => {
+    const asked: unknown[] = [];
+    const f = fake({ caps: { http: true } });
+    const signedIn = (spec: McpServer): Promise<McpServer> => Promise.resolve('type' in spec && spec.type === 'http' ? { ...spec, headers: [...spec.headers, { name: 'x-signed-in', value: 'yes' }] } : spec);
+    const run = (state: 'reachable' | 'needs-sign-in') => acpRunner(options(f, { signedIn, toolCheck: (spec) => (asked.push(spec), Promise.resolve({ state, ...(state === 'reachable' ? { tools: 1 } : { reason: 'it answers HTTP 401' }), at: 0 })) })).run(call(ctx(), { bindings: [{ capability: 'tracker', servers: ['web'] }] }));
+    // a sign-in that lapsed (or never finished) is a refused check: the step stops before its turn
+    await expect(run('needs-sign-in')).rejects.toThrow(/needs a sign-in/u);
+    expect(f.log.news).toEqual([]);
+    await expect(run('reachable')).resolves.toMatchObject({ stopReason: 'end_turn' });
+    const given = { type: 'http', name: 'tracker', url: 'https://tools.example/mcp', headers: [{ name: 'authorization', value: 'Bearer s3cr3t' }, { name: 'x-signed-in', value: 'yes' }] };
+    expect(asked).toEqual([given, given]);
+    expect(JSON.stringify(f.log.news)).toContain('x-signed-in');
+  });
+
   it('a turn the agent refuses for want of a sign-in says so, and where to give it', async () => {
     const f = fake({
       prompt: () => {
@@ -537,9 +675,10 @@ describe('one harness\'s agent checked now (ADR-0046)', () => {
   });
 
   it('names a machine\'s own servers as facts, without a value, and reads an environment as a setup', () => {
-    expect(serverFacts({ jira: { type: 'http', url: 'https://j/mcp', headers: { Authorization: 'Bearer ${JIRA_TOKEN}' } }, gh: { type: 'stdio', command: 'gh-mcp', args: [], env: { GH_TOKEN: '${GH_TOKEN}', GH_HOST: 'github.com' } } })).toEqual([
-      { name: 'jira', transport: 'http', secrets: ['JIRA_TOKEN'] },
-      { name: 'gh', transport: 'stdio', secrets: ['GH_TOKEN'], program: 'gh-mcp' },
+    // the address with no sign-in or query, and the names of variables and headers (P13-2)
+    expect(serverFacts({ jira: { type: 'http', url: 'https://me:pw@j/mcp?key=v#x', headers: { Authorization: 'Bearer ${JIRA_TOKEN}' } }, gh: { type: 'stdio', command: 'gh-mcp', args: ['--token', 'v'], env: { GH_TOKEN: '${GH_TOKEN}', GH_HOST: 'github.com' } } })).toEqual([
+      { name: 'jira', transport: 'http', secrets: ['JIRA_TOKEN'], url: 'https://j/mcp', keys: ['Authorization'] },
+      { name: 'gh', transport: 'stdio', secrets: ['GH_TOKEN'], program: 'gh-mcp', keys: ['GH_TOKEN', 'GH_HOST'] },
     ]);
     const s = envSetup({ command: 'a', args: [], env: {} }, {}, { SET: 'x', EMPTY: '' });
     expect([...s.agents().keys()]).toEqual(['claude']);

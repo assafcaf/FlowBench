@@ -231,6 +231,7 @@ export const AgentStepSchema = z.strictObject({
   rules: z.array(slug()).exactOptional(),
   skills: z.array(slug()).exactOptional(),
   needs: z.array(z.union([slug(), z.strictObject({ capability: slug(), optional: z.boolean().exactOptional() })])).exactOptional(),
+  session: z.enum(['fresh', 'keep']).exactOptional(),
 }) satisfies z.ZodType<AgentStep>;
 
 export const ScriptStepSchema = z.strictObject({

@@ -1,7 +1,7 @@
 /**
- * The node link's transport, Fleet's side (FLOW-6, ADR-0059): a `ws` WebSocket on Fleet's own port,
+ * The node link's transport, Fleet's side (FLOW-6, ADR-0066): a `ws` WebSocket on Fleet's own port,
  * reached by an HTTP upgrade. Every upgrade is answered here, in the door's order (`http.ts`'s
- * header comment, FL5 as amended by ADR-0059):
+ * header comment, FL5 as amended by ADR-0066):
  *
  * 1. the path is `NODE_LINK_PATH`, the second open entry point: the upgrade must name
  *    `node-link/2.x` in `CONTRACT_HEADER` (400 `incompatible` otherwise, naming `node-link/2.0`);

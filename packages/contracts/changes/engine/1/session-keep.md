@@ -1,0 +1,1 @@
+ADR-0063 (FLOW-65): an agent plan step may say `session: "keep"`, and a `turn` effect may carry `keep: true`: it continues `session` for a try a loop sent back, and a worker that cannot continue it fails the turn (its step halts with Retry), never starting a new session in its place. A turn without it, and a plan without `session`, run as before.

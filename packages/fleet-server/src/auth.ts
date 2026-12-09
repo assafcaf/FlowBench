@@ -1,5 +1,5 @@
 /**
- * Fleet's two clients (ADR-0057): the Gateway and the engine, each with its own service token.
+ * Fleet's two clients (ADR-0064): the Gateway and the engine, each with its own service token.
  * Only the tokens' digests are kept, and a request's bearer is compared with both in constant
  * time, so neither a token's value nor its length leaks, nor which one it nearly matched.
  */

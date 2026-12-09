@@ -11,7 +11,7 @@ import { openCompiler } from '@flowbench/compiler';
 import { fail, ok, type RequestEnvelope, type Result, type RunPlanContract, type WorkflowDocument } from '@flowbench/contracts';
 import { KIT } from '@flowbench/kit';
 import { describe, expect, it } from 'vitest';
-import { overlay, type CompilerPort, type RunnableVersion } from '../src/index.js';
+import { installBranch, overlay, type CompilerPort, type RunnableVersion } from '../src/index.js';
 import { TableRegistry, V1, clone, folderOf, newKey, world, type World } from './support.js';
 
 const git = (cwd: string, ...args: string[]): string => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8' }).trim();
@@ -26,11 +26,15 @@ const compiler: CompilerPort = { handle: (r) => real.handle(r) };
 const mini = JSON.parse(readFileSync(fileURLToPath(new URL('../../../examples/dogfood/mini.workflow.json', import.meta.url)), 'utf8')) as WorkflowDocument & { harness: { name: string } };
 const other = { ...mini, harness: { ...mini.harness, name: 'other-mini' } } as WorkflowDocument;
 
-/** A version as the Registry publishes it: compiled by the same Compiler. */
+/** Each published version's build, by its pin, as the Registry keeps it (ADR-0058). */
+const builds = new Map<string, unknown>();
+
+/** A version as the Registry publishes it: compiled by the same Compiler, its build kept. */
 function published(project: string, doc: WorkflowDocument): RunnableVersion {
   const r = real.handle({ id: `c-${project}`, type: 'plan.compile', v: 1, at: AT, by: { client: 'test' }, body: { doc } });
   if (!r.ok) throw new Error(r.error.message);
-  const c = r.value as { runnable: true; source: string; harness: string; root: string; plan: RunPlanContract };
+  const c = r.value as { runnable: true; source: string; harness: string; root: string; plan: RunPlanContract; build: unknown };
+  builds.set(c.harness, c.build);
   return { project, version: 1, hash: c.source, harness: c.harness, root: c.root, plan: c.plan };
 }
 
@@ -40,8 +44,12 @@ function registryOf(docs: Record<string, WorkflowDocument>, extra: RunnableVersi
   reg.answer = (r: RequestEnvelope): Result<unknown> => {
     const b = r.body as { project: string; version: number };
     const doc = docs[b.project];
-    if (r.type !== 'version.get' || doc === undefined) return fail('not_found', `No version ${String(b.version)} of ${b.project}.`);
     const v = reg.table.find((x) => x.project === b.project);
+    if (r.type === 'version.build' && v !== undefined) {
+      const build = builds.get(v.harness);
+      return build === undefined ? fail('not_found', `No build of ${b.project}.`) : ok({ project: b.project, version: b.version, harness: v.harness, build });
+    }
+    if (r.type !== 'version.get' || doc === undefined) return fail('not_found', `No version ${String(b.version)} of ${b.project}.`);
     return ok({ project: b.project, version: b.version, hash: v?.hash ?? `sha256:${'2'.repeat(64)}`, note: '', publishedAt: AT, by: 'assaf', runnable: true, compiler: 'test', doc, problems: [] });
   };
   return reg;
@@ -97,6 +105,26 @@ describe('the dress of a run (ADR-0056, GW19)', () => {
       expect(look(repo.dir)).toEqual(before);
       expect(readFileSync(join(repo.dir, 'mine.txt'), 'utf8')).toBe('not committed\n');
 
+    } finally {
+      await w.close();
+    }
+  });
+
+  it('a version published with a tool server an agent uses passes the Check with its bindings and settings: one pinned hash (QA P13-5)', async () => {
+    const tracked = structuredClone(mini) as WorkflowDocument & { library: { agents: Array<{ plugins?: string[] }>; plugins?: unknown[] } };
+    tracked.library.plugins = [{ name: 'mock-tracker', description: 'A tracker for tests', provides: ['tracker'], servers: [{ name: 'tracker', transport: 'stdio', command: 'node', args: ['tracker.mjs'] }] }];
+    (tracked.library.agents[0] ?? { plugins: [] }).plugins = ['mock-tracker'];
+    const repo = clone();
+    const w = await world({ repo, compiler, registry: registryOf({ p1: tracked }) });
+    try {
+      const s = await w.signIn('assaf');
+      const body = { project: 'p1', version: 1, repo: 'demo', at: 'main', bindings: [{ capability: 'tracker', servers: ['tracker'] }], dress: { set: { test_command: 'npm run gate' } } };
+      const pre = await w.call('/v1/runs/preflight', { method: 'POST', session: s, body });
+      expect(pre.status, JSON.stringify(pre.body)).toBe(200);
+      const p = pre.body as Preflight;
+      expect(p.problems.filter((x) => x.includes('pinned'))).toEqual([]);
+      expect(p.dress?.harness.name).toBe('mini');
+      expect(p.dress?.files.map((f) => f.path).filter((x) => x.endsWith('.mcp.json'))).toEqual([]);
     } finally {
       await w.close();
     }
@@ -209,7 +237,7 @@ describe('the dress of a run (ADR-0056, GW19)', () => {
     }
   });
 
-  it('says what stops a start: a workflow that cannot start alone, a branch the repository lacks, a document that no longer compiles, a Compiler that fails or breaks its contract', async () => {
+  it('says what stops a start: a workflow that cannot start alone, a branch the repository lacks, a version with no build kept, a Compiler that fails, will not build it or breaks its contract', async () => {
     const broken = { ...mini, workflows: [] } as unknown as WorkflowDocument;
     let port: CompilerPort = compiler;
     const w = await world({ compiler: { handle: (r) => port.handle(r) }, registry: registryOf({ p1: mini, p3: broken }, [{ ...V1, project: 'p3' }]) });
@@ -220,11 +248,16 @@ describe('the dress of a run (ADR-0056, GW19)', () => {
       const lacking = (await pre({ at: 'no-such-branch' })).body as Preflight;
       expect(lacking.ok).toBe(false);
       expect(lacking.problems.join(' ')).toContain('no-such-branch');
-      const notCompiled = (await pre({ project: 'p3' })).body as Preflight;
+      // ADR-0058: a run dresses the version's build, never its document compiled again; with no build kept, it does not start
+      const noBuild = (await pre({ project: 'p3' })).body as Preflight;
+      expect(noBuild.ok).toBe(false);
+      expect(noBuild.problems.join(' ')).toContain('No build of p3');
+      const started = await w.call('/v1/runs', { method: 'POST', session: s, key: newKey(), body: { project: 'p3', version: 1, place: { repo: 'demo', base: w.base, branch: 'flowbench/p3' } } });
+      expect(started.status).toBe(404);
+      port = { handle: () => ok({ runnable: false, compiler: 'test', problems: [{ rule: 'F1', level: 'error', message: 'Block Plan has no agent.' }] }) };
+      const notCompiled = (await pre({})).body as Preflight;
       expect(notCompiled.ok).toBe(false);
       expect(notCompiled.problems.join(' ')).toContain('does not compile with this Compiler');
-      const started = await w.call('/v1/runs', { method: 'POST', session: s, key: newKey(), body: { project: 'p3', version: 1, place: { repo: 'demo', base: w.base, branch: 'flowbench/p3' } } });
-      expect(started.status).toBe(422);
       port = { handle: () => fail('unavailable', 'The Compiler is down.') };
       expect(await pre({})).toMatchObject({ status: 503, body: { message: 'The Compiler is down.' } });
       port = { handle: () => ok({ nonsense: true }) };
@@ -252,6 +285,82 @@ describe('the dress of a run (ADR-0056, GW19)', () => {
   });
 });
 
+describe('Install harness (GW20)', () => {
+  const ME = { name: 'Dana', email: 'dana@example.invalid' };
+
+  it('installs the installable harness as one commit on its own branch; again is nothing; the person’s repository moves no other ref', async () => {
+    const repo = clone();
+    writeFileSync(join(repo.dir, 'mine.txt'), 'not committed\n');
+    const w = await world({ hold: true, repo, compiler, registry: registryOf({ p1: mini }) });
+    try {
+      const s = await w.signIn('assaf');
+      const before = look(repo.dir);
+      const branch = installBranch('p1', mini.root, 1);
+      const a = await w.call('/v1/installs', { method: 'POST', session: s, body: { project: 'p1', version: 1, repo: 'demo', at: 'main', author: ME } });
+      expect(a.status, JSON.stringify(a.body)).toBe(200);
+      expect(a.body).toMatchObject({ ok: true, branch, made: true, conflicts: [], blockers: [] });
+      const commit = (a.body as { commit: string }).commit;
+      expect(git(repo.dir, 'rev-parse', branch)).toBe(commit);
+      expect(git(repo.dir, 'log', '-1', '--format=%an|%cn|%P', branch)).toBe(`Dana|FlowBench|${repo.base}`);
+      // the installable form, not the pin's
+      const pin = published('p1', mini).harness;
+      expect(`sha256:${(a.body as { harness: { hash: string } }).harness.hash}`).not.toBe(pin);
+      expect(look(repo.dir)).toEqual(before);
+
+      const again = await w.call('/v1/installs', { method: 'POST', session: s, body: { project: 'p1', version: 1, repo: 'demo', at: 'main', author: ME } });
+      expect(again.body).toMatchObject({ ok: true, branch, commit, made: false });
+      expect((await w.call('/v1/installs', { method: 'GET', session: s })).status).toBe(405);
+      expect((await w.call('/v1/installs', { method: 'POST', session: s, body: { project: 'p1' } })).status).toBe(400);
+    } finally {
+      await w.close();
+    }
+  });
+
+  it('a file of the person’s in the harness’s place stops it, naming it, and nothing is written', async () => {
+    const repo = clone();
+    const w = await world({ hold: true, repo, compiler, registry: registryOf({ p1: mini }) });
+    try {
+      const s = await w.signIn('assaf');
+      const first = (await w.call('/v1/runs/preflight', { method: 'POST', session: s, body: { project: 'p1', version: 1, repo: 'demo', at: 'main' } })).body as Preflight;
+      const owned = first.dress?.files.find((f) => f.action === 'create' && !f.path.startsWith('.flowbench/'))?.path ?? '';
+      mkdirSync(dirname(join(repo.dir, owned)), { recursive: true });
+      writeFileSync(join(repo.dir, owned), 'theirs\n');
+      git(repo.dir, 'add', owned);
+      git(repo.dir, 'commit', '-qm', 'theirs');
+      const a = await w.call('/v1/installs', { method: 'POST', session: s, body: { project: 'p1', version: 1, repo: 'demo', at: 'main', author: ME } });
+      expect(a.body).toMatchObject({ ok: false, conflicts: [{ path: owned }] });
+      expect((a.body as { commit?: string }).commit).toBeUndefined();
+      expect(git(repo.dir, 'branch', '--list', 'flowbench/*')).toBe('');
+    } finally {
+      await w.close();
+    }
+  });
+
+  it('says what stops it: no Compiler, a version that is not published, a repository the engine does not have', async () => {
+    const none = await world({ hold: true });
+    try {
+      const s = await none.signIn('assaf');
+      expect((await none.call('/v1/installs', { method: 'POST', session: s, body: { project: 'p1', version: 1, repo: 'demo', at: 'main' } })).body).toMatchObject({ code: 'unavailable', message: expect.stringContaining('no Compiler') as string });
+    } finally {
+      await none.close();
+    }
+    const repo = clone();
+    const w = await world({ hold: true, repo, compiler, registry: registryOf({ p1: mini }) });
+    try {
+      const s = await w.signIn('assaf');
+      expect((await w.call('/v1/installs', { method: 'POST', session: s, body: { project: 'p9', version: 1, repo: 'demo', at: 'main' } })).status).toBeGreaterThanOrEqual(400);
+      expect((await w.call('/v1/installs', { method: 'POST', session: s, body: { project: 'p1', version: 1, repo: 'elsewhere', at: 'main' } })).status).toBeGreaterThanOrEqual(400);
+    } finally {
+      await w.close();
+    }
+  });
+
+  it('names the branch by ids, one git-safe segment each', () => {
+    expect(installBranch('p1', 'mini', 3)).toBe('flowbench/install-p1-mini-v3');
+    expect(installBranch('my proj', 'a/b', 2)).toBe('flowbench/install-my-proj-a-b-v2');
+  });
+});
+
 describe('overlay: the repository as an undress leaves it, in memory', () => {
   it('writes, removes files and folders from files, locks and base copies', () => {
     const snap = {
@@ -271,5 +380,66 @@ describe('overlay: the repository as an undress leaves it, in memory', () => {
     expect(after.locks).toEqual([{ path: '.flowbench/lock.json', text: 'new' }]);
     expect(after.base).toEqual([{ dir: '.flowbench/base/', path: 'd/q.md', text: 'q' }]);
     expect(overlay(snap as never, [{ op: 'remove', path: '.flowbench/lock.json' }, { op: 'removeTree', path: '.flowbench/base' }])).toMatchObject({ locks: [], base: [] });
+  });
+});
+
+describe("what a run's agents act as, before it starts (ADR-0047 amendment 1)", () => {
+  /** The version with its agent steps given a server limited to the run's repository. */
+  function scoped(): RunnableVersion {
+    const v = published('p4', mini);
+    const github = { transport: 'stdio' as const, command: 'github-mcp-server', args: ['stdio', '--repository', '${FLOWBENCH_REPOSITORY}'], env: { GITHUB_PERSONAL_ACCESS_TOKEN: '${GITHUB_TOKEN}' } };
+    const give = (x: unknown): unknown => {
+      if (Array.isArray(x)) return x.map(give);
+      if (typeof x !== 'object' || x === null) return x;
+      const o = Object.fromEntries(Object.entries(x).map(([k, val]) => [k, give(val)]));
+      return o['kind'] === 'agent' ? { ...o, servers: ['github'] } : o;
+    };
+    const plan = { ...(give(v.plan) as RunPlanContract), servers: { github } };
+    return { ...v, plan };
+  }
+
+  it("preflight passes on every credential the engine read and the run's repository", async () => {
+    const repo = clone();
+    git(repo.dir, 'remote', 'add', 'origin', 'https://github.com/acme/shop.git');
+    const w = await world({ hold: true, repo, compiler, registry: registryOf({ p4: mini }, [scoped()]) });
+    try {
+      const s = await w.signIn('assaf');
+      const pre = await w.call('/v1/runs/preflight', { method: 'POST', session: s, body: { project: 'p4', version: 1, repo: 'demo', at: 'main' } });
+      expect(pre.status, JSON.stringify(pre.body)).toBe(200);
+      expect(pre.body).toMatchObject({ repository: 'acme/shop', credentials: [{ server: 'github', secrets: [{ name: 'GITHUB_TOKEN' }], limitedTo: 'acme/shop' }] });
+      // ADR-0048 amendment 5: where the run can push, as the engine read it
+      expect(pre.body).toMatchObject({ push: { origin: 'https://github.com/acme/shop.git', host: 'https://github.com' } });
+    } finally {
+      await w.close();
+    }
+  });
+
+  it('a start carries the push grant by name to the engine, which judges it (ADR-0048 amendment 5)', async () => {
+    const repo = clone();
+    git(repo.dir, 'remote', 'add', 'origin', 'https://github.com/acme/shop.git');
+    const w = await world({ hold: true, repo, compiler, registry: registryOf({ p1: mini }) });
+    try {
+      const s = await w.signIn('assaf');
+      const r = await w.call('/v1/runs', { method: 'POST', session: s, key: newKey(), body: { project: 'p1', version: 1, place: { repo: 'demo', base: repo.base, branch: 'flowbench/push' }, inputs: { request: 'tea' }, push: { secret: 'NO_SUCH_TOKEN' } } });
+      expect(r.body).toMatchObject({ code: 'refused', message: expect.stringContaining('This machine has no value for NO_SUCH_TOKEN') as string });
+      const bad = await w.call('/v1/runs', { method: 'POST', session: s, key: newKey(), body: { project: 'p1', version: 1, place: { repo: 'demo', base: repo.base, branch: 'flowbench/push' }, push: { secret: 'not a name' } } });
+      expect(bad.status).toBe(400);
+    } finally {
+      await w.close();
+    }
+  });
+
+  it('preflight gives back the plugin picked for each need and each setting given at the project\'s last start on that repository (P17-1)', async () => {
+    const repo = clone();
+    const w = await world({ hold: true, repo, compiler, registry: registryOf({ p4: mini }, [published('p4', mini)]), picks: [{ project: 'p4', repo: 'demo', picks: [{ capability: 'tracker', plugin: 'atlassian' }], values: [{ name: 'test_command', value: 'npm run gate' }] }, { project: 'p9', repo: 'demo', picks: [{ capability: 'tracker', plugin: 'linear' }] }] });
+    try {
+      const s = await w.signIn('assaf');
+      const pre = await w.call('/v1/runs/preflight', { method: 'POST', session: s, body: { project: 'p4', version: 1, repo: 'demo', at: 'main' } });
+      expect(pre.status, JSON.stringify(pre.body)).toBe(200);
+      expect((pre.body as { picks?: unknown }).picks).toEqual([{ capability: 'tracker', plugin: 'atlassian' }]);
+      expect((pre.body as { values?: unknown }).values).toEqual([{ name: 'test_command', value: 'npm run gate' }]);
+    } finally {
+      await w.close();
+    }
   });
 });

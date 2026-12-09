@@ -1,5 +1,5 @@
 /**
- * Entry point: `npm run check:standard [architecture|contracts|decisions|stack|overlays]` (see main.ts). The repository
+ * Entry point: `npm run check:standard [architecture|contracts|decisions|deployment|stack|overlays|reasons]` (see main.ts). The repository
  * root is found from this file's place, never from the caller's working directory. This file only
  * wires the process to `main`, so it is the one file of the package left out of coverage.
  */

@@ -2,16 +2,16 @@
  * ADR-0035: a step reaches its run as the harness contract writes it. In a run folder the engine
  * owns (ADR-0022), a script gets its arguments exactly as the plan gives them, `.work/runs/<run>/…`
  * names the run's own files from the run checkout and every worktree, and the harness's
- * `.flowbench/bin/fb.sh` reaches the run kit (config, default-branch, path, put).
+ * `.flowbench/bin/fb.sh` reaches the run kit (config, default-branch, base, path, put).
  */
 import { RUN_LAYOUT } from '@flowbench/contracts';
 import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { WorkerCtx } from '@flowbench/engine';
 import { describe, expect, it } from 'vitest';
-import { RUN_KIT_PATH, RUN_KIT_SH, Workspace, makeRunPlace, readDirsOf, nodeWorkers, runFolder, runScript, runTurn, scriptEnv, type RunPlace, type TurnCall } from '../src/index.js';
+import { RUN_KIT_PATH, RUN_KIT_SH, Workspace, makeRunPlace, readDirsOf, nodeWorkers, runFolder, runScript, runTurn, scriptEnv, workflowEnv, type RunPlace, type TurnCall } from '../src/index.js';
 import { BASH, TOOLS, dress, present, sh, tmp } from './support.js';
 
 /** The entry point every dressed harness holds (packages/kit), which hands its calls to the run kit. */
@@ -19,7 +19,7 @@ const ENTRY = readFileSync(fileURLToPath(new URL('../../kit/files/payload/flowbe
 const KIT = readFileSync(RUN_KIT_SH, 'utf8');
 const never = new AbortController().signal;
 const env = scriptEnv(process.env);
-/** A path as the kit gives it to bash: `/` separators on Windows too (FLOWBENCH_ROOT). */
+/** A path as the kit gives it: `/` separators on Windows too. */
 const bashPath = (p: string): string => p.replaceAll('\\', '/');
 
 /**
@@ -38,6 +38,9 @@ const BUILD = [
   '',
 ].join('\n');
 
+/** A repository's own test that reads FlowBench's names, as FlowBench's own tests do (QA P15-5). */
+const PROBE = ['if [ -n "${FLOWBENCH_RUN:-}" ]; then echo "inside $FLOWBENCH_RUN"; else echo outside; fi', 'env | grep -c "^FLOWBENCH_" || true', ''].join('\n');
+
 /** The shipped reference workflow's merge script (tests/scenarios/workflows/ship-v2.json), as a repo runs it. */
 const MERGE = ((JSON.parse(readFileSync(fileURLToPath(new URL('../../../tests/scenarios/workflows/ship-v2.json', import.meta.url)), 'utf8')) as { library: { scripts: Array<{ name: string; body: string }> } }).library.scripts.find((s) => s.name === 'merge-to-main')?.body ?? '');
 
@@ -47,7 +50,7 @@ function clone(): { dir: string; base: string } {
   sh(dir, 'init', '-q', '-b', 'main');
   sh(dir, 'config', 'user.email', 't@t');
   sh(dir, 'config', 'user.name', 't');
-  dress(dir, { build: { file: '.flowbench/scripts/build.sh', body: BUILD }, merge: { file: '.flowbench/scripts/merge.sh', body: MERGE } });
+  dress(dir, { build: { file: '.flowbench/scripts/build.sh', body: BUILD }, merge: { file: '.flowbench/scripts/merge.sh', body: MERGE }, probe: { file: '.flowbench/scripts/probe.sh', body: PROBE } });
   mkdirSync(join(dir, '.flowbench', 'bin'), { recursive: true });
   writeFileSync(join(dir, '.flowbench', 'bin', 'fb.sh'), ENTRY);
   writeFileSync(join(dir, '.flowbench', 'config.env'), 'test_command=npm test\n# a comment\nquoted="a b"\n');
@@ -78,9 +81,10 @@ async function run(from?: (c: { dir: string; base: string }) => { base: string; 
 }
 
 /** The harness's own fb.sh, called as a step calls it, from `cwd`. */
-function fb(ws: Workspace, cwd: string, args: string[], input = ''): { code: number; out: string; err: string } {
+function fb(_ws: Workspace, cwd: string, args: string[], input = ''): { code: number; out: string; err: string } {
   try {
-    const out = execFileSync(BASH, ['.flowbench/bin/fb.sh', ...args], { cwd, input, encoding: 'utf8', env: { ...env, ...ws.kitEnv }, stdio: ['pipe', 'pipe', 'pipe'] });
+    // what a step's process has: no engine variable (QA P15-5); the kit finds its run by where it sits
+    const out = execFileSync(BASH, ['.flowbench/bin/fb.sh', ...args], { cwd, input, encoding: 'utf8', env, stdio: ['pipe', 'pipe', 'pipe'] });
     return { code: 0, out, err: '' };
   } catch (e) {
     const x = e as { status: number | null; stdout: string; stderr: string };
@@ -119,7 +123,7 @@ describe('the run kit (ADR-0035)', () => {
   it('is in the run checkout, with the run facts in run.env and the link to the run files', async () => {
     const { c, place } = await run();
     expect(readFileSync(join(place.checkout, ...RUN_KIT_PATH.split('/')), 'utf8')).toBe(KIT);
-    expect(readFileSync(join(place.files, 'run.env'), 'utf8')).toBe(`run=run-1\nrepo=shop\nbranch=flowbench/run-1\nbase=${c.base}\nbase_commit=${c.base}\n`);
+    expect(readFileSync(join(place.files, 'run.env'), 'utf8')).toBe(`run=run-1\nrepo=shop\nbranch=flowbench/run-1\nbase=${c.base}\nbase_commit=${c.base}\nbase_branch=\n`);
     // the run's files are that folder of the checkout itself (W1); worktrees link to it
     expect(lstatSync(join(place.checkout, '.work', 'runs', 'run-1')).isDirectory()).toBe(true);
     expect(place.files).toBe(join(place.checkout, '.work', 'runs', 'run-1'));
@@ -132,7 +136,52 @@ describe('the run kit (ADR-0035)', () => {
 
   it('names the branch the run started from as base (fb-sh contract), and the commit it is pinned to as base_commit', async () => {
     const { c, place } = await run((x) => ({ base: x.base, baseRef: 'main' }));
-    expect(readFileSync(join(place.files, 'run.env'), 'utf8')).toBe(`run=run-1\nrepo=shop\nbranch=flowbench/run-1\nbase=main\nbase_commit=${c.base}\n`);
+    expect(readFileSync(join(place.files, 'run.env'), 'utf8')).toBe(`run=run-1\nrepo=shop\nbranch=flowbench/run-1\nbase=main\nbase_commit=${c.base}\nbase_branch=main\n`);
+  });
+
+  it('fb.sh base prints the commit each run started from, and base --branch its branch or nothing (ADR-0059, P17-4)', async () => {
+    // a fresh run, from main's head
+    const fresh = await run((x) => ({ base: x.base, baseRef: 'main' }));
+    expect(fb(fresh.ws, fresh.place.checkout, ['base'])).toEqual({ code: 0, out: `${fresh.c.base}\n`, err: '' });
+    expect(fb(fresh.ws, fresh.place.checkout, ['base', '--branch'])).toEqual({ code: 0, out: 'main\n', err: '' });
+    // a run started from a commit (Start from a past run's work): the commit, and no branch
+    const atCommit = await run((x) => {
+      writeFileSync(join(x.dir, 'later.md'), 'later\n');
+      sh(x.dir, 'add', 'later.md');
+      sh(x.dir, 'commit', '-qm', 'later');
+      return { base: sh(x.dir, 'rev-parse', 'HEAD').trim() };
+    });
+    const later = sh(atCommit.c.dir, 'rev-parse', 'HEAD').trim();
+    expect(later).not.toBe(atCommit.c.base);
+    expect(fb(atCommit.ws, atCommit.place.checkout, ['base'])).toEqual({ code: 0, out: `${later}\n`, err: '' });
+    expect(fb(atCommit.ws, atCommit.place.checkout, ['base', '--branch'])).toEqual({ code: 0, out: '\n', err: '' });
+    // a continued run starts from the old run's last commit, never its base: that commit, no branch
+    const cont = await run((x) => {
+      sh(x.dir, 'checkout', '-qb', 'flowbench/run-0');
+      writeFileSync(join(x.dir, 'work.md'), 'old run\n');
+      sh(x.dir, 'add', 'work.md');
+      sh(x.dir, 'commit', '-qm', 'old run');
+      const head = sh(x.dir, 'rev-parse', 'HEAD').trim();
+      sh(x.dir, 'checkout', '-q', 'main');
+      return { base: head };
+    });
+    const oldHead = sh(cont.c.dir, 'rev-parse', 'flowbench/run-0').trim();
+    expect(fb(cont.ws, cont.place.checkout, ['base'])).toEqual({ code: 0, out: `${oldHead}\n`, err: '' });
+    expect(fb(cont.ws, cont.place.checkout, ['base', '--branch'])).toEqual({ code: 0, out: '\n', err: '' });
+    // from a worktree of the run too
+    const wt = await fresh.ws.perform({ kind: 'worktree', inst: 'main:w', attempt: 1 });
+    expect(fb(fresh.ws, wt.kind === 'worktree' ? wt.dir : '', ['base']).out).toBe(`${fresh.c.base}\n`);
+  });
+
+  it('fb.sh base fails loudly when the run names no start, and takes no other argument', async () => {
+    const { ws, place } = await run();
+    expect(fb(ws, place.checkout, ['base', '--commit'])).toMatchObject({ code: 2, err: expect.stringContaining('usage: fb.sh base [--branch]') as string });
+    // a run.env from before base_branch, or with no base_commit: an error that says so, never a guess
+    writeFileSync(join(place.files, 'run.env'), 'run=run-1\nrepo=shop\nbranch=flowbench/run-1\nbase=main\n');
+    expect(fb(ws, place.checkout, ['base'])).toMatchObject({ code: 2, err: expect.stringContaining('names no base_commit') as string });
+    expect(fb(ws, place.checkout, ['base', '--branch'])).toMatchObject({ code: 2, err: expect.stringContaining('names no base_branch') as string });
+    writeFileSync(join(place.files, 'run.env'), 'run=run-1\nbase_commit=\nbase_branch=\n');
+    expect(fb(ws, place.checkout, ['base'])).toMatchObject({ code: 2, err: expect.stringContaining('names no base_commit') as string });
   });
 
   it("the reference merge script, as written to the contract, merges a run started from main and refuses one started from another branch", async () => {
@@ -177,7 +226,19 @@ describe('the run kit (ADR-0035)', () => {
     expect(fb(ws, co, ['step', 'run-1', 'main.a', 'done'])).toMatchObject({ code: 2, err: expect.stringContaining('the engine itself starts steps') as string });
   });
 
-  it('says why when the engine did not set the run', () => {
+  it('a repository test that reads FLOWBENCH_RUN behaves the same inside a run as outside: no engine variable reaches a script (QA P15-5)', async () => {
+    const { c, ws } = await run();
+    const outside = execFileSync(BASH, ['.flowbench/scripts/probe.sh'], { cwd: c.dir, encoding: 'utf8', env: scriptEnv(process.env) });
+    // even when the engine's own process and the project's values name them
+    const inside = await runScript(ws, { kind: 'script', inst: 'main:p', script: 'probe', args: [], check: false, try: 1 }, never, { env: { ...env, FLOWBENCH_RUN: 'run-1', flowbench_root: '/x' }, tools: TOOLS });
+    expect(outside).toBe('outside\n0\n');
+    expect(inside).toMatchObject({ kind: 'script', passed: true, output: outside });
+    expect(scriptEnv({ PATH: '/bin', FLOWBENCH_RUN: 'r' }, { FLOWBENCH_ROOT: '/x', KEEP: 'y' })).toEqual({ PATH: '/bin', KEEP: 'y', GIT_TERMINAL_PROMPT: '0' });
+    // no exception, whichever layer names one: an agent command's own declaration neither
+    expect(workflowEnv([{ PATH: '/bin', FLOWBENCH_AGENT: 'engine', FLOWBENCH_RUN: 'r' }, { FLOWBENCH_AGENT: 'agent', flowbench_role: 'x', KEEP: 'y' }])).toEqual({ PATH: '/bin', KEEP: 'y' });
+  });
+
+  it('says why when the engine did not put its run beside it', () => {
     const r = (() => {
       try {
         execFileSync(BASH, [RUN_KIT_SH, 'config', 'x'], { encoding: 'utf8', env, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -187,7 +248,34 @@ describe('the run kit (ADR-0035)', () => {
         return { code: x.status ?? -1, err: x.stderr };
       }
     })();
-    expect(r).toEqual({ code: 2, err: 'fb.sh: FLOWBENCH_ROOT is not set: the FlowBench engine sets it for every step of a run.\n' });
+    expect(r.code).toBe(2);
+    expect(r.err).toMatch(/^fb\.sh: .*run\.env names no run: the FlowBench engine writes it beside this file\.\n$/);
+  });
+
+  it('a worktree of the run has the kit and its run beside it, so fb.sh answers there with no engine variable (QA P15-5)', async () => {
+    const { place, ws } = await run();
+    const wt = await ws.worktree('main:a', 1);
+    if (wt.kind !== 'worktree') throw new Error('no worktree');
+    expect(readFileSync(join(wt.dir, '.work', 'engine', 'run.env'), 'utf8')).toBe(`run=run-1\nroot=${resolve(place.checkout)}\n`);
+    // the run checkout's path, the same from every folder: it stays good after the worktree is gone
+    expect(fb(ws, wt.dir, ['path', 'run-1', 'spec.md'])).toMatchObject({ code: 0, out: `${bashPath(place.checkout)}/.work/runs/run-1/spec.md\n` });
+  });
+
+  it('says why when run.env beside it names no run checkout', async () => {
+    const { place } = await run();
+    const kit = join(place.checkout, ...RUN_KIT_PATH.split('/'));
+    writeFileSync(join(kit, '..', 'run.env'), 'run=run-1\n');
+    const r = (() => {
+      try {
+        execFileSync(BASH, [kit, 'config', 'x'], { encoding: 'utf8', env, stdio: ['pipe', 'pipe', 'pipe'] });
+        return { code: 0, err: '' };
+      } catch (e) {
+        const x = e as { status: number | null; stderr: string };
+        return { code: x.status ?? -1, err: x.stderr };
+      }
+    })();
+    expect(r.code).toBe(2);
+    expect(r.err).toMatch(/^fb\.sh: .*run\.env names no run checkout \(root\): the FlowBench engine writes it beside this file\.\n$/);
   });
 
   it('a commit never takes .work/, even in a repository that does not ignore it', async () => {
@@ -221,7 +309,7 @@ describe('the run kit (ADR-0035)', () => {
     });
     await w.perform({ kind: 'turn', inst: 'main:a', agent: 'a', step: 'a', fresh: true, prompt: 'Go.', outputs: [] }, ctxOf(place, 'flowbench/run-1'));
     expect(existsSync(join(place.checkout, ...RUN_KIT_PATH.split('/')))).toBe(true);
-    expect(present(calls[0], 'a turn').env).toEqual({ FLOWBENCH_ROOT: bashPath(place.checkout), FLOWBENCH_RUN: 'run-1' });
+    expect(present(calls[0], 'a turn')).not.toHaveProperty('env');
     // an agent's own call to fb.sh, with what its process gets, reaches the run
     expect(fb(w.workspace, place.checkout, ['path', 'run-1', 'a.md']).out).toBe(`${bashPath(place.checkout)}/.work/runs/run-1/a.md\n`);
     // the brief and the person's words reach the agent exactly as written: no path of the platform's own (ADR-0035, W16)

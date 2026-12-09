@@ -50,7 +50,7 @@ describe('challenge', () => {
   it('never repeats a challenge', () => expect(newChallenge()).not.toBe(newChallenge()));
 });
 
-describe('identity (ADR-0058)', () => {
+describe('identity (ADR-0065)', () => {
   const pemOf = (k: KeyObject): string => k.export({ type: 'spki', format: 'pem' }).toString();
 
   it('hashes a code in one place: codeHashOf is what the record keeps', () => {

@@ -476,6 +476,23 @@ function Needs({ doc, wf, step }: { doc: WorkflowFile; wf: Slug; step: AgentStep
   );
 }
 
+/** ADR-0063: whether each try a loop sends back starts a new session (the default) or goes on in its last one. */
+export function EachTry({ wf, step }: { wf: Slug; step: AgentStep }) {
+  return (
+    <Field label="Each try" hint="When a loop sends the work back here.">
+      <Segmented
+        label="Each try"
+        value={step.session ?? 'fresh'}
+        onChange={(v) => editStep<'agent'>(wf, step.id, (s) => (v === 'keep' ? (s.session = 'keep') : delete s.session))}
+        options={[
+          { value: 'fresh' as const, label: 'Start fresh' },
+          { value: 'keep' as const, label: 'Continue the session' },
+        ]}
+      />
+    </Field>
+  );
+}
+
 function AgentMore({ doc, wf, step }: { doc: WorkflowFile; wf: Slug; step: AgentStep }) {
   const locked = useLocked();
   const agent = doc.library.agents.find((a) => a.name === step.agent);
@@ -492,6 +509,7 @@ function AgentMore({ doc, wf, step }: { doc: WorkflowFile; wf: Slug; step: Agent
         <>
           {step.limits?.maxTurns ? <Row label="Max turns">{step.limits.maxTurns}</Row> : null}
           {step.canAskHuman ? <Row label="Questions">Asks you directly</Row> : null}
+          {step.session === 'keep' ? <Row label="Each try">Continues the session</Row> : null}
         </>
       ) : (
         <>
@@ -502,6 +520,7 @@ function AgentMore({ doc, wf, step }: { doc: WorkflowFile; wf: Slug; step: Agent
             <input type="checkbox" checked={!!step.canAskHuman} onChange={(e) => editStep<'agent'>(wf, step.id, (s) => (e.target.checked ? (s.canAskHuman = true) : delete s.canAskHuman))} />
             May ask you directly (otherwise its questions go to whoever started it)
           </label>
+          <EachTry wf={wf} step={step} />
         </>
       )}
       {!locked || peers.length ? (

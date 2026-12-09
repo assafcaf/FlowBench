@@ -13,18 +13,12 @@ import { check, fail, ok, sameMajor, type Result } from './envelope.js';
 import { Effect } from './compiler.js';
 import { mustUnderstand, readAnswer, readEvent, type SkippedEvent } from './readers.js';
 import { PLAN_LIMITS, PlanServer, RunPlanSchema } from './runplan.js';
+import { MINORS, VERSIONS } from './versions.gen.js';
 
-// 1.1: RunStarted carries the run folder's layout (ADR-0049).
-// 1.2: a halt names its kind, `HaltResumed` (ADR-0051), tool calls reported from their start (`call`, `status`).
-// 1.3: a run's plan pins its tool servers, and a turn effect names the ones it gets (ADR-0047). A log started at 1.0, 1.1 or 1.2 stays readable.
-// 1.4: RunStarted carries the run's dress, its harness overlay (ADR-0048, ADR-0056).
-// 1.5: RunStarted.layout 3, an opaque run folder; `layout` is must-understand (ADR-0049 amendment 1, ADR-0055). Logs started at 1.0 to 1.4 stay readable.
-// 1.6: `HaltResumed` names who resumed the halt (`by`), as `Answered` does, so their own page reads it as theirs. Logs started at 1.0 to 1.5 stay readable.
-// 1.7: a `work` result names the uncommitted files (`files`, at most DRESS_LIMITS.workFiles), so the run page shows what a person would commit. Logs started at 1.0 to 1.6 stay readable.
-// 1.8: a turn's result keeps the end of the agent process's stderr (`stderr`, ADR-0051), shown on a halt after it. Logs started at 1.0 to 1.7 stay readable.
-export const ENGINE_CONTRACT = 'engine/1.8';
+// The version is worked out from changes/engine/ (one file per change, ADR-0055 item 7); that folder is its history.
+export const ENGINE_CONTRACT = VERSIONS.engine;
 /** Every event contract a run's log may name in its RunStarted: a minor only adds. */
-export const ENGINE_CONTRACTS = ['engine/1.0', 'engine/1.1', 'engine/1.2', 'engine/1.3', 'engine/1.4', 'engine/1.5', 'engine/1.6', 'engine/1.7', ENGINE_CONTRACT] as const;
+export const ENGINE_CONTRACTS = MINORS.engine;
 
 export type ScopeId = string;
 export type InstanceId = string;
@@ -70,6 +64,8 @@ export const DRESS_LIMITS = {
 export const StartDress = z.strictObject({
   effects: z.array(Effect).max(DRESS_LIMITS.effects),
   hash: z.string().regex(/^sha256:[0-9a-f]{64}$/, 'a hash is "sha256:" and 64 lowercase hex digits'),
+  /** The agents whose hooks the harness declares (ADR-0058): a step of one is admitted only on a harness that runs hooks in an engine run. */
+  hooked: z.array(z.string().min(1).max(100)).max(500).exactOptional(),
 });
 export type StartDress = z.infer<typeof StartDress>;
 
@@ -88,8 +84,21 @@ export const RunLayout = mustUnderstand([2, RUN_LAYOUT], (v) => `This run was st
 export type RunLayout = z.infer<typeof RunLayout>;
 
 /** A capability the plan's steps need, bound to the servers that provide it for this run (resolved before the start, frozen). */
-export const Binding = z.strictObject({ capability: z.string().min(1), servers: z.array(z.string().min(1)).min(1) });
+/** The repository setting that holds a need's pick, `use_<capability>` (core needs): `use_tracker`. */
+export function needKey(capability: string): string {
+  return `use_${capability.replace(/[^A-Za-z0-9_]/g, '_')}`;
+}
+
+/**
+ * A step need bound for a run: the capability, the servers that serve it, and (P17-1) the Library
+ * plugin the person picked for it, which the engine keeps per project and repository so the next
+ * start offers it again.
+ */
+export const Binding = z.strictObject({ capability: z.string().min(1), servers: z.array(z.string().min(1)).min(1), plugin: z.string().min(1).max(200).optional() });
 export type Binding = z.infer<typeof Binding>;
+
+/** A machine secret's name (machine `SecretName`): what a push grant names, never a value. */
+const PUSH_SECRET = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/, 'a secret name is letters, digits and "_", starting with a letter or "_"');
 
 /** ADR-0055: every command is read strictly (z.strictObject): a field the engine does not know is refused, never dropped. */
 export const StartRun = z.strictObject({
@@ -119,6 +128,20 @@ export const StartRun = z.strictObject({
    * secret. A name is never also a plain param.
    */
   secrets: z.record(z.string(), z.string().min(1)).default({}),
+  /**
+   * (ADR-0047 amendment 1) The run's repository as its host names it (`owner/name`): the
+   * engine's own reading of the origin of the repository the run's branch is made in (`place.repo`),
+   * set by the engine at start; what a client sends here is replaced.
+   */
+  repository: z.string().regex(/^[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)+$/).max(300).optional(),
+  /**
+   * (ADR-0048 amendment 5) The credential the person granted in the Run dialog for pushes to the
+   * run's origin: the name of the machine secret that holds it, never a value. `origin` is the
+   * engine's own reading of the origin of the repository the run's branch is made in, set at
+   * start; what a client sends there is replaced. Absent: no credential, and a push that needs one
+   * fails in git's own words.
+   */
+  push: z.strictObject({ secret: PUSH_SECRET, origin: z.string().min(1).max(2000).optional() }).optional(),
   /** A run started again from the start: the run it restarts (F6). Nothing of it is carried. */
   restartOf: z.string().min(1).optional(),
   /** A run that goes on from another on a newer version (F6): its steps in `carry` are not run again; each is recorded as carried from `run` at `commit`. */
@@ -142,13 +165,54 @@ export const Answer = z.strictObject({ item: z.string().min(1), answer: z.string
 export type Answer = z.infer<typeof Answer>;
 
 /**
+ * Who wrote a person's commit (GitHub's web-commit pattern: the author is the person, the committer
+ * is FlowBench): a name and an address as the person gives them or their repository's own git
+ * settings hold them. Never made up.
+ */
+export const Author = z.strictObject({
+  name: z.string().min(1).max(200).regex(/^[^\r\n<>]+$/, 'a name is one line without < or >'),
+  email: z.string().min(3).max(254).regex(/^[^\s<>@]+@[^\s<>@]+$/, 'an address is name@host'),
+});
+export type Author = z.infer<typeof Author>;
+/** The most run-file paths a halt names; `more` counts the rest. */
+export const RUN_FILES_NAMED = 20;
+/**
+ * ADR-0049 amendment 2: FlowBench's run files (paths under `.work/`) that a branch of the run tracks
+ * and the run's base did not. `branch` is the branch that tracks them (the run's, or a worktree's);
+ * `commit` the first commit since the base that added one; `paths` the first RUN_FILES_NAMED of
+ * them, `more` how many others.
+ */
+export const RunFilesTracked = z.strictObject({
+  branch: z.string().min(1),
+  commit: z.string().regex(/^([0-9a-f]{40}|[0-9a-f]{64})$/),
+  paths: z.array(z.string().min(1)).min(1).max(RUN_FILES_NAMED),
+  more: z.number().int().positive().optional(),
+});
+export type RunFilesTracked = z.infer<typeof RunFilesTracked>;
+
+/**
+ * ADR-0049 amendment 3: a checkout of the run that is not on the branch it must be on (the run
+ * checkout on the run branch, a worktree on its own). `expected` is that branch; `on` the branch
+ * it is on (absent: on no branch); `commits` how many commits HEAD holds that `expected` does not
+ * (absent: not counted). The other branch is never touched.
+ */
+export const OffBranch = z.strictObject({
+  expected: z.string().min(1),
+  on: z.string().min(1).optional(),
+  commits: z.number().int().nonnegative().optional(),
+});
+export type OffBranch = z.infer<typeof OffBranch>;
+
+/**
  * What stopped a step (ADR-0051), each with its own id (`halt<seq>`, the seq of its `Halted`):
  * - `step`: the step fell short of what the workflow asks (an output not written, a script that
  *   failed, a check out of tries, a nested workflow that ended unsuccessfully, …);
  * - `conflict`: its work conflicts with work merged since it began;
  * - `loop`: a loop sent the run back as often as it may;
  * - `crash`: it was working when the engine went down, so it may have done part of its work;
- * - `worker`: the platform could not do what the step needed (its worker failed, an agent not signed in).
+ * - `worker`: the platform could not do what the step needed (its worker failed, an agent not signed in,
+ *   or, 1.10, FlowBench's run files committed to a branch of the run: `tracked`; or a checkout of
+ *   the run left on another branch than its own: `offBranch`).
  */
 export const HaltKind = z.enum(['step', 'conflict', 'loop', 'crash', 'worker']);
 export type HaltKind = z.infer<typeof HaltKind>;
@@ -156,13 +220,22 @@ export type HaltKind = z.infer<typeof HaltKind>;
 /**
  * How a halted step goes on (ADR-0051): `retry` does its work again (an agent step from its brief,
  * a conflicting item on the run branch as it is now, a loop one more try); `continue` goes on in
- * the agent's own session, telling it the note. Which a halt allows is `haltActions` (@flowbench/engine).
+ * the agent's own session, telling it the note; `untrack` (1.10, a halt with `tracked` only) commits
+ * the removal of FlowBench's run files from that branch (`git rm --cached`: the files stay on disk;
+ * history is never rewritten), its author the person, then goes on where the step stood;
+ * `rebranch` (a halt with `offBranch` only, ADR-0049 amendment 3) switches the checkout back to its
+ * branch (`git switch`, never forced; a checkout with uncommitted changes is refused, naming them),
+ * then does the step's work again as `retry` does;
+ * `newWorktree` (a halt with `offBranch` that names the step's own worktree, ADR-0049 amendment 4) leaves that
+ * worktree as it is and does the step's work again as `retry` does, in a new worktree of the next attempt from the run branch.
+ * Which a halt allows is `haltActions` (@flowbench/engine).
  */
-export const HaltAction = z.enum(['retry', 'continue']);
+export const HaltAction = mustUnderstand(['retry', 'continue', 'untrack', 'rebranch', 'newWorktree'], (v) => `This run went on from a halt by "${v}", which a newer engine does: update FlowBench.`);
 export type HaltAction = z.infer<typeof HaltAction>;
 
 /** The one way on from a halt (ADR-0051): the halt's id, how, and the person's note for the next turn. */
-export const ResumeHalt = z.strictObject({ halt: z.string().min(1), action: HaltAction, note: z.string().optional(), key });
+/** `author` (1.10): who `untrack`'s commit is by, unless the repository's own git settings name someone. */
+export const ResumeHalt = z.strictObject({ halt: z.string().min(1), action: HaltAction, note: z.string().optional(), author: Author.optional(), key });
 export type ResumeHalt = z.infer<typeof ResumeHalt>;
 /**
  * Deprecated since engine-api/1.9 (ADR-0051): `resumeHalt` with `action: 'retry'` on the
@@ -188,10 +261,52 @@ export type Abandon = z.infer<typeof Abandon>;
  * (ADR-0048 item 6): onto the run's branch, with their message. The engine never does it on the
  * workflow's behalf; this is the person's own act.
  */
-export const CommitWork = z.object({ message: z.string().min(1).max(DRESS_LIMITS.messageChars).regex(/^[^\r\n]+$/, 'a commit message here is one line'), key });
+export const CommitWork = z.object({ message: z.string().min(1).max(DRESS_LIMITS.messageChars).regex(/^[^\r\n]+$/, 'a commit message here is one line'), author: Author.optional(), key });
 export type CommitWork = z.infer<typeof CommitWork>;
 
-export const EngineCommands = { start: StartRun, answer: Answer, resumeHalt: ResumeHalt, retry: Retry, message: Message, stop: Stop, resume: Resume, abandon: Abandon, commitWork: CommitWork } as const;
+/**
+ * ADR-0060: who gets the next free slot of a machine among its runs. Must-understand: a reader that
+ * does not know a priority cannot schedule by it.
+ */
+export const RunPriority = mustUnderstand(['high', 'normal', 'low'], (v) => `This run has the priority "${v}", which a newer engine sets: update FlowBench.`);
+export type RunPriority = z.infer<typeof RunPriority>;
+
+/** ADR-0060's step key: `<workflow>.<step id>`, the step as its workflow names it. */
+export const StepKey = z.string().max(201).regex(/^[A-Za-z0-9_-]{1,100}\.[A-Za-z0-9_-]{1,100}$/, 'a step is named <workflow id>.<step id>');
+
+/**
+ * One run control (ADR-0060): it changes when the run's steps start, never what runs. `cap`: at
+ * most `at` at once, for the whole run or for one fan-out step (`null`: no cap beyond the
+ * workflow's). `pause`: no new start while paused. `hold`: one copy of a fan-out (an instance or a
+ * scope of the run) waits until released. `priority`: who gets a machine's next free slot.
+ */
+export const ControlChange = z.discriminatedUnion('what', [
+  z.strictObject({ what: z.literal('cap'), step: StepKey.optional(), at: z.number().int().min(1).nullable() }),
+  z.strictObject({ what: z.literal('pause'), paused: z.boolean() }),
+  z.strictObject({ what: z.literal('hold'), copy: z.string().min(1).max(500), held: z.boolean() }),
+  z.strictObject({ what: z.literal('priority'), priority: RunPriority }),
+]);
+export type ControlChange = z.infer<typeof ControlChange>;
+
+/**
+ * engine-api 1.x (ADR-0060): set one run control (`change`), or undo one set before (`undo`: the
+ * seq of its `RunControlled`, which puts back what it replaced). A value the run cannot take is
+ * refused with its reason.
+ */
+/**
+ * Through whom a control came (ADR-0060 condition 2): `orchestrator` when the person said it in
+ * words to the run's orchestrator, whose tools sent it with a grant for that one run. Only the
+ * Gateway sets it, from the grant; the actor is still the person who wrote the words.
+ */
+export const ControlVia = z.literal('orchestrator');
+export type ControlVia = z.infer<typeof ControlVia>;
+
+export const Control = z
+  .strictObject({ change: ControlChange.optional(), undo: z.number().int().positive().optional(), via: ControlVia.optional(), key })
+  .refine((c) => (c.change === undefined) !== (c.undo === undefined), 'a control command sets one change or undoes one, never both or neither');
+export type Control = z.infer<typeof Control>;
+
+export const EngineCommands = { start: StartRun, answer: Answer, resumeHalt: ResumeHalt, retry: Retry, message: Message, stop: Stop, resume: Resume, abandon: Abandon, commitWork: CommitWork, control: Control } as const;
 
 /* ─────────── effects: what the engine asks a worker to do ─────────── */
 
@@ -232,6 +347,11 @@ export const EffectInput = z.discriminatedUnion('kind', [
     prompt: str,
     say: str.optional(),
     session: nonEmpty.optional(),
+    /**
+     * ADR-0063: the step keeps its session between a loop's tries, so `session` must be continued:
+     * a worker that cannot fails the turn, never starts a new session in its place.
+     */
+    keep: z.literal(true).optional(),
     item: str.optional(),
     needs: z.array(Need).optional(),
     /** The servers bound to the needs, from RunStarted: the worker gives the agent exactly these. */
@@ -242,6 +362,8 @@ export const EffectInput = z.discriminatedUnion('kind', [
      * pinned definition when the plan has one. The worker gives the agent exactly these.
      */
     servers: z.array(z.strictObject({ as: nonEmpty, server: nonEmpty, def: PlanServer.optional() })).optional(),
+    /** The run's repository (RunStarted): what a server's `${FLOWBENCH_REPOSITORY}` is filled with. */
+    repository: nonEmpty.optional(),
     /** Secret params the prompt names as `{param:<name>}`, left for the worker to fill from the secret store. */
     secrets: z.array(z.strictObject({ param: nonEmpty, secret: nonEmpty })).optional(),
     /** Harness files that name repository settings as `{param:<name>}`, and the plain values to put there, where the agent works, before the turn (ADR-0041). */
@@ -273,8 +395,25 @@ export const EffectInput = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('integrate'), inst, branches: z.array(nonEmpty).min(1) }),
   /** Merge what each copy wrote (`tpl` with `{n}`) into the block's output, in copy order, each under its item. */
   z.strictObject({ kind: z.literal('gather'), inst, out: nonEmpty, tpl: nonEmpty, copies: z.array(z.strictObject({ n: z.number().int().positive(), line: str.optional() })).min(1) }),
-  /** What the repository holds as the run ends; with `commit`, after the person's commit of what was left uncommitted (`commitWork`). */
-  z.strictObject({ kind: z.literal('work'), commit: z.strictObject({ message: nonEmpty, by: nonEmpty.optional() }).optional() }),
+  /** What the repository holds as the run ends; with `commit`, the person's commit of what was left uncommitted first (`commitWork`: an effect in logs before 1.9; from 1.9 the engine asks a worker for it outside the run's effects and records `WorkCommitted`). */
+  /**
+   * `untrack` (1.10, ADR-0049 amendment 2): first commit the removal of FlowBench's run files from
+   * `branch` (the run's, or a worktree's), as `resumeHalt {action: 'untrack'}` asks; the reading
+   * names that commit. Never an effect in the log: the engine asks a worker for it directly and
+   * records `HaltResumed` with the commit made.
+   */
+  z.strictObject({
+    kind: z.literal('work'),
+    commit: z.strictObject({ message: nonEmpty, by: nonEmpty.optional(), author: Author.optional() }).optional(),
+    untrack: z.strictObject({ branch: nonEmpty, author: Author.optional() }).optional(),
+    /**
+     * `rebranch` (ADR-0049 amendment 3): first switch the checkout of the run that should be on
+     * `branch` back to it, as `resumeHalt {action: 'rebranch'}` asks (never forced, stashed or reset;
+     * refused while that checkout has uncommitted changes; nothing when it is on `branch` already).
+     * Never an effect in the log: the engine asks a worker for it directly.
+     */
+    rebranch: z.strictObject({ branch: nonEmpty }).optional(),
+  }),
   /**
    * A message connection (ADR-0019): the note at `file`, written by `inst`, into the live session of
    * `to`'s turn now in flight. The worker delivers it as written, or says it could not.
@@ -305,26 +444,70 @@ export function stderrEnd(text: string, cut: boolean): string {
 }
 const ELLIPSIS_LINE = '…\n';
 
+/**
+ * What the run's checkout holds (the `work` effect's result, W8): its branch, the commits since the
+ * run's base and the uncommitted files (`dirty` counts them; `files`, 1.7, names the first
+ * DRESS_LIMITS.workFiles, `git status` paths from the checkout's root). 1.9: `commit`, the commit a
+ * person's commit made; `author`, the author the repository's own git settings give (a name and an
+ * address both set), which a person's commit takes unless they give their own.
+ */
+/**
+ * ADR-0059 amendment 1: where the run's checkout stood after an effect that runs the
+ * workflow's code or moves its git (a turn, a script, a check, a commit, an integration, the end's
+ * reading): the commit HEAD names and the branch it is on (absent: detached). A fact read from the
+ * checkout, never a reading of what the workflow meant by its branches.
+ */
+export const Head = z.strictObject({ commit: z.string().regex(/^([0-9a-f]{40}|[0-9a-f]{64})$/), branch: z.string().min(1).optional() });
+export type Head = z.infer<typeof Head>;
+
+/**
+ * ADR-0049 amendment 3 (FLOW-133): where a step's own worktree stood after its turn or check, read
+ * from that worktree as `Head` is from the run checkout; `offBranch` when it is not on its own branch
+ * (`flowbench/<run>-<slug>`). Present only when the effect ran in a worktree of the run; `head` and
+ * `offBranch` beside it still say where the run checkout stood. A log without it halts on nothing.
+ */
+export const WorktreeStand = z.strictObject({ head: Head, offBranch: OffBranch.optional() });
+export type WorktreeStand = z.infer<typeof WorktreeStand>;
+
+export const WorkReading = z.strictObject({
+  kind: z.literal('work'),
+  branch: z.string().min(1).optional(),
+  commits: z.number().int().nonnegative().optional(),
+  dirty: z.number().int().nonnegative(),
+  files: z.array(z.string().min(1)).max(DRESS_LIMITS.workFiles).optional(),
+  commit: z.string().regex(/^([0-9a-f]{40}|[0-9a-f]{64})$/).optional(),
+  author: Author.optional(),
+  head: Head.optional(),
+});
+export type WorkReading = z.infer<typeof WorkReading>;
+
+/**
+ * ADR-0059 amendment 1: `hashes` on a script's, a run-files copy's and a gather's result: the content hash of
+ * each run file it wrote (null: not there), as a turn's result has them, so a run that continues it
+ * can lay that work down and prove it is the same (ADR-0059 amendment 1).
+ */
 export const EffectResult = z.union([
-  z.strictObject({ kind: z.literal('commit') }),
+  z.strictObject({ kind: z.literal('commit'), head: Head.optional() }),
   z.strictObject({ kind: z.literal('worktree'), dir: nonEmpty, branch: nonEmpty }),
   z.strictObject({ kind: z.literal('snapshot'), hashes }),
   /**
    * `model`: the model the turn ran on, as the harness reports it after the step's model was applied
    * (absent when it says none: the run page then shows the model the step asked for, marked so).
    * `stderr` (1.5): the last of what the agent process wrote to stderr during the turn, as it wrote it.
+   * `offBranch` on a turn's, a check's and a script's result (ADR-0049 amendment 3): the run checkout
+   * was not on the run branch when it ended, as the worker read it. `worktree` on a turn's and a
+   * check's result: where the step's own worktree stood (`WorktreeStand`).
    */
-  z.strictObject({ kind: z.literal('turn'), stopReason: nonEmpty, last: str, session: nonEmpty.optional(), error: nonEmpty.optional(), hashes, tokens: tokens.optional(), model: nonEmpty.optional(), stderr: z.string().min(1).max(STDERR_MAX).optional() }),
-  z.strictObject({ kind: z.literal('check'), passed: z.boolean(), output: str }),
-  z.strictObject({ kind: z.literal('script'), passed: z.boolean(), output: str, report: str.optional() }),
+  z.strictObject({ kind: z.literal('turn'), stopReason: nonEmpty, last: str, session: nonEmpty.optional(), error: nonEmpty.optional(), hashes, tokens: tokens.optional(), model: nonEmpty.optional(), stderr: z.string().min(1).max(STDERR_MAX).optional(), tracked: RunFilesTracked.optional(), head: Head.optional(), offBranch: OffBranch.optional(), worktree: WorktreeStand.optional() }),
+  z.strictObject({ kind: z.literal('check'), passed: z.boolean(), output: str, head: Head.optional(), offBranch: OffBranch.optional(), worktree: WorktreeStand.optional() }),
+  z.strictObject({ kind: z.literal('script'), passed: z.boolean(), output: str, report: str.optional(), hashes: hashes.optional(), head: Head.optional(), offBranch: OffBranch.optional() }),
   z.strictObject({ kind: z.literal('list'), lines: z.array(str).max(PLAN_LIMITS.items + 1).nullable() }),
-  z.strictObject({ kind: z.literal('files') }),
+  z.strictObject({ kind: z.literal('files'), hashes: hashes.optional() }),
   z.strictObject({ kind: z.literal('save'), branch: nonEmpty.nullable() }),
-  z.strictObject({ kind: z.literal('integrate'), ok: z.literal(true) }),
-  z.strictObject({ kind: z.literal('integrate'), ok: z.literal(false), branch: nonEmpty, files: z.array(nonEmpty) }),
-  z.strictObject({ kind: z.literal('gather'), ok: z.boolean(), error: nonEmpty.optional() }),
-  /** `files`: the uncommitted files, `git status` paths from the checkout's root, the first DRESS_LIMITS.workFiles of `dirty` (absent before engine/1.7). */
-  z.strictObject({ kind: z.literal('work'), branch: nonEmpty.optional(), commits: z.number().int().nonnegative().optional(), dirty: z.number().int().nonnegative(), files: z.array(nonEmpty).max(DRESS_LIMITS.workFiles).optional() }),
+  z.strictObject({ kind: z.literal('integrate'), ok: z.literal(true), head: Head.optional() }),
+  z.strictObject({ kind: z.literal('integrate'), ok: z.literal(false), branch: nonEmpty, files: z.array(nonEmpty), head: Head.optional() }),
+  z.strictObject({ kind: z.literal('gather'), ok: z.boolean(), error: nonEmpty.optional(), hashes: hashes.optional() }),
+  WorkReading,
   z.strictObject({ kind: z.literal('deliver'), delivered: z.literal(true) }),
   z.strictObject({ kind: z.literal('deliver'), delivered: z.literal(false), why: nonEmpty }),
 ]);
@@ -400,6 +583,10 @@ export const EngineEventBody = z.discriminatedUnion('type', [
     params,
     secrets: params,
     restartOf: nonEmpty.optional(),
+    /** The run's repository (`StartRun.repository`): what `${FLOWBENCH_REPOSITORY}` is filled with. */
+    repository: nonEmpty.optional(),
+    /** ADR-0048 amendment 5: where the run's pushes go and the machine secret granted for them, by name (`StartRun.push`). */
+    push: z.strictObject({ secret: nonEmpty, origin: nonEmpty }).optional(),
     continues: z.strictObject({ run: nonEmpty, commit: z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/), carry: z.array(inst).min(1) }).optional(),
     key: nonEmpty.optional(),
     /** ADR-0048: the harness laid down on the run branch, by its hash and size; the effects themselves the engine keeps beside its log, proven against the hash (an overlay, never in the branch's history). */
@@ -421,9 +608,17 @@ export const EngineEventBody = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('SlotGiven'), inst, group: nonEmpty }),
   /** `key`: only on the effect a person's command asks for (`commitWork`), its idempotency key. */
   z.strictObject({ type: z.literal('EffectRequested'), id: nonEmpty, inst: inst.optional(), input: EffectInput, key: nonEmpty.optional() }),
+  /**
+   * ADR-0061 (engine/1.x): a turn or a script waits for room on this machine before it starts (all
+   * its slots busy, or its memory under the floor); `why` says which, in the person's words. Written
+   * when the wait begins or its reason changes; the effect's `EffectStarted` ends it.
+   */
+  z.strictObject({ type: z.literal('EffectWaiting'), id: nonEmpty, why: nonEmpty }),
   z.strictObject({ type: z.literal('EffectDone'), id: nonEmpty, result: EffectResult }),
   /** The worker could not do it (not the step's failure: the platform's). */
-  z.strictObject({ type: z.literal('EffectFailed'), id: nonEmpty, error: nonEmpty }),
+  /** `tracked` (1.10): the effect stopped because a branch of the run tracks FlowBench's run files (ADR-0049 amendment 2). */
+  /** `offBranch` (ADR-0049 amendment 3): the effect stopped because a checkout of the run is not on its branch. */
+  z.strictObject({ type: z.literal('EffectFailed'), id: nonEmpty, error: nonEmpty, tracked: RunFilesTracked.optional(), offBranch: OffBranch.optional() }),
   /**
    * A turn or a script was handed to its worker (decision D6): from here on it may have done part of
    * its work. One that was started when the engine went down is never redone on its own: its step
@@ -452,7 +647,8 @@ export const EngineEventBody = z.discriminatedUnion('type', [
     cause: str.optional(),
   }),
   z.strictObject({ type: z.literal('Answered'), item: nonEmpty, answer: nonEmpty, comment: str.optional(), by: nonEmpty.optional(), key: nonEmpty.optional() }),
-  z.strictObject({ type: z.literal('InstanceDone'), inst, branch: nonEmpty.optional() }),
+  /** `head` (ADR-0059 amendment 1): where the run's checkout stood when the step ended, as its own last effect read it. */
+  z.strictObject({ type: z.literal('InstanceDone'), inst, branch: nonEmpty.optional(), head: Head.optional() }),
   /** `from`: the step that sent it back. Every loop sent from a step it resets starts its count again. */
   z.strictObject({
     type: z.literal('LoopWentBack'),
@@ -466,19 +662,40 @@ export const EngineEventBody = z.discriminatedUnion('type', [
   }),
   z.strictObject({ type: z.literal('Jumped'), from: inst, to: inst, skipped: z.array(inst) }),
   /** A step stops and the person decides (ADR-0051). Its id is `halt<seq>`; `kind` (1.1; a 1.0 log's is read from `redo` and `loop`). */
-  z.strictObject({ type: z.literal('Halted'), inst, why: nonEmpty, kind: HaltKind.optional(), loop: nonEmpty.optional(), redo: inst.optional() }),
+  z.strictObject({ type: z.literal('Halted'), inst, why: nonEmpty, kind: HaltKind.optional(), loop: nonEmpty.optional(), redo: inst.optional(), tracked: RunFilesTracked.optional(), offBranch: OffBranch.optional() }),
   /** 1.0 only: the Retry a 1.0 log holds. It is read as `HaltResumed`; the engine no longer writes it. */
   z.strictObject({ type: z.literal('RetryPressed'), inst, note: str.optional(), key: nonEmpty.optional() }),
   /** 1.1: the person's way on from halt `halt` of `inst` (the `resumeHalt` command); the note goes to the next turn of the step that works next. */
-  z.strictObject({ type: z.literal('HaltResumed'), halt: nonEmpty, inst, action: HaltAction, note: str.optional(), by: nonEmpty.optional(), key: nonEmpty.optional() }),
+  z.strictObject({ type: z.literal('HaltResumed'), halt: nonEmpty, inst, action: HaltAction, note: str.optional(), by: nonEmpty.optional(), commit: z.string().regex(/^([0-9a-f]{40}|[0-9a-f]{64})$/).optional(), author: Author.optional(), key: nonEmpty.optional() }),
+  /**
+   * ADR-0051 amendment 2: the run itself halts, at no step: the end's reading of the run's checkout
+   * (`effect`, a run-level `work` effect) failed. Its id is `halt<seq>`, as every halt's; `resumeHalt`
+   * names it. `offBranch`: the failure found the run checkout on another branch. An older reader
+   * skips it (ADR-0055).
+   */
+  z.strictObject({ type: z.literal('RunHalted'), effect: nonEmpty, why: nonEmpty, kind: HaltKind, offBranch: OffBranch.optional() }),
+  /** ADR-0051 amendment 2: the person's way on from the run's own halt `halt` (`resumeHalt`): its reading is asked again. Abandon is the run's `abandon`. */
+  z.strictObject({ type: z.literal('RunHaltResumed'), halt: nonEmpty, action: HaltAction, by: nonEmpty.optional(), key: nonEmpty.optional() }),
   z.strictObject({ type: z.literal('ScopeEnded'), scope: nonEmpty, result: nonEmpty }),
   z.strictObject({ type: z.literal('Stopped'), key: nonEmpty.optional() }),
   /** `crash`: the engine opened a run that was working when it went down (not a person's Resume after Stop). */
   z.strictObject({ type: z.literal('Resumed'), crash: z.literal(true).optional(), key: nonEmpty.optional() }),
   /** `abandoned`: the person gave the run up (`by`, `why`, F6); any other result is the workflow's end. */
-  z.strictObject({ type: z.literal('RunEnded'), result: nonEmpty, notice: nonEmpty, by: nonEmpty.optional(), why: nonEmpty.optional(), key: nonEmpty.optional() }),
+  /** `head` (ADR-0059 amendment 1): where the run's checkout stood when it ended, as the end's reading found it. */
+  z.strictObject({ type: z.literal('RunEnded'), result: nonEmpty, notice: nonEmpty, by: nonEmpty.optional(), why: nonEmpty.optional(), key: nonEmpty.optional(), head: Head.optional() }),
   /** The engine broke one of its own rules (a bug): the run stops here and says what was found. Nothing moves it on. */
   z.strictObject({ type: z.literal('RunFaulted'), why: nonEmpty }),
+  /**
+   * 1.9: a person committed what an ended run left (`commitWork`, ADR-0048 item 6): a fact about the
+   * run's branch, never an effect of the run, so the run stays as it ended. `work` is the checkout
+   * read again after the commit (`commit` names the commit made); `by` the person, the actor.
+   */
+  z.strictObject({ type: z.literal('WorkCommitted'), message: nonEmpty, by: nonEmpty.optional(), author: Author.optional(), work: WorkReading, key: nonEmpty.optional() }),
+  /**
+   * 1.x (ADR-0060): a person set a run control. `prior` is what it replaced (the same control, as it
+   * stood), so an undo puts it back; `undoes` names the seq of the `RunControlled` an undo reverts.
+   */
+  z.strictObject({ type: z.literal('RunControlled'), change: ControlChange, prior: ControlChange, by: nonEmpty.optional(), via: ControlVia.optional(), undoes: z.number().int().positive().optional(), key: nonEmpty.optional() }),
 ])
   // ADR-0055: a minor version may add an event type; a reader skips one it does not know (readEngineEvent)
   .meta({ open: true });

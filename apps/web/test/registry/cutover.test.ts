@@ -10,7 +10,7 @@ import { changeSummary, exampleDoc } from '../../src/store/persist';
 import { fromDoc, registryClient } from '../../src/registry/client';
 import { LEGACY } from '../../src/registry/legacy';
 import * as P from '../../src/store/projects';
-import { openAsDraft, versions } from '../../src/store/versions';
+import { draftToFix, openAsDraft, versions } from '../../src/store/versions';
 import { update } from '../../src/claude/draft';
 import { inProcess, memoryStorage } from './support';
 
@@ -134,9 +134,22 @@ describe('the draft', () => {
     const d = (await other.getDraft('q1')).doc as unknown as WorkflowFile;
     expect(describe_(d)).toBe('v1');
     expect(d.harness.version).toBe(editor().getState().draft!.base.harness.version);
+    // ADR-0058, P7-2: "Open as draft" with a draft already open opens that draft and says so; it is never replaced
+    const open = editor().getState().draft;
+    expect(draftToFix(2)).toBe(true);
+    expect(editor().getState().draft).toBe(open);
+    expect(toast()).toBe("Your open draft is shown: change what v2's problem names there, and save a version.");
     editor().getState().discardDraft();
     await P.flushRegistry();
     expect((await other.getProject('q1')).draftChanged).toBe(false);
+    // with none open: an earlier version opens on top of the latest, the latest as Edit opens it
+    expect(draftToFix(1)).toBe(true);
+    expect(describe_(editor().getState().doc)).toBe('v1');
+    editor().getState().discardDraft();
+    expect(draftToFix(versions.getState().list[0]!.n)).toBe(true);
+    expect(editor().getState().draft).toBeDefined();
+    editor().getState().discardDraft();
+    await P.flushRegistry();
   });
 
   it("shows the assistant's changes to the Registry draft as one undo step, and never saves them back", async () => {
@@ -276,7 +289,47 @@ describe('projects', () => {
     await P.flushRegistry();
     const v = versions.getState().list[0];
     expect(v?.n).toBe(4);
-    expect(toast()).toMatch(/^Saved v4\. It won't run yet: Add a first step to ".+"\.$/);
+    // the Registry's verdict, in the compiler's words (QA P13-1): never "has errors"
+    expect(toast()).toMatch(/^Saved v4\. It won't run yet: ".+" has no step between its Trigger and its End/);
+    expect(v?.verdict.runnable).toBe(false);
+  });
+});
+
+describe('a version whose kept plan this FlowBench cannot read (P7-2)', () => {
+  it('Save version with no change publishes it again, unchanged, and then has nothing to publish again', async () => {
+    const id = P.projects.getState().current;
+    // the newest version is one that compiles: an earlier one that runs, saved again
+    const runs = versions.getState().list.find((v) => v.verdict.runnable);
+    if (!runs) throw new Error('the project has no version that runs');
+    expect(openAsDraft(runs.n)).toBe(true);
+    update();
+    await P.flushRegistry();
+    await expect.poll(() => versions.getState().list[0]?.verdict.runnable).toBe(true);
+    const newest = versions.getState().list[0];
+    if (!newest) throw new Error('the project has no version');
+    const n = newest.n;
+    r.planUnreadable(id, n);
+    versions.getState().set((await P.readProject(id)).versions);
+    expect(versions.getState().list[0]).toMatchObject({ n, republish: 'plan-unreadable', verdict: { runnable: false } });
+    editor().getState().startDraft();
+    update();
+    await P.flushRegistry();
+    await expect.poll(() => versions.getState().list[0]?.n).toBe(n + 1);
+    const [now, before] = versions.getState().list;
+    expect(now?.hash).toBe(before?.hash);
+    expect(now?.republish).toBeUndefined();
+    expect(now?.verdict.runnable).toBe(true);
+    expect(toast()).toBe(`Saved v${n + 1}: v${n} published again, unchanged, with today's build.`);
+    expect(r.sent.some((x) => x.type === 'version.republish' && x.key)).toBe(true);
+    expect((await other.getProject(id)).draftChanged).toBe(false);
+    // the new one runs as it is: Save version says no changes, and the Registry refuses to publish it again
+    editor().getState().startDraft();
+    update();
+    await P.flushRegistry();
+    expect(toast()).toBe(`No changes: still v${n + 1}.`);
+    await expect(P.republishVersion(n + 1)).rejects.toThrow(/runs as it is kept, so there is nothing to publish again/u);
+    // a refused one does not hold the writes after it
+    await expect(P.republishVersion(n)).resolves.toMatchObject({ n: n + 2 });
   });
 });
 

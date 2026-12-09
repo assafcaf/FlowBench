@@ -10,8 +10,9 @@
  * environment (ADR-0040), and that variable is then kept out of every agent's environment, as is
  * every `FLOWBENCH_*` variable (`agentEnv`).
  */
-import { SLOT, STEP_DIR_SLOT, ToolServers, factsOfServer, type PlanServer, type ServerFacts } from '@flowbench/contracts';
+import { REPOSITORY_SLOT, SLOT, STEP_DIR_SLOT, ToolServers, factsOfServer, machineServerFacts, type PlanServer, type ServerFacts } from '@flowbench/contracts';
 import { z } from 'zod';
+import { ENGINE_ENV_PREFIX } from '@flowbench/engine-node';
 
 const nonEmpty = z.string().min(1);
 
@@ -165,16 +166,22 @@ export function fillJson(j: Json, v: TurnVars): Json {
 const PARAM = /\{param:([A-Za-z0-9_.-]+)\}/g;
 
 /** The engine's own variables: its configuration (the tool servers' definitions among them). */
-export const ENGINE_ENV_PREFIX = 'FLOWBENCH_';
+export { ENGINE_ENV_PREFIX };
 
 /**
  * Fill a server's `${NAME}` slots (ADR-0040, ADR-0047) from the machine's setup (`value`):
- * `${NAME:-default}` falls back to its default, `${FLOWBENCH_STEP_DIR}` and the harness's own `folder.slots` are the turn's folder. A
+ * `${NAME:-default}` falls back to its default, `${FLOWBENCH_STEP_DIR}` and the harness's own `folder.slots` are the turn's folder,
+ * `${FLOWBENCH_REPOSITORY}` is the run's repository (ADR-0047 amendment 1), never a value of the machine's. A
  * slot with no value and no default is an error naming the variable and the server, never a value.
  */
-export function fillEnv(s: string, value: (name: string) => string | undefined, server: string, folder?: { cwd: string; slots: readonly string[] }): string {
+export function fillEnv(s: string, value: (name: string) => string | undefined, server: string, folder?: { cwd: string; slots: readonly string[] }, repository?: string): string {
   return s.replace(SLOT, (_m, name: string, fallback: string | undefined) => {
     if (folder !== undefined && (name === STEP_DIR_SLOT || folder.slots.includes(name))) return folder.cwd;
+    if (name === REPOSITORY_SLOT) {
+      if (repository !== undefined) return repository;
+      if (fallback !== undefined) return fallback;
+      throw new Error(`The tool server "${server}" is limited to the run's repository, and this run has none on a host (the repository its branch is made in has no origin naming owner/name). Add the origin, then start the run again.`);
+    }
     const v = value(name);
     if (v !== undefined && v !== '') return v;
     if (fallback !== undefined) return fallback;
@@ -184,7 +191,7 @@ export function fillEnv(s: string, value: (name: string) => string | undefined, 
 
 /** A server as the machine defines it, for readiness: how it is reached and the `${NAME}`s it reads, no value. */
 export function factsOf(server: string, d: ServerDefs[string]): ServerFacts {
-  return factsOfServer(server, asPlanServer(d));
+  return machineServerFacts(server, asPlanServer(d));
 }
 
 /** A machine's own server in the plan's shape (ADR-0047: one shape for both). */
@@ -210,6 +217,8 @@ export function envRefsOf(defs: ServerDefs, more: ReadonlyArray<PlanServer | und
 export function agentEnv(machine: Readonly<Record<string, string | undefined>>, secret: ReadonlySet<string>): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(machine)) if (v !== undefined && !k.toUpperCase().startsWith(ENGINE_ENV_PREFIX) && !secret.has(k)) out[k] = v;
+  // ADR-0048 amendment 3: git never asks for a credential in a run; only the engine's helper answers, with the one the person granted (amendment 5)
+  out['GIT_TERMINAL_PROMPT'] = '0';
   return out;
 }
 

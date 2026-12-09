@@ -22,4 +22,7 @@ tests/ui/screenshots/
 /docker/tools/*
 !/docker/tools/README.md
 /docker/tools.env
+# dev mode's record of the checkout's commit, synced into the containers (docs/docker.md)
+/packages/.flowbench-code
 tests/docker/screens/
+/packages/contracts/src/versions.gen.ts

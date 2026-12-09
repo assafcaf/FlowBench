@@ -61,6 +61,7 @@ const WORD: Record<string, string> = {
   doneWhen: 'Done when',
   limits: 'Limits',
   canAskHuman: 'Can ask a person',
+  session: 'Each try',
   peers: 'Talks to',
   rules: 'Rules',
   skills: 'Skills',

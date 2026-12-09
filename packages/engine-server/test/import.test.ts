@@ -3,7 +3,7 @@ import { IMPORT_CONTRACT, type ImportPart } from '@flowbench/contracts';
 import { SqliteLogStore } from '@flowbench/engine-node';
 import { describe, expect, it } from 'vitest';
 import { RunHost } from '../src/index.js';
-import { TestClock, command, engine, startBody } from './support.js';
+import { TestClock, command, engine, startBody, untilStopped } from './support.js';
 
 const BASE = 'a'.repeat(40);
 
@@ -11,11 +11,11 @@ function host(store: SqliteLogStore, clock = new TestClock()): RunHost {
   return new RunHost({
     folderOf: (runId) => `/data/places/${runId}`,
     store,
-    workers: () => ({ perform: () => new Promise<never>(() => undefined) }),
+    workers: () => untilStopped(),
     clock,
     leaseMs: 30_000,
     report: () => undefined,
-    admit: () => Promise.resolve({ ok: true, value: undefined }),
+    admit: () => Promise.resolve({ ok: true, value: {} }),
     clear: () => Promise.resolve({ files: false, branches: [] }),
   });
 }
@@ -47,6 +47,8 @@ describe('importing an old run (ES27)', () => {
     const h = host(store, clock);
     expect(await h.importPart(part('imported-1', 1, [run('imported-1', { project: 'p1', version: 3 }), lines(0, 1)], false), 'assaf')).toEqual({ ok: true, value: { runId: 'imported-1', seq: 2 } });
     expect(await h.lookup(['imported-1'])).toEqual([]);
+    // a run still being imported is not "no such run" (engine-api 1.17): no reason a client acts on
+    expect(await h.find('imported-1')).toEqual({ ok: false, error: { code: 'not_found', message: 'Run imported-1 is still being imported; it shows once whole.', retryable: false } });
     // the same part again, later: nothing changes
     clock.t += 60_000;
     expect(await h.importPart(part('imported-1', 1, [run('imported-1', { project: 'p1', version: 3 }), lines(0, 1)], false), 'assaf')).toEqual({ ok: true, value: { runId: 'imported-1', seq: 2 } });

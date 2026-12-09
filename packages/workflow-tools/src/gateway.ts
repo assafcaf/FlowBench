@@ -16,6 +16,9 @@ import {
   fail,
   ok,
   type Result,
+  REASONS,
+  refusedFor,
+  asServiceError,
 } from '@flowbench/contracts';
 import { readSecretFile } from '@flowbench/service-node';
 import { z } from 'zod';
@@ -86,7 +89,7 @@ async function call(o: GatewayDraftsOptions, request: RegistryCall, headers: Rec
   } catch (e) {
     return fail('unavailable', `The Gateway at ${o.url} does not answer: ${message(e)}. Try again.`);
   }
-  const text = await bounded(res);
+  const text = await readBounded(res);
   if (!text.ok) return broken(o.url, `HTTP ${String(res.status)}`, text.error.message);
   let json: unknown;
   try {
@@ -97,8 +100,8 @@ async function call(o: GatewayDraftsOptions, request: RegistryCall, headers: Rec
   return res.ok ? ok(json) : refusal(o.url, res.status, json);
 }
 
-/** The answer's text, read up to ANSWER_MAX_BYTES (R5): a longer one is refused, never cut. */
-async function bounded(res: Response): Promise<Result<string>> {
+/** The answer's text, read up to ANSWER_MAX_BYTES (R5): a longer one is refused, never cut. Shared with the run tools. */
+export async function readBounded(res: Response): Promise<Result<string>> {
   const declared = Number(res.headers.get('content-length') ?? '0');
   if (declared > ANSWER_MAX_BYTES) {
     await res.body?.cancel();
@@ -128,9 +131,8 @@ function refusal(url: string, status: number, body: unknown): Result<never> {
   const e = readAnswer(ServiceErrorSchema, body);
   if (!e.ok) return broken(url, `HTTP ${String(status)}`, e.error.message);
   // WT11: the grant itself was refused: it ended or was revoked; the person must start again
-  if (status === 401) return fail('refused', 'The Gateway refused this conversation\'s grant: it has ended or was revoked. Tell the person; a new conversation gets a new grant.');
-  const { details, ...rest } = e.value;
-  return { ok: false, error: details === undefined ? rest : { ...rest, details } };
+  if (refusedFor(e.value, REASONS.session)) return fail('refused', 'The Gateway refused this conversation\'s grant: it has ended or was revoked. Tell the person; a new conversation gets a new grant.');
+  return { ok: false, error: asServiceError(e.value) };
 }
 
 function broken(url: string, what: string, why: string): Result<never> {

@@ -1,5 +1,5 @@
 /**
- * `flowbench-node run` against a real Fleet (FLOW-6, ADR-0059, US-4): enrol, then run links; the
+ * `flowbench-node run` against a real Fleet (FLOW-6, ADR-0066, US-4): enrol, then run links; the
  * machine shows online with its slots, heartbeats move its last seen, it goes offline 30 s after
  * the node stops, it links again after Fleet restarts, and a refusal ends the run with no retry.
  */

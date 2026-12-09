@@ -1,5 +1,5 @@
 /**
- * The node link over a real socket (FLOW-6, ADR-0059): a real Fleet on port 0 and a raw `ws` client
+ * The node link over a real socket (FLOW-6, ADR-0066): a real Fleet on port 0 and a raw `ws` client
  * signing with `@flowbench/fleet` (not the node agent, whose tests import this package). Every
  * upgrade is answered in the door's order; a link is welcomed, its heartbeats kept, and it is closed
  * when late, replaced, sent something that is not node-link/2, or when Fleet shuts down.
@@ -195,7 +195,7 @@ describe('the link', () => {
   });
 });
 
-describe('upgrades, in the door\'s order (FL5, ADR-0059)', () => {
+describe('upgrades, in the door\'s order (FL5, ADR-0066)', () => {
   const plain = async (path: string): Promise<Refused> => {
     const r = await fetch(`${fleet.url}${path}`);
     return { status: r.status, statusMessage: r.statusText, contract: r.headers.get(CONTRACT_HEADER) ?? undefined, body: (await r.json()) as Refused['body'] };

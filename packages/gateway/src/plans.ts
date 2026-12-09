@@ -6,7 +6,7 @@
  * A port, not the Registry itself: the composition root wires it to the Registry in-process today
  * (ADR-0004) and over its API when the Registry runs as its own process; the Gateway does not change.
  */
-import type { Probe, Result, RunPlanContract, WorkflowDocument } from '@flowbench/contracts';
+import type { KeptBuild, Probe, Result, RunPlanContract, WorkflowDocument } from '@flowbench/contracts';
 
 /** A published version, ready to run. */
 export interface RunnableVersion {
@@ -14,7 +14,7 @@ export interface RunnableVersion {
   version: number;
   /** The version's document hash (`sha256:…`): the run pins it. */
   hash: string;
-  /** The compiled harness's hash (`sha256:…`, finding F3). */
+  /** The version's pin: the hash of its build's intent files (`sha256:…`, finding F3, ADR-0058). */
   harness: string;
   /** The root workflow the run starts. */
   root: string;
@@ -25,5 +25,7 @@ export interface Plans {
   plan(project: string, version: number): Promise<Result<RunnableVersion>>;
   /** ADR-0056: the version's document, which the Compiler dresses the run's branch from. */
   doc(project: string, version: number): Promise<Result<WorkflowDocument>>;
+  /** ADR-0058: the version's build, what a run dresses as it is (nothing is compiled again). */
+  build(project: string, version: number): Promise<Result<KeptBuild>>;
   ready(): Promise<Probe>;
 }

@@ -145,7 +145,7 @@ describe('a version', () => {
     const r = rig();
     await create(r, 'f', doc('feature'));
     const p = await r.must('version.plan', { project: 'f', version: 1 });
-    expect(p).toMatchObject({ project: 'f', version: 1, hash: hashOf(doc('feature')), harness: hashText('harness of feature'), root: doc('feature').root });
+    expect(p).toMatchObject({ project: 'f', version: 1, hash: hashOf(doc('feature')), harness: hashText(`harness of feature by ${r.definitions.compiler}`), root: doc('feature').root });
     expect(checkRunPlan(p.plan, p.root).ok).toBe(true);
   });
 
@@ -251,5 +251,15 @@ describe('events', () => {
     expect(tail.items.map((e) => e.seq)).toEqual([6]);
     expect(tail.last).toBe(6);
     expect((await r.must('events.read', { after: 7 })).last).toBe(7);
+  });
+
+  it('every page names the head, where a reader of what comes next starts (G13, FLOW-120)', async () => {
+    const r = rig();
+    expect(await r.must('events.read', { after: 0, limit: 1 })).toEqual({ items: [], last: 0, head: 0 });
+    await create(r);
+    await r.must('draft.save', { project: 'mini', expectedRevision: 1, doc: changed(doc(), 'x') });
+    const first = await r.must('events.read', { after: 0, limit: 1 });
+    expect([first.items.map((e) => e.seq), first.last, first.head]).toEqual([[1], 1, 2]);
+    expect(await r.must('events.read', { after: 2 })).toEqual({ items: [], last: 2, head: 2 });
   });
 });

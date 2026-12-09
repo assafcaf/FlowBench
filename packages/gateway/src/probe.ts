@@ -4,12 +4,13 @@
  * compared on every check, so a service updated to another major (or one older than the Gateway
  * needs) is named in plain words, with which side to restart, on /readyz and wherever it shows.
  * A service that is not ready says why in its own words (a refused setup, a missing agent), and one
- * whose image was built from another commit than the Gateway's is named too: the images of one
- * FlowBench are built together (`npm run docker:up`), never mixed.
+ * that runs code from another commit than the Gateway's is named too: one FlowBench runs one
+ * checkout (`npm run update`), never a mix. The code's commit is compared, not the image's: in dev
+ * mode the synced code moves ahead of the images, and the same code in two images is no mix.
  */
-import { HEALTH_PATHS, Readiness, compatibility, partTitle, readAnswer, type Probe } from '@flowbench/contracts';
+import { HEALTH_PATHS, Readiness, compatibility, partTitle, readAnswer, runsCode, type Build, type Probe } from '@flowbench/contracts';
 
-export async function probeService(name: string, url: string, wants: readonly string[], build?: string): Promise<Probe> {
+export async function probeService(name: string, url: string, wants: readonly string[], build: Build = {}): Promise<Probe> {
   const who = partTitle(name);
   let res: Response;
   try {
@@ -34,9 +35,10 @@ export async function probeService(name: string, url: string, wants: readonly st
     const why = r.ok ? r.value.checks.flatMap((c) => (c.ok ? [] : [c.reason])) : [];
     return { name, ok: false, reason: why.length > 0 ? `${who} is not ready: ${why.join(' ')}` : `${who} at ${url} is not ready (HTTP ${String(res.status)}).` };
   }
-  const theirs = r.ok ? r.value.build : undefined;
-  if (build !== undefined && theirs !== undefined && theirs !== build)
-    return { name, ok: false, reason: `${who}'s image was built from ${short(theirs)}, the Gateway's from ${short(build)}: run npm run docker:up (or npm run docker:dev) again, so every image is built from the same checkout.` };
+  const theirs = r.ok ? runsCode(r.value) : undefined;
+  const mine = runsCode(build);
+  if (mine !== undefined && theirs !== undefined && theirs !== mine)
+    return { name, ok: false, reason: `${who} runs code from ${short(theirs)}, the Gateway from ${short(mine)}: run npm run update, so every service runs the same checkout.` };
   return { name, ok: true };
 }
 

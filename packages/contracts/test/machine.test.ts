@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { factsOfServer, MachineReadiness, ReadinessAsk, SetupHarness, machineGaps, type HarnessReadiness, type MachineDemand } from '../src/index.js';
+import { OAuthStart, OAUTH_CALLBACK_PATH, redirectAllowed, bareUrl, factsOfServer, machineServerFacts, unlistedServers, MachineReadiness, ReadinessAsk, SetupHarness, machineGaps, type HarnessReadiness, type MachineDemand } from '../src/index.js';
 
 const at = '2026-12-06T10:00:00.000Z';
 const harness = (h: string, o: Partial<HarnessReadiness> = {}): HarnessReadiness => ({ harness: h, command: `${h}-acp`, found: true, started: true, transports: { http: true, sse: false }, authMethods: [], signIn: 'signed-in', signInBy: 'agent', from: 'environment', checkedAt: at, ...o });
@@ -70,5 +70,50 @@ describe('a pinned server definition as facts (ADR-0047)', () => {
   it('a harness declared to take only local servers is given no remote one, whatever it announced', () => {
     const gaps = machineGaps({ harnesses: ['claude'], servers: [tracker()] }, ready({ harnesses: [harness('claude', { toolServers: 'stdio' })] }));
     expect(gaps.map((g) => g.kind)).toEqual(['transport']);
+  });
+
+  it('a server checked and found needing a sign-in or unreachable is an error; reachable or unchecked is none (P7-3)', () => {
+    const check = (state: 'reachable' | 'needs-sign-in' | 'unreachable' | 'unchecked', reason?: string) => ready({ toolChecks: [{ server: 'jira-mcp', state, ...(reason !== undefined ? { reason } : {}), checkedAt: at }] });
+    expect(machineGaps({ harnesses: ['claude'], servers: [tracker({ secrets: ['JIRA_TOKEN'] })] }, { ...check('needs-sign-in', 'it answers HTTP 401'), secrets: [{ name: 'JIRA_TOKEN', present: true }] })).toEqual([{ level: 'error', kind: 'server-check', server: 'jira-mcp', message: 'The tool server "jira-mcp" (the run\'s tracker) needs a sign-in: it answers HTTP 401. Set its token in Settings › Runs, then check again.' }]);
+    // P14-2: one that reads no token (an OAuth server, Atlassian's own) can't be signed in here yet
+    expect(machineGaps({ harnesses: ['claude'], servers: [tracker()] }, check('needs-sign-in', 'it answers HTTP 401'))[0]?.message).toBe('The tool server "jira-mcp" (the run\'s tracker) needs a sign-in: it answers HTTP 401. It reads no token, so it signs in some other way (such as OAuth in a browser), which this machine can\'t do yet. Use a token-based server for it.');
+    expect(machineGaps({ harnesses: ['claude'], servers: [tracker()] }, check('unreachable'))).toEqual([{ level: 'error', kind: 'server-check', server: 'jira-mcp', message: 'The tool server "jira-mcp" (the run\'s tracker) cannot be reached. Check that it runs and its address, then check again.' }]);
+    expect(machineGaps({ harnesses: ['claude'], servers: [tracker()] }, check('reachable'))).toEqual([]);
+    expect(machineGaps({ harnesses: ['claude'], servers: [tracker()] }, check('unchecked'))).toEqual([]);
+    expect(ReadinessAsk.safeParse({ tools: { servers: [{ server: 'jira-mcp', def: { transport: 'http', url: 'https://j/mcp', headers: {} } }], check: 'due' } }).success).toBe(true);
+    expect(ReadinessAsk.safeParse({ tools: { servers: [], check: 'sometimes' } }).success).toBe(false);
+  });
+});
+
+describe('a server only the machine defines (P13-2, ADR-0047)', () => {
+  it('is a warning naming it, when no Library plugin defines it', () => {
+    const r = { servers: [{ name: 'mock-tracker', transport: 'stdio' as const, secrets: [] }, { name: 'jira', transport: 'http' as const, secrets: [] }] };
+    expect(unlistedServers(r, ['jira'])).toEqual([{ level: 'warning', kind: 'server-unlisted', server: 'mock-tracker', message: '"mock-tracker" is set on the engine but no Library plugin defines it, so no step can use it. Define it in the Library (Settings › Runs offers it), and the engine\'s entry replaces that definition when a step runs.' }]);
+    expect(unlistedServers(r, new Set(['jira', 'mock-tracker']))).toEqual([]);
+  });
+
+  it('says its bare address and the names of its variables or headers, never a value', () => {
+    expect(bareUrl('https://me:secret@host:8443/mcp/?token=v#frag')).toBe('https://host:8443/mcp/');
+    expect(bareUrl('not a url')).toBeUndefined();
+    expect(machineServerFacts('t', { transport: 'http', url: 'http://h/mcp?k=v', headers: { 'X-Key': '${K}' } })).toEqual({ name: 't', transport: 'http', secrets: ['K'], url: 'http://h/mcp', keys: ['X-Key'] });
+    expect(machineServerFacts('t', { transport: 'http', url: '${URL}', headers: {} })).toEqual({ name: 't', transport: 'http', secrets: ['URL'], keys: [] });
+    expect(machineServerFacts('s', { transport: 'stdio', command: 'node', args: ['--token', 'v'], env: { A: 'v' } })).toEqual({ name: 's', transport: 'stdio', secrets: [], program: 'node', keys: ['A'] });
+  });
+});
+
+describe('a sign-in returns only to the Gateway\'s callback (ADR-0057)', () => {
+  it('takes https anywhere and http on this machine only, at the callback path, with no query, fragment or user', () => {
+    const at = (base: string, tail = '') => `${base}${OAUTH_CALLBACK_PATH}${tail}`;
+    expect(redirectAllowed(at('https://flowbench.example/__flowbench/gateway'))).toBe(true);
+    for (const host of ['127.0.0.1:5180', 'localhost:5180', '[::1]:5180']) expect(redirectAllowed(at(`http://${host}`))).toBe(true);
+    expect(redirectAllowed(at('http://flowbench.example'))).toBe(false);
+    expect(redirectAllowed(at('https://flowbench.example', '?next=x'))).toBe(false);
+    expect(redirectAllowed(at('https://flowbench.example', '#x'))).toBe(false);
+    expect(redirectAllowed(at('https://me:pw@flowbench.example'))).toBe(false);
+    expect(redirectAllowed('https://flowbench.example/elsewhere')).toBe(false);
+    expect(redirectAllowed('not a url')).toBe(false);
+    const http = { transport: 'http', url: 'https://mcp.example/mcp', headers: {} };
+    expect(OAuthStart.safeParse({ server: 'tracker', def: http, redirectUri: at('http://127.0.0.1:5180') }).success).toBe(true);
+    expect(OAuthStart.safeParse({ server: 'tracker', def: { transport: 'stdio', command: 'x', args: [], env: {} }, redirectUri: at('http://127.0.0.1:5180') }).error?.issues[0]?.message).toContain('Only a server reached over HTTP');
   });
 });

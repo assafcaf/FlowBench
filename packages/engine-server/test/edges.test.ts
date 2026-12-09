@@ -19,11 +19,11 @@ describe('the engine at its edges', () => {
     }
   });
 
-  it('names the commit its image was built from on /readyz, and leaves it out when nobody said (ADR-0055)', async () => {
-    const built = await engine({ build: 'abc1234' });
+  it('names the commits of its image and of the code it runs on /readyz, and leaves them out when nobody said (ADR-0055)', async () => {
+    const built = await engine({ build: { image: 'abc1234', code: 'def5678' } });
     const plain = await engine();
     try {
-      expect(await (await fetch(`${built.url}/readyz`)).json()).toMatchObject({ service: 'engine', build: 'abc1234' });
+      expect(await (await fetch(`${built.url}/readyz`)).json()).toMatchObject({ service: 'engine', build: 'abc1234', image: 'abc1234', code: 'def5678' });
       expect(await (await fetch(`${plain.url}/readyz`)).json()).not.toHaveProperty('build');
     } finally {
       await built.close();
@@ -95,9 +95,14 @@ describe('the engine at its edges', () => {
     const a = await engine({
       clone: c,
       dataDir,
-      runner: () => {
+      // a turn that works until it is told to stop, as an agent's does: the engine's close waits for it (FLOW-135)
+      runner: (call) => {
         started();
-        return new Promise(() => undefined);
+        return new Promise((_, stop) => {
+          call.ctx.signal.addEventListener('abort', () => {
+            stop(new Error('Stopped.'));
+          });
+        });
       },
     });
     await a.send(command('start', 'r1', startBody(c.base)));

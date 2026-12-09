@@ -45,8 +45,8 @@ import {
   welcome,
   type Probe,
   type Result,
-} from '@flowbench/contracts';
-import { ANSWERED, bearer, digest, error, header, query, readBody, sameSecret, send, wrongMethod, type Answered } from '@flowbench/service-node';
+  REASONS, type Build } from '@flowbench/contracts';
+import { ANSWERED, bearer, digest, error, header, pendingField, pendingRefusal, query, readBody, sameSecret, send, wrongMethod, type Answered } from '@flowbench/service-node';
 import type { Assistant } from './assistant.js';
 import type { StreamHub } from './stream.js';
 
@@ -60,7 +60,9 @@ export interface ApiOptions {
   token: string;
   probes: () => Promise<Probe[]>;
   /** The commit this service's image was built from, named in `/readyz` (ADR-0055). */
-  build?: string;
+  build?: () => Build;
+  /** Set while an update waits to be applied (ADR-0055 item 5, QA P16-1): reads are answered, new work is refused. */
+  pending?: () => string | undefined;
   report: (what: string, error: unknown) => void;
 }
 
@@ -85,12 +87,12 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
   // the probes need no token and no contract
   if (path === HEALTH_PATHS.live && method === 'GET') return send(res, 200, { live: true });
   if (path === HEALTH_PATHS.ready && method === 'GET') {
-    const r = readiness('assistant', ASSISTANT_VERSION, await o.probes(), [ASSISTANT_CONTRACT], o.build);
+    const r = readiness('assistant', ASSISTANT_VERSION, await o.probes(), [ASSISTANT_CONTRACT], o.build?.());
     if (!r.ok) throw new Error(r.error.message);
-    return send(res, r.value.ready ? 200 : 503, r.value);
+    return send(res, r.value.ready ? 200 : 503, { ...r.value, ...pendingField(o.pending?.()) });
   }
 
-  if (!sameSecret(bearer(req), want)) return send(res, 401, { code: 'refused', message: 'Sign in: this Assistant answers only the Gateway.', retryable: false });
+  if (!sameSecret(bearer(req), want)) return send(res, 401, { code: 'refused', message: 'Sign in: this Assistant answers only the Gateway.', retryable: false, reason: REASONS.token });
 
   const contract = header(req, CONTRACT_HEADER);
   if (contract === undefined) return error(res, fail('incompatible', `Name your contract in the ${CONTRACT_HEADER} header; this Assistant speaks ${ASSISTANT_CONTRACT}.`).error);
@@ -197,6 +199,11 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
   const key = keyOf(req);
   if (!key.ok) return error(res, key.error);
   if (what === 'stop') return reply(res, a.stop(person, key.value, id));
+  // QA P16-1: while an update waits, no new turn starts (a message, an answer); stopping stays possible
+  if (o.pending?.() !== undefined) {
+    req.resume();
+    return error(res, pendingRefusal());
+  }
   const body = await readBody(req, res, what === 'turns' ? ASSISTANT_LIMITS.bodyBytes : 64 * 1024);
   if (body === ANSWERED) return body;
   if (what === 'answers') {

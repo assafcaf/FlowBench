@@ -1,5 +1,5 @@
 /**
- * The `node-link/2` handshake, Fleet's side (ADR-0058), message by message with real keys: an
+ * The `node-link/2` handshake, Fleet's side (ADR-0065), message by message with real keys: an
  * enrolled key that signs the challenge is welcomed; anything else is refused and closed. The
  * node's side, wired back to back with this one, is proven in packages/node-agent/test/link.test.ts.
  */

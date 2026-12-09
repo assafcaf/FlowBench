@@ -19,7 +19,8 @@ import { ProjectPage, ProjectsPage } from './project/ProjectPage';
 import { href, parseLocation, setProjectScope } from './store/route';
 import { unknownWorkflow } from './shell/wfTree';
 import { locationOf, selectFromHash, syncSelectionUrl } from './canvas/route';
-import { openProject, projects } from './store/projects';
+import { listed, openProject, projects } from './store/projects';
+import type { Route } from './store/route';
 import { HomePage } from './home/HomePage';
 import { VersionPage, VersionsPage } from './versions/VersionsPage';
 import { RunsPage } from './runs/RunsPage';
@@ -41,13 +42,51 @@ function followLocation() {
   // An old unscoped `#/runs/<rid>` opens in the run's own project (its summary says which).
   if (!project && route.screen === 'run') void openRunProject(route.rid);
   if (project && project !== projects.getState().current) {
-    if (!projects.getState().items.some((p) => p.id === project)) st.toast(`No project "${project}" here: showing ${projects.getState().current}.`);
-    else void openProject(project, route);
+    // A project this tab has not heard of yet (made elsewhere a moment ago): the list is read
+    // before the link is refused, and the hash stays as asked meanwhile (FLOW-121).
+    if (!projects.getState().items.some((p) => p.id === project)) return void followUnknown(asked, project, route);
+    void openProject(project, route);
   } else if (href(route) !== href(st.route)) st.navigate(route);
-  // A block or connection in the hash (`…/step/<id>`, `…/wire/<id>`) opens selected.
+  settle(asked, browserHash);
+}
+
+/** Where the link is and how it is rewritten: the browser's, or a test's. */
+export interface HashPort {
+  hash: () => string;
+  replace: (h: string) => void;
+}
+const browserHash: HashPort = { hash: () => location.hash, replace: (h) => history.replaceState(null, '', h) };
+
+/** A block or connection in the hash (`…/step/<id>`, `…/wire/<id>`) opens selected; then the canonical hash is written in place. */
+function settle(asked: string, at: HashPort): void {
   selectFromHash(editor(), asked);
   const h = locationOf(editor().getState());
-  if (location.hash !== h) history.replaceState(null, '', h);
+  if (at.hash() !== h) at.replace(h);
+}
+
+const said = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+/**
+ * A link to `project`, which the list in memory lacks: `listed` reads the list once. Known → it
+ * opens at `route`. Not in a list that was read → it is said, and the open project stays (the hash
+ * becomes its own). A list that could not be read is said with its reason, and the hash stays as
+ * asked, so Back and reload still mean the link. When the person went elsewhere meanwhile (the
+ * hash moved), nothing happens. Resolves when it is done.
+ */
+export async function followUnknown(asked: string, project: string, route: Route, at: HashPort = browserHash): Promise<void> {
+  let known: boolean;
+  try {
+    known = await listed(project);
+  } catch (e) {
+    if (at.hash() !== asked) return;
+    editor().getState().toast(`The project list could not be read, so this link is not open yet. ${said(e)}`, { label: 'Try again', run: () => void followUnknown(asked, project, route, at) });
+    return;
+  }
+  if (at.hash() !== asked) return;
+  if (!known) editor().getState().toast(`No project "${project}" here: showing ${projects.getState().current}.`);
+  // opened, or not (openProject says why, and the open project stays): the hash follows what is shown
+  else if (project !== projects.getState().current) await openProject(project, route);
+  settle(asked, at);
 }
 
 /** Moves an unscoped run link into the run's project, once its summary is known. */
@@ -61,10 +100,11 @@ async function openRunProject(rid: string) {
       return; // the run page says what is wrong
     }
   }
-  const r = projects.getState();
-  if (!p || p === r.current || !r.items.some((x) => x.id === p)) return;
+  if (!p || p === projects.getState().current) return;
+  // A run of a project made a moment ago elsewhere: its list is read before the link stays put (FLOW-121).
+  const there = await listed(p).catch(() => false);
   const at = editor().getState().route;
-  if (at.screen === 'run' && at.rid === rid) void openProject(p, at);
+  if (there && at.screen === 'run' && at.rid === rid) void openProject(p, at);
 }
 
 // Registered when this module loads, so it runs before main.tsx's own hashchange listener (which

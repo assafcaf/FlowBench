@@ -1,0 +1,1 @@
+ADR-0057: `POST /v1/oauth/start` (`OAuthStart` → `OAuthStarted`), `POST /v1/oauth/callback` (`OAuthCallback` → `OAuthFinished`) and `POST /v1/oauth/forget` (`OAuthForget`) sign the engine in to a remote tool server through the person's browser; `ToolServerCheck.signIn` (`ServerSignIn`) says where that sign-in stands, never a token.

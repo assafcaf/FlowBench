@@ -10,11 +10,11 @@
  * The engine runs the workflow as defined: it never retries, redoes or reorders what the workflow
  * did not ask for. When an agent falls short it follows the run plan's policy (defaults below).
  */
-import { PLAN_LIMITS, type EffectInput, type EngineEventBody, type InstanceId, type PlanAgent, type PlanEnd, type PlanGate, type PlanItems, type PlanLoop, type PlanRoute, type PlanScript, type PlanStep, type PlanWf, type PlanWorkflow, type ScopeId } from '@flowbench/contracts';
-import { must } from './fault.js';
+import { PLAN_LIMITS, type EffectInput, type EngineEventBody, type InstanceId, type PlanAgent, type PlanEnd, type PlanGate, type PlanItems, type PlanLoop, type PlanRoute, type PlanScript, type PlanStep, type PlanWf, type PlanWorkflow, type RunFilesTracked, type OffBranch, type Head, type WorktreeStand, type ScopeId } from '@flowbench/contracts';
+import { must, offBranchWhy } from './fault.js';
 import { childScope, instId, label, parseInst } from './ids.js';
-import { TERMINAL, idleScope, type InstState, type RunState, type ScopeState } from './state.js';
-import { STOP_WORDS, expand, lastLines, times } from './text.js';
+import { TERMINAL, idleScope, toolCalls, type InstState, type RunState, type ScopeState } from './state.js';
+import { STOP_WORDS, endedWithout, expand, lastLines, times } from './text.js';
 
 /**
  * Every tool server a turn of `p` is given (ADR-0047): each bound need's servers, named in the
@@ -42,19 +42,33 @@ type Ev = EngineEventBody;
 const NEW = '\u0000new';
 
 export function decide(s: RunState): Ev[] {
-  if (!s.runId || s.stopped || s.ended || s.faulted !== undefined) return [];
+  // ADR-0051 amendment 2: a run halted on its own end reading waits for the person, as a halted step does
+  if (!s.runId || s.stopped || s.ended || s.faulted !== undefined || s.runHalt !== undefined) return [];
   // RunStarted opens the root scope: a started run without one is a fault
   const root = must(s.scopes.get(s.workflow), s.runId, `the root scope ${s.workflow}`);
   if (root.ended !== undefined) return name(s, endRun(s, root));
   return name(s, scope(s, root) ?? []);
 }
 
-/** Give new effects and questions their ids: `fx<seq>`, `ask<seq>`, by where they land in the log. */
+/**
+ * Give new effects and questions their ids: `fx<seq>`, `ask<seq>`, by where they land in the log.
+ * ADR-0059 amendment 1: a step's end and the run's end record where the run's checkout stood, as the
+ * step's own last effect read it and as the end's reading found it (a step no effect of which read
+ * the checkout, a gate, records nothing: the checkout did not move under it).
+ */
 function name(s: RunState, evs: Ev[]): Ev[] {
   return evs.map((e, i) => {
     const seq = s.seq + i + 1;
     if (e.type === 'EffectRequested' && e.id === NEW) return { ...e, id: `fx${seq}` };
     if (e.type === 'AskedPerson' && e.item === NEW) return { ...e, item: `ask${seq}` };
+    if (e.type === 'InstanceDone' && e.head === undefined) {
+      const head = s.insts.get(e.inst)?.head;
+      if (head !== undefined) return { ...e, head };
+    }
+    if (e.type === 'RunEnded' && e.head === undefined) {
+      const head = s.work?.head;
+      if (head !== undefined) return { ...e, head };
+    }
     return e;
   });
 }
@@ -67,8 +81,11 @@ function endRun(s: RunState, root: ScopeState): Ev[] {
   // what the repository really holds now, never a guess
   const work = [...s.effects.values()].reverse().find((e) => e.input.kind === 'work');
   if (!work) return [{ type: 'EffectRequested', id: NEW, input: { kind: 'work' } }];
-  if (!work.result && !work.error) return work.abandoned ? [{ type: 'EffectRequested', id: NEW, input: { kind: 'work' } }] : [];
-  const w = work.result?.kind === 'work' ? work.result : undefined;
+  // ADR-0051 amendment 2 (FLOW-130): a reading that failed halts the run, once for that effect; the
+  // person's Retry asks for it again. A run never ends "finished" with no sign that its end failed.
+  if (work.error !== undefined) return work.retried === true ? [{ type: 'EffectRequested', id: NEW, input: { kind: 'work' } }] : [{ type: 'RunHalted', effect: work.id, kind: 'worker', why: endReadWhy(work.error), ...(work.offBranch !== undefined ? { offBranch: work.offBranch } : {}) }];
+  if (!work.result) return work.abandoned ? [{ type: 'EffectRequested', id: NEW, input: { kind: 'work' } }] : [];
+  const w = work.result.kind === 'work' ? work.result : undefined;
   const left = w?.dirty ? `${w.dirty} changed file${w.dirty === 1 ? ' is' : 's are'} left uncommitted in the run's checkout` : '';
   const br = !w?.branch
     ? left
@@ -84,6 +101,12 @@ function endRun(s: RunState, root: ScopeState): Ev[] {
     ? `${end.name}: the run is finished (${end.result}).${br}${end.deliver ? ` The workflow asks: "${end.deliver}" Publishing it is yours, with whatever tool your repository uses.` : ''}`
     : `The run is finished.${br}`;
   return [{ type: 'RunEnded', result, notice }];
+}
+
+/** Why the run halts when its end's reading of the checkout failed: the worker's own words, and what the person can do. */
+function endReadWhy(error: string): string {
+  const said = error.trim();
+  return `Every step is through, but the engine could not read what the run left in its checkout, so the run has not ended: ${said}${/[.!?]$/.test(said) ? '' : '.'} Retry reads it again; Abandon ends the run.`;
 }
 
 /* ─────────── scopes and stages ─────────── */
@@ -155,8 +178,53 @@ function startInputs(s: RunState, sc: ScopeState, wf: PlanWf): Ev[] | undefined 
  */
 function broke(st: InstState, otherwise = 'It could not be done.'): Ev[] | undefined {
   if (st.phase === 'crashed') return [{ type: 'Halted', inst: st.id, kind: 'crash', why: st.error ?? otherwise }];
-  if (st.phase === 'failed') return [{ type: 'Halted', inst: st.id, kind: 'worker', why: st.error ?? otherwise }];
+  if (st.phase === 'failed') return [{ type: 'Halted', inst: st.id, kind: 'worker', ...(st.tracked !== undefined ? { why: trackedWhy(st.tracked), tracked: st.tracked } : st.offBranch !== undefined ? { why: st.error ?? offBranchWhy(st.offBranch), offBranch: st.offBranch } : { why: st.error ?? otherwise }) }];
   return undefined;
+}
+
+/**
+ * ADR-0049 amendment 3: the one rule for a checkout that must be on `expected`: as its worker named
+ * it, else as its `head` says. A HEAD on no branch (detached) is off too. No `head` or no branch to
+ * be on says nothing, and nothing halts (a log written before the reading).
+ */
+function offOf(expected: string | undefined, r: { head?: Head | undefined; offBranch?: OffBranch | undefined }): OffBranch | undefined {
+  if (r.offBranch !== undefined) return r.offBranch;
+  if (r.head === undefined || expected === undefined || r.head.branch === expected) return undefined;
+  return { expected, ...(r.head.branch !== undefined ? { on: r.head.branch } : {}) };
+}
+
+/** ADR-0049 amendment 3, the invariant: the run checkout is on the run branch. Where a turn, a script or a check left it when it is not. */
+const leftOff = (s: RunState, r: { head?: Head | undefined; offBranch?: OffBranch | undefined }): OffBranch | undefined => offOf(s.place?.branch, r);
+
+/**
+ * FLOW-133, the same invariant for a step's own worktree: on its own branch (`st.branch`, as the
+ * worktree effect answered it) after its turn or check. A result with no `worktree` (a step in the
+ * run checkout, or an older log) says nothing.
+ */
+const leftOffIn = (st: InstState, r: { worktree?: WorktreeStand | undefined }): OffBranch | undefined => (r.worktree !== undefined ? offOf(st.branch, r.worktree) : undefined);
+
+/**
+ * The step whose turn, script or check left a checkout off its branch halts, naming both (ADR-0049
+ * amendment 3). The run checkout is read first: one halt a turn, and the run checkout's wins.
+ */
+const offHalt = (st: InstState, off: OffBranch, who: string, folder: 'checkout' | 'worktree' = 'checkout'): Ev[] => [{ type: 'Halted', inst: st.id, kind: 'worker', why: offBranchWhy(off, who, folder), offBranch: off }];
+
+/** Where a turn or a check left the run checkout, else the step's own worktree, off its branch: its step's halt, or undefined. */
+function strayed(s: RunState, st: InstState, r: { head?: Head | undefined; offBranch?: OffBranch | undefined; worktree?: WorktreeStand | undefined }, who: string): Ev[] | undefined {
+  const run = leftOff(s, r);
+  if (run !== undefined) return offHalt(st, run, who);
+  const own = leftOffIn(st, r);
+  return own !== undefined ? offHalt(st, own, who, 'worktree') : undefined;
+}
+
+/**
+ * ADR-0049 amendment 2: the words of a halt on FlowBench's run files committed to a branch of the
+ * run: who did it (when a step's turn did), the commit, and the files as git names them.
+ */
+export function trackedWhy(t: RunFilesTracked, who?: string): string {
+  const files = `${t.paths.slice(0, 3).join(', ')}${t.paths.length > 3 || t.more !== undefined ? ', …' : ''}`;
+  const at = `(commit ${t.commit.slice(0, 7)}: ${files})`;
+  return who !== undefined ? `${who} committed FlowBench's run files to the run's branch ${at}.` : `FlowBench's run files are committed to ${t.branch} ${at}, so the run cannot go on there.`;
 }
 
 function ready(s: RunState, id: InstanceId, line?: string): Ev {
@@ -278,6 +346,30 @@ function filled(s: RunState, sc: ScopeState, t: string, more: { item?: number; l
  * agent only where the brief names them (`{item}`, `{line}`, or the copy's own files). The engine
  * adds no words of its own (finding F1).
  */
+/** The `again` the step a loop goes back to has for it (engine/1.11), if any. */
+function againOf(wf: PlanWf, l: PlanLoop): string | undefined {
+  const to = wf.steps[l.to];
+  return to?.kind === 'agent' ? to.brief.again?.[l.key] : undefined;
+}
+
+/**
+ * A brief's `again`, filled (engine/1.11): `{back}` is the try that sent the step back, `{wrote:<i>}`
+ * the try that last wrote output i. A line naming an output no try of the run wrote is left out,
+ * so nothing is said that is not so; the rest is filled as the brief is.
+ */
+function againText(s: RunState, sc: ScopeState, t: string, outputs: readonly string[], back: number, st: InstState, n?: number, line?: string): string {
+  const by = (i: string): number | undefined => {
+    const path = outputs[Number(i)];
+    return path !== undefined ? s.wrote.get(path) : undefined;
+  };
+  const lines = t
+    .split('\n')
+    .filter((l) => [...l.matchAll(/\{wrote:([0-9]+)\}/g)].every((m) => by(m[1] ?? '') !== undefined))
+    .map((l) => l.replace(/\{back\}/g, String(back)).replace(/\{wrote:([0-9]+)\}/g, (_whole, i: string) => String(by(i) ?? '')));
+  const ln = line ?? sc.copy?.line;
+  return expand(lines.join('\n'), { run: s.runId, ...(sc.copy ? { copy: sc.copy.id } : {}), ...(n !== undefined ? { item: n } : {}), ...(ln !== undefined ? { line: ln } : {}), attempt: st.attempt, params: s.params, keep: new Set(Object.keys(s.secrets)) });
+}
+
 function brief(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: number, line?: string): string | { missing: string } {
   for (const x of p.brief.params) if (!x.optional && !s.params[x.name] && s.secrets[x.name] === undefined) return { missing: `${x.name} is not set for this repository.` };
   const ln = line ?? sc.copy?.line;
@@ -366,6 +458,9 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
   if (fell) return fell;
   const single = n === undefined;
   const who = label(st.id, p.agent);
+  // a check that left the run checkout, or the step's own worktree, on another branch halts its step before its verdict counts
+  const checked = st.phase === 'check:done' && st.last?.kind === 'check' ? strayed(s, st, st.last, label(st.id, p.name)) : undefined;
+  if (checked !== undefined) return checked;
   const at = { ...(n !== undefined ? { item: n } : {}), attempt: st.attempt };
   const outputs = p.brief.outputs.map((o) => filled(s, sc, o, at));
   // the file the agent asks through (decision E3): watched like an output, never required
@@ -392,13 +487,23 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
   // the person's note from a halt (ADR-0051; a 1.0 log's Retry kept it on the step itself)
   const note = st.note ?? s.notes.get(st.id);
   if (!t || st.say !== undefined || note !== undefined) {
-    const say = st.say ?? st.note;
     const item = line ?? sc.copy?.line;
     const session = st.session;
+    // a try a loop sent back is told what the plan says it is told (engine/1.11), nothing of the engine's
+    const sent = s.sentBack.get(st.id) ?? s.sentBack.get(instId(sc.id, p.id));
+    const told = sent !== undefined ? p.brief.again?.[sent.loop] : undefined;
+    const again = told !== undefined && sent !== undefined ? againText(s, sc, told, outputs, sent.back, st, n, line) : '';
+    const looped = s.feedback.get(instId(sc.id, p.id)) ?? '';
+    // ADR-0063: a step that keeps its session, sent back by a loop, goes on in its last try's session,
+    // told what a fresh try's prompt would add to its brief; with nothing to tell, it starts afresh (F1)
+    const kept = p.session === 'keep' && session !== undefined && st.turn === undefined && st.say === undefined && st.note === undefined && sent !== undefined;
+    const keptSay = kept ? [again, looped, ...(note ? [note] : [])].filter(Boolean).join('\n\n') : '';
+    const keeps = keptSay !== '';
+    const say = keeps ? keptSay : (st.say ?? st.note);
     // a session goes on only when there is one and words to tell it; else a fresh one starts from the brief
     const fresh = session === undefined || say === undefined;
-    const feedback = fresh ? (s.feedback.get(instId(sc.id, p.id)) ?? '') : '';
-    const prompt = [b, feedback, ...(fresh && note ? [note] : [])].filter(Boolean).join('\n\n');
+    const feedback = fresh ? looped : '';
+    const prompt = [b, ...(fresh ? [again] : []), feedback, ...(fresh && note ? [note] : [])].filter(Boolean).join('\n\n');
     const needs = p.needs ?? [];
     const bound = s.bindings.filter((x) => needs.some((nd) => nd.capability === x.capability));
     const servers = turnServers(s, p, bound);
@@ -418,10 +523,13 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
         fresh,
         prompt,
         ...(session !== undefined && say !== undefined ? { say, session } : {}),
+        ...(keeps ? { keep: true as const } : {}),
         ...(item !== undefined ? { item } : {}),
         ...(needs.length ? { needs: needs.map((x) => ({ capability: x.capability, optional: x.optional })) } : {}),
         ...(bound.length ? { bindings: bound } : {}),
         ...(servers.length ? { servers } : {}),
+        // ADR-0047 amendment 1: what a server's ${FLOWBENCH_REPOSITORY} is filled with
+        ...(servers.length && s.repository !== undefined ? { repository: s.repository } : {}),
         ...(secret.length ? { secrets: secret.map(([param, name]) => ({ param, secret: name })) } : {}),
         ...(p.fills?.length ? { fill: { files: p.fills, params: fillParams } } : {}),
         outputs: watched,
@@ -431,6 +539,11 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
   }
   if (t.stopReason !== 'end_turn') return [{ type: 'Halted', inst: st.id, kind: 'step', why: `${who} ${STOP_WORDS[t.stopReason] ?? `stopped (${t.stopReason})`}` }];
   if (t.error) return [{ type: 'Halted', inst: st.id, kind: 'step', why: t.error }];
+  // FlowBench's run files on its branch: the step whose turn put them there halts, before anything reads its work
+  if (t.tracked !== undefined && st.untracked !== true) return [{ type: 'Halted', inst: st.id, kind: 'worker', why: trackedWhy(t.tracked, who), tracked: t.tracked }];
+  // the run checkout, or the step's own worktree, left on another branch: its step halts, before anything reads or merges its work (ADR-0049 amendment 3)
+  const off = strayed(s, st, t, label(st.id, p.name));
+  if (off !== undefined) return off;
   // its messages first (ADR-0019): each note it wrote anew goes to its receiver if that one works now
   const sent = st.sending;
   if (sent && st.last?.kind === 'deliver') {
@@ -451,12 +564,9 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
   // asked, so a file left as it was after an answer, or after a Retry, is not asked again.
   const qhash = qfile !== undefined ? (t.hashes[qfile] ?? null) : null;
   const asks = qfile !== undefined && qhash !== null && qhash !== (baseline[qfile] ?? null) && `question:${qhash}` !== st.lastQuestion;
-  // a try a loop sent back keeps what it wrote before when it finds nothing to change
-  const keep = (s.rerun.has(st.id) || s.rerun.has(instId(sc.id, p.id))) && !asks;
-  const missing = outputs.filter((o) => {
-    const now = t.hashes[o] ?? null;
-    return now === null || (!keep && now === (baseline[o] ?? null));
-  });
+  // an output is delivered when its file exists at the end of the turn (ADR-0051 amendment 1): whether
+  // its content changed is a fact the run page shows, never the engine's reason to halt
+  const missing = outputs.filter((o) => (t.hashes[o] ?? null) === null);
   if (asks) {
     // the question is the file it wrote, shown to the person as written (a question asked once is never asked again, so it cannot go round in circles)
     const cause = `question:${qhash}`;
@@ -465,7 +575,9 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
   if (missing.length) {
     // it neither wrote its work nor asked: the step halts, and the person decides: Retry from the brief, or Continue in its session with a note (ADR-0051)
     const names = missing.map((x) => x.split('/').pop() ?? x).join(', ');
-    return [{ type: 'Halted', inst: st.id, kind: 'step', why: `${who} ended without writing ${names}.${last ? `\n\n${last}` : ''}` }];
+    const f = st.turnFacts;
+    const facts = f ? { tools: toolCalls(f), ...(f.to !== undefined ? { ms: Date.parse(f.to) - Date.parse(f.from) } : {}) } : undefined;
+    return [{ type: 'Halted', inst: st.id, kind: 'step', why: endedWithout(who, names, facts, last) }];
   }
   // the checks that prove the outputs, run where it worked, by the engine
   const ci = st.check ?? 0;
@@ -515,11 +627,16 @@ function script(s: RunState, sc: ScopeState, wf: PlanWf, p: PlanScript, st: Inst
     ];
   }
   const r = st.last;
+  // a script that left the run checkout on another branch halts, whatever it answered (ADR-0049 amendment 3)
+  const off = leftOff(s, r);
+  if (off !== undefined) return offHalt(st, off, p.name);
   // a pass route that halts is the workflow's own stop (finding F2: a halt always says why)
   if (r.passed) return route(s, sc, wf, p.pass, st.id, undefined, `${p.name} passed, and the workflow stops here`);
   const why = lastLines(r.output) || `${p.script} failed`;
   if (p.kind === 'script') return [{ type: 'Halted', inst: st.id, kind: 'step', why }];
-  return route(s, sc, wf, p.fail, st.id, r.report ?? why, why);
+  // a loop whose step is told the report by its path (engine/1.11) sends it that one way, never pasted as well
+  const named = p.failReport !== undefined && 'loop' in p.fail && againOf(wf, p.fail.loop) !== undefined;
+  return route(s, sc, wf, p.fail, st.id, named ? undefined : (r.report ?? why), why);
 }
 
 /* ─────────── gates ─────────── */
@@ -597,6 +714,10 @@ function copies(s: RunState, sc: ScopeState, p: PlanWorkflow, c: NonNullable<Pla
       return [{ type: 'Cancelled', inst: id, why: `${p.name} · ${String(first.n)} finished first, and the step needs only one.` }];
     }
     if (m.status === 'halted') continue;
+    // a copy's own start (its files) that failed halts the copy, once (FLOW-126): asked again with
+    // no halt between, a start that fails at once went round for as long as the run ran
+    const fell = broke(m);
+    if (fell) return fell;
     const pl = place(s, m, st.id, c.max);
     if (pl === null) continue;
     if (pl) return pl;

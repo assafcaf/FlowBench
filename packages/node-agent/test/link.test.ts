@@ -1,5 +1,5 @@
 /**
- * The handshake end to end in memory (ADR-0058): the node's state machine and Fleet's, wired back
+ * The handshake end to end in memory (ADR-0065): the node's state machine and Fleet's, wired back
  * to back, with real keys. The node checks Fleet before it signs anything.
  */
 import { keyFromPem, newKeyPem, newNonce, signedText, type SigningKey } from '@flowbench/fleet';

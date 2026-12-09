@@ -1,4 +1,4 @@
-/** Fleet's own key (ADR-0058): made once at first start, 0600, kept; a broken one is never replaced. */
+/** Fleet's own key (ADR-0065): made once at first start, 0600, kept; a broken one is never replaced. */
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { keyFromPem } from '@flowbench/fleet';

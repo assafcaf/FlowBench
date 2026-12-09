@@ -1,5 +1,5 @@
 /**
- * The node's state on its machine (ADR-0058): `node.key`, its Ed25519 private key (0600), made once
+ * The node's state on its machine (ADR-0065): `node.key`, its Ed25519 private key (0600), made once
  * and kept; and `fleet.json`, the Fleet it enrolled with (0600): its URL, its key and that key's
  * pinned fingerprint, and this machine's id. Nothing else, and no token: every connection is a
  * challenge the node signs.

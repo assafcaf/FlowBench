@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { FLEET_API_CONTRACT, FLEET_API_SERVICE, FleetPlacementAnswer, FleetUsageReport, FleetLimitReport, FleetSlotRequest, FleetEnrolCodeRequest, FleetEnrolCode, FleetEnrolRequest, FleetEnrolAnswer, FleetMachine, FleetMachineList, FleetMachineSettings, GRACE_SECONDS, partName, readAnswer, readCommand, parseVersion } from '../src/index.js';
 
 describe('fleet-api/1', () => {
-  it('names itself as a service contract, at 1.2 since the machine shapes (ADR-0059)', () => {
+  it('names itself as a service contract, at 1.2 since the machine shapes (ADR-0066)', () => {
     expect(FLEET_API_CONTRACT).toBe('fleet-api/1.2');
     expect(parseVersion(FLEET_API_CONTRACT)).toMatchObject({ service: FLEET_API_SERVICE, major: 1 });
     expect(FLEET_API_SERVICE).toBe('fleet-api');
@@ -64,7 +64,7 @@ describe('fleet-api/1', () => {
   });
 
   // Fleet's enrol.ts and the node's cli.ts are not request doors that check:standard scans
-  // (REQUEST_DOORS), so the marks of the shapes they read strictly are proven here (ADR-0058).
+  // (REQUEST_DOORS), so the marks of the shapes they read strictly are proven here (ADR-0065).
   it('marks every enrol shape read strictly as a command, in the schema and in shapes.json; the code answer stays an answer', () => {
     const shapes = JSON.parse(readFileSync(new URL('../shapes.json', import.meta.url), 'utf8')) as Record<string, { schemas: Record<string, { direction?: string }> }>;
     const kept = shapes['fleet-api.ts']?.schemas ?? {};

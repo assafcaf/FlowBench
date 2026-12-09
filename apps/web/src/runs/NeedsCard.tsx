@@ -11,7 +11,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Button, type ButtonKind } from '../ui/controls';
 import { Icon } from '../ui/Icon';
 import { Markdown } from '../ui/Markdown';
-import { ServerError } from '../server/http';
+import { RunsError } from '@flowbench/runs-client';
 import { useServerAction } from '../server/useServerAction';
 import { answerItem, readRunFile, type AnswerOption, type NeedsItem, type RunFile, type StepRow } from './api';
 import { cardView, checkAnswer, needDomId, splitAsk, type CardView } from './needsModel';
@@ -19,6 +19,7 @@ import { choicesOf, cleanText, type Choice } from './present';
 import { FolderList } from './FileViewer';
 import { loadView, markAnswered } from './store';
 import { duration } from './words';
+import { usePending } from '../shell/pending';
 
 
 type Ev = { folder?: RunFile & { dir: true }; err?: string };
@@ -100,6 +101,8 @@ export function NeedsCard({
   /** False on every open card but the first: one primary per view. */ primary?: boolean;
   /** Talk about this: a side conversation that knows this item (absent: no link, e.g. the inbox). */ onTalk?: (item: NeedsItem) => void;
 }) {
+  // QA P16-3: while an update waits, a button that starts work says so instead of failing on click
+  const waiting = usePending();
   const v = cardView(item, now, primary, after);
   const [comment, setComment] = useState('');
   const { busy, err, setErr, run } = useServerAction();
@@ -159,7 +162,8 @@ export function NeedsCard({
         markAnswered(item.id, { answer: a.id, label: a.label, ...(c ? { comment: c } : {}) });
       },
       'The answer did not reach the server.',
-      (e) => e instanceof ServerError && e.status === 400 && openNote(),
+      // the engine refused the answer as it stands (a comment it needs): the note opens; the cause is the refusal's code, never a status
+      (e) => e instanceof RunsError && e.code === 'invalid' && openNote(),
     );
     void loadView(item.rid);
   };
@@ -263,7 +267,7 @@ export function NeedsCard({
           </Button>
         ) : (
           v.buttons.map((b) => (
-            <Button key={b.id} kind={kindOf(b)} className="x-ans" disabled={busy} onClick={() => void press(b)}>
+            <Button key={b.id} kind={kindOf(b)} className="x-ans" disabled={busy || (waiting !== undefined && b.id !== 'abandon')} {...(waiting !== undefined && b.id !== 'abandon' ? { title: waiting } : {})} onClick={() => void press(b)}>
               <span className="x-bl">{b.label}</span>
               {b.consequence ? <span className="x-c">{b.consequence}</span> : null}
             </Button>

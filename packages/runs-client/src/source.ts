@@ -76,6 +76,8 @@ const behind = (m: MyRun, seq: number): boolean => m.engine === null || m.engine
 
 export class RunsSource {
   private readonly held = new Map<string, Held>();
+  /** Commands sent whose answer never came, by what they ask: their key, sent again with them. */
+  private readonly unsettled = new Map<string, string>();
   private viewer: Promise<string | undefined> | undefined;
 
   /**
@@ -113,7 +115,8 @@ export class RunsSource {
         }
         for (;;) {
           const page = unwrap(await this.gw.events(h.mine.runId, h.fold.seq, EVENT_PAGE));
-          for (const e of page.events) this.fold(h, e);
+          // events the stream folded while this page was on its way are skipped, never applied twice
+          for (const e of page.events) if (e.seq > h.fold.seq) this.fold(h, e);
           if (!more(page, h.fold.seq)) return;
         }
       } finally {
@@ -209,6 +212,23 @@ export class RunsSource {
     }
   }
 
+  /**
+   * What a run held here shows now, from its fold, with nothing read: its row (as `list` gives it)
+   * and its page (as `get` gives it). Everything that shows a run draws from this one place, so the
+   * row, the Inbox and the run page change together.
+   */
+  now(runId: string): { summary: RunSummary; run: RunView; lines: TranscriptLine[] } | undefined {
+    const h = this.held.get(runId);
+    if (h === undefined) return undefined;
+    if (h.old) return h.old.page ? { summary: h.old.page.run, ...h.old.page } : undefined;
+    // a run held but not read yet has nothing to show
+    if (h.fold.seq === 0) return undefined;
+    const as = this.continuedAs(runId);
+    const summary = h.fold.summary();
+    const v = h.fold.view();
+    return as === undefined ? { summary, ...v } : { summary: { ...summary, continuedAs: as }, run: { ...v.run, continuedAs: as }, lines: v.lines };
+  }
+
   /** The fold that holds a run (after `get`). */
   foldOf(runId: string): RunFold | undefined {
     return this.held.get(runId)?.fold;
@@ -262,7 +282,51 @@ export class RunsSource {
 
   /** One command to a run. */
   async command(runId: string, type: RunCommandType, body: Record<string, unknown>): Promise<void> {
-    unwrap(await this.gw.command(runId, crypto.randomUUID(), type, body));
+    await this.commandAt(runId, type, body);
+  }
+
+  /** One command to a run; answers the seq the run's log reached with it. */
+  async commandAt(runId: string, type: RunCommandType, body: Record<string, unknown>): Promise<number> {
+    // a command whose answer never came (a deadline, a server that went away) may have landed: the
+    // same command sent again carries the same key, so the engine answers it once (QA P15-3)
+    const same = JSON.stringify([runId, type, body]);
+    const key = this.unsettled.get(same) ?? crypto.randomUUID();
+    this.unsettled.set(same, key);
+    const r = await this.gw.command(runId, key, type, body);
+    if (r.ok || r.error.code !== 'unavailable') this.unsettled.delete(same);
+    return unwrap(r).seq;
+  }
+
+  /**
+   * Brings the fold up to `seq` over the run's stream, one event at a time as for a live run, then
+   * stops: a person's act on a finished run (a commit of its work) is drawn from its own event, never
+   * from a second read of the page. An engine that no longer holds the run refuses the stream: the
+   * events are then read from the log instead.
+   */
+  async followTo(runId: string, seq: number, changed: () => void): Promise<void> {
+    const h = this.held.get(runId) ?? (await this.find(runId));
+    if (h.old || h.fold.seq >= seq) return;
+    const stop = new AbortController();
+    // one try: a link that drops, or an engine that refuses it, sends the read to the log
+    const once = (): Promise<void> => Promise.reject(new Error('the stream is not served now'));
+    try {
+      const it = this.gw.stream(runId, h.fold.seq, stop.signal, () => undefined, once);
+      while (h.fold.seq < seq) {
+        const next = await it.next();
+        if (next.done === true) break;
+        if (next.value.seq <= h.fold.seq) continue;
+        this.fold(h, next.value);
+        if (!isSkipped(next.value)) changed();
+      }
+    } catch {
+      // read from the log below
+    } finally {
+      stop.abort();
+    }
+    if (h.fold.seq < seq) {
+      await this.catchUp(h);
+      changed();
+    }
   }
 
   /** The fold of a run, caught up when nothing is held yet. */
@@ -286,8 +350,8 @@ export class RunsSource {
   }
 
   /** The person's answer to an item, as the engine command its kind takes (gate, question, permission, halt). */
-  async answer(runId: string, item: string, answer: string, comment?: string): Promise<void> {
-    const c = (await this.held_(runId)).commandFor(item, answer, comment);
+  async answer(runId: string, item: string, answer: string, comment?: string, author?: { name: string; email: string }): Promise<void> {
+    const c = (await this.held_(runId)).commandFor(item, answer, comment, author);
     if (!c) throw new RunsError('That question is no longer open, or that answer is not one it takes. Look again.', 'conflict');
     await this.command(runId, c.type, c.body);
   }

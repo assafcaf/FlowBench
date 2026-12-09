@@ -1,5 +1,5 @@
 /**
- * Enrolment (FLOW-5, ADR-0058): the Gateway asks for a one-time code, and a node redeems it with
+ * Enrolment (FLOW-5, ADR-0065): the Gateway asks for a one-time code, and a node redeems it with
  * its public key on the one open route.
  *
  * - `POST /v1/enrol/code` (the Gateway): a code `<secret>.<fingerprint>`, single use, for

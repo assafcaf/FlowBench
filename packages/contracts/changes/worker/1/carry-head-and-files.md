@@ -1,0 +1,1 @@
+ADR-0059 amendment 1: a worker answers a turn, a script, a check, a commit, an integration and a `work` reading with `head`, where the run's checkout stands after it (the commit HEAD names and its branch), and a script, a run-files copy and a gather with `hashes`, the content hash of each run file it wrote. Both optional.

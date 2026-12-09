@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,6 +9,8 @@ import type { FileEntry, Manifest, WorkflowFile } from '@flowbench/schema';
 import { canonicalJson, compile, coversAllLines, sha256Hex, sourceHash, validate, withoutLayout } from '../../src/index.js';
 import { COMPILER_VERSION, KIT_STUB } from '../kit-stub.js';
 import { must } from '../../src/fault.js';
+import { hookAgent, hookCommand, SESSION_RECORDER } from '../../src/compile/perms.js';
+import { HOOK_RUNNER, HOOK_RUNNER_PATH } from '../../src/compile/hookrunner.js';
 
 const FIXTURES = fileURLToPath(new URL('../../../../fixtures/', import.meta.url));
 const load = (rel: string): WorkflowFile => JSON.parse(readFileSync(FIXTURES + rel, 'utf8')) as WorkflowFile;
@@ -132,7 +134,7 @@ describe('compile', () => {
 
   it('emits valid Claude Code subagent frontmatter', () => {
     const { tree, manifest } = run();
-    const allowed = ['name', 'description', 'tools', 'disallowedTools', 'model', 'effort', 'maxTurns', 'skills', 'memory', 'isolation', 'hooks'];
+    const allowed = ['name', 'description', 'tools', 'disallowedTools', 'model', 'effort', 'maxTurns', 'skills', 'memory', 'isolation'];
     const agents = tree.files.filter((f) => f.path.startsWith('payload/claude/agents/'));
     expect(agents.map((f) => f.path)).toEqual(manifest.agents.map((a) => 'payload/claude/' + a.file.slice('.claude/'.length)).sort());
     for (const f of agents) {
@@ -147,15 +149,80 @@ describe('compile', () => {
     expect(owner['isolation']).toBe('worktree');
     // the message to owners is a forward note (run channel), so owner needs no SendMessage
     expect(owner['tools']).not.toContain('SendMessage');
-    const hooks = owner['hooks'] as { PreToolUse: Array<{ matcher: string; hooks: Array<{ type: string; command: string }> }> };
-    expect(must(hooks.PreToolUse[0], 'hooks.PreToolUse[0]').matcher).toBe('Edit|Write');
-    const cmd = must(must(hooks.PreToolUse[0], 'hooks.PreToolUse[0]').hooks[0], 'hooks.PreToolUse[0].hooks[0]').command;
-    // reads .cwd from the hook input JSON without jq, and runs the script there
-    expect(cmd).toContain(`grep -o '"cwd"`);
-    expect(cmd).not.toContain('jq');
-    expect(cmd).toContain('export FLOWBENCH_CWD="$cwd"; cd "$cwd"; bash "$CLAUDE_PROJECT_DIR/.flowbench/scripts/no-main-branch.sh" >&2 || exit 2');
     // the tools its definition gives, nothing added for the platform
     expect(front(file(tree.files, 'payload/claude/agents/planner.md').content)['tools']).toBe('Read, Grep, Glob, Write');
+  });
+
+  it("puts each agent's hooks in settings.json, run only in that agent's session, with the input on the script's stdin (QA P15-5)", () => {
+    const { tree } = run();
+    // frontmatter hooks of a project agent wait for a workspace trust dialog no engine run accepts
+    expect(front(file(tree.files, 'payload/claude/agents/owner.md').content)['hooks']).toBeUndefined();
+    type Entry = { matcher?: string; hooks: Array<{ type: string; command: string }> };
+    const settings = JSON.parse(file(tree.files, 'payload/settings.json').content) as { hooks: { PreToolUse: Entry[]; SessionStart: Entry[] } };
+    // the session records its agent first, so the agent's hooks know its subagents' calls
+    expect(settings.hooks.SessionStart).toEqual([{ hooks: [{ type: 'command', command: SESSION_RECORDER }] }]);
+    const entry = must(settings.hooks.PreToolUse[0], 'settings.hooks.PreToolUse[0]');
+    expect(entry.matcher).toBe('Edit|Write');
+    const cmd = must(entry.hooks[0], 'entry.hooks[0]').command;
+    // the owner's hook: it runs for the owner and the subagents it starts (the next test runs it)
+    expect(hookAgent(cmd)).toBe('owner');
+    expect(hookAgent(SESSION_RECORDER)).toBeUndefined();
+    // a call of the platform's runner, which parses the input as JSON (no reading by field order)
+    expect(cmd).toBe(`node "$CLAUDE_PROJECT_DIR/.flowbench/bin/claude-hook.mjs" run 'owner' 'bash' '.flowbench/scripts/no-main-branch.sh' || exit 2`);
+    expect(file(tree.files, 'payload/flowbench/bin/claude-hook.mjs').content).toBe(HOOK_RUNNER.endsWith('\n') ? HOOK_RUNNER : `${HOOK_RUNNER}\n`);
+  });
+
+  it("a hook command runs the script on the hook's input for its agent and the subagents it starts, and for no other agent", () => {
+    const cmd = hookCommand('owner', 'sh', 'probe.sh');
+    const dir = mkdtempSync(join(tmpdir(), 'fb-hook-'));
+    // the runner where the harness puts it, called as settings.json calls it
+    mkdirSync(join(dir, '.flowbench/bin'), { recursive: true });
+    writeFileSync(join(dir, HOOK_RUNNER_PATH), HOOK_RUNNER);
+    const env = { ...process.env, CLAUDE_PROJECT_DIR: dir, TMPDIR: dir };
+    writeFileSync(join(dir, 'probe.sh'), 'input="$(cat)"; case "$input" in *forbidden*) echo "no: $FLOWBENCH_CWD" >&2; exit 1 ;; esac; exit 0\n');
+    // Claude Code's input (in any field order: it is parsed)
+    const sh = (command: string, input: Record<string, unknown> | string) => spawnSync('sh', ['-c', command], { input: typeof input === 'string' ? input : JSON.stringify(input), encoding: 'utf8', env });
+    const start = (session: string, agent?: string) => sh(SESSION_RECORDER, { session_id: session, cwd: dir, ...(agent ? { agent_type: agent } : {}), hook_event_name: 'SessionStart', source: 'startup' });
+    const call = (session: string, who: { agent: string; sub?: boolean }, command: string) =>
+      sh(cmd, { session_id: session, cwd: dir, ...(who.sub ? { agent_id: 'a1' } : {}), agent_type: who.agent, hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } });
+    try {
+      expect(start('s-owner', 'owner')).toMatchObject({ status: 0, stdout: '' });
+      expect(start('s-planner', 'planner').status).toBe(0);
+      expect(start('s-plain').status).toBe(0);
+      // the agent itself
+      expect(call('s-owner', { agent: 'owner' }, 'echo forbidden')).toMatchObject({ status: 2, stderr: `no: ${dir}\n` });
+      expect(call('s-owner', { agent: 'owner' }, 'echo fine').status).toBe(0);
+      // a subagent it starts names itself, not the owner: the session's record says whose it is
+      expect(call('s-owner', { agent: 'general-purpose', sub: true }, 'echo forbidden').status).toBe(2);
+      expect(call('s-owner', { agent: 'general-purpose', sub: true }, 'echo fine').status).toBe(0);
+      // other agents, their subagents, and a session with no agent: not the owner's hook
+      expect(call('s-planner', { agent: 'planner' }, 'echo forbidden').status).toBe(0);
+      expect(call('s-planner', { agent: 'owner', sub: true }, 'echo forbidden').status).toBe(0);
+      expect(call('s-plain', { agent: 'general-purpose', sub: true }, 'echo forbidden').status).toBe(0);
+      expect(call('s-owner2', { agent: 'owner-two' }, 'echo forbidden').status).toBe(0);
+      // a call whose text names the owner is still the planner's, wherever the field comes
+      expect(call('s-planner', { agent: 'planner' }, 'echo forbidden "agent_type":"owner"').status).toBe(0);
+      const forged = `{"tool_input":{"command":"echo forbidden \\"agent_type\\":\\"planner\\""},"session_id":"s-owner","cwd":${JSON.stringify(dir)},"agent_type":"owner"}`;
+      expect(sh(cmd, forged).status).toBe(2);
+      // the record is written once: a second SessionStart cannot change whose session it is
+      expect(start('s-owner', 'planner').status).toBe(0);
+      expect(call('s-owner', { agent: 'general-purpose', sub: true }, 'echo forbidden').status).toBe(2);
+      // a runner that cannot start blocks the call (Claude Code lets any exit but 2 through)
+      if (process.platform !== 'win32') expect(spawnSync('/bin/sh', ['-c', cmd], { input: '{}', encoding: 'utf8', env: { ...env, PATH: '/nonexistent' } }).status).toBe(2);
+      // input that is not JSON is blocked, saying why
+      const notJson = sh(cmd, 'not json');
+      expect(notJson.status).toBe(2);
+      expect(notJson.stderr).toContain('not JSON');
+      // a subagent in a session with no record cannot be told apart: blocked, saying why
+      const lost = call('s-unknown', { agent: 'general-purpose', sub: true }, 'echo fine');
+      expect(lost.status).toBe(2);
+      expect(lost.stderr).toContain('has no record of its agent');
+      // a session id that is not an id is never a path
+      expect(start('../x', 'owner').status).toBe(0);
+      expect(call('../x', { agent: 'general-purpose', sub: true }, 'echo fine').status).toBe(2);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('emits the library skills only: no command, orchestrator, job file or CLAUDE.md block (docs/engine.md)', () => {

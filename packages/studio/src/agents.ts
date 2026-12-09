@@ -169,15 +169,14 @@ export const AGENTS: AgentSpec[] = [
       return p ? { command: 'codex-acp', args: [], shell: win } : null;
     },
     // A step: the agent's definition is Codex's own developer instructions (`-c developer_instructions`,
-    // Codex config), its folder is trusted so the harness's `.codex/` rules and hooks load, and
-    // FLOWBENCH_AGENT scopes those hooks to it. Started through node, never a shell, so the text
-    // reaches Codex as one argument.
+    // Codex config) and its folder is trusted so the harness's `.codex/` rules load. Started through
+    // node, never a shell, so the text reaches Codex as one argument.
     step: (a) => {
       const entry = npmBin('codex-acp', '@zed-industries/codex-acp', 'bin/codex-acp.js');
       if (!entry) return { launch: null };
       const args = [entry, '-c', `developer_instructions=${tomlString(a.role?.text ?? '')}`];
       args.push('-c', `projects={ ${tomlString(a.cwd)} = { trust_level = "trusted" } }`);
-      return { launch: { command: process.execPath, args }, env: { FLOWBENCH_AGENT: a.name } };
+      return { launch: { command: process.execPath, args } };
     },
     roleFile: true,
     target: 'codex',
@@ -209,14 +208,14 @@ export const AGENTS: AgentSpec[] = [
     },
     // A step: pi-acp starts `pi --mode rpc`; PI_ACP_PI_COMMAND points it at a launcher that adds the
     // agent's definition as Pi's own system prompt (`--append-system-prompt <file>`), its tools
-    // (`--tools`) and trust in the folder (`-a`, so the harness's `.pi/` guard loads). FLOWBENCH_AGENT
-    // scopes the guard's hooks to it.
+    // (`--tools`), trust in the folder (`-a`, so the harness's `.pi/` guard loads) and which agent it
+    // is (`--flowbench-agent`, the guard's own flag: its hooks), all on Pi's command line (QA P15-5).
     step: (a) => {
       const entry = npmBin('pi-acp', 'pi-acp', 'dist/index.js');
       const pi = winCmd(onPath('pi'));
       if (!entry || !pi) return { launch: null };
-      const args = ['-a', ...(a.role ? ['--append-system-prompt', a.role.path] : []), ...(a.def && piTools(a.def) ? ['--tools', piTools(a.def)] : [])];
-      return { launch: { command: process.execPath, args: [entry] }, env: { FLOWBENCH_AGENT: a.name, PI_ACP_PI_COMMAND: launcher(pi, args) } };
+      const args = ['-a', ...(a.role ? ['--append-system-prompt', a.role.path] : []), ...(a.def && piTools(a.def) ? ['--tools', piTools(a.def)] : []), `--flowbench-agent=${a.name}`];
+      return { launch: { command: process.execPath, args: [entry] }, env: { PI_ACP_PI_COMMAND: launcher(pi, args) } };
     },
     roleFile: true,
     target: 'pi',

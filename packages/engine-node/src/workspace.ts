@@ -14,10 +14,11 @@
  */
 import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, lstatSync, mkdirSync, promises as fsp, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { DRESS_LIMITS, RUN_LAYOUT, type EffectInput, type EffectResult, type RunLayout } from '@flowbench/contracts';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { Author, DRESS_LIMITS, RUN_LAYOUT, type EffectInput, type EffectResult, type Head, type OffBranch, type RunFilesTracked, type RunLayout, type WorktreeStand } from '@flowbench/contracts';
 import { asError, settle, unlessAbsent } from './fail.js';
 import { git as machineGit, gitOk, gitSaid, type Git } from './git.js';
+import { holdBranch, holdRunFiles, named, offBranchOf, runFilesOn } from './runfiles.js';
 
 export interface RunPlace {
   runId: string;
@@ -35,6 +36,11 @@ export interface RunPlace {
    * held its harness).
    */
   overlay?: readonly DressEffect[];
+  /**
+   * The run branch the checkout must be on (ADR-0049 amendment 3), as the run is pinned to it.
+   * Absent only for a place found to read its files (`runPlaceIn` with none); then nothing is held.
+   */
+  branch?: string;
 }
 
 /**
@@ -48,14 +54,16 @@ export function runFolder(dataDir: string, runId: string, layout: RunLayout | un
 }
 /** 48 bits: two runs of one engine meeting in one folder would be refused (the checkout is on another branch), never mixed. */
 const PLACE_ID_HEX = 12;
+/** How many uncommitted files a refused `rebranch` names in its words; the rest are counted. */
+const SAID_FILES = 3;
 
 /** The layout of a run's own folder (ADR-0022): `<dir>/checkout`, `<dir>/wt`, and before layout 2 `<dir>/files`. */
-export function runPlaceIn(dir: string, runId: string, base: string, layout: RunLayout | undefined, overlay?: readonly DressEffect[]): RunPlace {
+export function runPlaceIn(dir: string, runId: string, base: string, layout: RunLayout | undefined, overlay?: readonly DressEffect[], branch?: string): RunPlace {
   const checkout = join(dir, 'checkout');
   // ADR-0049: the run's files live in the run checkout, exactly where the plan names them (W1): an
   // agent there sees one folder, its own, and no second folder whose path it could join a plan path
   // onto. A run started before (its RunStarted names no layout) keeps its `files/` folder beside the checkout.
-  return { runId, files: layout !== undefined ? join(checkout, '.work', 'runs', runId) : join(dir, 'files'), checkout, worktrees: join(dir, 'wt'), base, ...(overlay !== undefined ? { overlay } : {}) };
+  return { runId, files: layout !== undefined ? join(checkout, '.work', 'runs', runId) : join(dir, 'files'), checkout, worktrees: join(dir, 'wt'), base, ...(overlay !== undefined ? { overlay } : {}), ...(branch !== undefined ? { branch } : {}) };
 }
 
 /** Whether the run's files are inside its checkout (every run made since 2026-12-06), so an agent needs no folder of its own for them. */
@@ -72,7 +80,7 @@ export const filesInCheckout = (place: RunPlace): boolean => {
  * run never takes over someone's branch. A checkout made here gets the run's `overlay` laid over it.
  */
 export async function makeRunPlace(clone: string, dir: string, runId: string, pin: { base: string; branch: string; layout: RunLayout | undefined; overlay?: readonly DressEffect[] | undefined }, git: Git = machineGit): Promise<RunPlace> {
-  const place = runPlaceIn(dir, runId, pin.base, pin.layout, pin.overlay);
+  const place = runPlaceIn(dir, runId, pin.base, pin.layout, pin.overlay, pin.branch);
   if (existsSync(place.checkout)) {
     const on = (await gitOk(git, place.checkout, ['rev-parse', '--abbrev-ref', 'HEAD'], `Could not read the branch of ${place.checkout}`)).trim();
     if (on !== pin.branch) throw new Error(`${place.checkout} is there but is on ${on}, not the run branch ${pin.branch}.`);
@@ -301,8 +309,14 @@ export async function commitAll(dir: string, message: string, git: Git = machine
 
 /** The run kit (ADR-0035): what a harness's `.flowbench/bin/fb.sh` hands its calls to in an engine run. */
 export const RUN_KIT_SH = join(import.meta.dirname, 'run-kit.sh');
-/** Where the run kit sits in the run checkout: where the harness's entry point looks with FLOWBENCH_ROOT set. */
+/** Where the run kit sits in the run checkout and in each worktree of the run: where the harness's entry point looks first. */
 export const RUN_KIT_PATH = '.work/engine/fb.sh';
+
+/**
+ * The committer of a person's commit of a run's work: FlowBench, at an address that can never reach
+ * anyone (`.invalid` is reserved, RFC 2606). An empty address is handled badly by git tools and hosts.
+ */
+export const COMMITTER = { name: 'FlowBench', email: 'noreply@flowbench.invalid' } as const;
 
 /** What the run kit is told of its run, in the run's own files (`run.env`): `key=value` lines. */
 export interface RunFacts {
@@ -320,9 +334,6 @@ function sameFolder(a: string, b: string): boolean {
   const y = unlessAbsent(() => statSync(b, { bigint: true }));
   return x !== undefined && y !== undefined && x.dev === y.dev && x.ino === y.ino;
 }
-
-/** A path as bash on this machine reads it: Git Bash takes `D:/x`, and a backslash is no separator to bash. */
-const forBash = (p: string): string => (sep === '\\' ? p.split(sep).join('/') : p);
 
 /** Write `text` to `file` unless it holds it already (a side file, then a rename: a reader never sees half); `always` sets `mode` on a file that holds it too. */
 function writeIfChanged(file: string, text: string, mode?: number, always = false): void {
@@ -344,6 +355,8 @@ export class Workspace {
   private current: AbortSignal | undefined;
   /** Git as the moves run it: ended when the move's effect is given up. */
   private readonly git: Git;
+  /** The run kit's text, once `prepareKit` gave it: put in every folder of the run (`putKit`). */
+  private kit: string | undefined;
 
   /** `git`: what runs git (this machine's, bounded by GIT_TIMEOUT_MS, unless a test stands in for it). */
   constructor(
@@ -368,6 +381,7 @@ export class Workspace {
    * link elsewhere.
    */
   linkRunFiles(dir: string, o: { adopt?: boolean } = {}): void {
+    this.putKit(dir);
     // ADR-0049: `.work/` is the platform's own folder: ignored in the folder itself, so no commit
     // takes it (git reads no exclude file of a linked worktree's own); a repository's own file stays
     const ignore = join(dir, '.work', '.gitignore');
@@ -385,6 +399,19 @@ export class Workspace {
     }
     mkdirSync(dirname(at), { recursive: true });
     symlinkSync(resolve(this.place.files), at, 'junction');
+  }
+
+  /**
+   * The run kit in a folder of the run (QA P15-5): `.work/engine/fb.sh` and `run.env` beside it
+   * (`run=<id>`, `root=<run checkout>`), so the kit finds its run by where it sits. No engine
+   * variable reaches a process the workflow defines; this is how the platform's own helper knows
+   * its run instead.
+   */
+  private putKit(dir: string): void {
+    if (this.kit === undefined) return;
+    const at = join(dir, ...RUN_KIT_PATH.split('/'));
+    writeIfChanged(at, this.kit, 0o755);
+    writeIfChanged(join(dirname(at), 'run.env'), `run=${this.place.runId}\nroot=${resolve(this.place.checkout)}\n`);
   }
 
   /**
@@ -444,11 +471,12 @@ export class Workspace {
    * run's first effect and again after a restart; each part is written only when it changed.
    */
   prepareKit(kit: string, facts: RunFacts): void {
-    writeIfChanged(join(this.place.checkout, ...RUN_KIT_PATH.split('/')), kit, 0o755);
+    this.kit = kit;
     for (const [k, v] of [['repo', facts.repo], ['branch', facts.branch], ['base', facts.base], ['base ref', facts.baseRef ?? '']] as const) if (/[\r\n]/.test(v)) throw new Error(`The run's ${k} holds a line break: ${JSON.stringify(v)}.`);
     // the harness contract (docs/fb-sh-contract.md): base= is the branch the run started from (the
-    // commit itself when it started on none), and base_commit= the commit id the run is pinned to
-    writeIfChanged(join(this.place.files, 'run.env'), `run=${this.place.runId}\nrepo=${facts.repo}\nbranch=${facts.branch}\nbase=${facts.baseRef ?? facts.base}\nbase_commit=${facts.base}\n`);
+    // commit itself when it started on none), base_commit= the commit id the run is pinned to, and
+    // base_branch= that branch or nothing (ADR-0059: fb.sh base, fb.sh base --branch)
+    writeIfChanged(join(this.place.files, 'run.env'), `run=${this.place.runId}\nrepo=${facts.repo}\nbranch=${facts.branch}\nbase=${facts.baseRef ?? facts.base}\nbase_commit=${facts.base}\nbase_branch=${facts.baseRef ?? ''}\n`);
     this.linkRunFiles(this.place.checkout);
   }
 
@@ -473,11 +501,6 @@ export class Workspace {
         if (tracked) await gitOk(this.git, cwd, ['update-index', '--skip-worktree', '--', rel], `Could not keep ${rel} out of the run's commits in ${cwd}`);
       }
     }, signal);
-  }
-
-  /** The variables every script and agent of the run gets (ADR-0035): where its run checkout is, and which run it is. */
-  get kitEnv(): Record<string, string> {
-    return { FLOWBENCH_ROOT: forBash(this.place.checkout), FLOWBENCH_RUN: this.place.runId };
   }
 
   /**
@@ -535,6 +558,7 @@ export class Workspace {
     switch (e.kind) {
       case 'commit':
         return this.one(async () => {
+          await this.hold(this.place.checkout);
           await commitAll(this.place.checkout, e.message, this.git);
           return { kind: 'commit' } as const;
         }, signal);
@@ -545,7 +569,11 @@ export class Workspace {
       case 'files':
         return settle(() => this.files(e.copy, e.write));
       case 'save':
-        return this.one(async () => ({ kind: 'save', branch: await commitAll(e.cwd, e.message, this.git) }) as const, signal);
+        return this.one(async () => {
+          // a worktree whose agent switched it commits on its own branch, or not at all (ADR-0049 amendment 3)
+          await this.hold(e.cwd);
+          return { kind: 'save', branch: await commitAll(e.cwd, e.message, this.git) } as const;
+        }, signal);
       case 'integrate':
         return this.one(() => this.integrate(e.branches), signal);
       case 'gather':
@@ -557,9 +585,23 @@ export class Workspace {
         });
       case 'work':
         return this.one(async () => {
+          // FlowBench's run files taken off a branch, as the person (ADR-0049 amendment 2)
+          // the checkout put back on its branch, as the person asks (ADR-0049 amendment 3)
+          if (e.rebranch !== undefined) {
+            await this.rebranch(e.rebranch.branch);
+            return this.work();
+          }
+          if (e.untrack !== undefined) {
+            const made = await this.untrack(e.untrack.branch, e.untrack.author);
+            const read = await this.work();
+            return read.kind === 'work' ? { ...read, commit: made } : read;
+          }
           // the person's own commit of what the run left (ADR-0048 item 6): what is staged is theirs, said in their words
-          if (e.commit !== undefined) await commitAll(this.place.checkout, e.commit.message, this.git);
-          return this.work();
+          if (e.commit === undefined) return this.work();
+          await this.hold(this.place.checkout);
+          const made = await this.commitAs(e.commit.message, e.commit.author);
+          const read = await this.work();
+          return read.kind === 'work' && made !== undefined ? { ...read, commit: made } : read;
         }, signal);
     }
   }
@@ -579,12 +621,16 @@ export class Workspace {
     const dir = join(this.place.worktrees, slug);
     const branch = `flowbench/${this.place.runId}-${slug}`;
     if (existsSync(dir)) {
-      const on = (await gitOk(this.git, dir, ['rev-parse', '--abbrev-ref', 'HEAD'], `Could not read the branch of ${dir}`)).trim();
-      if (on !== branch) throw new Error(`${dir} is there but is not the worktree of ${inst} (attempt ${String(attempt)}): it is on ${on}, not ${branch}.`);
+      // this attempt's worktree, switched by its agent: named like any checkout of the run off its branch, so the halt offers to put it back (FLOW-133)
+      await holdBranch(dir, branch, this.git, 'worktree');
       this.linkRunFiles(dir);
       return { kind: 'worktree', dir, branch };
     }
     mkdirSync(dirname(dir), { recursive: true });
+    // a worktree starts from the run branch, never from a branch the checkout was moved to (ADR-0049 amendment 3)
+    await this.hold(this.place.checkout);
+    // a worktree of a branch that tracks the run's files would check them out as real files where the link goes (ADR-0049 amendment 2)
+    await holdRunFiles(this.place.checkout, this.place.base, 'HEAD', await this.branchOf(this.place.checkout), this.git);
     await gitOk(this.git, this.place.checkout, ['worktree', 'add', '-b', branch, dir, 'HEAD'], `Could not make a worktree for ${inst}`);
     // the run's harness over this worktree too, hidden from git (ADR-0048 item 2)
     if (this.place.overlay !== undefined) await layOverlay(dir, this.place.overlay, this.git);
@@ -601,18 +647,109 @@ export class Workspace {
       this.write(c.to, text);
     }
     for (const w of write) this.write(w.to, w.text);
-    return { kind: 'files' };
+    // ADR-0059 amendment 1: what it wrote, as a turn's result says it, so a run that carries this step can prove it
+    return { kind: 'files', hashes: this.hashes([...copy.map((c) => c.to), ...write.map((w) => w.to)]) };
+  }
+
+  /** ADR-0059 amendment 1: where the run checkout stands: the commit HEAD names, and its branch (absent: detached). */
+  head(): Promise<Head> {
+    // in the queue of git moves, so it never reads a checkout half way through one
+    return this.one(() => this.headAt(this.place.checkout));
+  }
+
+  private async headAt(dir: string): Promise<Head> {
+    const commit = (await gitOk(this.git, dir, ['rev-parse', '--verify', 'HEAD^{commit}'], `Could not read the commit ${dir} is at`)).trim();
+    const b = (await gitOk(this.git, dir, ['rev-parse', '--abbrev-ref', 'HEAD'], `Could not read the branch of ${dir}`)).trim();
+    return { commit, ...(b && b !== 'HEAD' ? { branch: b } : {}) };
+  }
+
+  /**
+   * FLOW-133 (ADR-0049 amendment 3): where the worktree of the run at `dir` stands after a turn or
+   * a check that ran there: its HEAD, and `offBranch` when it is not on its own branch. Undefined
+   * for the run checkout (`head` and `offBranch` say that) or a folder that is no worktree of the run.
+   */
+  standsAt(dir: string): Promise<WorktreeStand | undefined> {
+    const b = this.branchFor(dir);
+    if (b === undefined || resolve(dir) === resolve(this.place.checkout)) return Promise.resolve(undefined);
+    return this.one(async () => {
+      const head = await this.headAt(dir);
+      const off = await offBranchOf(dir, b, this.git);
+      return { head, ...(off !== undefined ? { offBranch: off } : {}) };
+    });
+  }
+
+  /**
+   * ADR-0049 amendment 3: where the run checkout is when it is not on the run branch (with the
+   * commits it holds that the run branch does not), else undefined. Read after a turn, a script
+   * and a check, in the queue of git moves.
+   */
+  offBranch(): Promise<OffBranch | undefined> {
+    const b = this.place.branch;
+    return b === undefined ? Promise.resolve(undefined) : this.one(() => offBranchOf(this.place.checkout, b, this.git));
+  }
+
+  /**
+   * The branch a checkout of the run must be on (ADR-0049 amendment 3): the run branch for the run
+   * checkout, `flowbench/<run>-<slug>` for the worktree `<worktrees>/<slug>` (as `worktree` makes
+   * it). Undefined for a folder that is neither, or a place with no run branch.
+   */
+  private branchFor(dir: string): string | undefined {
+    const at = resolve(dir);
+    if (at === resolve(this.place.checkout)) return this.place.branch;
+    return dirname(at) === resolve(this.place.worktrees) ? `flowbench/${this.place.runId}-${basename(at)}` : undefined;
+  }
+
+  /** The folder of the run that must be on `branch` (the inverse of `branchFor`), or undefined. */
+  private folderOf(branch: string): string | undefined {
+    if (branch === this.place.branch) return this.place.checkout;
+    const own = `flowbench/${this.place.runId}-`;
+    return branch.startsWith(own) && !branch.slice(own.length).includes('/') ? join(this.place.worktrees, branch.slice(own.length)) : undefined;
+  }
+
+  /** Stops the effect when the checkout at `dir` is not on its branch (`branchFor`, ADR-0049 amendment 3). */
+  private async hold(dir: string): Promise<void> {
+    const b = this.branchFor(dir);
+    if (b !== undefined) await holdBranch(dir, b, this.git, resolve(dir) === resolve(this.place.checkout) ? 'checkout' : 'worktree');
+  }
+
+  /**
+   * ADR-0049 amendment 3, the person's way on: the checkout of the run meant to be on `branch` goes
+   * back to it (`git switch`, never forced, stashed or reset). Nothing happens when it is on it
+   * already (parallel steps may each have halted). A checkout with uncommitted changes is refused,
+   * naming them: switching would carry them onto the branch unseen. The other branch stays as it is.
+   */
+  async rebranch(branch: string): Promise<void> {
+    const dir = this.folderOf(branch);
+    if (dir === undefined || !existsSync(dir)) throw new Error(`No checkout of this run is meant to be on ${branch}.`);
+    if (this.branchFor(dir) !== branch) throw new Error(`No checkout of this run is meant to be on ${branch}.`);
+    if ((await offBranchOf(dir, branch, this.git)) === undefined) return;
+    const paths = changedPaths(await gitOk(this.git, dir, ['status', '--porcelain', '-z', '--untracked-files=all'], `Could not read the state of ${dir}`)).filter((p) => p !== '.work' && !p.startsWith('.work/'));
+    if (paths.length) {
+      // the first few, as a halt's words name run files (trackedWhy)
+      const shown = `${paths.slice(0, SAID_FILES).join(', ')}${paths.length > SAID_FILES ? ` and ${String(paths.length - SAID_FILES)} more` : ''}`;
+      // a worktree is named by its folder, so the person knows where to look (FLOW-133)
+      const which = resolve(dir) === resolve(this.place.checkout) ? 'The checkout' : `The worktree ${dir}`;
+      throw new Error(`${which} has uncommitted changes (${shown}). Commit or remove them on the branch it is on, then try again.`);
+    }
+    await gitOk(this.git, dir, ['switch', '-q', '--no-guess', branch], `Could not switch the checkout back to ${branch}`);
   }
 
   /** Merge each branch into the run branch; a conflict is aborted and named, never resolved for anyone (W4, E10). */
   async integrate(branches: readonly string[]): Promise<EffectResult> {
     const co = this.place.checkout;
     const git = this.git;
+    // the merges go onto the run branch, never onto a branch the checkout was moved to (ADR-0049 amendment 3)
+    await this.hold(co);
     if ((await git(co, ['symbolic-ref', '-q', 'HEAD'])).code !== 0) throw new Error(`The run checkout ${co} is not on a branch. Check out the run branch first.`);
     // a merge left half done is this worker's own, cut off by a crash (only the engine writes the run checkout): undo it first (W4, review F4)
     if (await this.merging()) await gitOk(git, co, ['merge', '--abort'], `Could not undo the merge a stopped engine left in ${co}`);
     for (const b of branches) {
       if ((await git(co, ['rev-parse', '--verify', '--quiet', `${b}^{commit}`])).code !== 0) throw new Error(`There is no branch "${b}" to integrate.`);
+      // a worktree whose agent switched it holds work its branch does not: merged as it is, that work would be left out (ADR-0049 amendment 3)
+      const wt = this.folderOf(b);
+      if (wt !== undefined && wt !== co && existsSync(wt)) await this.hold(wt);
+      // what it would bring onto the run branch, before it does (ADR-0049 amendment 2)
+      await holdRunFiles(co, this.place.base, b, b, git);
       const m = await git(co, ['merge', '--no-ff', '--no-edit', '-q', '-m', `flowbench ${this.place.runId}: integrate ${b}`, b]);
       if (m.code === 0) continue;
       const files = (await gitOk(git, co, ['diff', '--name-only', '--diff-filter=U'], `Could not list the conflicts of ${b}`)).split(/\r?\n/).filter(Boolean);
@@ -654,19 +791,97 @@ export class Workspace {
     }
     if (missing.length) return { kind: 'gather', ok: false, error: `Nothing to merge from ${missing.slice(0, 3).join(', ')}${missing.length > 3 ? ` and ${String(missing.length - 3)} more` : ''}: the copy did not write it.` };
     this.write(rel(out), json ? `[\n${parts.join(',\n')}\n]\n` : parts.join('\n'));
-    return { kind: 'gather', ok: true };
+    return { kind: 'gather', ok: true, hashes: this.hashes([rel(out)]) };
   }
 
-  /** What the repository holds as the run ends: the branch, commits since the run's base, uncommitted files (W8). */
+  /**
+   * The person's commit of the run's uncommitted work, as GitHub commits from its web page: the
+   * author is the person (as given, else as the repository's own git settings hold them), the
+   * committer is FlowBench (`COMMITTER`). Only the run's files are staged: the harness
+   * overlay is excluded or skip-worktree, so `git add -A` never sees it, and `.work/` is the
+   * platform's. Answers the commit made, or undefined when nothing was staged.
+   */
+  private async commitAs(message: string, given: Author | undefined): Promise<string | undefined> {
+    const co = this.place.checkout;
+    const author = given ?? (await this.author());
+    if (author === undefined) throw new Error("The repository's git settings name no author, and none was given.");
+    await gitOk(this.git, co, ['add', '-A'], `Could not stage the work in ${co}`);
+    await gitOk(this.git, co, ['reset', '-q', '--', '.work'], `Could not keep .work/ out of the commit in ${co}`);
+    const staged = await this.git(co, ['diff', '--cached', '--quiet']);
+    if (staged.code === 0) return undefined;
+    if (staged.code !== 1) throw new Error(`Could not read what is staged in ${co}: ${gitSaid(staged)}`);
+    await gitOk(this.git, co, ['-c', `user.name=${COMMITTER.name}`, '-c', `user.email=${COMMITTER.email}`, '-c', 'user.useConfigOnly=false', 'commit', '-q', '--author', `${author.name} <${author.email}>`, '-m', message], `Could not commit in ${co}`);
+    return (await gitOk(this.git, co, ['rev-parse', 'HEAD'], `Could not read the commit made in ${co}`)).trim();
+  }
+
+  /** The author the repository's own git settings give (copied into the engine's clone from the person's repository), when they hold both a name and an address. */
+  private async author(): Promise<Author | undefined> {
+    const one = async (key: string): Promise<string | undefined> => {
+      const r = await this.git(this.place.checkout, ['config', '--local', '--get', key]);
+      if (r.code === 1) return undefined;
+      if (r.code !== 0) throw new Error(`Could not read ${key} in ${this.place.checkout}: ${gitSaid(r)}`);
+      return r.stdout.trim() || undefined;
+    };
+    const name = await one('user.name');
+    const email = await one('user.email');
+    if (name === undefined || email === undefined) return undefined;
+    const a = Author.safeParse({ name, email });
+    return a.success ? a.data : undefined;
+  }
+
+  /** The branch `dir` is on (`HEAD` when it is on none). */
+  private async branchOf(dir: string): Promise<string> {
+    return (await gitOk(this.git, dir, ['rev-parse', '--abbrev-ref', 'HEAD'], `Could not read the branch of ${dir}`)).trim();
+  }
+
+  /** ADR-0049 amendment 2: FlowBench's run files the branch `dir` works on tracks, or undefined (after a turn). */
+  async runFiles(dir?: string): Promise<RunFilesTracked | undefined> {
+    const d = dir ?? this.place.checkout;
+    const t = await runFilesOn(d, this.place.base, 'HEAD', await this.branchOf(d), this.git);
+    return t === undefined ? undefined : named(t);
+  }
+
+  /**
+   * ADR-0049 amendment 2, the person's way on: a forward commit on `branch` (the run's, or a
+   * worktree's) that stops tracking FlowBench's run files (`git rm --cached`: the files stay on disk,
+   * where `.work/` is ignored). The author is the person, as given or as the repository's own git
+   * settings hold them; the committer is FlowBench. History is never rewritten.
+   */
+  async untrack(branch: string, given: Author | undefined): Promise<string> {
+    const dir = await this.dirOf(branch);
+    const t = await runFilesOn(dir, this.place.base, 'HEAD', branch, this.git);
+    if (t === undefined) throw new Error(`${branch} tracks none of FlowBench's run files now.`);
+    const author = given ?? (await this.author());
+    if (author === undefined) throw new Error("The repository's git settings name no author, and none was given. Give your name and email address for the commit.");
+    await gitOk(this.git, dir, ['rm', '-r', '-q', '--cached', '--', ...t.all], `Could not stop tracking the run files on ${branch}`);
+    const message = `Stop tracking FlowBench's run files (added in ${t.commit.slice(0, 7)})`;
+    await gitOk(this.git, dir, ['-c', `user.name=${COMMITTER.name}`, '-c', `user.email=${COMMITTER.email}`, '-c', 'user.useConfigOnly=false', 'commit', '-q', '--no-verify', '--author', `${author.name} <${author.email}>`, '-m', message], `Could not commit on ${branch}`);
+    return (await gitOk(this.git, dir, ['rev-parse', 'HEAD'], `Could not read the commit made on ${branch}`)).trim();
+  }
+
+  /** The folder of the run where `branch` is checked out: the run checkout, or one of its worktrees. */
+  private async dirOf(branch: string): Promise<string> {
+    const list = await gitOk(this.git, this.place.checkout, ['worktree', 'list', '--porcelain'], `Could not list the worktrees of ${this.place.checkout}`);
+    let at: string | undefined;
+    for (const line of list.split(/\r?\n/)) {
+      if (line.startsWith('worktree ')) at = line.slice('worktree '.length);
+      else if (line === `branch refs/heads/${branch}` && at !== undefined) return at;
+    }
+    throw new Error(`No folder of this run is on ${branch}.`);
+  }
+
+  /** What the repository holds as the run ends: the branch, commits since the run's base, uncommitted files (W8), and the repository's own author. */
   async work(): Promise<EffectResult> {
     const co = this.place.checkout;
     // the harness is never uncommitted work: its new files are excluded and its changed ones skip the worktree (ADR-0056), so git does not list them
     const paths = changedPaths(await gitOk(this.git, co, ['status', '--porcelain', '-z', '--untracked-files=all'], `Could not read the state of ${co}`)).filter((p) => p !== '.work' && !p.startsWith('.work/'));
     const dirty = paths.length;
     const files = dirty ? { files: paths.slice(0, DRESS_LIMITS.workFiles) } : {};
+    const who = await this.author();
+    const more = { ...files, ...(who !== undefined ? { author: who } : {}) };
     const b = (await gitOk(this.git, co, ['rev-parse', '--abbrev-ref', 'HEAD'], `Could not read the branch of ${co}`)).trim();
-    if (!b || b === 'HEAD') return { kind: 'work', dirty, ...files };
+    if (!b || b === 'HEAD') return { kind: 'work', dirty, ...more };
     const commits = Number((await gitOk(this.git, co, ['rev-list', '--count', `${this.place.base}..HEAD`], `Could not count the commits since ${this.place.base}`)).trim());
-    return { kind: 'work', branch: b, dirty, commits, ...files };
+    return { kind: 'work', branch: b, dirty, commits, ...more };
   }
 }

@@ -1,7 +1,7 @@
 /**
  * Fleet's HTTP API (`fleet-api/1`): `node:http`, no framework (ADR-0020). Every request is proven
- * at the door, in this order (ADR-0057, the same as the engine's, ADR-0055; step 3 is ADR-0058, as
- * amended by ADR-0059):
+ * at the door, in this order (ADR-0064, the same as the engine's, ADR-0055; step 3 is ADR-0065, as
+ * amended by ADR-0066):
  *
  * 1. every answer names the contract it is in;
  * 2. `/livez` and `/readyz` need no token;
@@ -20,7 +20,7 @@
  * else the token (401), then the contract (400), then 404, since no route here takes an upgrade.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { CONTRACT_HEADER, FLEET_API_CONTRACT, FLEET_API_SERVICE, HEALTH_PATHS, HTTP_STATUS, Hello, NODE_LINK_CONTRACT, check, fail, readiness, welcome, type Probe, type ServiceError } from '@flowbench/contracts';
+import { CONTRACT_HEADER, FLEET_API_CONTRACT, FLEET_API_SERVICE, HEALTH_PATHS, HTTP_STATUS, Hello, NODE_LINK_CONTRACT, check, fail, readiness, welcome, type Build, type Probe, type ServiceError } from '@flowbench/contracts';
 import { ANSWERED, error, header, readBody, send, wrongMethod, type Answered } from '@flowbench/service-node';
 import { CLIENT_NAMES, allowed, clientOf, type FleetClient, type Tokens } from './auth.js';
 
@@ -43,7 +43,7 @@ export interface ClosedRoute {
   handle: (req: IncomingMessage, res: ServerResponse, client: FleetClient) => Promise<Answered>;
 }
 
-/** A route that takes no token, because what it is sent is the credential (ADR-0058, FL5). */
+/** A route that takes no token, because what it is sent is the credential (ADR-0065, FL5). */
 export interface OpenRoute {
   method: 'GET' | 'POST' | 'PUT' | 'DELETE';
   path: string;
@@ -60,7 +60,7 @@ export interface ApiOptions {
   /** Readiness checks (the store). */
   probes: () => Probe[];
   /** The commit this service's image was built from, named in `/readyz` (ADR-0055). */
-  build?: string;
+  build?: Build;
   report: (what: string, error: unknown) => void;
 }
 

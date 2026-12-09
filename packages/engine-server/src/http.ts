@@ -20,14 +20,21 @@ import {
   EngineImport, checkImportedLine, RunDeleteQuery, RunFilesQuery,
   RunLookup,
   RunPageQuery,
+  RepoInstall,
   RepoRead,
   StartCheck,
+  type StartCheckAnswer,
   ReadinessAsk,
+  OAuthCallback,
+  OAuthForget,
+  OAuthStart,
   HarnessId,
   SecretName,
   SecretWrite,
   SetupHarness,
+  CapacityWrite,
   StreamFrom,
+  type RepoInstallAnswer,
   type RepoReadAnswer,
   type Result,
   check,
@@ -36,8 +43,9 @@ import {
   readiness,
   welcome,
   type Probe,
-} from '@flowbench/contracts';
-import { ANSWERED, bearer, digest, error, header, query, readBody, sameSecret, send, wrongMethod, type Answered } from '@flowbench/service-node';
+  REASONS, type Build } from '@flowbench/contracts';
+import { ANSWERED, bearer, digest, error, header, pendingField, pendingRefusal, query, readBody, sameSecret, send, wrongMethod, type Answered } from '@flowbench/service-node';
+import { SignInRefused } from '@flowbench/agent-acp';
 import type { CommandResult, Idempotent } from './commands.js';
 import { runFiles } from './files.js';
 import type { RunHost } from './host.js';
@@ -45,6 +53,8 @@ import type { Machine } from './machine.js';
 import type { StreamHub } from './stream.js';
 
 export const ENGINE_VERSION = '0.1.0';
+/** The commands that only stop work: still taken while an update waits (QA P16-1). */
+export const STOPS_WORK: ReadonlySet<string> = new Set(['stop', 'abandon']);
 /** What the engine speaks, named on /readyz (ADR-0055): its API and the log its events are read as. */
 export const ENGINE_SPEAKS = [ENGINE_API_CONTRACT, ENGINE_CONTRACT] as const;
 
@@ -60,14 +70,18 @@ export interface ApiOptions {
   agent: () => Promise<EngineAgent>;
   /** 1.11 (ADR-0056): fetch a repository into the engine's clone and read what a dress plan reads at a commit or branch. */
   read: (r: RepoRead) => Promise<Result<RepoReadAnswer>>;
+  /** Part 2b: the installable harness as one commit on a flowbench/install- branch of the engine's clone, mirrored. */
+  install: (r: RepoInstall) => Promise<Result<RepoInstallAnswer>>;
   /** 1.11 (ADR-0048 item 3): why this engine could not start a run of a plan on a repository with its bindings now; admission runs the same. */
-  check: (c: StartCheck) => Promise<string[]>;
+  check: (c: StartCheck) => Promise<StartCheckAnswer>;
   /** ADR-0046: the machine's setup and readiness (`/v1/readiness`, `/v1/setup`). */
   machine: Machine;
   /** Readiness checks besides the host's own (the agent runner). */
   probes: () => Promise<Probe[]>;
   /** The commit this service's image was built from, named in `/readyz` (ADR-0055). */
-  build?: string;
+  build?: () => Build;
+  /** Set while an update waits to be applied (ADR-0055 item 5, QA P16-1): reads are answered, new work is refused. */
+  pending?: () => string | undefined;
   report: (what: string, error: unknown) => void;
 }
 
@@ -93,14 +107,16 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
   // ES4: the probes need no token and no contract
   if (path === HEALTH_PATHS.live && method === 'GET') return send(res, 200, { live: true });
   if (path === HEALTH_PATHS.ready && method === 'GET') {
-    const r = readiness('engine', ENGINE_VERSION, [...o.host.probes(), ...(await o.probes())], ENGINE_SPEAKS, o.build);
+    const r = readiness('engine', ENGINE_VERSION, [...o.host.probes(), ...(await o.probes())], ENGINE_SPEAKS, o.build?.());
     // two checks with one name is this process's own bug: a 500, reported, never an answer about the caller
     if (!r.ok) throw new Error(r.error.message);
-    return send(res, r.value.ready ? 200 : 503, r.value);
+    // which store this engine writes, so an operator can tell two engines' stores apart (QA P6-4);
+    // and what a restart would cut off: docker:dev waits for 0 before it starts the stack again
+    return send(res, r.value.ready ? 200 : 503, { ...r.value, store: o.host.store(), working: o.host.working(), ...pendingField(o.pending?.()) });
   }
 
   // the token: compared in constant time over its digest, so neither its value nor its length leaks
-  if (!sameSecret(bearer(req), want)) return send(res, 401, { code: 'refused', message: 'Sign in: this engine answers only the Gateway.', retryable: false });
+  if (!sameSecret(bearer(req), want)) return send(res, 401, { code: 'refused', message: 'Sign in: this engine answers only the Gateway.', retryable: false, reason: REASONS.token });
 
   // the contract: the same major, at the same or an older minor
   const contract = header(req, CONTRACT_HEADER);
@@ -128,13 +144,23 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
     return a.ok ? send(res, 200, a.value) : error(res, a.error);
   }
 
+  if (path === '/v1/repos/install') {
+    if (method !== 'POST') return wrongMethod(res, 'POST');
+    const body = await readBody(req, res, ENGINE_API_LIMITS.commandBytes);
+    if (body === ANSWERED) return body;
+    const r = check(RepoInstall, body.json);
+    if (!r.ok) return error(res, r.error);
+    const a = await o.install(r.value);
+    return a.ok ? send(res, 200, a.value) : error(res, a.error);
+  }
+
   if (path === '/v1/check') {
     if (method !== 'POST') return wrongMethod(res, 'POST');
     const body = await readBody(req, res, ENGINE_API_LIMITS.bodyBytes);
     if (body === ANSWERED) return body;
     const c = check(StartCheck, body.json);
     if (!c.ok) return error(res, c.error);
-    return send(res, 200, { problems: await o.check(c.value) });
+    return send(res, 200, await o.check(c.value));
   }
 
   if (path === '/v1/commands') {
@@ -143,8 +169,11 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
     if (body === ANSWERED) return body;
     const c = check(CommandRequest, body.json);
     if (!c.ok) return error(res, c.error);
+    // QA P16-1: while an update waits, nothing new starts; stopping work stays possible
+    if (o.pending?.() !== undefined && !STOPS_WORK.has(c.value.type)) return error(res, pendingRefusal());
     const answer: CommandResult = await o.idempotent.run(c.value, () => o.host.command(c.value));
-    return answer.ok ? send(res, 200, answer.value) : error(res, answer.error);
+    // 1.15: the store the run is written to, so a client knows which store's answers speak for it
+    return answer.ok ? send(res, 200, { ...answer.value, store: o.host.store().id }) : error(res, answer.error);
   }
 
   if (path === '/v1/agent') {
@@ -165,6 +194,43 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
   if (path === '/v1/setup') {
     if (method !== 'GET') return wrongMethod(res, 'GET');
     return send(res, 200, o.machine.view());
+  }
+
+  // ADR-0061: the steps at once on this machine, as the person sets it (null: the derived number)
+  if (path === '/v1/setup/capacity') {
+    if (method !== 'PUT') return wrongMethod(res, 'PUT');
+    const body = await readBody(req, res, ENGINE_API_LIMITS.bodyBytes);
+    if (body === ANSWERED) return body;
+    const w = check(CapacityWrite, body.json);
+    if (!w.ok) return error(res, w.error);
+    o.machine.setSlots(w.value.slots);
+    return send(res, 200, o.machine.view());
+  }
+
+  // ADR-0057: a remote tool server's OAuth sign-in; the engine is the client and keeps the token
+  if (path === '/v1/oauth/start' || path === '/v1/oauth/callback' || path === '/v1/oauth/forget') {
+    if (method !== 'POST') return wrongMethod(res, 'POST');
+    const body = await readBody(req, res, ENGINE_API_LIMITS.bodyBytes);
+    if (body === ANSWERED) return body;
+    try {
+      if (path === '/v1/oauth/start') {
+        const s = check(OAuthStart, body.json);
+        if (!s.ok) return error(res, s.error);
+        return send(res, 200, { authorizationUrl: await o.machine.startSignIn(s.value.server, s.value.def, s.value.redirectUri) });
+      }
+      if (path === '/v1/oauth/callback') {
+        const c = check(OAuthCallback, body.json);
+        if (!c.ok) return error(res, c.error);
+        return send(res, 200, await o.machine.finishSignIn(c.value));
+      }
+      const f = check(OAuthForget, body.json);
+      if (!f.ok) return error(res, f.error);
+      o.machine.forgetSignIn(f.value.url);
+      return send(res, 200, {});
+    } catch (e) {
+      if (e instanceof SignInRefused) return error(res, fail('refused', e.message).error);
+      throw e;
+    }
   }
 
   const setup = /^\/v1\/setup\/(?<kind>harnesses|secrets)\/(?<name>[^/]+)$/.exec(path)?.groups;
@@ -222,10 +288,14 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
 
   const one = /^\/v1\/runs\/(?<id>[^/]+)$/.exec(path)?.groups?.['id'];
   if (one !== undefined && one !== 'lookup' && one !== 'import') {
-    // ES26: delete an ended run, by its id; asked again, it removes nothing more
-    if (method !== 'DELETE') return wrongMethod(res, 'DELETE');
+    // 1.15: one run, or a refusal that says why; ES26: delete an ended run, by its id; asked again, it removes nothing more
+    if (method !== 'DELETE' && method !== 'GET') return wrongMethod(res, 'GET, DELETE');
     const run = check(RunId, decodeURIComponent(one));
     if (!run.ok) return error(res, run.error);
+    if (method === 'GET') {
+      const found = await o.host.find(run.value);
+      return found.ok ? send(res, 200, found.value) : error(res, found.error);
+    }
     const q = check(RunDeleteQuery, query(url));
     if (!q.ok) return error(res, q.error);
     const r = await o.host.remove(run.value, q.value.branches);
@@ -243,7 +313,8 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
       // ES25: a run this engine has a log of, its own files only
       const q = check(RunFilesQuery, query(url));
       if (!q.ok) return error(res, q.error);
-      if ((await o.host.lookup([run.value])).length === 0) return error(res, fail('not_found', `There is no run ${run.value}.`).error);
+      const found = await o.host.find(run.value);
+      if (!found.ok) return error(res, found.error);
       const r = await runFiles(await o.filesOf(run.value), q.value.path, q.value.after);
       return r.ok ? send(res, 200, r.value) : error(res, r.error);
     }

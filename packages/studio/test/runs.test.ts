@@ -2,6 +2,7 @@
  * The /runs routes that stay with the studio once runs are the engine's (docs/cutover-spec.md):
  * the folders a run may start in, the Run dialog's launch progress stream, and nothing else.
  */
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, request, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -96,6 +97,38 @@ describe('the /runs routes', () => {
       server.closeAllConnections();
       await new Promise<void>((r) => server.close(() => r()));
     }
+  });
+
+  it('FLOW-76: lists the rows with no git asked, and answers each folder\'s git on its own', async () => {
+    const plain = setup();
+    const repo = join(TMP, `r${String(++n)}`);
+    mkdirSync(repo);
+    const g = (...a: string[]) => execFileSync('git', a, { cwd: repo, stdio: 'pipe' });
+    g('init', '-q', '-b', 'main');
+    writeFileSync(join(repo, 'a.txt'), 'a');
+    const runs = createRunManager({ readDirs: [plain.folder, repo], streams: new Set() });
+    const mw = claudeMiddleware({ readDirs: [plain.folder, repo], config: configStore(join(TMP, 'cfg3')), runs });
+    const ask = async (path: string): Promise<{ code: number; body: Record<string, unknown> }> => {
+      let body = '';
+      const res = { statusCode: 0, setHeader: () => undefined, end: (t: string) => (body = t) } as unknown as ServerResponse & { statusCode: number };
+      await mw({ url: path, method: 'GET', headers: {}, socket: { remoteAddress: '127.0.0.1' } } as unknown as IncomingMessage, res, () => undefined);
+      return { code: res.statusCode, body: JSON.parse(body) as Record<string, unknown> };
+    };
+    // the rows: names, manifests and commands, no git
+    const rows = await ask('/__flowbench/claude/runs/folders?git=later');
+    expect(rows.code).toBe(200);
+    expect((rows.body['folders'] as Array<Record<string, unknown>>).map((f) => [f['name'], 'git' in f, f['dressed']])).toEqual([
+      [basename(plain.folder), false, true],
+      [basename(repo), false, false],
+    ]);
+    // without it, the full rows older pages read
+    expect((await ask('/__flowbench/claude/runs/folders')).body['folders']).toMatchObject([{ git: { repo: false, dirty: 0 } }, { git: { repo: true, branch: 'main', dirty: 1 } }]);
+    // one folder's git, on its own
+    expect(await ask(`/__flowbench/claude/runs/folders/state?folder=${encodeURIComponent(repo)}`)).toEqual({ code: 200, body: { ok: true, path: repo, git: { repo: true, branch: 'main', dirty: 1 } } });
+    expect(await ask(`/__flowbench/claude/runs/folders/state?folder=${encodeURIComponent(plain.folder)}`)).toEqual({ code: 200, body: { ok: true, path: plain.folder, git: { repo: false, dirty: 0 } } });
+    // a folder that is not on the list is refused, in plain words
+    expect(await ask(`/__flowbench/claude/runs/folders/state?folder=${encodeURIComponent(TMP)}`)).toEqual({ code: 404, body: { ok: false, error: `${TMP} is not one of the folders a run may use.` } });
+    expect(await ask('/__flowbench/claude/runs/folders/state')).toEqual({ code: 404, body: { ok: false, error: 'That folder is not one of the folders a run may use.' } });
   });
 
   it('answers only this machine', async () => {

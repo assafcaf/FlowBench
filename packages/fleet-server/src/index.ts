@@ -1,4 +1,4 @@
-/** @flowbench/fleet-server: Fleet as its own process (ADR-0057), enrolment and the node handshake (ADR-0058), the node link and machine liveness (ADR-0059). */
+/** @flowbench/fleet-server: Fleet as its own process (ADR-0064), enrolment and the node handshake (ADR-0065), the node link and machine liveness (ADR-0066). */
 export { startFleet, type FleetDeps, type RunningFleet } from './server.js';
 export { fleetConfig, type FleetConfig, DEFAULT_HOST, DEFAULT_PORT } from './config.js';
 export { FLEET_VERSION, FLEET_SPEAKS, contractProblem, noToken, nothingAt, type Refusal, type FleetRoute, type ClosedRoute, type OpenRoute } from './http.js';

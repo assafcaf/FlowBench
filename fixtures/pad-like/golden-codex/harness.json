@@ -82,13 +82,6 @@
       },
       {
         "description": "Implements exactly one task, inside the files the task owns, until its tests pass.",
-        "hooks": [
-          {
-            "event": "PreToolUse",
-            "matcher": "Edit|Write",
-            "script": "no-main-branch"
-          }
-        ],
         "limits": {
           "maxTurns": 60
         },

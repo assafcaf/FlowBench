@@ -3,12 +3,13 @@
  * answers with each one's golden run plan (written by @flowbench/core's own tests, so the Registry
  * never imports the compiler), a clock and ids the test decides, and request envelopes.
  */
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { RegistryAnswers, WorkflowDocument, type RegistryRequestType, type Result } from '@flowbench/contracts';
+import { RegistryAnswers, WorkflowDocument, type KeptBuild, type RegistryRequestType, type Result } from '@flowbench/contracts';
 import { expect } from 'vitest';
 import type { z } from 'zod';
-import { Registry, SqliteRegistryStore, canonicalOf, hashText, type Definitions, type RegistryStore } from '../src/index.js';
+import { Registry, SqliteRegistryStore, canonicalOf, hashText, type Definitions, type RegistryStore, type Upgrade } from '../src/index.js';
 
 const example = (name: string, ext: string): unknown => JSON.parse(readFileSync(fileURLToPath(new URL(`../../../examples/dogfood/${name}.${ext}.json`, import.meta.url)), 'utf8'));
 
@@ -29,10 +30,11 @@ export function changed(d: WorkflowDocument, text: string): WorkflowDocument {
  * A compiler for tests: a document whose harness description starts with "broken" does not
  * compile; every other one compiles to the golden plan of the example with its harness name.
  */
-export function goldenDefinitions(): Definitions & { calls: number } {
+export function goldenDefinitions(o: { compiler?: string } = {}): Definitions & { calls: number } {
   const plans = new Map<string, unknown>(EXAMPLES.map((n) => [n, example(n, 'runplan')]));
+  const compiler = o.compiler ?? '@flowbench/core 0.1.0 (golden plans)';
   const d = {
-    compiler: '@flowbench/core 0.1.0 (golden plans)',
+    compiler,
     calls: 0,
     compile(w: WorkflowDocument): Promise<unknown> {
       d.calls++;
@@ -40,10 +42,16 @@ export function goldenDefinitions(): Definitions & { calls: number } {
       if (typeof description === 'string' && description.startsWith('broken')) return Promise.resolve({ runnable: false, problems: [{ message: 'Block Plan has no agent.', where: 'main.plan' }] });
       const plan = plans.get(w.harness.name);
       if (plan === undefined) return Promise.resolve({ runnable: false, problems: [{ message: `No golden plan for ${w.harness.name}.` }] });
-      return Promise.resolve({ runnable: true, plan, harness: hashText(`harness of ${w.harness.name}`) });
+      return Promise.resolve({ runnable: true, plan, harness: hashText(`harness of ${w.harness.name} by ${compiler}`), build: buildOf(w.harness.name, compiler) });
     },
   };
   return d;
+}
+
+/** The build the test compiler gives: one file that names the harness and the compiler. */
+export function buildOf(name: string, compiler: string): KeptBuild {
+  const content = `{"harness":${JSON.stringify(name)},"compiler":${JSON.stringify(compiler)}}\n`;
+  return { source: hashText(`source of ${name}`), files: [{ path: 'harness.json', policy: 'harness-only', executable: false, sha256: createHash('sha256').update(content, 'utf8').digest('hex'), content }] };
 }
 
 /** A clock that moves one second per reading, from 2026-12-02 09:00 UTC. */
@@ -74,11 +82,11 @@ export interface Rig {
 
 let keys = 0;
 
-export function rig(o: { store?: RegistryStore; definitions?: Definitions & { calls: number }; ids?: string; now?: () => string } = {}): Rig {
+export function rig(o: { store?: RegistryStore; definitions?: Definitions & { calls: number }; ids?: string; now?: () => string; upgrade?: Upgrade } = {}): Rig {
   const store = o.store ?? new SqliteRegistryStore(':memory:');
   const definitions = o.definitions ?? goldenDefinitions();
   const errors: Error[] = [];
-  const registry = new Registry({ store, definitions, now: o.now ?? clock(), newId: ids(o.ids), onError: (e) => errors.push(e), version: '0.1.0' });
+  const registry = new Registry({ store, definitions, now: o.now ?? clock(), newId: ids(o.ids), onError: (e) => errors.push(e), version: '0.1.0', upgrade: o.upgrade ?? (() => undefined) });
   const send: Rig['send'] = async (type, body, more = {}) => {
     const r = await registry.handle(envelope(type, body, more));
     if (!r.ok) return r;

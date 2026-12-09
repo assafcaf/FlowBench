@@ -12,6 +12,16 @@ import { fail, issuesText, ok, type Result } from './envelope.js';
 export const RUN_PLAN_FORMAT = 'flowbench.runplan/v1';
 
 /**
+ * Whether a kept plan's `format` is one this FlowBench reads (ADR-0058, P7-2): the same major as
+ * `RUN_PLAN_FORMAT`. Anything else (another major, or no run plan format at all) is not: a version
+ * whose kept plan is in such a format cannot run as it is kept.
+ */
+export function runPlanReadable(format: string): boolean {
+  return majorOf(format) === majorOf(RUN_PLAN_FORMAT);
+}
+const majorOf = (format: string): string | undefined => /^flowbench\.runplan\/v(\d+)$/u.exec(format)?.[1];
+
+/**
  * Upper bounds the engine is proven against (the compiler's own limits are lower or equal).
  * - `items`: the most items one list may hold (assumption B3). A longer list halts its step, naming the limit.
  * - `depth`: the most workflows nested one in another, the root included (assumption B4).
@@ -58,6 +68,15 @@ const Brief = z.strictObject({
    * by writing this file: the engine never reads its reply for a "?". A step without one never asks.
    */
   question: z.string().min(1).optional(),
+  /**
+   * engine/1.11 (QA P9): what a try a loop sent back is told, by the loop's key (`PlanLoop.key`). The
+   * compiler writes it from the plan: the artifact the loop's edge carries, by its path for the try
+   * that sent it back (`{back}`), and the step's own outputs with the try that last wrote each
+   * (`{wrote:<i>}`, i an index of `outputs`). The engine adds it after the brief on the first turn of
+   * such a try, and adds no words of its own: a line whose `{wrote:<i>}` no try of the run wrote is
+   * left out. A loop with an entry here sends its artifact by path only, never pasted.
+   */
+  again: z.record(z.string().min(1), text).optional(),
 });
 
 const Agent = z.strictObject({
@@ -96,6 +115,11 @@ const Agent = z.strictObject({
    * declares, and keeps them out of the run's commits. A path the checkout does not hold is skipped.
    */
   fills: z.array(z.string().min(1).regex(/^(?!\/)(?!.*(^|\/)\.\.(\/|$))[^\\]+$/, 'a repository-relative path with no ".."')).optional(),
+  /**
+   * ADR-0063: `keep`: a try a loop sends back goes on in the session its last try worked in, told
+   * the brief's `again` and the loop's feedback. Absent: each try starts a new session (`fresh`).
+   */
+  session: z.literal('keep').optional(),
 });
 
 const Script = z.strictObject({
@@ -288,12 +312,23 @@ function nesting(plan: RunPlanContract, root: string): string[] {
  * - `{attempt}`: the instance's try. In script and check fields and in an agent step's brief.
  * - `{param:<name>}`: a repository value. Only in an agent brief's text, naming a declared param.
  * - `{n}`: a copy's number in a gather template, filled by the worker that merges.
+ * - `{back}`: the try of the step that sent a loop back; `{wrote:<i>}`: the try that last wrote the
+ *   brief's output i. Only in an agent brief's `again` (engine/1.11), for a loop the plan has.
  *
  * A path field (everything but the brief's text) holds no other `{…}`. The brief's text is prose
  * written by people, so only the names above are placeholders there.
  */
 export const PLACEHOLDER = /\{(run|item|line|copy|attempt|n|param:[A-Za-z0-9_-]+)\}/g;
+/** The placeholders of a brief's `again` (engine/1.11): the brief's own, `{back}`, and `{wrote:<i>}`. */
+export const AGAIN_PLACEHOLDER = /\{(run|item|line|copy|attempt|back|wrote:[0-9]+|param:[A-Za-z0-9_-]+)\}/g;
 const ANY_BRACES = /\{[^{}\s]*\}/g;
+
+/** Every route a step has: a script's or check's pass and fail, a gate's answers. */
+function routesOf(st: z.infer<typeof RunPlanSchema>['workflows'][string]['steps'][string]): Array<z.infer<typeof Route>> {
+  if (st.kind === 'script' || st.kind === 'check') return [st.pass, st.fail];
+  if (st.kind === 'gate') return Object.values(st.routes);
+  return [];
+}
 
 function placeholders(plan: RunPlanContract): string[] {
   const problems: string[] = [];
@@ -312,10 +347,14 @@ function placeholders(plan: RunPlanContract): string[] {
     const inItemCopy = always(wfKey, true);
     for (const [sKey, st] of Object.entries(wf.steps)) {
       const where = `${wfKey}.${sKey}`;
-      const field = (text: string, what: string, allowed: readonly string[], prose = false) => {
-        for (const m of text.matchAll(prose ? PLACEHOLDER : ANY_BRACES)) {
+      const field = (text: string, what: string, allowed: readonly string[], prose = false, again = false) => {
+        for (const m of text.matchAll(again ? AGAIN_PLACEHOLDER : prose ? PLACEHOLDER : ANY_BRACES)) {
           const name = m[0].slice(1, -1);
-          const key = name.startsWith('param:') ? 'param' : name;
+          const key = name.startsWith('param:') ? 'param' : name.startsWith('wrote:') ? 'wrote' : name;
+          if (key === 'wrote' && st.kind === 'agent' && Number(name.slice('wrote:'.length)) >= st.brief.outputs.length) {
+            problems.push(`${where} ${what} has ${m[0]}, but its brief has ${String(st.brief.outputs.length)} outputs`);
+            continue;
+          }
           if (!allowed.includes(key)) problems.push(`${where} ${what} has ${m[0]}, which is not filled there`);
           else if (key === 'param' && st.kind === 'agent' && !st.brief.params.some((x) => `param:${x.name}` === name)) problems.push(`${where} ${what} has ${m[0]}, which its brief does not declare`);
         }
@@ -325,6 +364,12 @@ function placeholders(plan: RunPlanContract): string[] {
         const perItem = st.items ? ['item', 'line'] : inItemCopy ? ['line'] : [];
         const base = ['run', 'attempt', ...copy, ...(st.items ? ['item'] : [])];
         field(st.brief.text, 'brief', ['run', 'attempt', 'param', ...copy, ...perItem], true);
+        // a try a loop sent back: only a loop that goes back to this step names it
+        const loops = new Set(Object.values(wf.steps).flatMap((x) => routesOf(x).flatMap((r) => ('loop' in r && r.loop.to === sKey ? [r.loop.key] : []))));
+        for (const [key, t] of Object.entries(st.brief.again ?? {})) {
+          if (!loops.has(key)) problems.push(`${where} says what loop ${key} sends back, but no loop of ${wfKey} goes back to it by that key`);
+          field(t, `again (${key})`, ['run', 'attempt', 'param', 'back', 'wrote', ...copy, ...perItem], true, true);
+        }
         for (const o of st.brief.outputs) field(o, 'output', base);
         if (st.brief.question !== undefined) field(st.brief.question, 'question file', base);
         for (const m of st.sends ?? []) field(m.file, `message to ${m.to}`, base);

@@ -12,7 +12,7 @@ import { launchOrder, lastFolder, rowLine, workflowsOf } from '../../src/runs/li
 import { stepTime } from '../../src/runs/graph';
 import { atWork, parseTarget, targetValue } from '../../src/runs/TalkPanel';
 import { agentHint, endWord, runVoiceName } from '../../src/runs/words';
-import { ACT_LABEL, checkingSteps, commandsOf, defaultFolder, folderOrder, folderState, liveSteps, openNote, primaryLabel, repoNameProblem, runBlocker, settingsMissing, runTitle as runButtonTitle } from '../../src/runs/dialogModel';
+import { ACT_LABEL, checkingSteps, commandsOf, defaultFolder, folderOrder, folderState, liveSteps, openNote, pendingSteps, primaryLabel, repoNameProblem, runBlocker, settingsMissing, runTitle as runButtonTitle } from '../../src/runs/dialogModel';
 import type { Subscribe, TopicFrame } from '@flowbench/gateway-client';
 import { followLaunches, launch, parseEvent, readFolders, planLaunch, runPath, type LaunchPlan, type LaunchStep, type NeedsItem, type RunFolder, type RunState, type RunSummary, type RunView, type StepStatus } from '../../src/runs/api';
 import { exampleDoc } from '../../src/store/persist';
@@ -340,6 +340,31 @@ describe('NeedsCard view', () => {
     const went = gate({ ...base, answers: [], answered: { answer: 'continue', label: 'Continue', at: '2026-11-30T07:33:00Z', by: 'you' } });
     expect(cardView(went, now, true, 'done').head).toBe('Approve design passed after it continued');
   });
+  it("the run's own halt names no step: The run halted, Retry or Put back primary, Abandon… danger, no note, no id in its words (ADR-0051 amendment 2)", () => {
+    const why = 'Every step is through, but the engine could not read what the run left in its checkout, so the run has not ended: the clone is damaged. Retry reads it again; Abandon ends the run.';
+    const abandon = { id: 'abandon', label: 'Abandon…', needsComment: true, consequence: 'Ends the run for good' };
+    const runHalt = (answers: NeedsItem['answers']): NeedsItem => ({ id: 'halt12', rid: 'a1b2c3-feature-1', kind: 'halt', halt: 'worker', asks: 'the run', question: why, answers, show: [], since: '2026-11-30T07:40:00Z' });
+    const v = cardView(runHalt([{ id: 'retry', label: 'Retry', consequence: 'Reads what the run left in its checkout again, then ends the run' }, abandon]), now);
+    expect(v.head).toBe('The run halted');
+    expect(v.buttons.map((b) => [b.label, b.primary, b.danger])).toEqual([
+      ['Retry', true, false],
+      ['Abandon…', false, true],
+    ]);
+    expect(v.comment).toBe(false);
+    const off = cardView(runHalt([{ id: 'rebranch', label: 'Put the checkout back on the run branch and read it again', consequence: 'Switches the checkout back to flowbench/r1 (never forced), then reads what the run left and ends the run' }, abandon]), now);
+    expect(off.head).toBe('The run halted');
+    expect(off.buttons.map((b) => [b.label, b.primary])).toEqual([
+      ['Put the checkout back on the run branch and read it again', true],
+      ['Abandon…', false],
+    ]);
+    // every instruction in the why comes with its button; the halt's id is never in visible text
+    for (const c of [v, off]) {
+      expect(c.buttons.some((b) => b.label.startsWith('Abandon'))).toBe(true);
+      expect([c.head, ...c.buttons.flatMap((b) => [b.label, b.consequence ?? ''])].join(' ')).not.toContain('halt12');
+    }
+    const done = cardView({ ...runHalt([]), answered: { answer: 'retry', label: 'Retry', at: '2026-11-30T07:45:00Z', by: 'you' } }, now);
+    expect(done.outcome).toMatch(/^Retried by you/);
+  });
   it('a permission keeps the agent’s option names; reject is never the primary', () => {
     const p = gate({
       kind: 'permission',
@@ -391,7 +416,7 @@ const plan = (o: Partial<LaunchPlan> = {}): LaunchPlan => ({
 
 describe('Run button', () => {
   const doc = exampleDoc();
-  const v = { n: 4, doc };
+  const v = { n: 4, doc, verdict: { runnable: true as const, entries: [doc.root] } };
   it('runs the saved version; says why it cannot, in words', () => {
     expect(runBlocker({ version: v, workflow: doc.root })).toBeUndefined();
     expect(runBlocker({ offline: true, version: v, workflow: doc.root })).toBe('The runs service does not answer. Check that FlowBench is running');
@@ -399,9 +424,7 @@ describe('Run button', () => {
     const sub = doc.workflows.find((w) => w.steps.some((s) => s.kind === 'trigger' && s.on === 'called'));
     expect(sub).toBeDefined();
     expect(runBlocker({ version: v, workflow: sub!.id })).toBe('Add a Trigger to run it');
-    const broken = structuredClone(doc);
-    broken.workflows.find((w) => w.id === doc.root)!.connections = [];
-    expect(runBlocker({ version: { n: 4, doc: broken }, workflow: doc.root })).toBe('v4 has errors. Fix them and save a version');
+    expect(runBlocker({ version: { ...v, verdict: { runnable: false, problems: [{ message: 'Connect "Plan".' }] } }, workflow: doc.root })).toBe('v4 won\'t run yet: Connect "Plan".');
   });
   it('with a draft open, the tooltip says the draft is not in it', () => {
     expect(runButtonTitle(4, undefined)).toBe('Runs v4, the saved version');
@@ -422,7 +445,7 @@ describe('Run dialog', () => {
     expect(primaryLabel(undefined)).toBe('Look again');
   });
   it('every action a fix can name has its button (QA P5-4)', () => {
-    expect(ACT_LABEL).toEqual({ look: 'Look again', replace: "Use the workflow's version", workflow: 'Open the workflow', settings: 'Open Settings › Runs' });
+    expect(ACT_LABEL).toEqual({ look: 'Look again', replace: "Use the workflow's version", workflow: 'Open the workflow', settings: 'Open Settings › Runs', draft: 'Open as draft', republish: 'Publish again' });
   });
   it('a repo row has one state: only a folder that is not a repository cannot be picked (ADR-0048)', () => {
     const f = (o: Partial<RunFolder>): RunFolder => ({ path: '/w/a', name: 'a', dressed: false, commands: [], git: { repo: true, branch: 'main', dirty: 0 }, ...o });
@@ -677,5 +700,21 @@ describe('an End block reads the one run state (runs (r))', () => {
     expect(endWord('done', false, true)).toBe('This workflow ended at another end.');
     expect(endWord('failed', false, false)).toBe('The run ended without reaching it: failed.');
     expect(endWord('abandoned', false, true)).toBe('The run ended without reaching it: abandoned.');
+  });
+});
+
+describe('the Run dialog while an update waits (QA P16-3)', () => {
+  const line = 'An update is waiting: run npm run update in FlowBench\'s folder.';
+  it('stops Check with the line; what came before stays, what comes after waits', () => {
+    const plan = [
+      { stage: 'compile' as const, state: 'done' as const, text: 'Compiled' },
+      { stage: 'agents' as const, state: 'skip' as const, text: 'No agents to check' },
+      { stage: 'check' as const, state: 'done' as const, text: 'notes is ready' },
+      { stage: 'start' as const, state: 'todo' as const, text: 'Start' },
+    ];
+    expect(pendingSteps(plan, undefined)).toBe(plan);
+    expect(pendingSteps(plan, line)).toEqual([plan[0], plan[1], { stage: 'check', state: 'failed', text: line }, { ...plan[3], state: 'todo' }]);
+    // before any plan answers, Check alone says it
+    expect(pendingSteps([], line)).toEqual([{ stage: 'check', state: 'failed', text: line }]);
   });
 });

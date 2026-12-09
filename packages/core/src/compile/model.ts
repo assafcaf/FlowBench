@@ -28,6 +28,8 @@ import {
   CHECK_PASS,
   STARTING_KINDS,
   decisionsOf,
+  hasWork,
+  isStarted,
   fileGraph,
   reachable,
   reaching,
@@ -153,6 +155,10 @@ export class Model {
     }
     this.fg = fileGraph(file);
     const ports = filePorts(file);
+    // Runnability is per entry (QA P13-1, F34): while some started workflow has steps, an empty
+    // one is no entry (a run of it would do nothing). With none, nothing compiles anyway (F31).
+    const graphs = [...this.fg.graphs.values()];
+    const someWork = graphs.some((g) => isStarted(g) && hasWork(g));
     for (const [id, wf] of this.fg.workflows) {
       const g = must(this.fg.graphs.get(id), 'this.fg.graphs.get(id)');
       const info: WfInfo = {
@@ -162,7 +168,7 @@ export class Model {
         ports: ports.get(id) ?? workflowPorts(wf, file),
         depth: must(this.fg.depth.get(id), 'this.fg.depth.get(id)'),
         skill: `${this.ns}${id}-run`,
-        isRoot: g.steps.some((s) => s.kind === 'trigger' && s.on !== 'called'),
+        isRoot: isStarted(g) && (hasWork(g) || !someWork),
         isCalled: file.workflows.some((w) => w.steps.some((s) => s.kind === 'workflow' && s.workflow === id)),
       };
       this.wfs.push(info);

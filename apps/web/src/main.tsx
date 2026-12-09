@@ -4,7 +4,8 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createEditor, editor, installEditor, routeFromLocation } from './store/editor';
 import { update } from './claude/draft';
-import { bootRegistry, syncRegistry, type Loaded } from './store/projects';
+import { bootRegistry, followRegistry, syncRegistry, type Loaded } from './store/projects';
+import { onLive } from './live';
 import type { ImportReport } from './registry/legacy';
 import { href, parseLocation, parseRoute } from './store/route';
 import { createDiagFeed, installDiagFeed } from './validate/diagnostics';
@@ -29,7 +30,7 @@ async function boot(): Promise<void> {
       Loading your projects…
     </div>,
   );
-  let got: { loaded: Loaded; report: ImportReport };
+  let got: { loaded: Loaded; report: ImportReport; head: number };
   try {
     got = await bootRegistry({ storage: oldStorage(), preferred: parseLocation(location.hash).project });
   } catch (e) {
@@ -46,7 +47,7 @@ async function boot(): Promise<void> {
   }
   // Routes first: its hash listener must run before the one start() adds.
   const { Routes } = await import('./routes');
-  start(got.loaded, got.report);
+  start(got.loaded, got.report, got.head);
   root.render(
     <StrictMode>
       <Routes />
@@ -54,7 +55,7 @@ async function boot(): Promise<void> {
   );
 }
 
-function start(loaded: Loaded, report: ImportReport) {
+function start(loaded: Loaded, report: ImportReport, head: number) {
   // The project is view only until Edit (a draft); Save version makes the draft the next version.
   const store = createEditor(loaded.doc, { route: routeFromLocation(), draft: loaded.draft, requireDraft: true });
   installEditor(store);
@@ -63,6 +64,8 @@ function start(loaded: Loaded, report: ImportReport) {
   installDiagFeed(createDiagFeed(store));
   // The Registry keeps the draft (autosaved), the versions (Save version) and the project's name.
   syncRegistry(store, loaded);
+  // A save made elsewhere reaches this tab on the browser's one live stream (FLOW-120).
+  followRegistry(onLive, head);
   const lost = report.failed.map((f) => `${f.project} (${f.why})`).join('; ');
   if (lost) store.getState().toast(`Not imported from this browser, kept here: ${lost}`);
   else if (report.imported.length) store.getState().toast(`Imported ${report.imported.length} project${report.imported.length === 1 ? '' : 's'} from this browser into the Registry.`);

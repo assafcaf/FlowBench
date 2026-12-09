@@ -4,8 +4,10 @@
  * newer version, and this dialog shows what carries over before anything happens (Camunda's
  * migration plan): each step of the run as it stands under the new version, kept, to run again
  * (with why), new, or gone, and where the new run picks up. Continuing starts a linked run on a
- * new branch with the old run's work (Temporal's upgrade on continue-as-new); the old run stays as
- * it is and can still resume on its own version.
+ * new branch from the old run's last commit (Temporal's upgrade on continue-as-new), whether the
+ * old run stopped or ended; the old run stays as it is. ADR-0059: a finished step carries only when
+ * its compiled step is unchanged and every input it read is carried; the person may untick a carry
+ * to run it again, never tick a step the rule runs again.
  */
 import { useEffect, useRef, useState } from 'react';
 import type { WorkflowFile } from '@flowbench/schema';
@@ -19,12 +21,13 @@ import { errorText } from '../server/http';
 import { launch, planLaunch, stopRun, type CarryRow, type LaunchAct, type LaunchPlan, type LaunchStep, type RunSummary, type UpdatePlan } from './api';
 import { RestartDialog } from './RunActions';
 import { StageRow } from './LaunchRows';
-import { liveSteps, settingsMissing } from './dialogModel';
+import { liveSteps, settingsMissing, startsFromText } from './dialogModel';
 import { carryLines } from './updateModel';
 import { runName } from './history';
 import { loadRuns, useRuns } from './store';
 import './launch.css';
 import { SettingField, settingValue } from './SettingField';
+import { usePending } from '../shell/pending';
 
 
 /** The button a refusal to continue carries (QA P5-4). */
@@ -42,8 +45,12 @@ export const FATE: Record<CarryRow['fate'], { icon: IconName; word: string }> = 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 export function UpdateDialog({ run, to, onClose }: { run: RunSummary; to: { n: number; doc: WorkflowFile }; onClose: () => void }) {
+  // QA P16-3: while an update waits, a button that starts work says so instead of failing on click
+  const waiting = usePending();
   const [plan, setPlan] = useState<LaunchPlan | undefined>();
-  const [force, setForce] = useState<string[]>([]);
+  const [rerun, setRerun] = useState<string[]>([]);
+  // ADR-0059 amendment 1: where a run from before the engine recorded its place starts; no default
+  const [from, setFrom] = useState('');
   const [phase, setPhase] = useState<'plan' | 'launching' | 'failed'>('plan');
   const [failed, setFailed] = useState<LaunchStep[] | undefined>();
   const [note, setNote] = useState<string | undefined>();
@@ -53,11 +60,11 @@ export function UpdateDialog({ run, to, onClose }: { run: RunSummary; to: { n: n
 
   /** The person chose to run on the workflow's version of the files that conflict with it. */
   const swap = useRef(false);
-  const look = async (keep: string[]) => {
+  const look = async (again: string[], at = from) => {
     const n = ++asked.current;
     setNote(undefined);
     try {
-      const p = await planLaunch({ project: run.project!, workflow: run.workflowId, version: to.n, doc: to.doc, folder: run.folder, continues: run.rid, ...(keep.length ? { force: keep } : {}), ...(swap.current ? { replace: true } : {}) });
+      const p = await planLaunch({ project: run.project!, workflow: run.workflowId, version: to.n, doc: to.doc, folder: run.folder, continues: run.rid, ...(again.length ? { rerun: again } : {}), ...(at ? { from: { branch: at } } : {}), ...(swap.current ? { replace: true } : {}) });
       if (n === asked.current) {
         setPlan(p);
         setPhase('plan');
@@ -67,14 +74,14 @@ export function UpdateDialog({ run, to, onClose }: { run: RunSummary; to: { n: n
     }
   };
   useEffect(() => {
-    void look(force);
-    // a new choice of steps to keep: a new plan
-  }, [force.join(' ')]);
+    void look(rerun);
+    // a new choice of carries to run again, or of where it starts: a new plan
+  }, [rerun.join(' '), from]);
 
   const u = plan?.update;
   const unset = settingsMissing(plan, settings);
   const go = async () => {
-    if (!plan || !plan.ok || phase === 'failed') return void look(force);
+    if (!plan || !plan.ok || phase === 'failed') return void look(rerun);
     if (unset.length) return setNote(`Fill in ${unset.join(', ')} first.`);
     setPhase('launching');
     try {
@@ -105,7 +112,7 @@ export function UpdateDialog({ run, to, onClose }: { run: RunSummary; to: { n: n
   /** The action a stage's fix names (QA P5-4): plan again, or open where it is fixed. */
   const act = (a: LaunchAct) => {
     if (a === 'replace') swap.current = true;
-    if (a === 'look' || a === 'replace') return void look(force);
+    if (a === 'look' || a === 'replace') return void look(rerun);
     onClose();
     location.hash = a === 'settings' ? href({ screen: 'settings' }) : href({ screen: 'workflow', workflow: run.workflowId }, run.project);
   };
@@ -118,7 +125,7 @@ export function UpdateDialog({ run, to, onClose }: { run: RunSummary; to: { n: n
     setBusy(true);
     try {
       if (a === 'stop') await stopRun(run.rid);
-      await look(force);
+      await look(rerun);
     } catch (e) {
       setNote(errorText(e, 'That did not work.'));
     } finally {
@@ -128,7 +135,7 @@ export function UpdateDialog({ run, to, onClose }: { run: RunSummary; to: { n: n
 
   const steps = !plan ? [] : phase === 'launching' ? liveSteps(plan.steps, heard) : phase === 'failed' ? (failed ?? plan.steps) : plan.steps;
   const { shown, todo } = carryLines(u?.rows ?? []);
-  const toggle = (key: string) => setForce((f) => (f.includes(key) ? f.filter((k) => k !== key) : [...f, key].sort()));
+  const toggle = (key: string) => setRerun((f) => (f.includes(key) ? f.filter((k) => k !== key) : [...f, key].sort()));
   const name = runName(run);
 
   return (
@@ -146,16 +153,36 @@ export function UpdateDialog({ run, to, onClose }: { run: RunSummary; to: { n: n
       actions={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button kind="primary" disabled={!plan || phase === 'launching' || (!!u?.blocked && phase !== 'failed')} onClick={() => void go()}>
+          <Button kind="primary" disabled={!plan || phase === 'launching' || (!!u?.blocked && phase !== 'failed') || waiting !== undefined} title={waiting} onClick={() => void go()}>
             {phase === 'failed' ? 'Look again' : `Continue on v${to.n}`}
           </Button>
         </>
       }
     >
       <p className="x-quiet">
-        A new run picks up where this one stopped, with v{to.n}'s steps and the work this one has committed. This run stays as it is: you can still resume it on v{run.version}.
+        A new run starts from this run's last commit, with v{to.n}'s steps. Finished steps whose compiled step and inputs are unchanged carry over; the rest run again. This run stays as it is.
       </p>
       {!plan && !note ? <p className="x-quiet">Comparing v{run.version} with v{to.n}…</p> : null}
+      {u?.pick?.length ? (
+        <label className="x-row">
+          <span className="x-l">Start from</span>
+          <select className="fb-input" aria-label="Start from" value={from} disabled={phase === 'launching'} onChange={(e) => setFrom(e.target.value)}>
+            <option value="" disabled>
+              Pick a branch
+            </option>
+            {u.pick.map((b) => (
+              <option key={b} value={b}>
+                {b}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+      {plan?.startsFrom ? (
+        <p className="x-quiet x-starts" data-starts>
+          {startsFromText(plan.startsFrom)}
+        </p>
+      ) : null}
       {u?.blocked ? (
         <p className="x-err" role="alert">
           <Icon name="warn" size={14} /> {u.blocked}
@@ -185,17 +212,18 @@ export function UpdateDialog({ run, to, onClose }: { run: RunSummary; to: { n: n
           <ol className="x-steps">
             {shown.map((r) => {
               const f = FATE[r.fate];
-              const kept = !!r.forced;
+              // a carry can be unticked (run it again); a step the rule runs again has no box (ADR-0059)
+              const box = r.fate === 'keep' || r.rerun === true;
               return (
                 <li key={r.key} className={`x-cstep is-${r.fate}`} style={{ paddingLeft: `calc(${r.depth} * var(--sp-4))` }}>
                   <Icon name={f.icon} size={14} className="x-g" />
                   <span className="x-n">{r.name}</span>
                   <span className="x-w">
-                    {kept ? (r.fate === 'todo' ? 'To do · its finished work kept, though it changed' : 'Kept, though it changed') : r.fate === 'todo' ? `To do · ${r.why}` : r.why && r.fate === 'again' ? `${f.word} · ${r.why}` : f.word}
+                    {r.fate === 'todo' ? `To do · ${r.why}` : r.why && r.fate === 'again' ? `${f.word} · ${r.why}` : f.word}
                   </span>
-                  {r.own || kept ? (
-                    <label className="x-keep" title="Keep its finished work: the change does not affect what it already did">
-                      <input type="checkbox" checked={force.includes(r.key)} disabled={phase === 'launching'} onChange={() => toggle(r.key)} /> Keep
+                  {box ? (
+                    <label className="x-keep" title="Carry its finished work over. Untick to run it again, and every step after it.">
+                      <input type="checkbox" checked={!rerun.includes(r.key)} disabled={phase === 'launching'} onChange={() => toggle(r.key)} /> Carry
                     </label>
                   ) : null}
                 </li>

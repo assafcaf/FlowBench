@@ -14,9 +14,11 @@
  */
 import { z } from 'zod';
 import { DocHash, Instant, ProjectId, Revision } from './registry.js';
+import { VERSIONS } from './versions.gen.js';
 
 /** The contract this file defines (ADR-0003: a minor only adds, a major breaks). */
-export const LIBRARY_CONTRACT = 'library/1.0';
+// The version is worked out from changes/library/ (one file per change, ADR-0055 item 7); that folder is its history.
+export const LIBRARY_CONTRACT = VERSIONS.library;
 /** The service name in a hello. */
 export const LIBRARY_SERVICE = 'library';
 /** The one event stream the Library writes: every change of every entity, in one order (L13). */

@@ -2,7 +2,7 @@ import type { EngineEvent } from '@flowbench/contracts';
 import { SqliteLogStore } from '@flowbench/engine-node';
 import { describe, expect, it } from 'vitest';
 import { REOPEN_LIMIT, RunHost } from '../src/index.js';
-import { TestClock, command, startBody } from './support.js';
+import { TestClock, command, startBody, untilStopped } from './support.js';
 
 /** A store whose appends fail while `broken` is set, as a full or unwritable disk would. */
 function flaky(): { store: SqliteLogStore; breaks: { on: boolean } } {
@@ -17,13 +17,13 @@ function host(store: SqliteLogStore, clock: TestClock, reports: string[]): RunHo
   return new RunHost({
     folderOf: (runId) => `/data/places/${runId}`,
     store,
-    // workers that never answer: every write in these tests is one the test made
-    workers: () => ({ perform: () => new Promise<never>(() => undefined) }),
+    // workers that never answer until told to stop: every write in these tests is one the test made
+    workers: () => untilStopped(),
     clear: () => Promise.resolve({ files: false, branches: [] }),
     clock,
     leaseMs: 30_000,
     report: (what) => reports.push(what),
-    admit: () => Promise.resolve({ ok: true, value: undefined }),
+    admit: () => Promise.resolve({ ok: true, value: {} }),
   });
 }
 

@@ -15,7 +15,9 @@
           "vitest"
         ],
         "builtins": [
-          "node:fs"
+          "node:fs",
+          "node:path",
+          "node:url"
         ]
       }
     },
@@ -53,6 +55,7 @@
           "node:child_process",
           "node:crypto",
           "node:fs",
+          "node:net",
           "node:os",
           "node:path"
         ]
@@ -224,16 +227,18 @@
     },
     "packages/agent-acp": {
       "name": "@flowbench/agent-acp",
-      "role": "Runs one agent turn for the engine through the Agent Client Protocol: any ACP agent named in configuration, the tool servers a run bound, permissions asked of the person, the person's words into the live session, Stop. Knows no agent by name.",
+      "role": "Runs one agent turn for the engine through the Agent Client Protocol: any ACP agent named in configuration, the tool servers a run bound, permissions asked of the person, the person's words into the live session, Stop. Checks a tool server as an MCP client (initialize, tools/list) before a step is given it. Knows no agent by name.",
       "src": {
         "packages": [
           "@agentclientprotocol/sdk",
           "@flowbench/contracts",
           "@flowbench/engine-node",
+          "@modelcontextprotocol/sdk",
           "zod"
         ],
         "builtins": [
           "node:child_process",
+          "node:crypto",
           "node:fs/promises",
           "node:path",
           "node:stream"
@@ -244,9 +249,11 @@
           "@agentclientprotocol/sdk",
           "@flowbench/contracts",
           "@flowbench/engine-node",
+          "@modelcontextprotocol/sdk",
           "vitest"
         ],
         "builtins": [
+          "node:crypto",
           "node:fs",
           "node:os",
           "node:path",
@@ -330,7 +337,7 @@
     },
     "packages/fleet-server": {
       "name": "@flowbench/fleet-server",
-      "role": "Fleet as its own process (ADR-0057): its SQLite store and fleet-api/1 over HTTP to its two clients, the Gateway and the engine, each with its own service token; enrolment (ADR-0058); and the node link (ADR-0059): the ws WebSocket on its own port, the handshake's timeout, one link per machine, each heartbeat kept, and the machine routes with liveness derived on read. Placement, queue and usage arrive with later slices.",
+      "role": "Fleet as its own process (ADR-0064): its SQLite store and fleet-api/1 over HTTP to its two clients, the Gateway and the engine, each with its own service token; enrolment (ADR-0065); and the node link (ADR-0066): the ws WebSocket on its own port, the handshake's timeout, one link per machine, each heartbeat kept, and the machine routes with liveness derived on read. Placement, queue and usage arrive with later slices.",
       "src": {
         "packages": [
           "@flowbench/contracts",
@@ -369,7 +376,7 @@
     },
     "packages/node-agent": {
       "name": "@flowbench/node-agent",
-      "role": "The node agent on a machine Fleet runs work on (ADR-0058): its Ed25519 identity (node.key) and its pinned Fleet (fleet.json), enrolment with a one-time code (flowbench-node enrol), its side of the node-link/2 handshake, and flowbench-node run (ADR-0059): the ws link to its pinned Fleet, heartbeats with the machine's free CPU, memory and disk, and reconnecting with backoff. The work it runs arrives with FLOW-7.",
+      "role": "The node agent on a machine Fleet runs work on (ADR-0065): its Ed25519 identity (node.key) and its pinned Fleet (fleet.json), enrolment with a one-time code (flowbench-node enrol), its side of the node-link/2 handshake, and flowbench-node run (ADR-0066): the ws link to its pinned Fleet, heartbeats with the machine's free CPU, memory and disk, and reconnecting with backoff. The work it runs arrives with FLOW-7.",
       "src": {
         "packages": [
           "@flowbench/contracts",
@@ -514,6 +521,7 @@
         "builtins": [
           "node:child_process",
           "node:crypto",
+          "node:diagnostics_channel",
           "node:fs",
           "node:http",
           "node:net",

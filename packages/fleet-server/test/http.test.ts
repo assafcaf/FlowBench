@@ -1,5 +1,5 @@
 /**
- * Fleet's door (ADR-0057), over real HTTP: health without a token, 401 for an unknown token, the
+ * Fleet's door (ADR-0064), over real HTTP: health without a token, 401 for an unknown token, the
  * contract before any route, 404/405, 403 for a known token on another client's route.
  */
 import { createServer } from 'node:http';
@@ -22,7 +22,7 @@ const reports: string[] = [];
 
 beforeEach(async () => {
   reports.length = 0;
-  fleet = await startFleet({ dataDir: tmp(), host: '127.0.0.1', port: 0 }, { tokens: t.value, routes, build: 'abc123', report: (what) => reports.push(what) });
+  fleet = await startFleet({ dataDir: tmp(), host: '127.0.0.1', port: 0 }, { tokens: t.value, routes, build: { image: 'abc123' }, report: (what) => reports.push(what) });
 });
 afterEach(async () => {
   await fleet.close();
@@ -134,7 +134,7 @@ describe('door order', () => {
   });
 });
 
-describe('the open route (ADR-0058, FL5)', () => {
+describe('the open route (ADR-0065, FL5)', () => {
   const enrol = (h: Record<string, string>) => fetch(`${fleet.url}/v1/enrol`, { method: 'POST', headers: h, body: '{}' });
 
   it('reads no token on POST /v1/enrol, but still names the contract', async () => {

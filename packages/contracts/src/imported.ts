@@ -15,9 +15,10 @@ import { z } from 'zod';
 import { check, fail, ok, sameMajor, type Result } from './envelope.js';
 import { RunId } from './engine-api.js';
 import { RunPlanSchema } from './runplan.js';
+import { VERSIONS } from './versions.gen.js';
 
-// 0.1: the run plan an import carries may pin tool servers (ADR-0047). A part written at import/0 stays readable.
-export const IMPORT_CONTRACT = 'import/0.1';
+// The version is worked out from changes/import/ (one file per change, ADR-0055 item 7); that folder is its history.
+export const IMPORT_CONTRACT = VERSIONS.import;
 
 /** Bounds of an imported run (rule R5). Each is an assumption in docs/assumptions.md (IM rows). */
 export const IMPORT_LIMITS = {

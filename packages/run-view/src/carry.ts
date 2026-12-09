@@ -1,20 +1,22 @@
 /**
- * Continue a run on a newer version (docs/runs-update.md, ADR-0016): which of the old run's
- * finished work still holds under the new version, and so is carried into the run that continues
- * it. Pure: it reads the two versions (each its run plan and its compiled harness) and the old
- * run's instances, and answers rows to show and the instances to carry (`StartRun.continues.carry`).
+ * Continue a run on a newer version (docs/runs-update.md, ADR-0016, ADR-0059): which of the old
+ * run's finished work still holds under the new version, and so is carried into the run that
+ * continues it. Pure: it reads the two versions (each its run plan and its compiled harness) and the
+ * old run's instances, and answers rows to show and the instances to carry (`StartRun.continues.carry`).
  *
  * The rule (Argo's memoized resubmit, Camunda's migration plan, Temporal's upgrade on
- * continue-as-new), as the studio's carry.ts had it before the engine service:
- * - CARRY1 A step's work carries only when the step is in the new version and is unchanged: its kind,
- *   its agent and that agent's definition file, its script and the script's text, the workflow it
- *   runs, its inputs and outputs, its brief, a gate's question and answers, how it reports. Names
- *   and stages may change freely.
- * - CARRY2 Every step it waits on over a waking connection (handoff, dispatch, after, message; loops
- *   point back and are not "before") must carry too: everything downstream of a change runs again.
- *   A step inside a nested workflow waits on what its workflow block waits on.
- * - CARRY3 `force` (step keys `<workflow>.<step>`) forgives only a step's own change: a change before
- *   it still counts.
+ * continue-as-new), ADR-0059:
+ * - CARRY1 A step's work carries only when the step is in the new version and its compiled step is
+ *   unchanged, compared whole (`stepIdentity`, the text a hash of the step would digest: both sides
+ *   are here, so they are compared as they are, with no collision): its run-plan step (all but its
+ *   name) with the text of its agent's definition, its script and the tool servers it names. Names and stages may change
+ *   freely. The words of a row say what differs, as far as they can tell.
+ * - CARRY2 Every input it read must be a carried output: every step with a connection into it (any
+ *   kind but a loop back, which points back and is not "before") must carry too, so everything
+ *   downstream of a step that runs again runs again. A step inside a nested workflow reads what its
+ *   workflow block reads.
+ * - CARRY3 The person may untick a carry (`rerun`, step keys `<workflow>.<step>`): that step runs
+ *   again, and so does everything downstream of it. Nothing makes a step carry that the rule refuses.
  * - CARRY4 Only finished work carries: an instance that is done (a script that failed is not) or
  *   skipped. Items of a step under way carry one by one; a nested block's finished steps carry
  *   when the block itself is not finished.
@@ -22,6 +24,11 @@
  *   in the old version), `todo` (not finished; why only when it changed itself), `gone` (in the old
  *   version with progress, not in the new). `startsAt`: the first step of the root workflow that
  *   is not kept.
+ * - ADR-0059 amendment 1: both sides must come from one compiler (the caller compiles the old
+ *   version now, never the old run's own plan), so a change of the compiler alone is no change of a
+ *   step. Each step inside a nested workflow carries by itself; a block that runs copies carries per
+ *   copy only while its copies (how many, from which list) are unchanged: otherwise every copy runs
+ *   again ("how it runs its copies", or its list's producer changed).
  */
 import type { InstanceId, RunPlanContract } from '@flowbench/contracts';
 import { openerOf, parseInst, scopeChain, type InstState } from '@flowbench/engine';
@@ -54,8 +61,8 @@ export interface CarryInput {
   root: string;
   /** Every instance of the old run (`fold(events).insts.values()`). */
   insts: Iterable<CarryInst>;
-  /** Step keys `<workflow>.<step>` kept although they changed (CARRY3). */
-  force?: readonly string[];
+  /** Step keys `<workflow>.<step>` the person chose to run again although they would carry (CARRY3). */
+  rerun?: readonly string[];
 }
 
 export interface CarryPlan {
@@ -70,8 +77,6 @@ export interface CarryPlan {
   blocked?: string;
 }
 
-/** The kinds that put their sender before their receiver (core's ORDERING_KINDS). */
-const WAKING: ReadonlySet<string> = new Set(['handoff', 'dispatch', 'after', 'message']);
 const FINISHED: ReadonlySet<StepStatus> = new Set(['done', 'skip']);
 /** Engine statuses whose work carries: done (not a failed script) and skipped; cancelled work was not wanted. */
 const CARRIES: ReadonlySet<string> = new Set(['done', 'skipped']);
@@ -124,6 +129,12 @@ function gateOf(side: Side, wf: string, id: string): string {
   return g ? JSON.stringify([g.question, g.decisions.map((d) => [d.decision, d.advances])]) : '';
 }
 
+/** A workflow block's copies as its run plan holds them (how many, from which list, how many at once), '' when it runs in place. */
+function copiesOf(side: Side, wf: string, id: string): string {
+  const p = side.plan.workflows[wf]?.steps[id];
+  return p?.kind === 'workflow' && p.copies !== undefined ? JSON.stringify(canonical(p.copies)) : '';
+}
+
 /** In words, what differs between the old and the new step; [] when nothing does (CARRY1). */
 function stepChanges(oldSide: Side, a: ManifestStep, newSide: Side, b: ManifestStep, wf: string): string[] {
   if (a.kind !== b.kind) return ['its kind'];
@@ -132,11 +143,35 @@ function stepChanges(oldSide: Side, a: ManifestStep, newSide: Side, b: ManifestS
   else if (text(oldSide, agentFile(oldSide.manifest, a.agent)) !== text(newSide, agentFile(newSide.manifest, b.agent))) out.push("its agent's definition");
   if ((a.script ?? '') !== (b.script ?? '') || text(oldSide, a.script) !== text(newSide, b.script)) out.push('its script');
   if ((a.workflow ?? '') !== (b.workflow ?? '')) out.push('the workflow it runs');
+  else if (a.kind === 'workflow' && copiesOf(oldSide, wf, a.id) !== copiesOf(newSide, wf, b.id)) out.push('how it runs its copies');
   if (JSON.stringify([a.inputs, a.outputs]) !== JSON.stringify([b.inputs, b.outputs])) out.push('its inputs or outputs');
   if (brief(oldSide, wf, a.id) !== brief(newSide, wf, b.id)) out.push('its instructions');
   if (a.kind === 'gate' && gateOf(oldSide, wf, a.id) !== gateOf(newSide, wf, b.id)) out.push('its question or answers');
   if (!out.length && definition(a) !== definition(b)) out.push('how it reports');
   return out;
+}
+
+/** Keys in a stable order, so one value always reads as one text. */
+function canonical(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(canonical);
+  if (v !== null && typeof v === 'object') return Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b)).map(([k, x]) => [k, canonical(x)]));
+  return v;
+}
+
+/**
+ * What a step is, compiled (CARRY1, ADR-0059): its step in the run plan, all but its name, with the
+ * text of the files it runs (its agent's definition, its script) and the tool servers it names, as one
+ * canonical text. Two versions' steps are the same work exactly when these are equal. Undefined when
+ * the plan has no such step.
+ */
+function stepIdentity(side: Side, wf: string, id: string, step: ManifestStep): string | undefined {
+  const p = side.plan.workflows[wf]?.steps[id];
+  if (p === undefined) return undefined;
+  const { name: _name, ...compiled } = p;
+  const servers = p.kind === 'agent' ? (p.servers ?? []).map((n) => [n, side.plan.servers?.[n] ?? null]) : [];
+  const files = [agentFile(side.manifest, step.agent), step.script].map((f) => (f === undefined ? null : text(side, f)));
+  // the harness's own record of the step too (its ports, report line, a gate's question): all of it, but its name and stage
+  return JSON.stringify(canonical([compiled, definition(step), gateOf(side, wf, id), files, servers]));
 }
 
 const keyOf = (wf: string, id: string): string => `${wf}.${id}`;
@@ -173,7 +208,7 @@ export function planContinue(o: CarryInput): CarryPlan {
   const rootWf = next.manifest.workflows.find((w) => w.id === o.root);
   if (rootWf === undefined || o.old.plan.workflows[o.root] === undefined) return none(`The new version has no workflow ${o.root}, so the run cannot continue on it.`);
 
-  const force = new Set(o.force ?? []);
+  const rerun = new Set(o.rerun ?? []);
   const insts = [...o.insts].map((st) => ({ st, at: locate(o.old.plan, o.root, st.id), status: statusOf(st as InstState, st.last?.kind === 'script' && !st.last.passed) }));
   /** The step's own status (not an item's), from its shallowest instance. */
   const was = new Map<string, StepStatus>();
@@ -203,10 +238,18 @@ export function planContinue(o: CarryInput): CarryPlan {
     const stageOf = new Map(w.steps.map((s) => [s.id, s.stage]));
     for (const s of [...w.steps].sort((a, b) => a.stage - b.stage)) {
       const k = keyOf(w.id, s.id);
-      const before = w.connections.filter((c) => c.to.step === s.id && WAKING.has(c.kind) && (stageOf.get(c.from.step) ?? 0) < s.stage).map((c) => keyOf(w.id, c.from.step));
+      // CARRY2: every step with a connection into this one, of any kind, but a loop back
+      const before = w.connections.filter((c) => c.to.step === s.id && (stageOf.get(c.from.step) ?? 0) < s.stage).map((c) => keyOf(w.id, c.from.step));
       const prev = ow?.steps.find((x) => x.id === s.id);
-      const own = prev ? stepChanges(old, prev, next, s, w.id) : ['new'];
-      const ownChanged = own.length > 0 && !(prev !== undefined && force.has(k));
+      // CARRY1: by what the step is, compiled; the words say what differs, as far as they can tell
+      const was0 = prev === undefined ? undefined : stepIdentity(old, w.id, prev.id, prev);
+      const same = was0 !== undefined && was0 === stepIdentity(next, w.id, s.id, s);
+      const words = prev ? stepChanges(old, prev, next, s, w.id) : ['new'];
+      const changes = same ? [] : words.length > 0 ? words : ['its compiled step'];
+      // CARRY3: the person unticked its carry: it runs again, and so does what follows it
+      const chosen = prev !== undefined && changes.length === 0 && rerun.has(k);
+      const own = chosen ? ['you chose to run it again'] : changes;
+      const ownChanged = own.length > 0;
       const upstream = [outer, ...before].find((b) => b !== undefined && tainted.get(b) === true);
       if (s.kind === 'workflow' && (ownChanged || upstream !== undefined)) {
         outside.add(k);
@@ -227,13 +270,13 @@ export function planContinue(o: CarryInput): CarryPlan {
       let row: CarryRow;
       if (!prev) row = { ...base, fate: 'new' };
       else if (!t) {
-        row = { ...base, fate: w0 !== undefined && FINISHED.has(w0) ? 'keep' : 'todo', ...(own.length ? { forced: true as const } : {}) };
+        row = { ...base, fate: w0 !== undefined && FINISHED.has(w0) ? 'keep' : 'todo' };
         keep.add(k);
       } else {
         const why = ownChanged ? own.join(', ') : upstream !== undefined ? `${nameOf(next, upstream)} changed` : 'steps inside it changed';
         const again = w0 !== undefined && FINISHED.has(w0);
         // a step not finished yet says why only when it changed itself (one after a change is simply still to do)
-        row = { ...base, fate: again ? 'again' : 'todo', ...(again || ownChanged ? { why } : {}), ...(ownChanged ? { own: true as const } : {}) };
+        row = { ...base, fate: again ? 'again' : 'todo', ...(again || ownChanged ? { why } : {}), ...(ownChanged ? { own: true as const } : {}), ...(chosen ? { rerun: true as const } : {}) };
       }
       if (s.kind === 'trigger') continue;
       // a workflow block's row goes before its nested rows
@@ -280,10 +323,13 @@ const nameOf = (side: Side, key: string): string => {
   return side.manifest.workflows.find((w) => w.id === wf)?.steps.find((s) => s.id === id)?.name ?? key;
 };
 
-/** Why a run cannot continue now, from what it is (`working`: a turn or script of it is in flight); undefined when it can (the rest is `planContinue`'s). */
-export function whyNotContinue(run: { state: string; working: boolean; continuedAs?: string | undefined; version?: number | undefined; branch?: string | undefined }, to: number): string | undefined {
+/**
+ * Why a run cannot continue now, from what it is (`working`: a turn or script of it is in flight);
+ * undefined when it can (the rest is `planContinue`'s). ADR-0059: any run that is not running
+ * continues, whether it stopped, is done, failed, was cancelled or abandoned.
+ */
+export function whyNotContinue(run: { working: boolean; continuedAs?: string | undefined; version?: number | undefined; branch?: string | undefined }, to: number): string | undefined {
   if (run.working) return 'The run is working. Stop it first: the new run picks up from where it stopped.';
-  if (run.state === 'done' || run.state === 'failed' || run.state === 'cancelled' || run.state === 'abandoned') return 'The run is finished. Start a new run instead.';
   if (run.continuedAs !== undefined) return 'This run was already continued on a newer version.';
   if (run.version === to) return 'The run already works with this version.';
   if (run.branch === undefined) return 'The run has no branch, so its work cannot come along. Restart it from scratch instead.';

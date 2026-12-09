@@ -46,6 +46,20 @@ describe('GatewayClient (GC1–GC6)', () => {
     expect(JSON.parse(bodyOf(seen[0]))).toEqual({ type: 'stop', body: {} });
   });
 
+  it('a run command whose answer never comes is ended at its deadline and said, so nothing waits on it forever (QA P15-3)', async () => {
+    // a server that went away mid-request: the request hangs until it is ended
+    const hangs = ((_url: string, init?: RequestInit) =>
+      new Promise<Response>((_, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          reject(new DOMException('aborted', 'AbortError'));
+        });
+      })) as unknown as typeof fetch;
+    const c = new GatewayClient({ url: 'http://g', client: 'web', fetch: hangs, commandMs: 20 });
+    const r = await c.command('run-1', 'k1', 'retry', {});
+    expect(r).toMatchObject({ ok: false, error: { code: 'unavailable' } });
+    expect(r.ok ? '' : r.error.message).toMatch(/did not answer within 0\.02 s/);
+  });
+
   it('GC2 (proposed, CONV7): an imported run part goes to /v1/runs/import with its own key', async () => {
     const { f, seen } = fake(() => json(200, { runId: 'imported-x', seq: 2 }));
     const c = new GatewayClient({ url: 'http://g', client: 'cli', fetch: f });
@@ -54,6 +68,15 @@ describe('GatewayClient (GC1–GC6)', () => {
     expect(seen[0]?.url).toBe('http://g/v1/runs/import');
     expect(header(seen[0], 'idempotency-key')).toBe('import:imported-x:1');
     expect(JSON.parse(bodyOf(seen[0]))).toEqual(part);
+  });
+
+  it('GC2 (part 2b): an install goes to /v1/installs and its answer is proven', async () => {
+    const answer = { ok: true, branch: 'flowbench/install-p-main-v1', commit: 'a'.repeat(40), made: true, files: [], conflicts: [], blockers: [] };
+    const { f, seen } = fake(() => json(200, answer));
+    const c = new GatewayClient({ url: 'http://g', client: 'web', fetch: f });
+    expect(await c.install({ project: 'p', version: 1, repo: 'r', at: 'main' })).toEqual({ ok: true, value: answer });
+    expect(seen[0]?.url).toBe('http://g/v1/installs');
+    expect(JSON.parse(bodyOf(seen[0]))).toEqual({ project: 'p', version: 1, repo: 'r', at: 'main' });
   });
 
   it('GC1: a door in front holds the session: none is sent', async () => {
@@ -78,6 +101,11 @@ describe('GatewayClient (GC1–GC6)', () => {
     expect((await c.runs('run-0', 10)).ok).toBe(true);
     expect(seen.at(-1)?.url).toBe('http://g/v1/runs?before=run-0&limit=10');
     expect((await c.runs()).ok).toBe(true);
+    // gateway/1.14: only the runs kept in another engine store, with their count
+    expect((await c.runsElsewhere('run-0', 10)).ok).toBe(true);
+    expect(seen.at(-1)?.url).toBe('http://g/v1/runs?only=elsewhere&before=run-0&limit=10');
+    expect((await c.runsElsewhere()).ok).toBe(true);
+    expect(seen.at(-1)?.url).toBe('http://g/v1/runs?only=elsewhere');
     expect((await c.run('run-1')).ok).toBe(true);
     const ev = await c.events('run-1', 0, 5);
     expect(ev.ok && ev.value.events.map((e) => e.seq)).toEqual([1, 2]);
@@ -87,6 +115,20 @@ describe('GatewayClient (GC1–GC6)', () => {
     expect(start).toEqual({ ok: true, value: { runId: 'run-1', seq: 1 } });
     expect(await c.engineAgent()).toEqual({ ok: true, value: { target: 'codex' } });
     expect(seen.at(-1)?.url).toBe('http://g/v1/engine/agent');
+    // a preflight goes to its own route, and the Gateway's refusal comes back as it is
+    expect(await c.preflight({ project: 'p', version: 1, repo: 'r', at: 'a'.repeat(40) })).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    expect(seen.at(-1)).toMatchObject({ url: 'http://g/v1/runs/preflight', init: { method: 'POST' } });
+  });
+
+  it('ADR-0057: starts and forgets a tool server\'s sign-in at the engine routes, proving each answer', async () => {
+    const { f, seen } = fake(({ url }) => (url.endsWith('/start') ? json(200, { authorizationUrl: 'https://auth.example/authorize?state=s' }) : json(200, {})));
+    const c = new GatewayClient({ url: 'http://g', client: 'web', fetch: f });
+    const def = { transport: 'http' as const, url: 'https://mcp.example/mcp', headers: {} };
+    expect(await c.signInStart('tracker', def, 'http://127.0.0.1:5180/v1/engine/oauth/callback')).toEqual({ ok: true, value: { authorizationUrl: 'https://auth.example/authorize?state=s' } });
+    expect(seen.at(-1)).toMatchObject({ url: 'http://g/v1/engine/oauth/start', init: { method: 'POST' } });
+    expect(JSON.parse(bodyOf(seen.at(-1)))).toEqual({ server: 'tracker', def, redirectUri: 'http://127.0.0.1:5180/v1/engine/oauth/callback' });
+    expect(await c.signInForget('https://mcp.example/mcp')).toEqual({ ok: true, value: {} });
+    expect(seen.at(-1)?.url).toBe('http://g/v1/engine/oauth/forget');
   });
 
   it('GC3: Registry requests go through the door as {type, v, body}, keys on commands only', async () => {

@@ -4,11 +4,12 @@
  * repository. The proof that matters most: after all of it, the person's repository holds
  * exactly what it held, plus the run's own branch under flowbench/.
  */
+import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, readFileSync, statSync, symlinkSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { RUN_LAYOUT } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
-import { Workspace, applyEffects, cloneIn, commitIn, dropMirror, layOverlay, makeRunPlace, mirrorBranch, readAt, removeRunPlace, syncClone, type DressEffect } from '../src/index.js';
+import { CLONE_FSYNC, Workspace, applyEffects, cloneIn, commitIn, credentialHost, dropMirror, layOverlay, makeRunPlace, mirrorBranch, originRepository, originUrl, keepDurable, readAt, repositoryOfUrl, removeRunPlace, syncClone, withoutSignIn, type DressEffect } from '../src/index.js';
 import { sh, tmp } from './support.js';
 
 /** The person's repository: main with a README and a script, a remote, a local identity, and uncommitted work. */
@@ -47,13 +48,14 @@ const DRESS: DressEffect[] = [
 ];
 
 describe("the engine's clone (ADR-0054 item 2)", () => {
-  it('is a bare clone in the engine data folder, with the person\'s remotes and identity, their branches, and never their run branches as its own', async () => {
+  it('is a bare clone in the engine data folder, with the person\'s identity and branches, their origin as its one remote, and never their run branches as its own', async () => {
     const src = person();
     sh(src, 'branch', 'flowbench/run-old');
     const data = tmp('fb-data-');
     const clone = await syncClone(src, cloneIn(data, 'org/app'));
     expect(clone).toBe(join(data, 'clones', 'org', 'app.git'));
     expect(sh(clone, 'rev-parse', '--is-bare-repository').trim()).toBe('true');
+    expect(sh(clone, 'remote').trim()).toBe('origin');
     expect(sh(clone, 'config', 'remote.origin.url').trim()).toBe('https://example.invalid/me/app.git');
     expect(sh(clone, 'config', 'user.name').trim()).toBe('Me');
     expect(await commitIn(clone, 'main')).toBe(sh(src, 'rev-parse', 'main').trim());
@@ -65,7 +67,7 @@ describe("the engine's clone (ADR-0054 item 2)", () => {
     expect(() => cloneIn(data, '../x')).toThrow('not a repository name');
   });
 
-  it('a fetch never moves a run branch back, and follows the person\'s branches and remotes as they change', async () => {
+  it('a fetch never moves a run branch back, and follows the person\'s branches as they change', async () => {
     const src = person();
     const data = tmp('fb-data-');
     const clone = await syncClone(src, cloneIn(data, 'app'));
@@ -85,6 +87,7 @@ describe("the engine's clone (ADR-0054 item 2)", () => {
     await syncClone(src, clone);
     expect(sh(clone, 'rev-parse', 'refs/heads/flowbench/run-1').trim()).toBe(start);
     expect(await commitIn(clone, 'main')).toBe(sh(src, 'rev-parse', 'main').trim());
+    // the origin follows the person's
     expect(sh(clone, 'config', 'remote.origin.url').trim()).toBe('https://example.invalid/me/moved.git');
   });
 
@@ -102,6 +105,103 @@ describe("the engine's clone (ADR-0054 item 2)", () => {
     const plain = tmp('fb-plain-');
     await expect(syncClone(plain, cloneIn(tmp('fb-data-'), 'x'))).rejects.toThrow(`${plain} is not a git repository`);
     await expect(syncClone(join(plain, 'gone'), cloneIn(tmp('fb-data-'), 'x'))).rejects.toThrow('is not there');
+  });
+});
+
+describe("a run pushes to the person's origin, and only there (ADR-0048 amendment 5)", () => {
+  /** The person's repository with `origin` (`bare`: a bare repository standing for their host; `none`; else that URL), and a run's checkout with a commit of its own. */
+  async function runCheckout(origin = 'bare') {
+    const src = person();
+    const host = tmp('fb-host-');
+    sh(host, 'init', '--bare', '-q');
+    if (origin === 'none') sh(src, 'remote', 'remove', 'origin');
+    else sh(src, 'remote', 'set-url', 'origin', origin === 'bare' ? host : origin);
+    const data = tmp('fb-data-');
+    const clone = await syncClone(src, cloneIn(data, 'app'));
+    const base = (await commitIn(clone, 'main')) ?? '';
+    const place = await makeRunPlace(clone, join(data, 'runs', 'r1'), 'r1', { base, branch: 'flowbench/run-1', layout: RUN_LAYOUT, overlay: [] });
+    writeFileSync(join(place.checkout, 'work.md'), 'work\n');
+    sh(place.checkout, 'add', '-A');
+    sh(place.checkout, 'commit', '-qm', 'work');
+    return { src, clone, place, host };
+  }
+  /** A push as an agent or a script would run it in the run's checkout: git's own words, never a credential prompt. */
+  const push = (cwd: string, ...args: string[]) => spawnSync('git', ['push', ...args], { cwd, encoding: 'utf8', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+
+  it("a workflow's push lands on the origin, from the run's checkout and from an attempt's worktree; the person's repository gets only the mirror", async () => {
+    const { src, place, host } = await runCheckout();
+    const before = sh(src, 'for-each-ref');
+    const r = push(place.checkout, '-u', 'origin', 'HEAD:refs/heads/feature-x');
+    expect(r.status, r.stderr).toBe(0);
+    expect(sh(host, 'rev-parse', 'refs/heads/feature-x').trim()).toBe(sh(place.checkout, 'rev-parse', 'HEAD').trim());
+    const ws = new Workspace(place);
+    const wt = await ws.perform({ kind: 'worktree', inst: 'main:w', attempt: 1 });
+    if (wt.kind !== 'worktree') throw new Error('expected a worktree');
+    expect(push(wt.dir, 'origin', 'HEAD:refs/heads/from-attempt').status).toBe(0);
+    expect(sh(host, 'for-each-ref', '--format=%(refname)').trim().split('\n')).toEqual(['refs/heads/feature-x', 'refs/heads/from-attempt']);
+    // the push never went through the person's repository
+    expect(sh(src, 'for-each-ref')).toBe(before);
+  });
+
+  it('with no origin there is no remote: a push fails in git\'s own words, and the engine names none in its place', async () => {
+    const { clone, place } = await runCheckout('none');
+    expect(sh(clone, 'remote').trim()).toBe('');
+    const r = push(place.checkout, 'origin', 'HEAD');
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain("'origin' does not appear to be a git repository");
+    expect(push(place.checkout).stderr).toContain('No configured push destination');
+  });
+
+  it('the origin is given without the sign-in its URL carries, and no helper of the machine is ever asked', async () => {
+    const { clone } = await runCheckout('https://me:ghp_notreal@example.invalid/me/app.git');
+    expect(sh(clone, 'config', 'remote.origin.url').trim()).toBe('https://me@example.invalid/me/app.git');
+    expect(sh(clone, 'config', '--local', '--get-all', 'credential.helper')).toBe('\n');
+    expect(sh(clone, 'config', '--local', '--list')).not.toContain('ghp_notreal');
+  });
+
+  it("a clone made before loses amendment 3's no-push settings and every remote but the person's origin, and gets the engine's helper after the cleared ones", async () => {
+    const src = person();
+    const clone = cloneIn(tmp('fb-data-'), 'app');
+    mkdirSync(join(clone, '..'), { recursive: true });
+    sh(join(clone, '..'), 'init', '--bare', '-q', clone);
+    sh(clone, 'remote', 'add', 'flowbench-source', src);
+    sh(clone, 'remote', 'add', 'origin', 'https://example.invalid/old/app.git');
+    sh(clone, 'config', 'remote.origin.pushurl', 'https://example.invalid/elsewhere.git');
+    sh(clone, 'config', 'url.flowbench-no-push://.pushInsteadOf', '');
+    sh(clone, 'config', 'push.default', 'nothing');
+    await syncClone(src, clone, undefined, { helper: '!true' });
+    await syncClone(src, clone, undefined, { helper: '!true' });
+    expect(sh(clone, 'remote').trim()).toBe('origin');
+    expect(sh(clone, 'config', 'remote.origin.url').trim()).toBe('https://example.invalid/me/app.git');
+    expect(sh(clone, 'config', 'remote.origin.fetch').trim()).toBe('+refs/heads/*:refs/remotes/origin/*');
+    const local = sh(clone, 'config', '--local', '--list');
+    for (const gone of ['pushurl', 'pushinsteadof', 'push.default']) expect(local).not.toContain(gone);
+    expect(sh(clone, 'config', '--local', '--get-all', 'credential.helper').split('\n')).toEqual(['', '!true', '']);
+    expect(await commitIn(clone, 'main')).toBe(sh(src, 'rev-parse', 'main').trim());
+  });
+
+  it("the engine's mirror still shows the run branch in the person's repository, and nothing else of theirs moves", async () => {
+    const { src, clone, place } = await runCheckout();
+    const before = stateOf(src);
+    await mirrorBranch(clone, src, 'flowbench/run-1');
+    expect(sh(src, 'rev-parse', 'flowbench/run-1').trim()).toBe(sh(place.checkout, 'rev-parse', 'HEAD').trim());
+    expect(stateOf(src)).toEqual(before);
+    expect(existsSync(join(src, '.git', 'FETCH_HEAD'))).toBe(false);
+  });
+
+  it('reads an origin as the clone needs it: a relative path from the person\'s folder, the sign-in dropped, the host git asks a credential for', async () => {
+    const src = person();
+    sh(src, 'remote', 'set-url', 'origin', '../upstream.git');
+    expect(await originUrl(src)).toBe(join(src, '..', 'upstream.git'));
+    sh(src, 'remote', 'remove', 'origin');
+    expect(await originUrl(src)).toBeUndefined();
+    expect(withoutSignIn('https://user:tok@github.com/o/r.git')).toBe('https://user@github.com/o/r.git');
+    expect(withoutSignIn('https://tok@github.com/o/r.git')).toBe('https://tok@github.com/o/r.git');
+    expect(withoutSignIn('https://:tok@github.com/o/r.git')).toBe('https://github.com/o/r.git');
+    expect(withoutSignIn('git@github.com:o/r.git')).toBe('git@github.com:o/r.git');
+    expect(credentialHost('https://me@GitHub.com/o/r.git')).toBe('https://github.com');
+    expect(credentialHost('http://git.example.invalid:8080/r.git')).toBe('http://git.example.invalid:8080');
+    for (const none of ['git@github.com:o/r.git', 'ssh://git@github.com/o/r.git', 'git://h/r.git', '/srv/r.git', 'file:///srv/r.git']) expect(credentialHost(none)).toBeUndefined();
   });
 });
 
@@ -265,5 +365,60 @@ describe('the run\'s harness, laid over its checkout and never committed (ADR-00
     await syncClone(src, clone);
     sh(clone, 'branch', '-f', 'flowbench/run-1', 'main');
     await expect(makeRunPlace(clone, dir, 'r1', { base, branch: 'flowbench/run-1' , layout: RUN_LAYOUT})).rejects.toThrow('has moved');
+  });
+});
+
+describe("the run's repository, as its origin names it (ADR-0047 amendment 1)", () => {
+  it('reads owner/name from https, ssh and scp-style addresses, without a sign-in, .git or a trailing slash', () => {
+    expect(repositoryOfUrl('https://github.com/acme/shop.git')).toBe('acme/shop');
+    expect(repositoryOfUrl('https://x-access-token:secret@github.com/acme/shop/\n')).toBe('acme/shop');
+    expect(repositoryOfUrl('ssh://git@github.com:22/acme/shop.git')).toBe('acme/shop');
+    expect(repositoryOfUrl('git@github.com:acme/shop.git')).toBe('acme/shop');
+    expect(repositoryOfUrl('https://gitlab.example/group/sub/shop')).toBe('group/sub/shop');
+  });
+
+  it('names nothing for a local path, a file URL or a path that is not owner/name', () => {
+    expect(repositoryOfUrl('/srv/git/shop.git')).toBeUndefined();
+    expect(repositoryOfUrl('C:/repos/shop')).toBeUndefined();
+    expect(repositoryOfUrl('C:\\repos\\shop')).toBeUndefined();
+    expect(repositoryOfUrl('file:///srv/git/shop.git')).toBeUndefined();
+    expect(repositoryOfUrl('https://github.com/shop')).toBeUndefined();
+    expect(repositoryOfUrl('../shop')).toBeUndefined();
+  });
+
+  it("reads the origin of the repository the run's branch is made in, and only that remote", async () => {
+    const dir = person();
+    expect(await originRepository(dir)).toBe('me/app');
+    sh(dir, 'remote', 'rename', 'origin', 'upstream');
+    // another remote is never picked in its place
+    expect(await originRepository(dir)).toBeUndefined();
+  });
+});
+
+describe("the clone's writes reach the disk before git says they are written (ADR-0062, W31)", () => {
+  it('a new clone and one made before get core.fsync; a value already set is kept as it is', async () => {
+    const src = person();
+    const data = tmp('fb-data-');
+    const clone = await syncClone(src, cloneIn(data, 'app'));
+    expect(sh(clone, 'config', '--local', 'core.fsync').trim()).toBe(CLONE_FSYNC);
+    expect(CLONE_FSYNC).toBe('committed,index');
+    // a clone made before this rule: the setting comes at its next sync, or at a run's resume
+    sh(clone, 'config', '--local', '--unset', 'core.fsync');
+    await keepDurable(clone);
+    expect(sh(clone, 'config', '--local', 'core.fsync').trim()).toBe(CLONE_FSYNC);
+    sh(clone, 'config', '--local', '--unset', 'core.fsync');
+    await syncClone(src, clone);
+    expect(sh(clone, 'config', '--local', 'core.fsync').trim()).toBe(CLONE_FSYNC);
+    // an operator's own choice stays
+    sh(clone, 'config', '--local', 'core.fsync', 'all');
+    await syncClone(src, clone);
+    await keepDurable(clone);
+    expect(sh(clone, 'config', '--local', 'core.fsync').trim()).toBe('all');
+  });
+
+  it('a git that cannot read or write the setting is named', async () => {
+    const said = (code: number) => (_cwd: string, args: readonly string[]) => Promise.resolve(args.includes('--get') ? { code, stdout: '', stderr: 'fatal: bad config line 3' } : { code: 255, stdout: '', stderr: 'error: could not lock config file' });
+    await expect(keepDurable('/nowhere/app.git', said(3))).rejects.toThrow('Could not read the git settings of /nowhere/app.git: fatal: bad config line 3');
+    await expect(keepDurable('/nowhere/app.git', said(1))).rejects.toThrow('Could not set how /nowhere/app.git writes to the disk: error: could not lock config file');
   });
 });

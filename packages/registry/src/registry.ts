@@ -12,6 +12,7 @@ import {
   DeleteProject,
   ImportProject,
   PublishVersion,
+  RepublishVersion,
   REGISTRY_CONTRACT,
   REGISTRY_LIMITS,
   REGISTRY_SERVICE,
@@ -35,6 +36,7 @@ import {
   type Hello,
   type HelloAnswer,
   type Probe,
+  type Problem,
   type ProjectSummary,
   type Readiness,
   type RegistryAnswer,
@@ -49,7 +51,7 @@ import type { z } from 'zod';
 import { REQUEST_BOUNDS, canonicalOf, hashText, type Canonical } from './canonical.js';
 import { compileProven, DefinitionsFault, type Definitions } from './definitions.js';
 import { publishesFollowedByRename, publishRenames } from './names.js';
-import { nameKey, type ProjectRow, type RegistryStore, type VersionHead, type VersionRow, type Write } from './store.js';
+import { nameKey, unreadablePlan, type ProjectRow, type Reason, type RegistryStore, type VersionHead, type VersionRow, type Write } from './store.js';
 
 export interface RegistryOptions {
   store: RegistryStore;
@@ -62,7 +64,17 @@ export interface RegistryOptions {
   onError: (error: Error) => void;
   /** The Registry's own version, for readiness (the package version). */
   version: string;
+  /**
+   * The one place a document's format changes (assumption N7): the document in the current format
+   * and what changed, or undefined when it is current. Run on every draft save and by
+   * `upgradeDrafts`; published versions are never upgraded. A Registry that knows no format
+   * change passes `() => undefined`.
+   */
+  upgrade: Upgrade;
 }
+
+/** A format upgrade of a document (see `RegistryOptions.upgrade`). */
+export type Upgrade = (doc: WorkflowDocument) => { doc: WorkflowDocument; what: string } | undefined;
 
 type Failure = { ok: false; error: ReturnType<typeof fail>['error'] };
 type Body<S extends z.ZodType> = z.infer<S>;
@@ -106,7 +118,18 @@ const summaryOf = (p: ProjectRow): ProjectSummary => ({
   updatedAt: p.updatedAt,
 });
 
-const headOf = (v: VersionHead): VersionSummary => ({ project: v.project, version: v.version, hash: v.hash, note: v.note, publishedAt: v.publishedAt, by: v.by, runnable: v.runnable, compiler: v.compiler });
+const headOf = (v: VersionHead): VersionSummary => ({
+  project: v.project,
+  version: v.version,
+  hash: v.hash,
+  note: v.note,
+  publishedAt: v.publishedAt,
+  by: v.by,
+  runnable: v.runnable,
+  compiler: v.compiler,
+  ...(v.rebuilt === undefined ? {} : { rebuilt: v.rebuilt }),
+  ...(v.republish === undefined ? {} : { republish: v.republish }),
+});
 
 export class Registry {
   constructor(private readonly o: RegistryOptions) {}
@@ -160,6 +183,8 @@ export class Registry {
         return this.command(r, r.type, SaveDraft, (act, b) => this.saveDraft(act, b));
       case 'version.publish':
         return this.command(r, r.type, PublishVersion, (act, b) => this.publish(act, b));
+      case 'version.republish':
+        return this.command(r, r.type, RepublishVersion, (act, b) => this.republish(act, b));
       case 'draft.reset':
         return this.command(r, r.type, ResetDraft, (act, b) => this.reset(act, b));
       case 'project.rename':
@@ -278,16 +303,18 @@ export class Registry {
   private async saveDraft(act: Act, b: Body<typeof SaveDraft>): Promise<Result<unknown>> {
     const checked = docOf(act.type, b.doc, 'doc');
     if (!checked.ok) return checked;
-    const doc = checked.value;
     const p = await this.live(b.project, b.expectedRevision);
     if (!p.ok) return p;
+    // N7: the save is where a draft takes the current format, as part of the person's own write.
+    const kept = await this.inFormat(p.value, b.doc, checked.value);
+    const doc = kept.c;
     // A save that changes nothing writes nothing (G14): autosave never adds an empty change.
     if (doc.hash === p.value.draftHash) return ok(summaryOf(p.value));
     const project: ProjectRow = { ...p.value, revision: p.value.revision + 1, draftHash: doc.hash, savedAt: act.at, updatedAt: act.at };
     return this.write(act, summaryOf(project), {
       expected: p.value.revision,
       project,
-      draft: { doc: b.doc, text: doc.text },
+      draft: { doc: kept.doc, text: doc.text },
       versions: [],
       event: { ...this.eventBase(act), type: 'DraftSaved', body: { project: b.project, revision: project.revision, hash: doc.hash } },
     });
@@ -311,6 +338,38 @@ export class Registry {
       project,
       versions: [{ row: version, text: doc.text }],
       event: { ...this.eventBase(act), type: 'VersionPublished', body: { project: was.project, revision: project.revision, version: n, hash: doc.hash, runnable: version.runnable } },
+    });
+  }
+
+  /**
+   * P7-2 (ADR-0058): version `b.version` again as the next version, its document as it is, built by
+   * the compiler the Registry has now. Only for a version marked `plan-unreadable` (its kept plan is
+   * in a format this FlowBench cannot read, and its document compiled when it was judged); any other
+   * version is refused, naming why. The draft is not touched; the old version stays as it is kept.
+   */
+  private async republish(act: Act, b: Body<typeof RepublishVersion>): Promise<Result<unknown>> {
+    const p = await this.live(b.project, b.expectedRevision);
+    if (!p.ok) return p;
+    const was = p.value;
+    const v = await this.o.store.version(b.project, b.version);
+    if (v === undefined) return noVersion(b.project, b.version, was.latest);
+    const name = `v${String(v.version)} of ${was.project}`;
+    if (v.compiled.runnable) return fail('refused', `${name} runs as it is kept, so there is nothing to publish again.`);
+    const first = problemText(v.compiled.problems[0]);
+    if (v.compiled.republish !== 'plan-unreadable') return fail('refused', `${name} does not compile, so publishing it again would not make it run. The first problem: ${first} Open it as a draft, fix it and publish.`, { ...(v.compiled.republish === undefined ? {} : { republish: v.compiled.republish }), problems: v.compiled.problems });
+    const n = was.latest + 1;
+    if (n > REGISTRY_LIMITS.versions) return fail('refused', `${was.project} holds ${String(REGISTRY_LIMITS.versions)} versions, the most a project may hold. Make a new project from this draft.`);
+    const doc = proven(v.doc);
+    const note = `v${String(v.version)} published again, unchanged: its run plan was in a format this FlowBench cannot read, so ${this.o.definitions.compiler} built it again.`;
+    const version = await this.versionRow(was.project, n, v.doc, doc, note.slice(0, REGISTRY_LIMITS.noteChars), act.by, act.at);
+    if (!version.compiled.runnable) return fail('refused', `${name} does not compile with the compiler FlowBench has now. The first problem: ${problemText(version.compiled.problems[0])} Open it as a draft, fix it and publish.`, { republish: 'does-not-compile', problems: version.compiled.problems });
+    // a draft that holds this very document now holds the new version
+    const project: ProjectRow = { ...was, revision: was.revision + 1, latest: n, latestHash: doc.hash, ...(was.draftHash === doc.hash ? { basedOn: n } : {}), updatedAt: act.at };
+    return this.write(act, headOf(version), {
+      expected: was.revision,
+      project,
+      versions: [{ row: version, text: doc.text }],
+      event: { ...this.eventBase(act), type: 'VersionPublished', body: { project: was.project, revision: project.revision, version: n, hash: doc.hash, runnable: true, republishOf: v.version } },
     });
   }
 
@@ -343,6 +402,22 @@ export class Registry {
     const project: ProjectRow = { ...p.value, revision: p.value.revision + 1, updatedAt: act.at, deletedAt: act.at };
     const answer: RegistryAnswer<'project.delete'> = { project: b.project, revision: project.revision };
     return this.write(act, answer, { expected: p.value.revision, project, versions: [], event: { ...this.eventBase(act), type: 'ProjectDeleted', body: { project: b.project, revision: project.revision } } });
+  }
+
+  /**
+   * The draft `doc` as the Registry keeps it (N7): in the current format, and, when that equals
+   * the project's newest version in the current format, that version itself, so a draft that
+   * differs from it only in format is no change (`draftChanged` false).
+   */
+  private async inFormat(p: ProjectRow, doc: WorkflowDocument, c: Canonical): Promise<{ doc: WorkflowDocument; c: Canonical; asVersion: boolean }> {
+    const up = this.o.upgrade(doc);
+    const draft = up ? { doc: up.doc, c: proven(up.doc) } : { doc, c };
+    if (draft.c.hash === p.latestHash) return { ...draft, asVersion: true };
+    const newest = await this.o.store.version(p.project, p.latest);
+    if (newest === undefined) throw new RegistryFault(`Project ${p.project} names v${String(p.latest)} as its newest version, which the store does not hold.`);
+    const current = this.o.upgrade(newest.doc);
+    if (current !== undefined && proven(current.doc).hash === draft.c.hash) return { doc: newest.doc, c: proven(newest.doc), asVersion: true };
+    return { ...draft, asVersion: false };
   }
 
   /**
@@ -386,6 +461,103 @@ export class Registry {
       out.push({ project: r.project, from: r.current, to: r.earlier, outcome: w.kind === 'written' ? 'restored' : w.kind === 'nameTaken' ? 'inUse' : 'changed' });
     }
     await s.markFixDone(RESTORE_NAMES, JSON.stringify({ at: this.o.now(), names: out }));
+    return out;
+  }
+
+  /**
+   * Brings the drafts in this store to the current format (`RegistryOptions.upgrade`), once per
+   * store (`fix` names the upgrade; QA P13-4, N7). Drafts saved from now on take it as they are
+   * saved; this catches the ones saved before. Opening a document never writes.
+   * - A project with no draft change (its draft is its newest version) is left as it is: rewriting
+   *   it would show a change the person never made, and published versions are frozen.
+   * - A draft that differs from its newest version only in format is reset to that version
+   *   (`DraftReset`), so a stray draft an earlier editor wrote on open reads as no change.
+   * - Any other draft is saved upgraded (`DraftSaved`).
+   * Each change is one write keyed by the fix, the project and its revision; a project that changed
+   * meanwhile is left (`changed`). Says what it did and records it in the store.
+   */
+  async upgradeDrafts(fix: string): Promise<DraftUpgrade[]> {
+    const s = this.o.store;
+    if ((await s.fixDone(fix)) !== undefined) return [];
+    const out: DraftUpgrade[] = [];
+    for (const p of await allProjects(s)) {
+      if (p.draftHash === p.latestHash) continue;
+      const draft = await s.draft(p.project);
+      if (draft === undefined) throw new RegistryFault(`Project ${p.project} has a draft change but the store holds no draft.`);
+      const kept = await this.inFormat(p, draft, proven(draft));
+      if (kept.c.hash === p.draftHash) continue;
+      const at = this.o.now();
+      const key = `${fix}:${p.project}:${String(p.revision)}`;
+      const project: ProjectRow = { ...p, revision: p.revision + 1, ...(kept.asVersion ? { basedOn: p.latest } : {}), draftHash: kept.c.hash, savedAt: at, updatedAt: at };
+      const head = { id: this.o.newId(), v: 1, at, stream: REGISTRY_STREAM } as const;
+      const event: Write['event'] = kept.asVersion
+        ? { ...head, type: 'DraftReset', body: { project: p.project, revision: project.revision, version: p.latest, hash: kept.c.hash } }
+        : { ...head, type: 'DraftSaved', body: { project: p.project, revision: project.revision, hash: kept.c.hash } };
+      const w = await s.write({ key, requestHash: hashText(key), answer: summaryOf(project), at, since: keptSince(at), expected: p.revision, project, draft: { doc: kept.doc, text: kept.c.text }, versions: [], event });
+      out.push({ project: p.project, outcome: w.kind === 'written' ? (kept.asVersion ? 'reset' : 'upgraded') : 'changed', what: this.o.upgrade(draft)?.what ?? 'already in the current format' });
+    }
+    await s.markFixDone(fix, JSON.stringify({ at: this.o.now(), drafts: out }));
+    return out;
+  }
+
+  /**
+   * ADR-0058's one-time upgrade, once per store (`RECORD_BUILDS`): every version published before
+   * builds were kept is compiled once by today's compiler. One that compiles gets its build kept
+   * under its new pin and a `rebuilt` record (which compiler, when, the pin it had); from then on it
+   * is never compiled again. One that no longer compiles is marked `republish: 'does-not-compile'`.
+   * Versions that never compiled are left as they are. A failure (the compiler not answering) stops
+   * it unrecorded, so the next start goes on from the versions not done yet.
+   */
+  async recordBuilds(): Promise<BuildRecord[]> {
+    const s = this.o.store;
+    if ((await s.fixDone(RECORD_BUILDS)) !== undefined) return [];
+    const out: BuildRecord[] = [];
+    for (const p of await allProjects(s)) {
+      for (const head of await allVersions(s, p.project)) {
+        const v = await s.version(p.project, head.version);
+        if (v === undefined || !v.compiled.runnable || v.compiled.rebuilt !== undefined) continue;
+        if ((await s.build(v.compiled.harness)) !== undefined) continue;
+        const previous = v.compiled.harness;
+        const rebuilt = { compiler: this.o.definitions.compiler, at: this.o.now(), previous };
+        const now = await compileProven(this.o.definitions, v.doc);
+        if (now.compiled.runnable) {
+          if (now.build === undefined) throw new DefinitionsFault(`The compiler ${this.o.definitions.compiler} compiled v${String(v.version)} of ${v.project} but gave no build.`);
+          await s.rebuild({ project: v.project, version: v.version, compiler: this.o.definitions.compiler, compiled: { ...now.compiled, rebuilt }, build: now.build });
+          out.push({ project: v.project, version: v.version, outcome: 'recorded', previous, harness: now.compiled.harness });
+        } else {
+          await s.rebuild({ project: v.project, version: v.version, compiler: this.o.definitions.compiler, compiled: { ...now.compiled, republish: 'does-not-compile', rebuilt } });
+          const [first] = now.compiled.problems;
+          out.push({ project: v.project, version: v.version, outcome: 'republish', previous, problem: problemText(first), ...(first.rule === undefined ? {} : { rule: first.rule }) });
+        }
+      }
+    }
+    await s.markFixDone(RECORD_BUILDS, JSON.stringify({ at: this.o.now(), versions: out }));
+    return out;
+  }
+
+  /**
+   * P7-2, at every start: each version kept as runnable whose plan is in a format this FlowBench
+   * cannot read is judged once, by compiling its document with today's compiler. One that compiles
+   * is marked `plan-unreadable` (the way on is `version.republish`, keeping today's build); one that
+   * does not is marked `does-not-compile`, with today's problems. What it compiled to is kept as it
+   * was. A failure (the compiler not answering) stops it; the next start goes on from there.
+   */
+  async judgePlans(): Promise<PlanJudgement[]> {
+    const s = this.o.store;
+    const out: PlanJudgement[] = [];
+    for (const u of await s.unreadablePlans()) {
+      const v = await s.version(u.project, u.version);
+      if (v === undefined) throw new RegistryFault(`v${String(u.version)} of ${u.project} has an unreadable plan but is not in the Registry.`);
+      const now = await compileProven(this.o.definitions, v.doc);
+      if (now.compiled.runnable) {
+        await s.markRepublish({ project: u.project, version: u.version, republish: 'plan-unreadable', problems: [unreadablePlan(u.format)] });
+        out.push({ project: u.project, version: u.version, format: u.format, republish: 'plan-unreadable' });
+      } else {
+        await s.markRepublish({ project: u.project, version: u.version, republish: 'does-not-compile', problems: now.compiled.problems });
+        const [first] = now.compiled.problems;
+        out.push({ project: u.project, version: u.version, format: u.format, republish: 'does-not-compile', problem: problemText(first), ...(first.rule === undefined ? {} : { rule: first.rule }) });
+      }
+    }
     return out;
   }
 
@@ -442,12 +614,30 @@ export class Registry {
         const v = await s.version(b.data.project, b.data.version);
         if (v === undefined) return noVersion(b.data.project, b.data.version, p.value.latest);
         if (!v.compiled.runnable) {
+          const why = v.compiled.republish;
+          if (why === 'plan-unreadable')
+            return fail('refused', `v${String(v.version)} of ${v.project} keeps a run plan in a format this FlowBench cannot read. Publish it again as v${String(p.value.latest + 1)}: the same workflow, built by today's compiler.`, { republish: why, problems: v.compiled.problems });
+          if (why === 'does-not-compile')
+            return fail('refused', `v${String(v.version)} of ${v.project} cannot run as it is kept, and today's compiler cannot build it: ${problemText(v.compiled.problems[0])} Open it as a draft, fix it and publish.`, { republish: why, problems: v.compiled.problems });
           return fail('refused', `v${String(v.version)} of ${v.project} does not compile, so it cannot run. The first problem: ${v.compiled.problems[0].message} Fix the draft and publish a new version.`, { problems: v.compiled.problems });
         }
         // What the store gives back is proven again (R4): a run starts only from a plan that holds.
         const plan = checkRunPlan(v.compiled.plan, v.doc.root);
         if (!plan.ok) throw new RegistryFault(`The Registry keeps a run plan for v${String(v.version)} of ${v.project} that no longer holds: ${plan.error.message}`);
         const answer: RegistryAnswer<'version.plan'> = { project: v.project, version: v.version, hash: v.hash, harness: v.compiled.harness, root: v.doc.root, plan: plan.value };
+        return ok(answer);
+      }
+      case 'version.build': {
+        const b = RegistryQueries[type].safeParse(raw);
+        if (!b.success) return badQuery(type, b.error);
+        const p = await this.live(b.data.project);
+        if (!p.ok) return p;
+        const v = await s.version(b.data.project, b.data.version);
+        if (v === undefined) return noVersion(b.data.project, b.data.version, p.value.latest);
+        if (!v.compiled.runnable) return fail('refused', `v${String(v.version)} of ${v.project} cannot run, so it has no build.`);
+        const build = await s.build(v.compiled.harness);
+        if (build === undefined) return fail('not_found', `The Registry keeps no build for v${String(v.version)} of ${v.project} (${v.compiled.harness}). It was published before builds were kept and the one-time upgrade has not recorded it yet.`);
+        const answer: RegistryAnswer<'version.build'> = { project: v.project, version: v.version, harness: v.compiled.harness, build };
         return ok(answer);
       }
       case 'catalog.list': {
@@ -461,7 +651,10 @@ export class Registry {
         const b = RegistryQueries[type].safeParse(raw);
         if (!b.success) return badQuery(type, b.error);
         const items = await s.events(b.data.after, b.data.limit);
-        const answer: RegistryAnswer<'events.read'> = { items, last: items.at(-1)?.seq ?? b.data.after };
+        const last = items.at(-1)?.seq ?? b.data.after;
+        // read after the items: a write between the two only moves the head on
+        const head = Math.max(await s.head(), items.at(-1)?.seq ?? 0);
+        const answer: RegistryAnswer<'events.read'> = { items, last, head };
         return ok(answer);
       }
     }
@@ -479,8 +672,8 @@ export class Registry {
   }
 
   private async versionRow(project: string, version: number, doc: WorkflowDocument, c: Canonical, note: string, by: string, at: string): Promise<VersionRow> {
-    const compiled = await compileProven(this.o.definitions, doc);
-    return { project, version, hash: c.hash, note, publishedAt: at, by, compiler: this.o.definitions.compiler, runnable: compiled.runnable, doc, compiled };
+    const { compiled, build } = await compileProven(this.o.definitions, doc);
+    return { project, version, hash: c.hash, note, publishedAt: at, by, compiler: this.o.definitions.compiler, runnable: compiled.runnable, doc, compiled, ...(build === undefined ? {} : { build }) };
   }
 
   /** What every event this command writes starts with. */
@@ -524,6 +717,53 @@ export interface NameRestore {
   outcome: 'restored' | 'inUse' | 'changed';
 }
 
+/** The one-time upgrade that records every version's build (ADR-0058). */
+export const RECORD_BUILDS = 'record-builds';
+
+/** What `recordBuilds` did for one version: its build `recorded` under a new pin, or marked to `republish`. */
+export interface BuildRecord {
+  project: string;
+  version: number;
+  outcome: 'recorded' | 'republish';
+  previous: string;
+  harness?: string;
+  /** Why it must be published again: the compiler's first problem with it, where it is first. */
+  problem?: string;
+  /** The compile rule behind `problem`, for grouping (never in the line). */
+  rule?: string;
+}
+
+/** One line for the service log. */
+export function buildRecordLine(r: BuildRecord): string {
+  if (r.outcome === 'recorded') return `Registry: v${String(r.version)} of ${r.project}: build recorded with today's compiler (pin ${r.harness ?? ''}, was ${r.previous}).`;
+  return `Registry: v${String(r.version)} of ${r.project}: today's compiler cannot build it (${r.problem ?? 'no problem named'}); it must be published again to run.`;
+}
+
+/** What `judgePlans` did for one version whose kept plan is in a format this FlowBench cannot read. */
+export interface PlanJudgement {
+  project: string;
+  version: number;
+  /** The format its kept plan is in ('none' when it names none). */
+  format: string;
+  republish: Reason;
+  /** For `does-not-compile`: today's compiler's first problem with it. */
+  problem?: string;
+  /** The compile rule behind `problem`, for grouping (never in the line). */
+  rule?: string;
+}
+
+/** One line for the service log. */
+export function planJudgementLine(j: PlanJudgement): string {
+  const what = `Registry: v${String(j.version)} of ${j.project}: its run plan is in the format ${j.format}, which this FlowBench cannot read`;
+  if (j.republish === 'plan-unreadable') return `${what}; it compiles today, so publishing it again as a new version makes it run.`;
+  return `${what}, and today's compiler cannot build it (${j.problem ?? 'no problem named'}); open it as a draft, fix it and publish.`;
+}
+
+/** A problem in one line: where it is first, then what. */
+function problemText(p: Problem): string {
+  return `${p.where === undefined ? '' : `${p.where}: `}${p.message}`;
+}
+
 /** One line for the service log. */
 export function nameRestoreLine(r: NameRestore): string {
   const what = `project ${r.project}: "${r.from}" was its harness name, set by an old publish; its name before was "${r.to}"`;
@@ -532,11 +772,52 @@ export function nameRestoreLine(r: NameRestore): string {
   return `Registry: kept ${what}; it changed since, so the newer name stays.`;
 }
 
+/** What `upgradeDrafts` did for one project's draft: `upgraded` (saved in the new format), `reset` to its newest version (it differed only in format), or left because the project `changed` meanwhile. */
+export interface DraftUpgrade {
+  project: string;
+  outcome: 'upgraded' | 'reset' | 'changed';
+  /** What the upgrade changed, in words. */
+  what: string;
+}
+
+/** One line for the service log. */
+export function draftUpgradeLine(fix: string, u: DraftUpgrade): string {
+  if (u.outcome === 'reset') return `Registry: ${fix}: project ${u.project}'s draft differed from its newest version only in format; it is that version again.`;
+  if (u.outcome === 'upgraded') return `Registry: ${fix}: project ${u.project}'s draft is in the current format (${u.what}).`;
+  return `Registry: ${fix}: project ${u.project} changed meanwhile; its draft is left as it is.`;
+}
+
+/** Pages of projects read at a time, and the most pages one read takes (every loop bounded). */
+const PROJECT_PAGE = 200;
+const MAX_PROJECT_PAGES = 100_000;
+
+/** Every live project, in id order. */
+async function allProjects(s: RegistryStore): Promise<ProjectRow[]> {
+  const out: ProjectRow[] = [];
+  for (let i = 0; i < MAX_PROJECT_PAGES; i++) {
+    const page = await s.projects(out.at(-1)?.project, PROJECT_PAGE);
+    out.push(...page);
+    if (page.length < PROJECT_PAGE) return out;
+  }
+  throw new RegistryFault(`The Registry holds more than ${String(PROJECT_PAGE * MAX_PROJECT_PAGES)} live projects, more than one read takes.`);
+}
+
 /** Pages of events read at a time, and the most pages one read takes (every loop bounded). */
 const EVENT_PAGE = 500;
 const MAX_EVENT_PAGES = 1_000_000;
 
 /** Every event in the stream, in order. */
+/** Every version of `project`, newest first (bounded like every other read). */
+async function allVersions(s: RegistryStore, project: string): Promise<VersionHead[]> {
+  const out: VersionHead[] = [];
+  for (let i = 0; i < MAX_PROJECT_PAGES; i++) {
+    const page = await s.versions(project, out.at(-1)?.version, PROJECT_PAGE);
+    out.push(...page);
+    if (page.length < PROJECT_PAGE) return out;
+  }
+  throw new RegistryFault(`Project ${project} holds more than ${String(PROJECT_PAGE * MAX_PROJECT_PAGES)} versions, more than one read takes.`);
+}
+
 async function allEvents(s: RegistryStore): Promise<RegistryEvent[]> {
   const out: RegistryEvent[] = [];
   for (let i = 0; i < MAX_EVENT_PAGES; i++) {

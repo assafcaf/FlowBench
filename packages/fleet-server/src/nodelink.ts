@@ -1,5 +1,5 @@
 /**
- * The `node-link/2` handshake, Fleet's side (FLOW-5, ADR-0058): a state machine with no transport.
+ * The `node-link/2` handshake, Fleet's side (FLOW-5, ADR-0065): a state machine with no transport.
  * Each message from the node goes through `linkStep`, which says what to send back and whether to
  * close. A node proves its enrolled key on every connection; there is no stored token.
  *
@@ -13,8 +13,8 @@
  * the link, not the link itself: only `wss://` stops a relay and keeps traffic secret (FL9).
  *
  * A step may carry a `record` for the socket layer (`nodelink-socket.ts`, FLOW-6) to keep: the
- * hello's slots and harnesses on welcome, and each heartbeat once linked (ADR-0059). The state
- * machine itself stays pure. `NodeEnvelope` is FLOW-7's (ADR-0059 amends ADR-0058 there).
+ * hello's slots and harnesses on welcome, and each heartbeat once linked (ADR-0066). The state
+ * machine itself stays pure. `NodeEnvelope` is FLOW-7's (ADR-0066 amends ADR-0065 there).
  * This file is not one `check:standard` scans as a request door (REQUEST_DOORS): the shapes it
  * reads strictly are marked commands in `node-link.ts`, and the contract tests prove it.
  */

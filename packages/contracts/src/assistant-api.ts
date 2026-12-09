@@ -15,8 +15,10 @@ import { z } from 'zod';
 import { ok, type Result } from './envelope.js';
 import { Person } from './gateway-api.js';
 import { isSkipped, readAnswer, readEvent } from './readers.js';
+import { VERSIONS } from './versions.gen.js';
 
-export const ASSISTANT_CONTRACT = 'assistant-api/1.3';
+// The version is worked out from changes/assistant-api/ (one file per change, ADR-0055 item 7); that folder is its history.
+export const ASSISTANT_CONTRACT = VERSIONS['assistant-api'];
 export const ASSISTANT_SERVICE = 'assistant-api';
 
 /** The header the Gateway names the acting person in. The Assistant trusts it only with the service token. */
@@ -55,6 +57,12 @@ export const ASSISTANT_LIMITS = {
 
 /** A profile's name, as the service's configuration names it (`editor`, `run-ask`, `run-review`…). */
 export const ProfileName = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/, 'a profile is 1 to 40 lower-case letters, digits or "-", starting with a letter');
+/**
+ * The profile of a run's talk with its orchestrator (Ask beside a run): its ref names the run
+ * (`<run>` or `<run>:<card>`). The Gateway records such a talk when the person opens it, and a
+ * turn of it gets a grant for that one run's controls (ADR-0060, GW20).
+ */
+export const RUN_TALK_PROFILE = 'run-ask';
 /** What a conversation is about: an id of another service (a project, a run). Never a path. */
 export const Ref = z.string().regex(/^[A-Za-z0-9_.:-]{1,200}$/, 'a ref is 1 to 200 letters, digits, ".", ":", "_" or "-"');
 /** A conversation's id, a turn's id, a question's id. */

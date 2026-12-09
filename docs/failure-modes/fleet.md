@@ -1,6 +1,6 @@
 # Failure modes: Fleet
 
-Rules D3 and A6 of `docs/engineering-standard.md`. This page covers Fleet as a service (`packages/fleet-server`, ADR-0057): what happens when its configuration, its token files, its store or a request is not right, and its failure model; enrolment and the node handshake (ADR-0058), and the node link and liveness (ADR-0059), on Fleet's side and the node's (`packages/node-agent`). Fleet's other domain routes (placement, slots, usage) arrive with later slices, and each adds its rows here.
+Rules D3 and A6 of `docs/engineering-standard.md`. This page covers Fleet as a service (`packages/fleet-server`, ADR-0064): what happens when its configuration, its token files, its store or a request is not right, and its failure model; enrolment and the node handshake (ADR-0065), and the node link and liveness (ADR-0066), on Fleet's side and the node's (`packages/node-agent`). Fleet's other domain routes (placement, slots, usage) arrive with later slices, and each adds its rows here.
 
 ## Inputs
 

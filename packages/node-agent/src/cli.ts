@@ -1,5 +1,5 @@
 /**
- * `flowbench-node`, the node agent's command line (FLOW-5, ADR-0058; `run` FLOW-6, ADR-0059):
+ * `flowbench-node`, the node agent's command line (FLOW-5, ADR-0065; `run` FLOW-6, ADR-0066):
  *
  *   flowbench-node enrol <fleet-url> <code> [--data-dir <dir>]
  *   flowbench-node run [--data-dir <dir>] [--slots <n>]

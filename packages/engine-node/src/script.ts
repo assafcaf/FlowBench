@@ -13,7 +13,7 @@ import { dirname, join } from 'node:path';
 import type { EffectInput, EffectResult } from '@flowbench/contracts';
 import { z } from 'zod';
 import { asError, unlessAbsent } from './fail.js';
-import { KILL_GRACE_MS, killTree, machineControl, type ProcessControl } from './process.js';
+import { KILL_GRACE_MS, killTree, machineControl, markStepProcess, type ProcessControl } from './process.js';
 import type { Workspace } from './workspace.js';
 
 /** The most of a script's output kept for the run (its end): 1 MiB of text. */
@@ -50,6 +50,25 @@ export function exactCommand(command: readonly [string, ...string[]], args: read
   return { argv: [tools.bash, EXACT_ARGS_SH, ...command.slice(1)], env: { ...env, ...passed, MSYS: msys === undefined || msys === '' ? 'noglob' : `${msys} noglob` }, stopByInput: true };
 }
 
+/** The engine's own variables: its configuration and plumbing (QA P15-5). */
+export const ENGINE_ENV_PREFIX = 'FLOWBENCH_';
+
+type EnvLayer = Readonly<Record<string, string | undefined>>;
+
+/**
+ * The one way the environment of a process the workflow defines is made (QA P15-5): an agent, a
+ * script, a check, a test command. The layers in order, later ones winning, with no engine variable
+ * (`FLOWBENCH_*`, any case) left in it, whatever layer named one: the platform's plumbing never
+ * reaches the workflow's processes, so a repository whose own code reads such a name behaves the
+ * same inside a run as outside. The platform's own helpers find their run by where they sit, and
+ * a harness's adapters know their agent by construction (QA P15-5: Pi's launcher in the harness).
+ */
+export function workflowEnv(layers: ReadonlyArray<EnvLayer>): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const l of layers) for (const [k, v] of Object.entries(l)) if (v !== undefined && !k.toUpperCase().startsWith(ENGINE_ENV_PREFIX)) env[k] = v;
+  return env;
+}
+
 /** The environment a script runs with: the passed variables of `machine`, then the project's own. */
 export function scriptEnv(machine: NodeJS.ProcessEnv, project: Readonly<Record<string, string>> = {}): Record<string, string> {
   const env: Record<string, string> = {};
@@ -57,7 +76,8 @@ export function scriptEnv(machine: NodeJS.ProcessEnv, project: Readonly<Record<s
     const v = machine[k];
     if (v !== undefined) env[k] = v;
   }
-  return { ...env, ...project };
+  // ADR-0048 amendment 3: git never asks for a credential in a run
+  return { ...workflowEnv([env, project]), GIT_TERMINAL_PROMPT: '0' };
 }
 
 const Manifest = z.object({ scripts: z.array(z.object({ name: z.string(), file: z.string() })).default([]) });
@@ -199,6 +219,8 @@ export function run(argv: readonly [string, ...string[]], cwd: string, o: RunOpt
     // input is a pipe so that closing it can stop a command that ends itself that way; any other
     // command finds it closed at once, as it would find an empty input
     const p = spawn(cmd, args, { cwd, detached: process.platform !== 'win32', windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: { ...o.env } });
+    // ADR-0061: under OOM the kernel ends a step's process, never the engine
+    markStepProcess(p.pid);
     if (o.stopByInput !== true) p.stdin.end();
     const out = new Tail(OUTPUT_LIMIT);
     let file: ReturnType<typeof createWriteStream> | undefined;
@@ -299,7 +321,7 @@ export async function runScript(ws: Workspace, e: Extract<EffectInput, { kind: '
   const cwd = e.kind === 'check' && e.cwd !== undefined ? e.cwd : ws.place.checkout;
   // the arguments exactly as the plan gives them: a run path the workflow writes as
   // `.work/runs/<run>/…` names the run's file from where the script works (ADR-0035)
-  const exact = exactCommand(argv, e.args, { ...o.env, ...ws.kitEnv }, o.tools);
+  const exact = exactCommand(argv, e.args, workflowEnv([o.env]), o.tools);
   const r = await run(exact.argv, cwd, { signal, env: exact.env, stopByInput: exact.stopByInput, ...(e.kind === 'script' && e.timeout !== undefined ? { timeout: e.timeout } : {}), ...(e.kind === 'script' && e.stdout !== undefined ? { toFile: ws.where(e.stdout) } : {}) });
   if (signal.aborted) throw new Error('Stopped.');
   if (e.kind === 'check') return { kind: 'check', passed: r.code === 0, output: r.output };

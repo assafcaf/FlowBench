@@ -3,7 +3,7 @@
  * it is pure: the same events always give the same state. Every reader (the scheduler, the run
  * page, the terminal, MCP) reads this, so none can disagree (docs/engine-spec.md §State).
  */
-import { EMPTY_PLAN, type Binding, type RunLayout, type RunPlace, type EffectInput, type EffectResult, type EngineEvent, type EngineEventBody, type HaltAction, type HaltKind, type InstanceId, type PlanLoop, type PlanRoute, type PlanStep, type RunPlanContract, type ScopeId } from '@flowbench/contracts';
+import { EMPTY_PLAN, type Binding, type ControlChange, type ControlVia, type RunPriority, type RunLayout, type RunPlace, type EffectInput, type EffectResult, type EngineEvent, type EngineEventBody, type HaltAction, type HaltKind, type InstanceId, type PlanLoop, type PlanRoute, type PlanStep, type RunPlanContract, type RunFilesTracked, type OffBranch, type RunStatus, type ScopeId, type WorkReading, type Head } from '@flowbench/contracts';
 import { EngineFault, must } from './fault.js';
 import { childScope, instId, opened, openerOf, parseInst, scopeChain, within } from './ids.js';
 
@@ -51,6 +51,8 @@ export interface InstState {
   /** The effect in flight, if any. */
   effect?: string;
   last?: EffectResult;
+  /** ADR-0059 amendment 1: where the run's checkout stood after its last effect that read it; its `InstanceDone` records it. */
+  head?: Head;
   error?: string;
   // agent steps
   /** The agent session it works in (from its last turn); absent: the next turn starts a new one. */
@@ -62,6 +64,17 @@ export interface InstState {
   saved?: boolean;
   baseline?: Record<string, string | null>;
   turn?: Extract<EffectResult, { kind: 'turn' }>;
+  /** ADR-0049 amendment 2: the run files its last turn's branch tracked were taken off by the person (`untrack`); that turn goes on. */
+  untracked?: boolean;
+  /** ADR-0049 amendment 2: its effect stopped because a branch of the run tracks FlowBench's run files. */
+  tracked?: RunFilesTracked;
+  /** ADR-0049 amendment 3: its effect stopped because a checkout of the run is not on its branch. */
+  offBranch?: OffBranch;
+  /**
+   * What its last turn did, from the log's own facts (QA P12-1): when it was asked for and when it
+   * answered, and its tool calls (each call id once; a 1.0 report without one is one finished call).
+   */
+  turnFacts?: TurnFacts;
   check?: number;
   checkTries: number;
   /** What the next turn tells its session (the person's answer). */
@@ -83,6 +96,18 @@ export interface InstState {
   halt?: Halt;
 }
 
+/** What one turn did, as its log tells it: from request to answer, and how many tool calls it made. */
+export interface TurnFacts {
+  from: string;
+  to?: string;
+  calls: Set<string>;
+  /** Tool reports that named no call (1.0): each is one finished call. */
+  bare: number;
+}
+
+/** How many tool calls a turn made. */
+export const toolCalls = (f: TurnFacts): number => f.calls.size + f.bare;
+
 /** A halt (ADR-0051): `loop` is the loop out of tries (`<scope>|<key>`), `redo` the item a conflict does again. */
 export interface Halt {
   id: string;
@@ -90,6 +115,10 @@ export interface Halt {
   why: string;
   loop?: string;
   redo?: InstanceId;
+  /** ADR-0049 amendment 2: the run files a branch of the run tracks; `untrack` takes them off. */
+  tracked?: RunFilesTracked;
+  /** ADR-0049 amendment 3: a checkout of the run on another branch than its own; `rebranch` puts it back. */
+  offBranch?: OffBranch;
 }
 
 /** A halt's id: `halt` and the seq of its `Halted` event, so a replay names it the same. */
@@ -127,6 +156,121 @@ export interface EffectState {
   abandoned?: boolean;
   /** Handed to its worker (a turn or a script, decision D6): it may have done part of its work. */
   started?: boolean;
+  /** ADR-0061: why it waits for room on this machine before it starts; cleared when it starts. */
+  waiting?: string;
+  /** ADR-0049 amendment 3: it failed because a checkout of the run is not on its branch. */
+  offBranch?: OffBranch;
+  /** ADR-0051 amendment 2: a failed run-level effect the person sent on from the run's halt (`RunHaltResumed`): asked again, never halted on again. */
+  retried?: boolean;
+}
+
+/**
+ * ADR-0051 amendment 2: the run's own halt, at no step: the end's reading of its checkout (`effect`,
+ * a run-level `work` effect) failed. Its id is `halt<seq>`, as every halt's.
+ */
+export interface RunHalt {
+  id: string;
+  effect: string;
+  kind: HaltKind;
+  why: string;
+  offBranch?: OffBranch;
+}
+
+/**
+ * The run controls in force (ADR-0060): when the run's steps start, never what runs. `cap` (the
+ * run) and `stepCaps` (by step key, `<workflow>.<step id>`) are at most so many at once; `held`
+ * are copies (an instance or a scope) that wait until released. Read by the machine's scheduler.
+ */
+export interface RunControls {
+  cap?: number;
+  stepCaps: Map<string, number>;
+  paused: boolean;
+  held: Set<string>;
+  priority: RunPriority;
+}
+
+/** One `RunControlled` as the run keeps it: by the seq it was set at, for its Undo. */
+export interface ControlSet {
+  seq: number;
+  at: string;
+  change: ControlChange;
+  prior: ControlChange;
+  by?: string;
+  /** `orchestrator`: the person said it in words to the run's orchestrator (ADR-0060). */
+  via?: ControlVia;
+  /** The seq of the control this one undid. */
+  undoes?: number;
+  /** Undone by the control set at this seq. */
+  undoneBy?: number;
+  /** A later control changed the same setting: this one is no longer what stands. */
+  replacedBy?: number;
+}
+
+export const noControls = (): RunControls => ({ stepCaps: new Map(), paused: false, held: new Set(), priority: 'normal' });
+
+/** Which setting a change is about: one cap (the run's or a step's), the pause, one copy's hold, the priority. */
+export function controlSetting(c: ControlChange): string {
+  switch (c.what) {
+    case 'cap':
+      return `cap|${c.step ?? ''}`;
+    case 'pause':
+      return 'pause';
+    case 'hold':
+      return `hold|${c.copy}`;
+    case 'priority':
+      return 'priority';
+  }
+}
+
+/** The setting `c` is about, as it stands now in `k`: what a change to it replaces. */
+export function standing(k: RunControls, c: ControlChange): ControlChange {
+  switch (c.what) {
+    case 'cap':
+      return { what: 'cap', ...(c.step !== undefined ? { step: c.step } : {}), at: (c.step !== undefined ? k.stepCaps.get(c.step) : k.cap) ?? null };
+    case 'pause':
+      return { what: 'pause', paused: k.paused };
+    case 'hold':
+      return { what: 'hold', copy: c.copy, held: k.held.has(c.copy) };
+    case 'priority':
+      return { what: 'priority', priority: k.priority };
+  }
+}
+
+/** `k` with `c` in force. */
+export function putControl(k: RunControls, c: ControlChange): void {
+  switch (c.what) {
+    case 'cap':
+      if (c.step === undefined) {
+        if (c.at === null) delete k.cap;
+        else k.cap = c.at;
+      } else if (c.at === null) k.stepCaps.delete(c.step);
+      else k.stepCaps.set(c.step, c.at);
+      return;
+    case 'pause':
+      k.paused = c.paused;
+      return;
+    case 'hold':
+      if (c.held) k.held.add(c.copy);
+      else k.held.delete(c.copy);
+      return;
+    case 'priority':
+      k.priority = c.priority;
+      return;
+  }
+}
+
+/** Whether two changes set the same setting to the same value. */
+export function sameControl(a: ControlChange, b: ControlChange): boolean {
+  switch (a.what) {
+    case 'cap':
+      return b.what === 'cap' && a.step === b.step && a.at === b.at;
+    case 'pause':
+      return b.what === 'pause' && a.paused === b.paused;
+    case 'hold':
+      return b.what === 'hold' && a.copy === b.copy && a.held === b.held;
+    case 'priority':
+      return b.what === 'priority' && a.priority === b.priority;
+  }
 }
 
 export interface RunState {
@@ -170,18 +314,44 @@ export interface RunState {
   feedback: Map<InstanceId, string>;
   /** Steps an exhausted loop sends the run to, run outside their stage's turn. */
   forced: Set<InstanceId>;
-  /** Instances a loop sent back: a try that finds nothing to change keeps what it wrote before. */
-  rerun: Set<InstanceId>;
+  /**
+   * engine/1.11 (QA P9): the step a loop sent back, the loop (its plan key) and the try of the step
+   * that sent it, for the brief's `again`. Dropped when the step is reset any other way.
+   */
+  sentBack: Map<InstanceId, { loop: string; back: number }>;
+  /**
+   * ADR-0063: the session a step whose plan says `session: keep` worked in when a loop reset it, for
+   * its next try (its `InstanceReady` takes it). Each item keeps its own (`id#n`).
+   */
+  kept: Map<InstanceId, string>;
+  /** engine/1.11: the try that last wrote each file an agent's turn watched (by its filled path), for `{wrote:<i>}`. A file kept as it was keeps its try. */
+  wrote: Map<string, number>;
   /** Instances by the scope they are in (an index of `insts`, kept by putInst/dropInst). */
   inScope: Map<ScopeId, Set<InstanceId>>;
   /** Scopes by the scope their opener is in (an index of `scopes`, kept by putScope/dropScope). */
   kids: Map<ScopeId, Set<ScopeId>>;
+  /**
+   * ADR-0061 amendment 1: scopes at work since their last halt: a turn or a script inside began
+   * (`EffectStarted`), and no halt inside has left them with none at work since; dropped when they end.
+   * A cap on a copies step counts the copies among them (`openCopies`).
+   */
+  copiesOpen: Set<ScopeId>;
   stopped: boolean;
   /** The engine broke one of its own rules: what it found. The run moves no further. */
   faulted?: string;
   ended?: { result: string; notice: string; by?: string; why?: string };
+  /** The engine's last reading of the run's checkout: a `work` effect's result, or the one a person's commit made (`WorkCommitted`). */
+  work?: WorkReading;
+  /**
+   * ADR-0059 amendment 1: the last recorded place of the run's checkout: a step's end, the run's end,
+   * or a person's commit after it (`InstanceDone`, `RunEnded`, `WorkCommitted`), in log order. Absent
+   * in a log written before the engine recorded it: a run that continues it starts where the person picks.
+   */
+  head?: Head;
   /** The run this one restarts, if any (F6). */
   restartOf?: string;
+  /** The run's repository as its host names it (RunStarted, ADR-0047 amendment 1). */
+  repository?: string;
   /** The run this one goes on from (F6): its steps in `carry` are recorded as carried, not run. */
   continues?: { run: string; commit: string; carry: ReadonlySet<InstanceId> };
   /** Steps carried so far: one carried and then reset by a loop runs for real. */
@@ -190,6 +360,11 @@ export interface RunState {
   keys: Map<string, EngineEventBody['type']>;
   /** The root's end, waiting for what the repository holds (the `work` effect). */
   rootEnd?: string;
+  /** ADR-0051 amendment 2: the run's own halt (its end's reading failed), until the person answers it; kept after an Abandon, which answers it. */
+  runHalt?: RunHalt;
+  /** ADR-0060: the run controls in force, and each one set, by its seq. */
+  controls: RunControls;
+  controlled: Map<number, ControlSet>;
 }
 
 export function emptyState(): RunState {
@@ -214,15 +389,20 @@ export function emptyState(): RunState {
     loops: new Map(),
     loopFrom: new Map(),
     redo: new Set(),
+    copiesOpen: new Set(),
     notes: new Map(),
     feedback: new Map(),
     forced: new Set(),
-    rerun: new Set(),
+    sentBack: new Map(),
+    kept: new Map(),
+    wrote: new Map(),
     inScope: new Map(),
     kids: new Map(),
     stopped: false,
     carried: new Set(),
     keys: new Map(),
+    controls: noControls(),
+    controlled: new Map(),
   };
 }
 
@@ -250,6 +430,7 @@ function putScope(s: RunState, sc: ScopeState): void {
 function dropScope(s: RunState, id: ScopeId): void {
   const sc = s.scopes.get(id);
   s.scopes.delete(id);
+  s.copiesOpen.delete(id);
   if (sc?.opener !== undefined) s.kids.get(parseInst(sc.opener).scope)?.delete(id);
 }
 
@@ -343,6 +524,8 @@ function forget(s: RunState, id: InstanceId): void {
   for (const k of [...s.scopes.keys()]) if (gone(k)) dropScope(s, k);
   for (const it of s.items.values()) if (!it.answered && gone(it.inst)) it.answered = { answer: 'expired', by: 'engine' };
   s.slots.delete(id);
+  for (const k of [...s.sentBack.keys()]) if (gone(k)) s.sentBack.delete(k);
+  for (const k of [...s.kept.keys()]) if (gone(k)) s.kept.delete(k);
   // the loops inside what is run again start their count again
   for (const k of [...s.loops.keys()]) {
     const at = k.lastIndexOf('|');
@@ -353,6 +536,23 @@ function forget(s: RunState, id: InstanceId): void {
       s.loopFrom.delete(k);
     }
   }
+}
+
+/**
+ * ADR-0063: the sessions a loop's reset keeps: of each reset step whose plan says `session: keep`,
+ * the step itself or each of its items (`id#n`), each its own. A log without `keep` keeps none.
+ */
+function keptSessions(s: RunState, resets: readonly InstanceId[]): Map<InstanceId, string> {
+  const out = new Map<InstanceId, string>();
+  for (const r of resets) {
+    const step = planStep(s, r);
+    if (step?.kind !== 'agent' || step.session !== 'keep') continue;
+    for (const k of s.inScope.get(parseInst(r).scope) ?? []) {
+      const session = s.insts.get(k)?.session;
+      if ((k === r || k.startsWith(`${r}#`)) && session !== undefined) out.set(k, session);
+    }
+  }
+  return out;
 }
 
 /** A copy that gave up its place wants it back when something inside it can work again. */
@@ -391,6 +591,7 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       s.params = { ...b.params };
       s.secrets = { ...b.secrets };
       if (b.restartOf !== undefined) s.restartOf = b.restartOf;
+      if (b.repository !== undefined) s.repository = b.repository;
       if (b.continues) s.continues = { run: b.continues.run, commit: b.continues.commit, carry: new Set(b.continues.carry) };
       putScope(s, { id: b.workflow, workflow: b.workflow });
       break;
@@ -450,7 +651,10 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       scopeOpen(s, e, b.inst);
       if (s.insts.has(b.inst)) broken(s, e, `makes ${b.inst} ready, which is in the run already`);
       s.attempts.set(b.inst, b.attempt);
-      putInst(s, { ...fresh(b.inst, b.attempt), ...(b.line !== undefined ? { line: b.line } : {}) });
+      // ADR-0063: a try a loop sent back to a step that keeps its session starts in that session
+      const session = s.kept.get(b.inst);
+      s.kept.delete(b.inst);
+      putInst(s, { ...fresh(b.inst, b.attempt), ...(b.line !== undefined ? { line: b.line } : {}), ...(session !== undefined ? { session } : {}) });
       break;
     }
     case 'WaitingForSlot':
@@ -497,6 +701,7 @@ export function apply(s: RunState, e: EngineEvent): RunState {
           delete st.turn;
           delete st.check;
           delete st.saved;
+          st.turnFacts = { from: e.at, calls: new Set(), bare: 0 };
         }
       }
       break;
@@ -506,12 +711,14 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       if (!ef) break;
       ef.result = b.result;
       expire(s, b.id);
+      if (b.result.kind === 'work') s.work = b.result;
       const st = ef.inst !== undefined ? waiter(s, e, ef) : undefined;
       if (!st) break;
       delete st.effect;
       st.last = b.result;
       st.phase = `${b.result.kind}:done`;
       const r = b.result;
+      if ('head' in r && r.head !== undefined) st.head = r.head;
       if (r.kind === 'commit') st.committed = true;
       if (r.kind === 'worktree') {
         st.cwd = r.dir;
@@ -522,6 +729,10 @@ export function apply(s: RunState, e: EngineEvent): RunState {
         if (r.session) st.session = r.session;
         else delete st.session;
         st.turn = r;
+        delete st.untracked;
+        if (st.turnFacts) st.turnFacts.to = e.at;
+        // what this try changed against what was there before it began
+        for (const [path, hash] of Object.entries(r.hashes)) if (hash !== null && hash !== (st.baseline?.[path] ?? null)) s.wrote.set(path, st.attempt);
       }
       if (r.kind === 'list') st.lines = r.lines;
       if (r.kind === 'save') {
@@ -545,12 +756,19 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       const ef = liveEffect(s, e, b.id);
       if (!ef) break;
       ef.error = b.error;
+      if (b.offBranch !== undefined) ef.offBranch = b.offBranch;
       expire(s, b.id);
       const st = ef.inst !== undefined ? waiter(s, e, ef) : undefined;
       if (!st) break;
       delete st.effect;
       st.phase = 'failed';
       st.error = b.error;
+      // ADR-0063: a kept session its worker could not continue is gone: the halt's one way on is Retry, from the brief
+      if (ef.input.kind === 'turn' && ef.input.keep === true) delete st.session;
+      if (b.tracked !== undefined) st.tracked = b.tracked;
+      else delete st.tracked;
+      if (b.offBranch !== undefined) st.offBranch = b.offBranch;
+      else delete st.offBranch;
       break;
     }
     case 'MessageDelivered':
@@ -568,6 +786,16 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       if (!STARTED_KINDS.has(ef.input.kind)) broken(s, e, `starts ${b.id}, a ${ef.input.kind}, which is redone safely and never marked started`);
       if (ef.started) broken(s, e, `starts ${b.id} a second time`);
       ef.started = true;
+      delete ef.waiting;
+      if (ef.inst !== undefined) for (const sc of scopeChain(parseInst(ef.inst).scope)) s.copiesOpen.add(sc);
+      break;
+    }
+    case 'EffectWaiting': {
+      const ef = liveEffect(s, e, b.id);
+      if (!ef) break;
+      if (!STARTED_KINDS.has(ef.input.kind)) broken(s, e, `waits for room for ${b.id}, a ${ef.input.kind}, which takes none`);
+      if (ef.started) broken(s, e, `waits for room for ${b.id}, which started already`);
+      ef.waiting = b.why;
       break;
     }
     case 'EffectProgress': {
@@ -576,6 +804,10 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       const pr = b.progress;
       const st = ef.inst !== undefined ? waiter(s, e, ef) : undefined;
       if (pr.kind === 'session' && st) st.session = pr.session;
+      if (pr.kind === 'tool' && st?.turnFacts && ef.input.kind === 'turn') {
+        if (pr.call !== undefined) st.turnFacts.calls.add(pr.call);
+        else st.turnFacts.bare++;
+      }
       if (pr.kind === 'permission') {
         if (!st) broken(s, e, `asks a permission inside ${ef.id}, which no step does`);
         if (s.items.has(pr.item)) broken(s, e, `asks ${pr.item}, which was asked already`);
@@ -624,16 +856,21 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       release(s, st);
       st.status = 'done';
       if (b.branch) st.branch = b.branch;
+      if (b.head !== undefined) s.head = b.head;
       putInst(s, st);
       s.forced.delete(b.inst);
       break;
     }
     case 'LoopWentBack': {
+      // the try that sent it back, read before the reset starts it again
+      const back = s.insts.get(b.from)?.attempt;
+      // ADR-0063: what a step that keeps its session worked in, read before the reset forgets it
+      const keep = keptSessions(s, b.resets);
       for (const r of b.resets) forget(s, r);
+      for (const [k, session] of keep) s.kept.set(k, session);
+      if (back !== undefined) s.sentBack.set(b.to, { loop: b.loop.slice(b.loop.lastIndexOf('|') + 1), back });
       s.loops.set(b.loop, b.count);
       s.loopFrom.set(b.loop, b.from);
-      for (const r of b.resets) s.rerun.add(r);
-      s.rerun.add(b.to);
       if (b.feedback !== undefined) s.feedback.set(b.to, b.feedback);
       else s.feedback.delete(b.to);
       break;
@@ -659,8 +896,10 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       st.status = 'halted';
       // a 1.0 log names no kind: its conflict and loop halts say so by what they carry
       const kind: HaltKind = b.kind ?? (b.redo !== undefined ? 'conflict' : b.loop !== undefined ? 'loop' : 'step');
-      st.halt = { id: haltId(e.seq), kind, why: b.why, ...(b.loop ? { loop: b.loop } : {}), ...(b.redo ? { redo: b.redo } : {}) };
+      st.halt = { id: haltId(e.seq), kind, why: b.why, ...(b.loop ? { loop: b.loop } : {}), ...(b.redo ? { redo: b.redo } : {}), ...(b.tracked ? { tracked: b.tracked } : {}), ...(b.offBranch ? { offBranch: b.offBranch } : {}) };
       putInst(s, st);
+      // a scope this halt leaves with no turn or script at work holds no worker: its next start is a new one (ADR-0061 amendment 1)
+      for (const sc of scopeChain(parseInst(b.inst).scope)) if (!atWork(s, sc)) s.copiesOpen.delete(sc);
       break;
     }
     case 'HaltResumed': {
@@ -681,49 +920,64 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       resume(s, st, st.session && b.note ? 'continue' : 'retry', b.note, st.halt.loop === undefined);
       break;
     }
+    case 'RunHalted': {
+      // ADR-0051 amendment 2: once per failed run-level effect, and only while the run has not ended
+      if (s.ended) broken(s, e, 'halts a run that has ended');
+      if (s.runHalt) broken(s, e, `halts the run, which waits on ${s.runHalt.id} already`);
+      const ef = s.effects.get(b.effect);
+      if (!ef || ef.inst !== undefined || ef.error === undefined || ef.retried === true) broken(s, e, `halts the run on ${b.effect}, which is not a run-level effect that failed and waits on the person`);
+      s.runHalt = { id: haltId(e.seq), effect: b.effect, kind: b.kind, why: b.why, ...(b.offBranch ? { offBranch: b.offBranch } : {}) };
+      break;
+    }
+    case 'RunHaltResumed': {
+      const h = s.runHalt;
+      if (s.ended || h?.id !== b.halt) broken(s, e, `resumes ${b.halt}, which the run ${h ? `does not wait on (it waits on ${h.id})` : 'does not wait on'}`);
+      if (!runHaltActions(s).some((a) => a.action === b.action)) broken(s, e, `resumes ${b.halt} by ${b.action}, which that halt does not allow`);
+      // the failed effect is sent on: the scheduler asks for its reading again, and never halts on it again
+      must(s.effects.get(h.effect), s.runId, `the effect ${h.effect} of ${h.id}`).retried = true;
+      delete s.runHalt;
+      break;
+    }
     case 'ScopeEnded': {
       const sc = s.scopes.get(b.scope);
       if (!sc) broken(s, e, `ends ${b.scope}, which is not open`);
       if (sc.ended !== undefined) broken(s, e, `ends ${b.scope}, which ended already`);
       sc.ended = b.result;
       if (b.scope === s.workflow) s.rootEnd = b.result;
+      s.copiesOpen.delete(b.scope);
       break;
     }
     case 'Stopped':
       if (s.stopped) broken(s, e, 'stops a run that is stopped');
       s.stopped = true;
       for (const st of s.insts.values()) if (st.status === 'working') st.status = 'stopped';
-      // what was asked inside a turn cannot be answered once the turn is stopped
-      for (const ef of s.effects.values()) if (!ef.result && !ef.error && !ef.abandoned) expire(s, ef.id);
+      // what was asked inside a turn cannot be answered once the turn is stopped; an effect no worker
+      // began (asked for, or waiting for room) is given up now, so a stopped run has nothing in
+      // flight it will never start (FLOW-128); Resume asks for it again. One a worker began stays in
+      // flight until Resume (its worker is told to stop, and its late answer is not recorded).
+      for (const ef of s.effects.values()) {
+        if (ef.result || ef.error || ef.abandoned) continue;
+        expire(s, ef.id);
+        if (!ef.started) askAgain(s, ef, false);
+      }
       break;
     case 'Resumed': {
       s.stopped = false;
       // what Stop ended works again: the scheduler asks for its work again below
       for (const st of s.insts.values()) if (st.status === 'stopped') st.status = 'working';
-      // what was in flight is given up: the scheduler asks again (a turn starts afresh from its brief);
-      // but a turn or a script that had begun when the engine went down may have done part of its
-      // work, so its step halts and the person decides (decision D6): it is never redone on its own
+      // what is still in flight is given up and asked for again; after a crash, a turn or a script
+      // that had begun halts instead (D6)
       for (const ef of s.effects.values()) {
         if (ef.result || ef.error || ef.abandoned) continue;
-        ef.abandoned = true;
         expire(s, ef.id);
-        const st = ef.inst ? s.insts.get(ef.inst) : undefined;
-        if (!st || st.effect !== ef.id) continue;
-        delete st.effect;
-        // only a turn or a script is ever marked started (the fold refuses any other)
-        if (b.crash && ef.started && (ef.input.kind === 'turn' || ef.input.kind === 'script')) {
-          st.phase = 'crashed';
-          st.error = halfDone(ef.input);
-          continue;
-        }
-        st.phase = ef.input.kind === 'turn' ? 'resumed' : `${ef.input.kind}:again`;
-        if (ef.input.kind === 'turn') delete st.session;
+        askAgain(s, ef, b.crash === true);
       }
       break;
     }
     case 'RunEnded':
       if (s.ended) broken(s, e, 'ends a run that has ended');
       s.ended = { result: b.result, notice: b.notice, ...(b.by !== undefined ? { by: b.by } : {}), ...(b.why !== undefined ? { why: b.why } : {}) };
+      if (b.head !== undefined) s.head = b.head;
       // a run given up gives up what is in flight: the runtime tells each worker to stop (F6)
       for (const ef of s.effects.values()) {
         if (ef.result || ef.error || ef.abandoned) continue;
@@ -735,6 +989,31 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       break;
     case 'RunFaulted':
       s.faulted = b.why;
+      break;
+    case 'RunControlled': {
+      // ADR-0060: when steps start, never what runs; the scheduler reads `controls`
+      if (!s.runId) broken(s, e, 'sets a control on a run that has not started');
+      if (s.ended) broken(s, e, 'sets a control on a run that has ended');
+      if (controlSetting(b.change) !== controlSetting(b.prior)) broken(s, e, 'replaces a control of another setting');
+      if (!sameControl(b.prior, standing(s.controls, b.change))) broken(s, e, `replaces ${JSON.stringify(b.prior)}, which is not what stands`);
+      if (b.undoes !== undefined) {
+        const was = s.controlled.get(b.undoes);
+        // an undo is a fact of its own, which nothing undoes again: the person sets the control anew
+        if (!was || was.undoes !== undefined || was.undoneBy !== undefined || was.replacedBy !== undefined) broken(s, e, `undoes the control set at ${String(b.undoes)}, which is not one that stands`);
+        if (!sameControl(b.change, was.prior)) broken(s, e, `undoes the control set at ${String(b.undoes)} with another value than it replaced`);
+        was.undoneBy = e.seq;
+      }
+      const setting = controlSetting(b.change);
+      for (const c of s.controlled.values()) if (c.seq !== b.undoes && c.undoneBy === undefined && c.replacedBy === undefined && controlSetting(c.change) === setting) c.replacedBy = e.seq;
+      putControl(s.controls, b.change);
+      s.controlled.set(e.seq, { seq: e.seq, at: e.at, change: b.change, prior: b.prior, ...(b.by !== undefined ? { by: b.by } : {}), ...(b.via !== undefined ? { via: b.via } : {}), ...(b.undoes !== undefined ? { undoes: b.undoes } : {}) });
+      break;
+    }
+    case 'WorkCommitted':
+      // a fact about the run's branch, never a move of the run: it stays as it ended (QA P11-1)
+      if (!s.ended) broken(s, e, 'commits the work of a run that has not ended');
+      s.work = b.work;
+      if (b.work.head !== undefined) s.head = b.work.head;
       break;
   }
   return s;
@@ -754,9 +1033,31 @@ export interface HaltOption {
 export function haltActions(s: RunState, st: InstState): HaltOption[] {
   const h = st.halt;
   if (st.status !== 'halted' || !h) return [];
-  const out: HaltOption[] = [{ action: 'retry', note: takesTurns(s, haltTarget(s, st, h)) ? 'optional' : 'none' }];
+  // run files committed to a branch of the run: taken off, the step goes on where it stood (ADR-0049 amendment 2)
+  if (h.tracked !== undefined) return [{ action: 'untrack', note: 'none' }];
+  const fromBrief: HaltOption['note'] = takesTurns(s, haltTarget(s, st, h)) ? 'optional' : 'none';
+  if (h.offBranch !== undefined) {
+    // a checkout of the run left on another branch: put back, the step's work is done again (ADR-0049 amendment 3); a plain retry would meet it again
+    const back: HaltOption = { action: 'rebranch', note: 'none' };
+    // the step's own worktree (not the run checkout, nor an item's worktree its parent integrates): or left as it is, and
+    // the step done again in a new one from the run branch, which a worktree with uncommitted changes needs (ADR-0049 amendment 4)
+    return st.branch !== undefined && h.offBranch.expected === st.branch ? [back, { action: 'newWorktree', note: fromBrief }] : [back];
+  }
+  const out: HaltOption[] = [{ action: 'retry', note: fromBrief }];
   if ((h.kind === 'step' || h.kind === 'crash' || h.kind === 'worker') && st.session !== undefined && takesTurns(s, st.id)) out.push({ action: 'continue', note: 'required' });
   return out;
+}
+
+/**
+ * ADR-0051 amendment 2: how the run's own halt may go on: its reading asked again (`retry`), or, when
+ * it found the checkout on another branch, the checkout put back first, then read again (`rebranch`). No agent works
+ * next, so neither takes a note. Abandon is the run's `abandon` command, not a way on.
+ */
+export function runHaltActions(s: RunState): HaltOption[] {
+  const h = s.runHalt;
+  if (!h || s.ended) return [];
+  // a checkout left on another branch: put back first, as a step's halt does (ADR-0049 amendment 3); a plain retry would meet it again
+  return [{ action: h.offBranch !== undefined ? 'rebranch' : 'retry', note: 'none' }];
 }
 
 /** The step that works next when a halt goes on: the item a conflict does again, the step a loop goes back to, else the halted step itself. */
@@ -809,14 +1110,29 @@ function resume(s: RunState, st: InstState, action: HaltAction, note: string | u
   }
   delete st.halt;
   delete st.error;
+  delete st.tracked;
+  delete st.offBranch;
   st.status = 'ready';
   st.phase = 'retried';
   st.checkTries = 0;
   delete st.lastCause;
-  if (action === 'continue') {
+  if (action === 'untrack') {
+    // the files are off the branch: what the step did stands, and it goes on from there (its turn
+    // is not asked again; an effect that stopped on them is asked again)
+    if (st.turn !== undefined) st.untracked = true;
+  } else if (action === 'continue') {
     // its session is told the note: what it did stays as it is
     if (note !== undefined) st.say = note;
   } else {
+    // retry, and rebranch (ADR-0049 amendment 3): the checkout is back on its branch, and the work
+    // done off it is not on that branch, so it is done again from the start
+    if (action === 'newWorktree') {
+      // ADR-0049 amendment 4: the next attempt, so its worktree is a new one from the run branch; the
+      // old one and its branch are left as they are, and its branch is never integrated
+      st.attempt = (s.attempts.get(st.id) ?? st.attempt) + 1;
+      s.attempts.set(st.id, st.attempt);
+      delete st.branch;
+    }
     delete st.session;
     delete st.cwd;
     delete st.baseline;
@@ -846,6 +1162,27 @@ function halfDone(i: Extract<EffectInput, { kind: 'turn' | 'script' }>): string 
     : `The script ${i.script} was running when the engine stopped, so it may have done part of its work. Look at what it left, then retry it.`;
 }
 
+/**
+ * An effect in flight is given up, and its step asks for it again (a turn afresh from its brief);
+ * but a turn or a script that had begun when the engine went down (`crash`) may have done part of
+ * its work, so its step halts and the person decides (decision D6): it is never redone on its own.
+ */
+function askAgain(s: RunState, ef: EffectState, crash: boolean): void {
+  ef.abandoned = true;
+  const st = ef.inst ? s.insts.get(ef.inst) : undefined;
+  if (!st || st.effect !== ef.id) return;
+  delete st.effect;
+  // only a turn or a script is ever marked started (the fold refuses any other)
+  if (crash && ef.started && (ef.input.kind === 'turn' || ef.input.kind === 'script')) {
+    st.phase = 'crashed';
+    st.error = halfDone(ef.input);
+    return;
+  }
+  st.phase = ef.input.kind === 'turn' ? 'resumed' : `${ef.input.kind}:again`;
+  // a turn that never began is asked again afresh, but one that keeps its session goes on in it (ADR-0063)
+  if (ef.input.kind === 'turn' && ef.input.keep !== true) delete st.session;
+}
+
 /** The instance an effect's answer is for: it must still be waiting for exactly that effect. */
 function waiter(s: RunState, e: EngineEvent, ef: EffectState): InstState {
   const st = instOf(s, e, must(ef.inst, s.runId, `the instance of ${ef.id}`));
@@ -853,7 +1190,26 @@ function waiter(s: RunState, e: EngineEvent, ef: EffectState): InstState {
   return st;
 }
 
+/** Whether a turn or a script inside `scope` began and is not answered or given up. */
+function atWork(s: RunState, scope: ScopeId): boolean {
+  for (const ef of s.effects.values()) if (ef.started === true && ef.inst !== undefined && !ef.result && !ef.error && !ef.abandoned && within(ef.inst, scope)) return true;
+  return false;
+}
+
 /** Effects asked for and not answered yet (what the runtime must have a worker doing). */
 export function inFlight(s: RunState): EffectState[] {
   return [...s.effects.values()].filter((e) => !e.result && !e.error && !e.abandoned);
+}
+
+/**
+ * The run's status, worked out in one place (QA P11-1): the engine API's run list and the run view
+ * both read it. What came after the end (a person's commit) never changes it.
+ */
+export function statusOf(r: { faulted: boolean; ended: boolean; stopped: boolean; halted: boolean }): RunStatus {
+  return r.faulted ? 'faulted' : r.ended ? 'ended' : r.stopped ? 'stopped' : r.halted ? 'halted' : 'running';
+}
+
+/** `statusOf` a run's folded state. */
+export function runStatus(s: RunState): RunStatus {
+  return statusOf({ faulted: s.faulted !== undefined, ended: s.ended !== undefined, stopped: s.stopped, halted: s.runHalt !== undefined || [...s.insts.values()].some((st) => st.status === 'halted') });
 }

@@ -27,7 +27,21 @@ export interface SavedVersion {
   /** The Registry's hash of its document. */
   hash: string;
   doc: WorkflowFile;
+  /** The Registry's verdict, judged by the compiler when the version was published and never
+   *  re-derived here (QA P13-1): the workflows a run may start at, or the problems that stop it. */
+  verdict: Verdict;
+  /** Its build was recorded by the one-time upgrade with this compiler, at this time (ms), not at publish (ADR-0058). */
+  rebuilt?: { compiler: string; at: number };
+  /**
+   * Why it cannot run as it is kept (ADR-0058, P7-2): `does-not-compile`, today's compiler cannot
+   * build it (open it as a draft, fix it and publish); `plan-unreadable`, its kept plan is in a format
+   * this FlowBench cannot read and it compiles today (publish it again as the next version).
+   */
+  republish?: 'does-not-compile' | 'plan-unreadable';
 }
+
+/** Runnable with the workflows the plan starts at (its entries), or not runnable with its problems. */
+export type Verdict = { runnable: true; entries: string[] } | { runnable: false; problems: { message: string }[] };
 
 /** What changed between two versions, in a few words: per workflow and for the Library. */
 export function changeSummary(a: WorkflowFile, b: WorkflowFile): string {
@@ -114,8 +128,12 @@ function originChanges(a: WorkflowFile, b: WorkflowFile): Array<{ collection: Co
  * change, and the harness version Save version bumps is not one either. Adding then deleting a
  * block leaves nothing.
  */
-export function draftChanges(a: WorkflowFile, b: WorkflowFile): DraftChange[] {
-  if (a === b) return [];
+export function draftChanges(a0: WorkflowFile, b0: WorkflowFile): DraftChange[] {
+  if (a0 === b0) return [];
+  // What the app works out (ADR-0052's names and ports) is compared as it is shown: a name or a
+  // port list a file stores that equals the derived one is never a change (QA P13-4).
+  const a = shown(a0);
+  const b = shown(b0);
   const out: DraftChange[] = [];
   const aw = new Map(a.workflows.map((w) => [w.id, w]));
   for (const w of b.workflows) {
@@ -181,6 +199,13 @@ export function draftChanges(a: WorkflowFile, b: WorkflowFile): DraftChange[] {
   const settings = (d: WorkflowFile) => [d.harness, d.params, d.root];
   if (!same(settings(a), settings(b))) out.push({ label: 'Project settings', to: { kind: 'settings' } });
   return out;
+}
+
+/** `d` without what it stores that the app works out anyway (a copy; `d` itself when nothing is). */
+function shown(d: WorkflowFile): WorkflowFile {
+  const c = structuredClone(d);
+  const r = adoptDerived(c);
+  return r.names || r.ports ? c : d;
 }
 
 /** How many things the draft changed (the rows of draftChanges): the one count every place shows. */

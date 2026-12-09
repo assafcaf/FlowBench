@@ -7,7 +7,7 @@
  * startup failed after the configuration was read; 0 after an orderly shutdown.
  */
 import { checkRuntime } from '@flowbench/contracts';
-import { deploymentOf, dropFirst, readSecretFile, refuseOldSetup } from '@flowbench/service-node';
+import { buildOf, checkSetup, dropFirst, readSecretFile } from '@flowbench/service-node';
 import { tokens } from './auth.js';
 import { DEFAULT_HOST, DEFAULT_PORT, fleetConfig } from './config.js';
 import { FLEET_VERSION } from './http.js';
@@ -34,8 +34,9 @@ async function token(variable: string, path: string, posix: boolean): Promise<st
 
 async function main(): Promise<void> {
   if (!dropFirst('fleet')) return;
-  // ADR-0055: a setup older or newer than this code is refused before the configuration is read
-  if (await refuseOldSetup({ service: 'fleet', version: FLEET_VERSION, env: process.env, prefix: 'FLOWBENCH_FLEET_', host: DEFAULT_HOST, port: DEFAULT_PORT, log: (what) => { log('error', what); } })) return;
+  // ADR-0055 item 5: a setup this code cannot read at all is refused before the configuration is read;
+  // one an update waits for is logged, and Fleet still serves (it starts no run work of its own)
+  if ((await checkSetup({ service: 'fleet', version: FLEET_VERSION, env: process.env, prefix: 'FLOWBENCH_FLEET_', host: DEFAULT_HOST, port: DEFAULT_PORT, log: (what) => { log('error', what); } })) === 'refused') return;
   const runtime = checkRuntime(process.versions.node);
   if (!runtime.ok) {
     log('error', runtime.error.message);
@@ -63,10 +64,9 @@ async function main(): Promise<void> {
     process.exitCode = EX_CONFIG;
     return;
   }
-  const build = deploymentOf(process.env).build;
   const fleet = await startFleet(cfg, {
     tokens: t.value,
-    ...(build !== undefined ? { build } : {}),
+    build: buildOf(process.env),
     report: (what, error) => {
       log('error', what, error);
     },

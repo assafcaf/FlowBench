@@ -1,4 +1,4 @@
-/** The node's identity on its machine (ADR-0058): one key, 0600, kept; a pinned Fleet; no token. */
+/** The node's identity on its machine (ADR-0065): one key, 0600, kept; a pinned Fleet; no token. */
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { keyFromPem, newKeyPem } from '@flowbench/fleet';

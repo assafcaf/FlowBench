@@ -10,7 +10,7 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { FIXTURE, ROOT, fbJson, registryDoor, tmp, treeHashOf, walk } from './helpers.js';
+import { FIXTURE, ROOT, fbJson, look, noRuleCodes, registryDoor, tmp, treeHashOf, walk } from './helpers.js';
 import { asked, engineRun, gatewayRuns, gatewayState, type EngineRun, type Worker } from './gateway.js';
 
 // Playwright is not a dependency (its types are not either), so the handle is untyped.
@@ -115,7 +115,7 @@ describe.skipIf(!pw)('SC9 web flow', () => {
         const p = await ctx.newPage();
         p.on('pageerror', (e: Error) => errors.push(String(e)));
         p.on('console', (m: { type(): string; text(): string }) => m.type() === 'error' && errors.push(m.text()));
-        const shot = (name: string) => p.screenshot({ path: join(SHOTS, `${width}-${name}.png`) });
+        const shot = (name: string) => look(p, { path: join(SHOTS, `${width}-${name}.png`) });
 
         // load the example (sidebar), then open its root workflow
         await p.goto(base);
@@ -236,6 +236,53 @@ function deepDoc(): string {
   d.workflows.push(wave, queue);
   return JSON.stringify(d);
 }
+
+describe.skipIf(!pw)('a saved version that cannot run', () => {
+  it("says why on its page, in the Registry's words, beside Open as draft, and its row says Won't run", async () => {
+    const browser = await pw!.chromium.launch();
+    const errors: string[] = [];
+    try {
+      const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 }, colorScheme: 'light', deviceScaleFactor: 1 });
+      await registryDoor(ctx);
+      // v1: only an empty Start → Done (not runnable, F31); v2: the example (runnable)
+      const empty = readFileSync(join(ROOT, 'fixtures/invalid/f31-workflow-with-no-step.json'), 'utf8');
+      const example = readFileSync(FIXTURE, 'utf8');
+      await ctx.addInitScript(([v1, v2]: string[]) => {
+        localStorage.clear();
+        localStorage.setItem('flowbench.projects.v1', JSON.stringify({ current: 'q1', items: [{ id: 'q1', name: 'Kept', updatedAt: 5 }] }));
+        localStorage.setItem('flowbench.doc.v1', v2 ?? '');
+        localStorage.setItem('flowbench.history.q1.v1', JSON.stringify([
+          { id: 'b', n: 2, at: 2000, note: 'two', doc: JSON.parse(v2 ?? '') },
+          { id: 'a', n: 1, at: 1000, note: 'one', doc: JSON.parse(v1 ?? '') },
+        ]));
+      }, [empty, example]);
+      const p = await ctx.newPage();
+      p.on('pageerror', (e: Error) => errors.push(String(e)));
+      await p.goto(base + '#/versions/1');
+      const note = p.locator('.fb-ver [data-verdict="not-runnable"]');
+      await note.waitFor();
+      // the Registry's first problem, in the sentence the Run button says
+      expect((await note.textContent())?.trim()).toMatch(/^v1 won't run yet: "Hotfix" has no step between its Trigger and its End/);
+      expect(await p.locator('.fb-ver .fb-phead button:has-text("Open as draft")').count()).toBe(1);
+      await noRuleCodes(p); // the reason is the sentence alone: its rule stays out of the text
+      // the runnable version shows none
+      await p.goto(base + '#/versions/2');
+      await p.waitForSelector('.fb-ver');
+      expect(await p.locator('.fb-ver [data-verdict]').count()).toBe(0);
+      // the list marks only v1, with the reason as its tooltip
+      await p.goto(base + '#/versions');
+      await p.waitForSelector('.fb-vlist');
+      const marks = p.locator('.fb-vlist [data-verdict="not-runnable"]');
+      expect(await marks.count()).toBe(1);
+      expect(await marks.getAttribute('title')).toMatch(/^v1 won't run yet: /);
+      await noRuleCodes(p);
+      await ctx.close();
+    } finally {
+      await browser.close();
+    }
+    expect(errors).toEqual([]);
+  });
+});
 
 describe.skipIf(!pw)('sidebar workflow tree', () => {
   it('open on the canvas, folded on Collapse: one Workflows button whose flyout names every workflow once; the breadcrumb is the full path', async () => {
@@ -392,7 +439,7 @@ describe.skipIf(!pw)('harness targets (task 2.3)', () => {
         const p = await ctx.newPage();
         p.on('pageerror', (e: Error) => errors.push(String(e)));
         p.on('console', (m: { type(): string; text(): string }) => m.type() === 'error' && errors.push(m.text()));
-        const shot = (name: string) => p.screenshot({ path: join(SHOTS, `${width}-${name}.png`) });
+        const shot = (name: string) => look(p, { path: join(SHOTS, `${width}-${name}.png`) });
 
         await p.goto(base);
         await p.click('.fb-psw .x-cur'); // the project switcher holds the File actions
@@ -464,7 +511,7 @@ async function bothThemes(p: PW, name: string, clip?: { x: number; y: number; wi
   for (const colorScheme of ['light', 'dark'] as const) {
     await p.emulateMedia({ colorScheme });
     await p.waitForTimeout(150);
-    await p.screenshot({ path: join(WEB_SHOTS, `${name}-${colorScheme}.png`), ...(clip ? { clip } : {}) });
+    await look(p, { path: join(WEB_SHOTS, `${name}-${colorScheme}.png`), ...(clip ? { clip } : {}) });
   }
   await p.emulateMedia({ colorScheme: 'light' });
 }
@@ -479,6 +526,8 @@ function runsStub(o: { rid: string; launched: () => Promise<void> }) {
     launchFails: 1,
     /** 'clash': a file of the repo conflicts with the harness's until the plan asks to replace it; 'aside': an uncommitted file, a note. */
     dirty: undefined as 'clash' | 'aside' | undefined,
+    /** A first run: one repository that can run, none used before, and one that cannot. */
+    single: false,
   };
   const { rid } = o;
   const step = (stage: string, state: string, text: string, more: Record<string, unknown> = {}) => ({ stage, state, text, ...more });
@@ -494,7 +543,7 @@ function runsStub(o: { rid: string; launched: () => Promise<void> }) {
     inputs: [{ port: 'request', path: '', label: 'request' }],
     base: 'ef3671c8aa11ef3671c8aa11ef3671c8aa11ef36',
     files,
-    steps: [step('compile', 'done', 'v1 compiles (#ef3671c8)'), step('check', 'done', 'app · main at ef3671c8'), step('start', 'todo', 'Starts /ship on a new branch · the harness laid on its branch (14 files)')],
+    steps: [step('compile', 'done', 'v1 compiles (#ef3671c8)'), step('agents', 'done', 'Claude Code is set up and signed in'), step('check', 'done', 'app · main at ef3671c8'), step('start', 'todo', 'Starts /ship on a new branch · the harness laid on its branch (14 files)')],
     ok: true,
   });
   const route = async (r: PW) => {
@@ -505,16 +554,23 @@ function runsStub(o: { rid: string; launched: () => Promise<void> }) {
     const json = (b: unknown, status = 200) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify(b) });
     // adding a repo is asked of this machine's own server; the stub offers none
     if (path === '/folders/adding') return json({ ok: true });
-    if (path === '/folders')
-      return json({
-        ok: true,
-        folders: [
+    const listed = st.single
+      ? [
+          { path: '/w/app', name: 'app', dressed: false, commands: [], git: { repo: true, branch: 'main', dirty: 0 } },
+          { path: '/w/notes', name: 'notes', dressed: false, commands: [], git: { repo: false, dirty: 0 } },
+        ]
+      : [
           { path: '/w/app', name: 'app', dressed: false, commands: [], recent: true, git: { repo: true, branch: 'main', dirty: 0 } },
           { path: '/w/site', name: 'site', dressed: true, harness: { name: 'ship', version: '0.0.9', hash: 'old' }, commands: [], git: { repo: true, branch: 'main', dirty: 0 } },
           { path: '/w/notes', name: 'notes', dressed: false, commands: [], git: { repo: false, dirty: 0 } },
           { path: '/w/old', name: 'old', dressed: true, harness: { name: 'ship', version: '0.1.0', hash: 'old' }, commands: [], git: { repo: true, branch: 'flowbench/ship-1', dirty: 0, base: 'main' } },
-        ],
-      });
+        ];
+    // FLOW-76: the rows come with no git, and each row's git is asked on its own
+    if (path === '/folders') return json({ ok: true, folders: url.searchParams.get('git') === 'later' ? listed.map(({ git: _git, ...row }) => row) : listed });
+    if (path === '/folders/state') {
+      const at = listed.find((x) => x.path === url.searchParams.get('folder'));
+      return at ? json({ ok: true, path: at.path, git: at.git }) : json({ ok: false, error: 'Not a folder a run may use.' }, 404);
+    }
     if (path === '/launch/plan') {
       const body = JSON.parse(req.postData() ?? '{}');
       st.plans.push(body);
@@ -530,7 +586,7 @@ function runsStub(o: { rid: string; launched: () => Promise<void> }) {
       const body = JSON.parse(req.postData() ?? '{}');
       st.launches.push(body);
       if (st.launchFails-- > 0)
-        return json({ ok: false, error: 'The Gateway does not answer.', steps: [step('compile', 'done', 'v1 compiles (#ef3671c8)'), step('check', 'done', 'app · main at ef3671c8'), step('start', 'failed', 'The Gateway does not answer.', { fix: { text: 'Check that FlowBench is running.', act: 'look' } })] });
+        return json({ ok: false, error: 'The Gateway does not answer.', steps: [step('compile', 'done', 'v1 compiles (#ef3671c8)'), step('agents', 'done', 'Claude Code is set up and signed in'), step('check', 'done', 'app · main at ef3671c8'), step('start', 'failed', 'The Gateway does not answer.', { fix: { text: 'Check that FlowBench is running.', act: 'look' } })] });
       // the studio started it through the Gateway: the run is the engine's
       await o.launched();
       return json({ ok: true, rid });
@@ -576,6 +632,43 @@ async function runsPage(width: number, scheme: 'light' | 'dark', errors: string[
   return { browser, p, stub, gw, project: () => project };
 }
 
+describe.skipIf(!pw)('A first run and a first project: a single choice is never a click', () => {
+  it('one repository that can run is picked, and the plan goes straight to Check', async () => {
+    const errors: string[] = [];
+    const { browser, p, stub, project } = await runsPage(1440, 'light', errors);
+    try {
+      stub.st.single = true;
+      await p.goto(`${base}#/p/${project()}/workflow/ship`);
+      await p.locator('.fb-head .x-acts .fb-btn.is-primary').click();
+      const dlg = p.locator('.fb-launch');
+      await dlg.locator('.x-stage.is-done', { hasText: 'Check' }).waitFor();
+      expect(stub.st.plans).toHaveLength(1);
+      expect(stub.st.plans[0]).toMatchObject({ folder: '/w/app' });
+      expect(await dlg.locator('footer .fb-btn.is-primary').textContent()).toBe('Run');
+      expect(errors).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  });
+
+  it('New project opens the new project name field, focused', async () => {
+    const errors: string[] = [];
+    const { browser, p, project } = await runsPage(1440, 'light', errors);
+    try {
+      await p.goto(`${base}#/p/${project()}/workflow/ship`);
+      await p.locator('.fb-pswitch button[aria-haspopup="menu"]').click();
+      await p.getByRole('menuitem', { name: 'New project', exact: true }).click();
+      await p.waitForFunction(() => location.hash === '#/projects/new');
+      const field = p.getByRole('textbox', { name: 'New project name' });
+      await field.waitFor();
+      expect(await field.evaluate((el: Element) => el === document.activeElement)).toBe(true);
+      expect(errors).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  });
+});
+
 describe.skipIf(!pw)('Run dialog: a file that conflicts with the harness', () => {
   it('stops Check with its fix and the button that does it; pressing it plans on the workflow\'s version, and the run goes on', async () => {
     const errors: string[] = [];
@@ -585,7 +678,7 @@ describe.skipIf(!pw)('Run dialog: a file that conflicts with the harness', () =>
       await p.goto(`${base}#/p/${project()}/workflow/ship`);
       await p.locator('.fb-head .x-acts .fb-btn.is-primary').click();
       const dlg = p.locator('.fb-launch');
-      const check = dlg.locator('.x-stage').nth(1);
+      const check = dlg.locator('.x-stage', { hasText: 'Check' });
       await check.locator('.x-sfix').waitFor();
       expect(await check.locator('.x-fix').textContent()).toBe("The run can use the workflow's CLAUDE.md instead; yours stays as it is on main.");
       expect(await check.locator('.x-sfix button').allTextContents()).toEqual(["Use the workflow's version"]);
@@ -708,7 +801,7 @@ describe.skipIf(!pw || !HAS_GRAPH)('The run as a workspace', () => {
       await band.waitFor();
       await p.setViewportSize({ width: 390, height: 844 });
       await p.waitForTimeout(200);
-      await p.screenshot({ path: join(WEB_SHOTS, 'runs-ws-390.png'), fullPage: true });
+      await look(p, { path: join(WEB_SHOTS, 'runs-ws-390.png'), fullPage: true });
     } finally {
       await browser.close();
     }
@@ -739,7 +832,9 @@ describe.skipIf(!pw)('Runs screens', () => {
         await dlg.locator('.x-stage').first().waitFor();
         expect(stub.st.plans[0]).toMatchObject({ project: project(), workflow: 'ship', version: 1, folder: '/w/app' });
         // ADR-0048: a run never writes the repository, so its harness, its branch and its changes stop nothing
-        expect(await dlg.locator('.x-folder').allTextContents()).toEqual(['appRecentRuns from main', 'oldRuns from flowbench/ship-1', 'siteRuns from main', 'notesNot a git repository']);
+        // FLOW-76: the rows are drawn at once (recent first, then by name) and each fills in as its git answers
+        await p.waitForFunction(() => document.querySelectorAll('.fb-launch .x-folder[aria-busy="true"]').length === 0);
+        expect(await dlg.locator('.x-folder').allTextContents()).toEqual(['appRecentRuns from main', 'notesNot a git repository', 'oldRuns from flowbench/ship-1', 'siteRuns from main']);
         expect(await dlg.locator('.x-folder', { hasText: 'notes' }).isDisabled()).toBe(true);
         // ADR-0048 item 4: the dialog does not make a folder a repository; the row says why it cannot run
         expect(await dlg.locator('.x-ffix button').count()).toBe(0);
@@ -747,10 +842,10 @@ describe.skipIf(!pw)('Runs screens', () => {
         const notes = dlg.locator('.x-fwrap', { hasText: 'notes' });
         expect(await notes.locator('.x-said').textContent()).toContain('git init in that folder');
         expect(await notes.locator('.x-said button').allTextContents()).toEqual(['Look again']);
-        expect(await dlg.locator('.x-stage .x-n').allTextContents()).toEqual(['Compile', 'Check', 'Start']);
+        expect(await dlg.locator('.x-stage .x-n').allTextContents()).toEqual(['Compile', 'Agents ready', 'Check', 'Start']);
         // nothing is written: no list of files to confirm, the start says where the harness goes
         expect(await dlg.locator('.x-confirm').count()).toBe(0);
-        expect(await dlg.locator('.x-stage').nth(2).locator('.x-line').textContent()).toBe('Starts /ship on a new branch · the harness laid on its branch (14 files)');
+        expect(await dlg.locator('.x-stage').nth(3).locator('.x-line').textContent()).toBe('Starts /ship on a new branch · the harness laid on its branch (14 files)');
         const primary = dlg.locator('footer .fb-btn.is-primary');
         expect(await primary.textContent()).toBe('Run');
         await dlg.locator('textarea').fill('Add a dark mode');
@@ -809,7 +904,7 @@ describe.skipIf(!pw)('Runs screens', () => {
       expect(await p.locator('.fb-inboxrow .x-badge').count()).toBe(0);
       // one way to start a run: Run in the header (one workflow here, so it opens the dialog), no workflow × repo rows
       expect(await p.locator('.fb-runs .fb-btn.is-primary').allTextContents()).toEqual(['Run']);
-      await p.screenshot({ path: join(WEB_SHOTS, 'runs-empty.png') });
+      await look(p, { path: join(WEB_SHOTS, 'runs-empty.png') });
 
       // a run of this project that needs you: the row says it, the Inbox counts it
       const r = await engineRun({ runId: RID, project: project(), minutesAgo: 40, worker: holdPlan });
@@ -921,7 +1016,7 @@ describe.skipIf(!pw)('Run history', () => {
         if (width === 1440) {
           await bothThemes(p, 'runs-history');
           await shot(p, 'runs-history');
-        } else await p.screenshot({ path: join(WEB_SHOTS, 'runs-history-390.png') });
+        } else await look(p, { path: join(WEB_SHOTS, 'runs-history-390.png') });
 
         // the state filter and the words: searched over the runs the page holds (docs/cutover-spec.md §5)
         // (the State switch has no Abandoned; the box's own is: words reach that state)
@@ -962,4 +1057,4 @@ describe.skipIf(!pw)('Run history', () => {
   }
 });
 
-const shot = (p: PW, name: string) => p.screenshot({ path: join(SHOTS, `1440-${name}.png`) });
+const shot = (p: PW, name: string) => look(p, { path: join(SHOTS, `1440-${name}.png`) });

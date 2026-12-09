@@ -16,9 +16,10 @@
 import { existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import Database from 'better-sqlite3';
-import { Problem, RegistryEvent, RunPlanSchema, WorkflowDocument, type Probe } from '@flowbench/contracts';
+import { KeptBuild, Problem, Rebuilt, RegistryEvent, Republish, RunPlanSchema, WorkflowDocument, republishReason, runPlanReadable, type Probe } from '@flowbench/contracts';
 import { z } from 'zod';
-import { nameKey, type CatalogRow, type Compiled, type ProjectRow, type Recalled, type RegistryStore, type VersionHead, type VersionRow, type Write, type WriteOutcome } from './store.js';
+import { nameKey, type CatalogRow, type Compiled, type Judged, unreadablePlan, type ProjectRow, type Rebuild, type Recalled, type RegistryStore, type VersionHead, type VersionRow, type Write, type WriteOutcome } from './store.js';
+import { sentenceOf } from './problems.js';
 
 /** The schema this code writes; a database of another version is refused, never guessed at (G9). */
 export const SCHEMA_VERSION = '2';
@@ -36,6 +37,8 @@ export class RegistryStoreError extends Error {
 
 // What SQLite gives back is outside input: each row is proven before it is used (R4).
 const SchemaRow = z.strictObject({ v: z.string() });
+/** The index that lets old request keys be forgotten; it names `requests.at`, which schema 1 lacks. */
+const REQUESTS_AT_INDEX = 'CREATE INDEX IF NOT EXISTS requests_at ON requests (at)';
 const ProjectSql = z.strictObject({
   project: z.string(),
   name: z.string(),
@@ -65,7 +68,47 @@ const TextSql = z.strictObject({ text: z.string() });
 const RecallSql = z.strictObject({ request_hash: z.string(), answer: z.string() });
 const SeqSql = z.strictObject({ seq: z.number().int().min(0) });
 const RevisionSql = z.strictObject({ revision: z.number().int().min(1) });
-const Kept = z.discriminatedUnion('runnable', [z.strictObject({ runnable: z.literal(true), plan: RunPlanSchema, harness: z.string().regex(/^sha256:[0-9a-f]{64}$/) }), z.strictObject({ runnable: z.literal(false), problems: z.tuple([Problem], Problem) })]);
+/** A reason as kept: a store before P7-2 wrote `build-missing` for what is now `does-not-compile`. */
+const KeptReason = Republish.transform(republishReason);
+const Problems = z.tuple([Problem], Problem);
+/** What a version compiled to, in a format this FlowBench reads. */
+const Readable = z.discriminatedUnion('runnable', [
+  z.strictObject({ runnable: z.literal(true), plan: RunPlanSchema, harness: z.string().regex(/^sha256:[0-9a-f]{64}$/), rebuilt: Rebuilt.exactOptional() }),
+  z.strictObject({ runnable: z.literal(false), problems: Problems, republish: KeptReason.exactOptional(), rebuilt: Rebuilt.exactOptional() }),
+]);
+/**
+ * A kept plan in a format this FlowBench cannot read (P7-2): the version was runnable when it was
+ * published, by a FlowBench with another plan format. Kept as it was; `markRepublish` adds why it
+ * cannot run and the problems that say so, and sets its row not runnable.
+ */
+const Unreadable = z
+  .looseObject({ runnable: z.literal(true), plan: z.looseObject({ format: z.string() }), rebuilt: Rebuilt.optional(), republish: KeptReason.optional(), problems: Problems.optional() })
+  .refine((c) => !runPlanReadable(c.plan.format));
+/** Only what a version list shows of what it compiled to. */
+const KeptMarks = z.looseObject({ rebuilt: Rebuilt.optional(), republish: KeptReason.optional(), plan: z.looseObject({ format: z.string() }).optional() });
+const KeptFormat = z.strictObject({ project: z.string(), version: z.number().int().min(1), format: z.string().nullable() });
+const BuildSql = z.strictObject({ build: z.string() });
+
+const sentences = (ps: [Problem, ...Problem[]]): [Problem, ...Problem[]] => [sentenceOf(ps[0]), ...ps.slice(1).map(sentenceOf)];
+
+/** What a version compiled to, as the Registry acts on it; `unjudged`: its plan is unreadable and `markRepublish` has not judged it yet. */
+function keptOf(text: string, what: string): { compiled: Compiled; unjudged: boolean } {
+  const u = Unreadable.safeParse(json(z.unknown(), text, what));
+  if (!u.success) {
+    const kept = json(Readable, text, what);
+    // a problem kept before the rule was a field reads as the sentence alone (problems.ts)
+    return { compiled: kept.runnable ? kept : { ...kept, problems: sentences(kept.problems) }, unjudged: false };
+  }
+  const c = u.data;
+  const compiled: Compiled = { runnable: false, problems: c.problems === undefined ? [unreadablePlan(c.plan.format)] : sentences(c.problems), ...(c.republish === undefined ? {} : { republish: c.republish }), ...(c.rebuilt === undefined ? {} : { rebuilt: c.rebuilt }) };
+  return { compiled, unjudged: c.republish === undefined };
+}
+
+/** What a head shows of what its version compiled to (ADR-0058); a plan this FlowBench cannot read is not runnable (P7-2). */
+function marksOf(compiled: string, what: string): Pick<VersionHead, 'rebuilt' | 'republish'> & { readable: boolean } {
+  const m = json(KeptMarks, compiled, what);
+  return { readable: m.plan === undefined || runPlanReadable(m.plan.format), ...(m.rebuilt === undefined ? {} : { rebuilt: m.rebuilt }), ...(m.republish === undefined ? {} : { republish: m.republish }) };
+}
 
 function proven<T>(schema: z.ZodType<T>, row: unknown, what: string): T {
   const r = schema.safeParse(row);
@@ -114,6 +157,7 @@ const HEAD_COLUMNS = 'project, version, hash, note, published_at, by_whom, compi
 
 export class SqliteRegistryStore implements RegistryStore {
   private readonly db: Database.Database;
+  private readonly keepBuild: (harness: string, build: KeptBuild) => void;
   private readonly writeAll: (change: Write) => WriteOutcome;
 
   /**
@@ -130,7 +174,9 @@ export class SqliteRegistryStore implements RegistryStore {
       this.db.pragma('journal_mode = WAL');
       this.db.pragma('synchronous = FULL');
       this.db.pragma('foreign_keys = ON');
-      this.db.exec(`
+      // one transaction: one sync to disk, not one per statement (each would wait on the disk, slow on Windows)
+      this.db.transaction(() => {
+        this.db.exec(`
         CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
         INSERT OR IGNORE INTO meta (k, v) VALUES ('schema', '${SCHEMA_VERSION}');
         INSERT OR IGNORE INTO meta (k, v) VALUES ('service', 'registry');
@@ -161,6 +207,10 @@ export class SqliteRegistryStore implements RegistryStore {
           doc          TEXT    NOT NULL,
           PRIMARY KEY (project, version)
         ) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS builds (
+          harness TEXT PRIMARY KEY,
+          build   TEXT NOT NULL
+        ) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS events (
           seq  INTEGER PRIMARY KEY CHECK (seq > 0),
           id   TEXT    NOT NULL UNIQUE,
@@ -173,13 +223,16 @@ export class SqliteRegistryStore implements RegistryStore {
           at           TEXT NOT NULL
         ) WITHOUT ROWID;
       `);
+        // a new file gets its index in the same commit (FLOW-117); an older file's tables lack the column it names, so it gets it below, once its schema is proven
+        if (proven(SchemaRow, this.db.prepare(`SELECT v FROM meta WHERE k = 'schema'`).get(), 'its schema version').v === SCHEMA_VERSION) this.db.exec(REQUESTS_AT_INDEX);
+      })();
       let schema = proven(SchemaRow, this.db.prepare(`SELECT v FROM meta WHERE k = 'schema'`).get(), 'its schema version').v;
       const service = proven(SchemaRow, this.db.prepare(`SELECT v FROM meta WHERE k = 'service'`).get(), 'the service it belongs to').v;
       if (service !== 'registry') throw new RegistryStoreError(`The database ${path} belongs to the ${service} service, not the Registry. Each service keeps its own database.`);
       if (schema === '1' && opts.now !== undefined) schema = this.upgradeFrom1(path, opts.now());
       if (schema !== SCHEMA_VERSION) throw new RegistryStoreError(`The Registry database ${path} has schema ${schema}; this Registry reads schema ${SCHEMA_VERSION}.`);
-      // After the schema is proven: an older file's tables lack the columns this index names.
-      this.db.exec('CREATE INDEX IF NOT EXISTS requests_at ON requests (at)');
+      // After the schema is proven: an older file's tables lack the columns this index names (a new file has it already, and this writes nothing).
+      this.db.exec(REQUESTS_AT_INDEX);
     } catch (e) {
       this.db.close();
       throw e;
@@ -202,6 +255,9 @@ export class SqliteRegistryStore implements RegistryStore {
       `INSERT INTO versions (${HEAD_COLUMNS}, compiled, doc) VALUES (@project, @version, @hash, @note, @publishedAt, @by, @compiler, @runnable, @compiled, @doc)`,
     );
     const insertEvent = this.db.prepare('INSERT INTO events (seq, id, body) VALUES (?, ?, ?)');
+    // OR IGNORE: a build is content-addressed by its pin, so one already kept is the same build
+    const insertBuild = this.db.prepare('INSERT OR IGNORE INTO builds (harness, build) VALUES (?, ?)');
+    this.keepBuild = (harness, build) => insertBuild.run(harness, JSON.stringify(build));
     const insertRequest = this.db.prepare('INSERT INTO requests (key, request_hash, answer, at) VALUES (?, ?, ?, ?)');
 
     const tx = this.db.transaction((change: Write): WriteOutcome => {
@@ -232,8 +288,13 @@ export class SqliteRegistryStore implements RegistryStore {
         if (change.draft !== undefined) updateDraft.run(change.draft.text, p.project);
       }
       for (const { row, text } of change.versions) {
+        const { build, rebuilt: _r, republish: _p, ...head } = row;
         const compiled: Compiled = row.compiled;
-        insertVersion.run({ ...row, runnable: row.runnable ? 1 : 0, compiled: JSON.stringify(compiled), doc: text });
+        if (build !== undefined) {
+          if (!compiled.runnable) throw new RegistryStoreError(`Version ${String(row.version)} of ${row.project} comes with a build but does not compile.`);
+          this.keepBuild(compiled.harness, build);
+        }
+        insertVersion.run({ ...head, runnable: row.runnable ? 1 : 0, compiled: JSON.stringify(compiled), doc: text });
       }
       const seq = proven(SeqSql, lastSeq.get(), 'the last event seq').seq + 1;
       insertEvent.run(seq, change.event.id, JSON.stringify({ ...change.event, seq }));
@@ -300,18 +361,25 @@ export class SqliteRegistryStore implements RegistryStore {
       if (row === undefined) return undefined;
       const what = `version ${String(version)} of ${project}`;
       const r = proven(VersionSql, row, what);
-      const compiled = json(Kept, r.compiled, `what ${what} compiled to`);
-      if (compiled.runnable !== (r.runnable === 1)) throw new RegistryStoreError(`The Registry database says ${what} is ${r.runnable === 1 ? '' : 'not '}runnable, but keeps ${compiled.runnable ? 'a plan' : 'problems'} for it.`);
-      return { ...headOf(r), doc: json(WorkflowDocument, r.doc, `the document of ${what}`), compiled };
+      const { compiled, unjudged } = keptOf(r.compiled, `what ${what} compiled to`);
+      // an unjudged unreadable plan is still marked runnable in its row: `markRepublish` sets it
+      if (compiled.runnable !== (r.runnable === 1) && !unjudged) throw new RegistryStoreError(`The Registry database says ${what} is ${r.runnable === 1 ? '' : 'not '}runnable, but keeps ${compiled.runnable ? 'a plan' : 'problems'} for it.`);
+      const { rebuilt } = compiled;
+      const republish = compiled.runnable ? undefined : compiled.republish;
+      return { ...headOf(r), runnable: compiled.runnable, ...(rebuilt === undefined ? {} : { rebuilt }), ...(republish === undefined ? {} : { republish }), doc: json(WorkflowDocument, r.doc, `the document of ${what}`), compiled };
     });
   }
 
   versions(project: string, before: number | undefined, limit: number): Promise<VersionHead[]> {
     return settle(() =>
       this.db
-        .prepare(`SELECT ${HEAD_COLUMNS} FROM versions WHERE project = ? AND version < ? ORDER BY version DESC LIMIT ?`)
+        .prepare(`SELECT ${HEAD_COLUMNS}, compiled FROM versions WHERE project = ? AND version < ? ORDER BY version DESC LIMIT ?`)
         .all(project, before ?? Number.MAX_SAFE_INTEGER, limit)
-        .map((row) => headOf(proven(HeadSql, row, `a version of ${project}`))),
+        .map((row) => {
+          const r = proven(z.strictObject({ ...HeadSql.shape, compiled: z.string() }), row, `a version of ${project}`);
+          const { readable, ...marks } = marksOf(r.compiled, `what v${String(r.version)} of ${project} compiled to`);
+          return { ...headOf(r), ...(readable ? {} : { runnable: false }), ...marks };
+        }),
     );
   }
 
@@ -330,6 +398,10 @@ export class SqliteRegistryStore implements RegistryStore {
     );
   }
 
+  head(): Promise<number> {
+    return settle(() => proven(SeqSql, this.db.prepare('SELECT COALESCE(MAX(seq), 0) AS seq FROM events').get(), 'the last event seq').seq);
+  }
+
   events(after: number, limit: number): Promise<RegistryEvent[]> {
     return settle(() => {
       const rows = this.db.prepare('SELECT seq, body FROM events WHERE seq > ? ORDER BY seq LIMIT ?').all(after, limit);
@@ -342,6 +414,56 @@ export class SqliteRegistryStore implements RegistryStore {
         out.push(e);
       }
       return out;
+    });
+  }
+
+  build(harness: string): Promise<KeptBuild | undefined> {
+    return settle(() => {
+      const row = this.db.prepare('SELECT build FROM builds WHERE harness = ?').get(harness);
+      return row === undefined ? undefined : json(KeptBuild, proven(BuildSql, row, `the build of ${harness}`).build, `the build of ${harness}`);
+    });
+  }
+
+  rebuild(r: Rebuild): Promise<void> {
+    return settle(() => {
+      const what = `version ${String(r.version)} of ${r.project}`;
+      this.db.transaction(() => {
+        if (r.build !== undefined) {
+          if (!r.compiled.runnable) throw new RegistryStoreError(`The build of ${what} comes with a compile that does not run.`);
+          this.keepBuild(r.compiled.harness, r.build);
+        }
+        const changed = this.db
+          .prepare('UPDATE versions SET compiler = ?, runnable = ?, compiled = ? WHERE project = ? AND version = ?')
+          .run(r.compiler, r.compiled.runnable ? 1 : 0, JSON.stringify(r.compiled), r.project, r.version).changes;
+        if (changed !== 1) throw new RegistryStoreError(`Recording the build of ${what} changed ${String(changed)} rows where one was expected.`);
+      }).immediate();
+    });
+  }
+
+  unreadablePlans(): Promise<Array<{ project: string; version: number; format: string }>> {
+    return settle(() =>
+      this.db
+        .prepare("SELECT project, version, json_extract(compiled, '$.plan.format') AS format FROM versions WHERE runnable = 1 ORDER BY project, version")
+        .all()
+        .map((row) => proven(KeptFormat, row, 'the plan format of a runnable version'))
+        .flatMap((r) => (r.format === null || !runPlanReadable(r.format) ? [{ project: r.project, version: r.version, format: r.format ?? 'none' }] : [])),
+    );
+  }
+
+  markRepublish(j: Judged): Promise<void> {
+    return settle(() => {
+      const what = `version ${String(j.version)} of ${j.project}`;
+      this.db.transaction(() => {
+        const row = this.db.prepare('SELECT compiled FROM versions WHERE project = ? AND version = ? AND runnable = 1').get(j.project, j.version);
+        if (row === undefined) throw new RegistryStoreError(`${what} is not kept as runnable, so it has no unreadable plan to mark.`);
+        const text = proven(z.strictObject({ compiled: z.string() }), row, `what ${what} compiled to`).compiled;
+        const obj = json(z.record(z.string(), z.unknown()), text, `what ${what} compiled to`);
+        const kept = proven(Unreadable, obj, `the unreadable plan of ${what}`);
+        const changed = this.db
+          .prepare('UPDATE versions SET runnable = 0, compiled = ? WHERE project = ? AND version = ? AND runnable = 1')
+          .run(JSON.stringify({ ...obj, republish: j.republish, problems: j.problems }), j.project, j.version).changes;
+        if (changed !== 1) throw new RegistryStoreError(`Marking ${what} (plan ${kept.plan.format}) changed ${String(changed)} rows where one was expected.`);
+      }).immediate();
     });
   }
 

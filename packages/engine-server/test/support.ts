@@ -7,9 +7,10 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ENGINE_API_CONTRACT, RUN_LAYOUT, type CommandRequest, type EngineCommandType, type PlanAgent, type PlanStep, type Probe, type RunPlanContract, type StartRunInput } from '@flowbench/contracts';
+import { ENGINE_API_CONTRACT, RUN_LAYOUT, type Build, type CommandRequest, type EngineCommandType, type PlanAgent, type PlanStep, type Probe, type RunPlanContract, type StartRunInput } from '@flowbench/contracts';
+import type { Workers } from '@flowbench/engine';
 import { runFolder, type TurnCall, type TurnEnd, type TurnRunner } from '@flowbench/engine-node';
-import { serverFacts } from '@flowbench/agent-acp';
+import { serverFacts, ToolChecks, type CheckServer } from '@flowbench/agent-acp';
 import { afterEach, expect } from 'vitest';
 import { Machine, SetupStore, startEngine, type CallSecrets, type EngineConfig, type MachineOptions, type RunningEngine } from '../src/index.js';
 
@@ -90,6 +91,12 @@ afterEach(() => {
   expect(got).toEqual([]);
 });
 
+/** What the engine logged as information (`info`), in order; a test takes the lines it reads. */
+export const infos: string[] = [];
+afterEach(() => {
+  infos.splice(0);
+});
+
 /** Writes across every runner of a test file, so no two turns write the same content. */
 let written = 0;
 
@@ -139,6 +146,7 @@ export function config(dataDir: string, repos: Record<string, string>, extra: Pa
     agent: { command: 'my-agent', args: [], env: {} },
     agents: {},
     servers: {},
+    memoryFloorMb: 1024,
     ...extra,
   };
 }
@@ -146,22 +154,56 @@ export function config(dataDir: string, repos: Record<string, string>, extra: Pa
 /** A probe that finds every agent started, signed in and taking every transport. */
 export const readyProbe: MachineOptions['probe'] = (harness, cmd) => Promise.resolve({ harness, command: cmd.command, found: true, started: true, transports: { http: true, sse: true }, authMethods: [], signIn: 'signed-in', signInBy: 'agent' });
 
-/** A machine for tests: an in-memory store, the probe given (every agent ready by default), programs found unless named missing. */
-export function testMachine(cfg: EngineConfig, o: { env?: Record<string, string>; probe?: MachineOptions['probe']; missing?: readonly string[] } = {}): Machine {
+/** Tool-server checks for tests: every server reachable with one tool, unless `check` says otherwise; the clock is the test's. */
+export function testTools(check: CheckServer = () => Promise.resolve({ state: 'reachable', tools: 1 }), now: () => number = () => 0): ToolChecks {
+  return new ToolChecks({ check, now, cwd: '/tmp', env: {} });
+}
+
+/** A machine for tests: an in-memory store, the probe given (every agent ready by default), programs found unless named missing; a big one with plenty of memory free unless `size` and `available` say otherwise (ADR-0061). */
+export function testMachine(cfg: EngineConfig, o: { env?: Record<string, string>; probe?: MachineOptions['probe']; missing?: readonly string[]; tools?: ToolChecks; signInFetch?: SignInFetch; size?: MachineOptions['size']; available?: MachineOptions['available'] } = {}): Machine {
   return new Machine({
     agent: cfg.agent,
     agents: cfg.agents,
     env: o.env ?? {},
     store: new SetupStore(':memory:', false),
     servers: serverFacts(cfg.servers),
+    defs: cfg.servers,
+    tools: o.tools ?? testTools(),
     probe: o.probe ?? readyProbe,
     programFound: (command) => Promise.resolve(!(o.missing ?? []).includes(command)),
     cwd: join(cfg.dataDir, 'readiness'),
     now: () => '2026-12-06T10:00:00.000Z',
+    size: o.size ?? (() => ({ cores: 64, memoryMb: 256 * 1024 })),
+    available: o.available ?? (() => 128 * 1024),
+    memoryFloorMb: cfg.memoryFloorMb,
+    // ADR-0057: a sign-in reaches no real provider from a test
+    fetchFn: o.signInFetch ?? (() => Promise.reject(new Error('no network in tests'))),
   });
 }
 
-export async function engine(o: { env?: Record<string, string>; runner?: TurnRunner; dataDir?: string; clone?: { dir: string; base: string }; cfg?: Partial<EngineConfig>; ready?: Probe; clock?: TestClock; probe?: MachineOptions['probe']; missing?: readonly string[]; build?: string } = {}): Promise<TestEngine> {
+export type SignInFetch = (url: string | URL, init?: RequestInit) => Promise<Response>;
+
+/**
+ * A provider for a remote server's sign-in (ADR-0057), answered in memory: its authorization server
+ * sits at the server's own origin (no resource metadata), lets a client register, and gives
+ * `access-1` for the code `good-code`.
+ */
+export function oauthProvider(origin = 'https://mcp.tracker.example'): SignInFetch {
+  const json = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  return (input, init) => {
+    const u = new URL(String(input));
+    if (u.origin !== origin) return Promise.resolve(new Response('not here', { status: 404 }));
+    if (u.pathname.startsWith('/.well-known/oauth-authorization-server'))
+      return Promise.resolve(json({ issuer: origin, authorization_endpoint: `${origin}/authorize`, token_endpoint: `${origin}/token`, registration_endpoint: `${origin}/register`, response_types_supported: ['code'], code_challenge_methods_supported: ['S256'] }));
+    const sent = init?.body;
+    const body = sent instanceof URLSearchParams ? sent.toString() : typeof sent === 'string' ? sent : '';
+    if (u.pathname === '/register') return Promise.resolve(json({ ...(JSON.parse(body) as object), client_id: 'client-1', token_endpoint_auth_method: 'none' }, 201));
+    if (u.pathname === '/token') return Promise.resolve(new URLSearchParams(body).get('code') === 'good-code' ? json({ access_token: 'access-1', token_type: 'Bearer', expires_in: 3600 }) : json({ error: 'invalid_grant' }, 400));
+    return Promise.resolve(new Response('not here', { status: 404 }));
+  };
+}
+
+export async function engine(o: { env?: Record<string, string>; runner?: TurnRunner; dataDir?: string; clone?: { dir: string; base: string }; cfg?: Partial<EngineConfig>; ready?: Probe; clock?: TestClock; probe?: MachineOptions['probe']; missing?: readonly string[]; tools?: ToolChecks; build?: Build; pending?: () => string | undefined; signInFetch?: SignInFetch; size?: MachineOptions['size']; available?: MachineOptions['available'] } = {}): Promise<TestEngine> {
   const c = o.clone ?? clone();
   const cfg = config(o.dataDir ?? tmp('fb-data-'), { demo: c.dir }, o.cfg);
   const clock = o.clock ?? new TestClock();
@@ -173,7 +215,7 @@ export async function engine(o: { env?: Record<string, string>; runner?: TurnRun
       return o.runner ?? writingRunner();
     },
     runnerReady: () => Promise.resolve(o.ready ?? { name: 'runner', ok: true }),
-    machine: testMachine(cfg, { ...(o.env ? { env: o.env } : {}), ...(o.probe ? { probe: o.probe } : {}), ...(o.missing ? { missing: o.missing } : {}) }),
+    machine: testMachine(cfg, { ...(o.env ? { env: o.env } : {}), ...(o.probe ? { probe: o.probe } : {}), ...(o.missing ? { missing: o.missing } : {}), ...(o.tools ? { tools: o.tools } : {}), ...(o.signInFetch ? { signInFetch: o.signInFetch } : {}), ...(o.size ? { size: o.size } : {}), ...(o.available ? { available: o.available } : {}) }),
     token: TOKEN,
     tools: { platform: process.platform, bash: cfg.bash, python: null },
     clock,
@@ -186,7 +228,9 @@ export async function engine(o: { env?: Record<string, string>; runner?: TurnRun
     },
     posix: process.platform !== 'win32',
     report: (what, error) => reported.push({ what, error }),
-    ...(o.build !== undefined ? { build: o.build } : {}),
+    info: (what) => infos.push(what),
+    ...(o.build !== undefined ? { build: () => o.build ?? {} } : {}),
+    ...(o.pending !== undefined ? { pending: o.pending } : {}),
   });
   const headers = { authorization: `Bearer ${TOKEN}`, 'flowbench-contract': ENGINE_API_CONTRACT, 'content-type': 'application/json' };
   const call = async (path: string, init: RequestInit): Promise<{ status: number; body: unknown }> => {
@@ -222,3 +266,16 @@ export async function settled(e: RunningEngine, runId: string): Promise<void> {
 
 /** Where a run started now has its own folder (ADR-0049, layout 3): an opaque name, never `runs/<run>`. */
 export const placeOf = (dataDir: string, runId: string): string => runFolder(dataDir, runId, RUN_LAYOUT);
+
+/**
+ * Workers that never answer until they are told to stop, then let go at once, as a worker must
+ * (FLOW-135): every write in a test that uses them is one the test made, and a host's close waits for them.
+ */
+export const untilStopped = (): Workers => ({
+  perform: (_e, ctx) =>
+    new Promise<never>((_, stop) => {
+      ctx.signal.addEventListener('abort', () => {
+        stop(new Error('Stopped.'));
+      });
+    }),
+});

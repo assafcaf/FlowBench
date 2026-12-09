@@ -14,7 +14,7 @@ Review S45: nothing says who a command comes from. The engine records `by` on an
 - The engine trusts the actor in the request; only the Gateway sets it.
 - The Gateway (next PR) signs people in with access tokens it keeps only as SHA-256 hashes, gives sessions, fills `by` with the signed-in person, scopes idempotency keys per person, and lets a person act only on runs they started (GW1–GW7 in `docs/engine-service-spec.md`).
 
-*Amended by ADR-0057:* Fleet answers two clients, the Gateway and the engine, each with its own token; the engine itself still answers only the Gateway.
+*Amended by ADR-0064:* Fleet answers two clients, the Gateway and the engine, each with its own token; the engine itself still answers only the Gateway.
 
 ## Consequences
 

@@ -1,5 +1,5 @@
 /**
- * The `node-link/2` handshake, the node's side (FLOW-5, ADR-0058): a state machine with no
+ * The `node-link/2` handshake, the node's side (FLOW-5, ADR-0065): a state machine with no
  * transport. `openLink` gives the hello with a fresh nonce; each message from Fleet goes through
  * `nodeStep`, which says what to send back and whether to close.
  *

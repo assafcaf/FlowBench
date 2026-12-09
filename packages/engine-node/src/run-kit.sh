@@ -1,15 +1,19 @@
 #!/usr/bin/env bash
 # The run kit: what a dressed harness's `.flowbench/bin/fb.sh` hands its calls to in a run of the
-# FlowBench engine (ADR-0035). The engine puts this file in its run checkout at
-# `.work/engine/fb.sh`, and gives every script and agent of the run FLOWBENCH_ROOT (that checkout)
-# and FLOWBENCH_RUN (the run id). The entry point passes FLOWBENCH_HARNESS (the caller's
-# `.flowbench` folder).
+# FlowBench engine (ADR-0035). The engine puts this file at `.work/engine/fb.sh` of its run
+# checkout and of every worktree the run works in, with `run.env` beside it (`run=<id>`, `root=<run checkout>`). It finds
+# its run by where it sits, never by the environment: no engine variable reaches a process the
+# workflow defines (QA P15-5). The entry point passes FLOWBENCH_HARNESS (the caller's `.flowbench`
+# folder) to this call only.
 #
 # The engine runs the workflow itself, so this kit answers only what a step's own code may ask of
 # its run (docs/fb-sh-contract.md, "In an engine run"):
 #
 #   config <name>          the repository's value from .flowbench/config.env
-#   default-branch         the repository's default branch
+#   default-branch         the repository's default branch: where the work will land
+#   base                   the commit this run started from: where this run's work starts
+#   base --branch          the branch the run started from; empty when it started from a commit
+#                          (a past run's work, or a continued run: it starts from the old run's last commit)
 #   path <run> <relpath>   where a run file is: <checkout>/.work/runs/<run>/<relpath>
 #   put <run> <relpath>    write stdin to that run file → PUT <relpath>
 #
@@ -21,13 +25,8 @@ die() { printf 'fb.sh: %s\n' "$*" >&2; exit 2; }
 
 slashes() { case "$1" in *\\*) printf '%s' "$1" | tr '\\' '/' ;; *) printf '%s' "$1" ;; esac; }
 
-[ -n "${FLOWBENCH_ROOT:-}" ] || die "FLOWBENCH_ROOT is not set: the FlowBench engine sets it for every step of a run."
-[ -n "${FLOWBENCH_RUN:-}" ] || die "FLOWBENCH_RUN is not set: the FlowBench engine sets it for every step of a run."
-ROOT="$(slashes "$FLOWBENCH_ROOT")"
-RUN="$FLOWBENCH_RUN"
-HARNESS="$(slashes "${FLOWBENCH_HARNESS:-$ROOT/.flowbench}")"
-unset FLOWBENCH_HARNESS # for this call only: what a step starts finds its own harness
-RUNS="$ROOT/.work/runs"
+SELF="$(slashes "${BASH_SOURCE[0]:-$0}")"
+HERE="$(cd "$(dirname "$SELF")" && pwd)" || die "cannot find the folder this file is in ($SELF)."
 
 # env_value <file> <name>: the last `name=value` line (quotes taken off); fails when there is none.
 env_value() {
@@ -42,6 +41,17 @@ env_value() {
       print v
     }' "$1"
 }
+
+# what the engine wrote beside this file: the run, and its run checkout (the one place `path`
+# answers from, so a path a step keeps stays good after its worktree is gone)
+RUN="$(env_value "$HERE/run.env" run)" || die "$HERE/run.env names no run: the FlowBench engine writes it beside this file."
+[ -n "$RUN" ] || die "$HERE/run.env names no run: the FlowBench engine writes it beside this file."
+ROOT="$(env_value "$HERE/run.env" root)" || die "$HERE/run.env names no run checkout (root): the FlowBench engine writes it beside this file."
+[ -n "$ROOT" ] || die "$HERE/run.env names no run checkout (root): the FlowBench engine writes it beside this file."
+ROOT="$(slashes "$ROOT")"
+HARNESS="$(slashes "${FLOWBENCH_HARNESS:-$ROOT/.flowbench}")"
+unset FLOWBENCH_HARNESS # for this call only: what a step starts finds its own harness
+RUNS="$ROOT/.work/runs"
 
 # run_rel <run> <relpath>: the path inside this run's files; dies on another run or an unsafe path.
 run_rel() {
@@ -77,6 +87,21 @@ cmd_default_branch() {
   exit 1
 }
 
+# The run's start, as the engine wrote it into the run's own run.env (ADR-0059): base_commit= is the
+# commit the run started from, base_branch= the branch whose head it was (empty: it started from a
+# commit, such as a past run's work). Missing is an error that says so, never a guess.
+cmd_base() {
+  local f="$RUNS/$RUN/run.env" v
+  case "$#:${1:-}" in
+    0:) v="$(env_value "$f" base_commit)" || die "$f names no base_commit: the FlowBench engine writes it when the run starts."
+        [ -n "$v" ] || die "$f names no base_commit: the FlowBench engine writes it when the run starts."
+        printf '%s\n' "$v" ;;
+    1:--branch) v="$(env_value "$f" base_branch)" || die "$f names no base_branch: the FlowBench engine writes it when the run starts."
+        printf '%s\n' "$v" ;;
+    *) die "usage: fb.sh base [--branch]" ;;
+  esac
+}
+
 cmd_path() {
   [ $# -eq 2 ] || die "usage: fb.sh path <run> <relpath>"
   local rel
@@ -95,13 +120,14 @@ cmd_put() {
   fi
 }
 
-[ $# -ge 1 ] || die "usage: fb.sh config|default-branch|path|put …"
+[ $# -ge 1 ] || die "usage: fb.sh config|default-branch|base|path|put …"
 c="$1"
 shift
 case "$c" in
   config) cmd_config "$@" ;;
   default-branch) cmd_default_branch "$@" ;;
+  base) cmd_base "$@" ;;
   path) cmd_path "$@" ;;
   put) cmd_put "$@" ;;
-  *) die "\"$c\" is not something a step asks of its run: in a FlowBench engine run the engine itself starts steps, records answers, keeps loops and commits. A step may ask: config, default-branch, path, put." ;;
+  *) die "\"$c\" is not something a step asks of its run: in a FlowBench engine run the engine itself starts steps, records answers, keeps loops and commits. A step may ask: config, default-branch, base, path, put." ;;
 esac

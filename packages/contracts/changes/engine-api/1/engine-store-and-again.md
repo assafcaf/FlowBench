@@ -1,0 +1,1 @@
+The engine store names itself (`EngineStore` {id, createdAt}: on /readyz, in a command answer's `store` and on `GET /v1/runs/<id>`); `GET /v1/runs/<id>` answers one run, or refuses with reason `no-such-run` and the store in `details.store` (QA P6-4); a plan's agent brief may carry `again` (QA P9).

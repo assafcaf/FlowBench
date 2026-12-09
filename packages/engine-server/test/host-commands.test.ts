@@ -3,7 +3,7 @@ import type { Workers } from '@flowbench/engine';
 import { SqliteLogStore } from '@flowbench/engine-node';
 import { describe, expect, it } from 'vitest';
 import { RunHost, type HostOptions } from '../src/index.js';
-import { TestClock, command, startBody, tmp } from './support.js';
+import { TestClock, command, startBody, tmp, untilStopped } from './support.js';
 import { join } from 'node:path';
 
 const BASE = 'a'.repeat(40);
@@ -21,12 +21,12 @@ function host(o: Opts): RunHost {
   return new RunHost({
     folderOf: (runId) => `/data/places/${runId}`,
     store: o.store,
-    workers: () => o.workers ?? { perform: () => new Promise<never>(() => undefined) },
+    workers: () => o.workers ?? untilStopped(),
     clear: o.clear ?? (() => Promise.resolve({ files: false, branches: [] })),
     clock: o.clock ?? new TestClock(),
     leaseMs: 30_000,
     report: (what) => o.reports?.push(what),
-    admit: () => Promise.resolve(o.admit === false ? { ok: false, error: { code: 'refused', message: 'no clone', retryable: false } } : { ok: true, value: undefined }),
+    admit: () => Promise.resolve(o.admit === false ? { ok: false, error: { code: 'refused', message: 'no clone', retryable: false } } : { ok: true, value: {} }),
   });
 }
 
@@ -46,6 +46,8 @@ describe('commands as the host proves and does them (ES5, ES8)', () => {
       [command('message', 'r1', { inst: 'x' }), ''],
       [command('stop', 'r1', 7), ''],
       [command('resume', 'r1', 7), ''],
+      [command('control', 'r1', {}), 'the request: a control command sets one change or undoes one, never both or neither.'],
+      [command('control', 'r1', { change: { what: 'cap', at: 0 } }), ''],
     ];
     for (const [req, words] of bad) {
       const r = await h.command(req);
@@ -65,6 +67,9 @@ describe('commands as the host proves and does them (ES5, ES8)', () => {
     expect(await h.command(command('resume', 'r1', {}))).toMatchObject({ ok: false, error: { code: 'conflict', message: 'The run is not stopped.' } });
     expect(await h.command(command('stop', 'r1', {}))).toMatchObject({ ok: true });
     expect(await h.command(command('resume', 'r1', {}))).toMatchObject({ ok: true });
+    // ADR-0060: a control is the run's to prove; one it cannot take comes back with its reason
+    expect(await h.command(command('control', 'r1', { change: { what: 'pause', paused: true } }))).toMatchObject({ ok: true });
+    expect(await h.command(command('control', 'r1', { change: { what: 'cap', at: 2 } }))).toMatchObject({ ok: false, error: { code: 'invalid', message: expect.stringContaining('no fan-out step') as unknown } });
     await h.close();
   });
 
@@ -108,6 +113,19 @@ describe('commands as the host proves and does them (ES5, ES8)', () => {
     const last = (await store.page('r1', 0, 1000)).length;
     await store.acquire('r1', 0, 1e12);
     await store.append('r1', [{ seq: last + 1, at: '2026-12-02T10:00:00.000Z', type: 'Halted', inst: 'main:write', why: 'No brief' } as unknown as EngineEvent]);
+    const h2 = host({ store, clock: new TestClock() });
+    expect((await h2.list('', 10)).runs.map((r) => [r.runId, r.status])).toEqual([['r1', 'halted']]);
+    await h2.close();
+  });
+
+  it("a run whose last event is the run's own halt (ADR-0051 amendment 2) reads halted from the log alone", async () => {
+    const store = mem();
+    const h = host({ store });
+    await h.command(command('start', 'r1', startBody(BASE)));
+    await h.close();
+    const last = (await store.page('r1', 0, 1000)).length;
+    await store.acquire('r1', 0, 1e12);
+    await store.append('r1', [{ seq: last + 1, at: '2026-12-02T10:00:00.000Z', type: 'RunHalted', effect: 'fx9', kind: 'worker', why: 'The end could not read the checkout.' } as unknown as EngineEvent]);
     const h2 = host({ store, clock: new TestClock() });
     expect((await h2.list('', 10)).runs.map((r) => [r.runId, r.status])).toEqual([['r1', 'halted']]);
     await h2.close();
@@ -176,10 +194,13 @@ describe('commands as the host proves and does them (ES5, ES8)', () => {
       store,
       reports,
       workers: {
-        perform: () =>
-          new Promise<EffectResult>((r) => {
+        perform: (_e, ctx) =>
+          new Promise<EffectResult>((r, stop) => {
             answer = r;
             asked();
+            ctx.signal.addEventListener('abort', () => {
+              stop(new Error('Stopped.'));
+            });
           }),
       },
     });

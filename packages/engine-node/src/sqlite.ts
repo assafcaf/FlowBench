@@ -8,10 +8,11 @@
  * they own a run can never write the same place twice or leave a gap: the second append fails,
  * and that engine lets go of the run (W14).
  */
+import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import Database from 'better-sqlite3';
-import type { EngineEvent } from '@flowbench/contracts';
+import type { EngineEvent, EngineStore } from '@flowbench/contracts';
 import type { LogStore } from '@flowbench/engine';
 import { z } from 'zod';
 import { settle } from './fail.js';
@@ -51,14 +52,21 @@ const RunRow = z.object({ run: z.string() });
 const TypeRow = z.object({ type: z.string().min(1) });
 const LeaseRow = z.object({ run: z.string().min(1), owner: z.string().min(1), until: z.number().int(), fence: z.number().int().positive() });
 
-const HeadRow = z.object({ run: z.string().min(1), first: z.string(), lastType: z.string().min(1), seq: z.number().int().positive(), imported: z.number().int().nullable() });
+const HeadRow = z.object({ run: z.string().min(1), first: z.string(), lastType: z.string().min(1), final: z.string().min(1).nullable(), seq: z.number().int().positive(), imported: z.number().int().nullable() });
 const ImportRow = z.object({ complete: z.number().int() });
+const MetaRow = z.object({ k: z.string(), v: z.string() });
+const AtRow = z.object({ at: z.string() });
 
 /** A run as a list shows it, from the store alone. */
 export interface RunHead {
   run: string;
   first: unknown;
   lastType: string;
+  /**
+   * The line that finished the run (RunEnded or RunFaulted), wherever it is: a person's commit of an
+   * ended run's work (WorkCommitted) may come after it, and the run stays finished (QA P11-1).
+   */
+  final?: string;
   seq: number;
   /** An imported run (ES27, `import/0`): a record, never run. */
   imported: boolean;
@@ -74,6 +82,8 @@ export interface SqliteLogStoreOptions {
    * Without it there is no fencing: only for a store one process uses alone (tests, tools).
    */
   owner?: string;
+  /** The clock the store's identity is dated by when it is made (engine-api 1.17); the machine's by default. */
+  now?: () => Date;
 }
 
 function proven<T>(schema: z.ZodType<T>, row: unknown, what: string): T {
@@ -102,6 +112,8 @@ export class SqliteLogStore implements LogStore {
 
   private readonly owner: string | undefined;
   private readonly leaseOf: Database.Statement;
+  /** Which store this is (engine-api 1.17): made once, kept in `meta`. */
+  readonly identity: EngineStore;
 
   /** `path`: the engine's database file, or `:memory:` (tests). */
   constructor(path: string, o: SqliteLogStoreOptions = {}) {
@@ -112,7 +124,8 @@ export class SqliteLogStore implements LogStore {
     try {
       this.db.pragma('journal_mode = WAL');
       this.db.pragma('synchronous = FULL');
-      this.db.exec(`
+      // one transaction: one sync to disk, not one per statement (each would wait on the disk, slow on Windows)
+      this.db.transaction(() => this.db.exec(`
         CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
         INSERT OR IGNORE INTO meta (k, v) VALUES ('schema', '${SCHEMA_VERSION}');
         CREATE TABLE IF NOT EXISTS events (
@@ -123,7 +136,7 @@ export class SqliteLogStore implements LogStore {
           body TEXT    NOT NULL,
           PRIMARY KEY (run, seq)
         ) WITHOUT ROWID;
-      `);
+      `))();
       this.db.transaction(() => {
         const { v } = proven(SchemaRow, this.db.prepare(`SELECT v FROM meta WHERE k = 'schema'`).get(), 'its schema version');
         if (v !== '1' && v !== '2' && v !== SCHEMA_VERSION) return;
@@ -145,6 +158,7 @@ export class SqliteLogStore implements LogStore {
       }).immediate();
       const { v } = proven(SchemaRow, this.db.prepare(`SELECT v FROM meta WHERE k = 'schema'`).get(), 'its schema version');
       if (v !== SCHEMA_VERSION) throw new StoreError(`The engine database ${path} has schema ${v}; this engine reads schema ${SCHEMA_VERSION}.`);
+      this.identity = this.named(o.now ?? (() => new Date()));
     } catch (e) {
       this.db.close();
       throw e;
@@ -167,6 +181,45 @@ export class SqliteLogStore implements LogStore {
     this.appendAll = (runId, events) => {
       tx.immediate(runId, events);
     };
+  }
+
+  /**
+   * The store's identity, made once (engine-api 1.17). Two rows of `meta`, added like any data
+   * (ADR-0012), so the schema stays. A store that already holds lines it wrote itself (not imported)
+   * is dated by its earliest such line: it existed then, perhaps earlier, never later, so the date is
+   * never before the store was made. A store with none is dated now.
+   */
+  private named(now: () => Date): EngineStore {
+    return this.db.transaction((): EngineStore => {
+      const rows = this.db.prepare(`SELECT k, v FROM meta WHERE k IN ('store', 'created')`).all().map((r) => proven(MetaRow, r, 'its identity'));
+      const id = rows.find((r) => r.k === 'store')?.v;
+      const created = rows.find((r) => r.k === 'created')?.v;
+      if (id !== undefined && created !== undefined) return { id, createdAt: created };
+      // a run's earliest line is its first; times may carry an offset, so they are compared as times, not as text
+      const firsts = this.db.prepare('SELECT at FROM events WHERE seq = 1 AND run NOT IN (SELECT run FROM imports)').all().map((r) => Date.parse(proven(AtRow, r, 'the time of a first line').at));
+      if (firsts.some((t) => Number.isNaN(t))) throw new StoreError('The engine database holds a first line whose time is not a time.');
+      const made = { id: randomUUID(), createdAt: new Date(firsts.reduce((a, t) => Math.min(a, t), now().getTime())).toISOString() };
+      this.db.prepare(`INSERT OR REPLACE INTO meta (k, v) VALUES ('store', ?), ('created', ?)`).run(made.id, made.createdAt);
+      return made;
+    }).immediate();
+  }
+
+  /** Whether the store holds any line of the run, or any part of an import of it (a run imported part by part, not yet whole). */
+  traces(runId: string): Promise<boolean> {
+    return settle(() => this.db.prepare('SELECT 1 FROM events WHERE run = ? UNION ALL SELECT 1 FROM imports WHERE run = ? LIMIT 1').get(runId, runId) !== undefined);
+  }
+
+  /**
+   * (P17-1) Every run's first line (its `RunStarted`), oldest first, as stored: parsed JSON, not yet
+   * proven. Imported runs are left out: they never ran here.
+   */
+  starts(): Promise<unknown[]> {
+    return settle(() =>
+      this.db
+        .prepare("SELECT body FROM events WHERE seq = 1 AND type = 'RunStarted' AND run NOT IN (SELECT run FROM imports) ORDER BY at, run")
+        .all()
+        .map((row): unknown => JSON.parse(proven(BodyRow, row, 'a run\'s first line').body)),
+    );
   }
 
   /** The run's lines as stored. Each is parsed JSON, not yet proven: the engine proves it. */
@@ -223,14 +276,14 @@ export class SqliteLogStore implements LogStore {
     return settle(() =>
       this.db
         .prepare(
-          `SELECT f.run AS run, f.body AS first, l.type AS lastType, l.seq AS seq, (SELECT 1 FROM imports i WHERE i.run = f.run) AS imported
+          `SELECT f.run AS run, f.body AS first, l.type AS lastType, (SELECT x.type FROM events x WHERE x.run = f.run AND x.type IN ('RunEnded', 'RunFaulted') ORDER BY x.seq LIMIT 1) AS final, l.seq AS seq, (SELECT 1 FROM imports i WHERE i.run = f.run) AS imported
              FROM events f JOIN events l ON l.run = f.run AND l.seq = (SELECT MAX(seq) FROM events WHERE run = f.run)
             WHERE f.seq = 1 AND f.run > ? AND f.run NOT IN (SELECT run FROM imports WHERE complete = 0) ORDER BY f.run LIMIT ?`,
         )
         .all(after, limit)
         .map((row) => {
           const h = proven(HeadRow, row, 'a run head');
-          return { run: h.run, first: JSON.parse(h.first) as unknown, lastType: h.lastType, seq: h.seq, imported: h.imported !== null };
+          return { run: h.run, first: JSON.parse(h.first) as unknown, lastType: h.lastType, ...(h.final !== null ? { final: h.final } : {}), seq: h.seq, imported: h.imported !== null };
         }),
     );
   }
@@ -242,14 +295,14 @@ export class SqliteLogStore implements LogStore {
         ? []
         : this.db
             .prepare(
-              `SELECT f.run AS run, f.body AS first, l.type AS lastType, l.seq AS seq, (SELECT 1 FROM imports i WHERE i.run = f.run) AS imported
+              `SELECT f.run AS run, f.body AS first, l.type AS lastType, (SELECT x.type FROM events x WHERE x.run = f.run AND x.type IN ('RunEnded', 'RunFaulted') ORDER BY x.seq LIMIT 1) AS final, l.seq AS seq, (SELECT 1 FROM imports i WHERE i.run = f.run) AS imported
                  FROM events f JOIN events l ON l.run = f.run AND l.seq = (SELECT MAX(seq) FROM events WHERE run = f.run)
                 WHERE f.seq = 1 AND f.run IN (${runIds.map(() => '?').join(', ')}) AND f.run NOT IN (SELECT run FROM imports WHERE complete = 0) ORDER BY f.run`,
             )
             .all(...runIds)
             .map((row) => {
               const h = proven(HeadRow, row, 'a run head');
-              return { run: h.run, first: JSON.parse(h.first) as unknown, lastType: h.lastType, seq: h.seq, imported: h.imported !== null };
+              return { run: h.run, first: JSON.parse(h.first) as unknown, lastType: h.lastType, ...(h.final !== null ? { final: h.final } : {}), seq: h.seq, imported: h.imported !== null };
             }),
     );
   }
@@ -258,7 +311,7 @@ export class SqliteLogStore implements LogStore {
   unfinished(): Promise<string[]> {
     return settle(() =>
       this.db
-        .prepare(`SELECT e.run AS run FROM events e WHERE e.seq = (SELECT MAX(seq) FROM events WHERE run = e.run) AND e.type NOT IN (${FINAL.map(() => '?').join(', ')}) AND e.run NOT IN (SELECT run FROM imports) ORDER BY e.run`)
+        .prepare(`SELECT e.run AS run FROM events e WHERE e.seq = 1 AND NOT EXISTS (SELECT 1 FROM events x WHERE x.run = e.run AND x.type IN (${FINAL.map(() => '?').join(', ')})) AND e.run NOT IN (SELECT run FROM imports) ORDER BY e.run`)
         .all(...FINAL)
         .map((r) => proven(RunRow, r, 'a run id').run),
     );
@@ -302,9 +355,11 @@ export class SqliteLogStore implements LogStore {
         .transaction((): { removed: number } | { open: string } => {
           const row: unknown = this.db.prepare('SELECT type FROM events WHERE run = ? ORDER BY seq DESC LIMIT 1').get(runId);
           const imported = this.db.prepare('SELECT 1 FROM imports WHERE run = ?').get(runId) !== undefined;
-          if (row !== undefined && !imported) {
+          // finished: a RunEnded or RunFaulted anywhere in its log (a person's commit may follow the end)
+          const finished = this.db.prepare(`SELECT 1 FROM events WHERE run = ? AND type IN (${FINAL.map(() => '?').join(', ')}) LIMIT 1`).get(runId, ...FINAL) !== undefined;
+          if (row !== undefined && !imported && !finished) {
             const { type } = proven(TypeRow, row, `the last line of run ${runId}`);
-            if (!(FINAL as readonly string[]).includes(type)) return { open: type };
+            return { open: type };
           }
           const removed = this.db.prepare('DELETE FROM events WHERE run = ?').run(runId).changes;
           this.db.prepare('DELETE FROM leases WHERE run = ?').run(runId);

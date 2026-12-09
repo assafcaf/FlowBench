@@ -84,9 +84,9 @@ harness's own system prompt, never a message of ours:
 
 | Agent | How it becomes the workflow's agent | Its harness files |
 | --- | --- | --- |
-| Claude Code | `_meta.claudeCode.options.agent`: `.claude/agents/<agent>.md` | the `claude` target |
-| Codex | `codex-acp -c developer_instructions=<the agent's role>`, its folder trusted (`.codex/` rules and hooks load), `FLOWBENCH_AGENT` | the `codex` target (`.flowbench/agents/<agent>.md`) |
-| Pi | pi-acp starts `pi -a --append-system-prompt <role file> --tools <its tools>` (`PI_ACP_PI_COMMAND`), `FLOWBENCH_AGENT` | the `pi` target (`.flowbench/agents/<agent>.md`, `.pi/extensions/flowbench-guard.ts`) |
+| Claude Code | `_meta.claudeCode.options.agent`: `.claude/agents/<agent>.md`; its hooks are in `.claude/settings.json` as calls of `.flowbench/bin/claude-hook.mjs` (node), each run for the agent's calls and its subagents' (the hook input's `agent_type`; for a subagent, the session's agent as the runner's SessionStart hook recorded it). Frontmatter hooks of a project agent wait for a trust dialog no run accepts | the `claude` target |
+| Codex | `codex-acp -c developer_instructions=<the agent's role>`, its folder trusted (`.codex/` rules load; Codex runs no hooks in a run, so an agent with hooks does not compile for it, T10) | the `codex` target (`.flowbench/agents/<agent>.md`) |
+| Pi | pi-acp starts the harness's launcher for the agent (`PI_ACP_PI_COMMAND={cwd}/.pi/flowbench-agents/{agent}`): `pi -a --append-system-prompt <role file> --flowbench-agent=<agent>`; the guard gives the agent its tools and hooks by that flag | the `pi` target (`.flowbench/agents/<agent>.md`, `.pi/extensions/flowbench-guard.ts`, `.pi/flowbench-agents/<agent>`) |
 
 A run whose workflow does not target the chosen agent is refused at launch; a step on a repo with no
 role file for it halts with a plain message. Codex and Pi start through node (their npm entry), never
@@ -149,8 +149,13 @@ tokens to an agent's calls, for any ACP harness. What reaches an agent:
   item of a fanned-out step (`Item <n>: <line>`), repository values filled in. A repository
   setting its definition names (agent system text, rules, skills) is `{param:<name>}` in that file,
   and the worker puts the run's value there before the turn, kept out of the run's commits
-  (`fills`, ADR-0041); nothing is added to the brief, and no file tells an agent to run `fb.sh`. A loop's feedback
-  (a reviewer's words, a check's report) and a Retry note follow it as written.
+  (`fills`, ADR-0041); nothing is added to the brief, and no file tells an agent to run `fb.sh`. A try a loop sent
+  back also gets the brief's `again` for that loop (engine/1.11, QA P9). The compiler writes it from the plan:
+  "This is try {attempt}: <step> sent this step back", what the loop's edge carries by its path for the try that
+  sent it (`{back}`), and "Your outputs so far", each with the try of this run that last wrote it (`{wrote:<i>}`).
+  The engine fills those two numbers and leaves out a line whose output no try of this run wrote. A gate's words,
+  a check's output when it writes no report, and a Retry note follow as written. A check's report is named by
+  its path and never pasted.
 - **The person's words, as typed**: an answer, a message while it works, a Retry note.
 - **A failed output check's own output**, as is, at most twice (`CHECK_TRIES`).
 
@@ -162,7 +167,7 @@ How a turn ended comes from the harness and the step's files:
 | --- | --- |
 | `end_turn`, every output written since the try began, every check passes | Done (a worktree's leftovers committed, the branch read from git) |
 | `end_turn`, an output missing, the last message asks something | The message on the agent's card; the answer into its session |
-| `end_turn`, an output missing, no question | "It ended without writing …" on its card; the person replies, retries or stops |
+| `end_turn`, an output missing, no question | A halt that states the turn's facts from the log, and only those: "<agent> ended its turn after 4 s with no tool calls and without writing write-out.md. Its reply: “…”" (a longer reply goes under the line). No cause is guessed and no harness is named (QA P12-1). The person retries, continues or stops |
 | `end_turn`, a check fails | Its output back to the agent, twice at most, then a halt |
 | `refusal`, `max_tokens`, `max_turn_requests`, an error | A halt with the reason |
 

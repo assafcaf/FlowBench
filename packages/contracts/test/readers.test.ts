@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { AssistantEvent, CommandRequest, EngineAgent, EventPage, ServiceErrorSchema, isSkipped, readAnswer, readCommand, readEngineEvent, readEvent, tolerant } from '../src/index.js';
+import { AssistantEvent, CommandRequest, EngineAgent, EngineEventBody, EventPage, ResumeHalt, ServiceErrorSchema, checkEvent, isSkipped, mustUnderstand, readAnswer, readCommand, readEngineEvent, readEvent, tolerant } from '../src/index.js';
 
 describe('readers (ADR-0055): commands strict, answers tolerant, from one schema', () => {
   const Inner = z.strictObject({ b: z.number().int(), d: z.string().default('x') });
@@ -76,6 +76,34 @@ describe('readEvent: an open union skips a type a newer minor added', () => {
     expect(readEngineEvent({ seq: 5, at }).ok).toBe(false);
     expect(readEngineEvent({ seq: 5, at, type: 'Stopped', key: 7 }).ok).toBe(false);
     expect(readEngineEvent(null).ok).toBe(false);
+  });
+
+  it("the run's own halt and its way on (ADR-0051 amendment 2) are read; a reader from before them skips both", () => {
+    const halted = { type: 'RunHalted', effect: 'fx9', why: 'The end could not read the checkout.', kind: 'worker', offBranch: { expected: 'flowbench/run', on: 'x' } };
+    const resumed = { type: 'RunHaltResumed', halt: 'halt10', action: 'rebranch', by: 'dana', key: 'k1' };
+    expect(checkEvent({ ...halted, seq: 10, at })).toEqual({ ok: true, value: { ...halted, seq: 10, at } });
+    expect(checkEvent({ ...resumed, seq: 11, at })).toEqual({ ok: true, value: { ...resumed, seq: 11, at } });
+    // strict in the engine's own reading: the halt names its effect and its kind
+    expect(checkEvent({ type: 'RunHalted', why: 'x', kind: 'worker', seq: 10, at }).ok).toBe(false);
+    expect(checkEvent({ type: 'RunHaltResumed', halt: 'halt10', action: 'abandon', seq: 11, at }).ok).toBe(false);
+    // a reader from before them: the union of the types it knew, open as the engine's is
+    const older = z.discriminatedUnion('type', [z.strictObject({ type: z.literal('Halted'), inst: z.string() }), z.strictObject({ type: z.literal('HaltResumed'), halt: z.string() })]).meta({ open: true });
+    expect(EngineEventBody.options.some((o) => o.shape.type.value === 'RunHalted')).toBe(true);
+    expect(readEvent(older, halted)).toEqual({ ok: true, value: { unknownType: 'RunHalted' } });
+    expect(readEvent(older, resumed)).toEqual({ ok: true, value: { unknownType: 'RunHaltResumed' } });
+  });
+
+  it('a halt gone on in a new worktree (ADR-0049 amendment 4) is read; a reader from before it refuses the log by name', () => {
+    const resumed = { type: 'HaltResumed', halt: 'halt3', inst: 'main:a', action: 'newWorktree', note: 'Stay on your branch.', by: 'dana' };
+    expect(checkEvent({ ...resumed, seq: 4, at })).toEqual({ ok: true, value: { ...resumed, seq: 4, at } });
+    expect(ResumeHalt.safeParse({ halt: 'halt3', action: 'newWorktree' }).success).toBe(true);
+    // a reader from engine/1.10: the four ways on it knew, must-understand as the engine's are
+    const before = mustUnderstand(['retry', 'continue', 'untrack', 'rebranch'], (v) => `This run went on from a halt by "${v}", which a newer engine does: update FlowBench.`);
+    const older = z.discriminatedUnion('type', [z.strictObject({ type: z.literal('HaltResumed'), halt: z.string(), inst: z.string(), action: before, note: z.string().optional(), by: z.string().optional() })]).meta({ open: true });
+    const r = readEvent(older, resumed);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error.message).toContain('This run went on from a halt by "newWorktree", which a newer engine does: update FlowBench.');
+    expect(readEvent(older, { ...resumed, action: 'rebranch' }).ok).toBe(true);
   });
 
   it('an assistant event of a new type is skipped; a known one is proven', () => {

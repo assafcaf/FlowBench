@@ -1,0 +1,1 @@
+The live stream carries a `registry` topic (ADR-0050 amendment 1, FLOW-120): the Registry's own events (`RegistryEvent`, numbered by its seq, no gaps) from `after`, pushed as each write goes through the Gateway. An open tab learns of a save, publish, rename, create or delete made elsewhere without reloading.

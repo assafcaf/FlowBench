@@ -215,12 +215,3 @@ export function notRunnableReason(doc: WorkflowFile): string | undefined {
 /** The to-dos that keep a version from running (F31, F32); an agent's missing role prompt does not. */
 export const runTodosOf = (doc: WorkflowFile): Todo[] => todosOf(doc).filter((t) => t.workflow !== undefined);
 
-/**
- * Why saved version `n` cannot run, in the words Save version uses: its first to-do, quoted
- * ("v1 won't run yet: Add a first step to …"), else that it has errors. Undefined when it compiles.
- */
-export function versionBlocker(n: number, doc: WorkflowFile): string | undefined {
-  const todo = runTodosOf(doc)[0];
-  if (todo) return `v${String(n)} won't run yet: ${todo.text}`;
-  return blockersOf(diagnose(doc)).length ? `v${String(n)} has errors. Fix them and save a version` : undefined;
-}

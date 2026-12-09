@@ -11,7 +11,7 @@ const env = scriptEnv(process.env);
 describe('the environment a script gets (W17)', () => {
   it('passes only the named variables of the machine, then the project\'s own', () => {
     const got = scriptEnv({ PATH: '/bin', HOME: '/h', SECRET_TOKEN: 's', ANTHROPIC_API_KEY: 'k' }, { PROJECT_VAR: 'p', HOME: '/project' });
-    expect(got).toEqual({ PATH: '/bin', HOME: '/project', PROJECT_VAR: 'p' });
+    expect(got).toEqual({ PATH: '/bin', HOME: '/project', PROJECT_VAR: 'p', GIT_TERMINAL_PROMPT: '0' });
     expect(PASSED_ENV).not.toContain('ANTHROPIC_API_KEY');
   });
 

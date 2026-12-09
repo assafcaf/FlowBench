@@ -6,11 +6,11 @@
  * A turn starts the agent's process in the conversation's folder, `initialize`s, continues the
  * conversation's session (resume, else load, else a new one, saying so), sends the person's
  * message, and reports every session update as an `Update` while the agent works. The agent's
- * permission requests go to the person (`ask`). Stop cancels the session, and the process is ended
- * `STOP_GRACE_MS` later.
+ * permission requests go to the person (`ask`). Stop cancels the session; the process is ended
+ * once the turn ends or `STOP_GRACE_MS` later, and the turn settles once it has exited.
  */
 import { client, methods, PROTOCOL_VERSION, type ContentBlock, type InitializeResponse, type McpServer, type NewSessionRequest } from '@agentclientprotocol/sdk';
-import { STOP_GRACE_MS, callName, detailOf, modelChoices, modelOf, spawnAgent, textOf, tokensOf, type AgentCommand, type Connect, type Json, type Launch } from '@flowbench/agent-acp';
+import { callName, closeAfterGrace, detailOf, modelChoices, modelOf, spawnAgent, textOf, tokensOf, type AgentCommand, type Connect, type Json, type Launch } from '@flowbench/agent-acp';
 import type { AgentChecker, BoundServer, PromptBlock, TurnCall, TurnEnd, TurnRunner, Update } from './turns.js';
 
 export interface AcpTurnOptions {
@@ -245,12 +245,15 @@ async function turn(o: AcpTurnOptions, connect: Connect, c: TurnCall): Promise<T
   const race = <T>(p: Promise<T>): Promise<T> => Promise.race([p, conn.exited]);
   let stopped = false;
   const isStopped = (): boolean => stopped || c.signal.aborted;
+  /** After Stop: the agent's process ending, awaited by the turn's `finally`; `over` once the turn has ended. */
+  let closing: Promise<void> | undefined;
+  let over: () => void = () => undefined;
+  const turnOver = new Promise<void>((r) => (over = r));
   const onStop = (): void => {
     stopped = true;
     if (sessionId !== undefined) conn.agent.notify(methods.agent.session.cancel, { sessionId }).catch(() => undefined);
-    setTimeout(() => {
-      conn.close();
-    }, STOP_GRACE_MS).unref();
+    closing = closeAfterGrace(conn, turnOver);
+    closing.catch(() => undefined); // the finally awaits it and throws its error
   };
   c.signal.addEventListener('abort', onStop, { once: true });
   try {
@@ -319,7 +322,9 @@ async function turn(o: AcpTurnOptions, connect: Connect, c: TurnCall): Promise<T
     throw why instanceof Error ? why : new Error(message(why), { cause: e });
   } finally {
     c.signal.removeEventListener('abort', onStop);
-    if (!isStopped()) conn.close();
+    // a stopped turn settles only once its agent's process has ended (FLOW-135)
+    over();
+    await (closing ?? conn.close());
   }
 }
 
@@ -375,7 +380,7 @@ export function acpCheck(o: AcpTurnOptions & { cwd: () => Promise<string>; deadl
       return { ok: false, error: text === '' ? 'The agent could not be started.' : text };
     } finally {
       if (timer !== undefined) clearTimeout(timer);
-      conn?.close();
+      await conn?.close();
     }
   };
 }

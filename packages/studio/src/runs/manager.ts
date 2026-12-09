@@ -18,7 +18,7 @@ export function createRunManager(o: RunManagerOptions) {
   const streams = o.streams ?? shared;
   /** Checkouts a launch is dressing and committing now. */
   const busy = new Set<string>();
-  const { known, paths, folders } = createFolders(o);
+  const { known, paths, rows, folders, state } = createFolders(o);
 
   /** Hold a folder while a launch dresses and commits it, so no other launch works in its checkout meanwhile. */
   function hold(folder: string): () => void {
@@ -32,7 +32,9 @@ export function createRunManager(o: RunManagerOptions) {
   return {
     known,
     paths,
+    rows,
     folders,
+    state,
     hold,
     /** A launch is dressing or committing in the folder's checkout. */
     isBusy: (folder: string) => busy.has(folder),

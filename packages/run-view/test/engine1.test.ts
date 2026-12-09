@@ -1,7 +1,8 @@
 /** What engine/1 added: abandon, cancel, carry, messages, restart and continue, and where the page's commands go (RV5, RV18, RV27–RV31). */
 import { describe, expect, it } from 'vitest';
-import type { PlanGate, PlanRoute, RunPlanContract } from '@flowbench/contracts';
+import type { EffectInput, PlanGate, PlanRoute, RunPlanContract } from '@flowbench/contracts';
 import type { NeedsItem, RunView } from '@flowbench/schema/runs';
+import { CheckoutOffBranch } from '@flowbench/engine';
 import type { RunFold } from '../src/index.js';
 import { agent, askingAgent, askOnce, drive, foldAll, logOf, planOf, present, started, type Answer, type Driven } from './support.js';
 
@@ -159,6 +160,190 @@ describe('RV31 where the page commands go', () => {
     expect(f.commandFor(h.id, 'abandon', '  ')).toBeUndefined();
     expect(f.commandFor(h.id, 'abandon')).toBeUndefined();
     expect(f.commandFor(h.id, 'other')).toBeUndefined();
+  });
+
+  it("RV31: run files a turn committed to the run's branch halt with one way on, Remove them from the branch and continue, as the person; the milestone names the removal (ADR-0049 amendment 2)", async () => {
+    const tracked = { branch: 'flowbench/r1', commit: 'a'.repeat(40), paths: ['.work/engine/fb.sh'] };
+    const d = await drive(planOf([agent('a')], [['a']]), {
+      answer: (i, _ctx, files) => {
+        if (i.kind === 'work' && i.untrack) return { kind: 'work', dirty: 0, commit: 'd'.repeat(40) };
+        if (i.kind !== 'turn') return undefined;
+        for (const o of i.outputs) files.set(o, 1);
+        return { kind: 'turn', stopReason: 'end_turn', last: 'Done.', session: 's-a', hashes: Object.fromEntries(i.outputs.map((o) => [o, '1'])), tracked };
+      },
+    });
+    const f = fold(d);
+    const h = open(f.view().run, 'halt');
+    expect(h.answers.map((a) => [a.id, a.label])).toEqual([
+      ['untrack', 'Remove them from the branch and continue'],
+      ['abandon', 'Abandon…'],
+    ]);
+    expect(h.answers[0]?.consequence).toContain('flowbench/r1');
+    const dana = { name: 'Dana Q', email: 'dana@example.com' };
+    expect(f.commandFor(h.id, 'untrack', undefined, dana)).toEqual({ type: 'resumeHalt', body: { halt: h.id, action: 'untrack', author: dana } });
+    expect(f.commandFor(h.id, 'untrack')).toEqual({ type: 'resumeHalt', body: { halt: h.id, action: 'untrack' } });
+    expect(f.commandFor(h.id, 'retry')).toBeUndefined();
+    await d.run.resumeHalt({ halt: h.id, action: 'untrack', author: dana, by: 'ana' });
+    await d.settle();
+    const v = fold(d, 'ana').view();
+    expect(v.run.items.find((i) => i.id === h.id)?.answered).toMatchObject({ answer: 'untrack', label: 'Remove them from the branch and continue', by: 'you' });
+    expect(v.lines.some((l) => l.fields?.includes("Removed FlowBench's run files from the branch in ddddddd"))).toBe(true);
+    // a halt with no run files offers no removal
+    const g = await drive(reviewPlan);
+    await g.run.answer({ item: open(run(g), 'gate').id, answer: 'stop' });
+    await g.settle();
+    expect(fold(g).commandFor(open(run(g), 'halt').id, 'untrack')).toBeUndefined();
+  });
+
+  it("RV31: a checkout left off the run branch halts with one way on, Put the checkout back on the run branch and run <step> again, with no note (ADR-0049 amendment 3)", async () => {
+    let turns = 0;
+    const d = await drive(planOf([agent('a')], [['a']]), {
+      answer: (i, _ctx, files) => {
+        if (i.kind === 'work' && i.rebranch) return { kind: 'work', dirty: 0 };
+        if (i.kind !== 'turn') return undefined;
+        turns++;
+        for (const o of i.outputs) files.set(o, 1);
+        return { kind: 'turn', stopReason: 'end_turn', last: 'Done.', hashes: Object.fromEntries(i.outputs.map((o) => [o, '1'])), ...(turns === 1 ? { head: { commit: 'c'.repeat(40), branch: 'tests/x' } } : {}) };
+      },
+    });
+    const f = fold(d);
+    const h = open(f.view().run, 'halt');
+    expect(h.answers.map((a) => [a.id, a.label])).toEqual([
+      ['rebranch', 'Put the checkout back on the run branch and run A again'],
+      ['abandon', 'Abandon…'],
+    ]);
+    expect(h.answers[0]?.consequence).toBe('Switches the checkout back to flowbench/r1 (never forced; tests/x is left as it is), then runs A again from the start');
+    expect(h.answers[0]?.takesNote).toBeUndefined();
+    expect(f.commandFor(h.id, 'rebranch')).toEqual({ type: 'resumeHalt', body: { halt: h.id, action: 'rebranch' } });
+    expect(f.commandFor(h.id, 'rebranch', 'ignored')).toEqual({ type: 'resumeHalt', body: { halt: h.id, action: 'rebranch' } });
+    expect(f.commandFor(h.id, 'retry')).toBeUndefined();
+    // the run checkout is not a step's own worktree: no new one instead (ADR-0049 amendment 4)
+    expect(f.commandFor(h.id, 'newWorktree')).toBeUndefined();
+    await d.run.resumeHalt({ halt: h.id, action: 'rebranch', by: 'ana' });
+    await d.settle();
+    const v = fold(d, 'ana').view();
+    expect(v.run.items.find((i) => i.id === h.id)?.answered).toMatchObject({ answer: 'rebranch', label: 'Put the checkout back on the run branch and run A again', by: 'you' });
+    expect(turns).toBe(2);
+    // a halt that is not about the checkout offers no switch back
+    const g = await drive(reviewPlan);
+    await g.run.answer({ item: open(run(g), 'gate').id, answer: 'stop' });
+    await g.settle();
+    expect(fold(g).commandFor(open(run(g), 'halt').id, 'rebranch')).toBeUndefined();
+  });
+
+  /** A run whose step a, in its own worktree, left that worktree on tests/w in its first turn. */
+  const switchedWorktree = () => {
+    const turns: Array<Extract<EffectInput, { kind: 'turn' }>> = [];
+    return {
+      turns,
+      d: drive(planOf([agent('a', { worktree: true })], [['a']]), {
+        answer: (i, _ctx, files) => {
+          if (i.kind === 'work' && i.rebranch) return { kind: 'work', dirty: 0 };
+          if (i.kind !== 'turn') return undefined;
+          turns.push(i);
+          for (const o of i.outputs) files.set(o, 1);
+          return { kind: 'turn', stopReason: 'end_turn', last: 'Done.', hashes: Object.fromEntries(i.outputs.map((o) => [o, '1'])), ...(turns.length === 1 ? { worktree: { head: { commit: 'c'.repeat(40), branch: 'tests/w' } } } : {}) };
+        },
+      }),
+    };
+  };
+
+  it('RV31: a step whose own worktree was left off its branch: Put the worktree back on its branch and run <step> again, Start <step> again in a new worktree, and Abandon… (FLOW-133, FLOW-136)', async () => {
+    const { d: driving, turns } = switchedWorktree();
+    const d = await driving;
+    const f = fold(d);
+    const h = open(f.view().run, 'halt');
+    expect(h.answers.map((a) => [a.id, a.label])).toEqual([
+      ['rebranch', 'Put the worktree back on its branch and run A again'],
+      ['newWorktree', 'Start A again in a new worktree'],
+      ['abandon', 'Abandon…'],
+    ]);
+    expect(h.answers[0]?.consequence).toMatch(/^Switches A's worktree back to \S+ \(never forced; tests\/w is left as it is\), then runs A again from the start$/u);
+    await d.run.resumeHalt({ halt: h.id, action: 'rebranch', by: 'ana' });
+    await d.settle();
+    expect(turns).toHaveLength(2);
+  });
+
+  it('RV31: Start <step> again in a new worktree says what it leaves and takes an optional note; it is sent as resumeHalt newWorktree (ADR-0049 amendment 4, FLOW-136)', async () => {
+    const { d: driving, turns } = switchedWorktree();
+    const d = await driving;
+    const f = fold(d);
+    const h = open(f.view().run, 'halt');
+    const way = present(h.answers.find((a) => a.id === 'newWorktree'), 'the new worktree way on');
+    expect(way.consequence).toBe("Leaves try 1's worktree as it is (on tests/w, with any uncommitted changes, never merged into the run), then runs A again from the start in a new worktree from the run branch");
+    expect(way.takesNote).toBe(true);
+    expect(way.needsComment).toBeUndefined();
+    expect(f.commandFor(h.id, 'newWorktree')).toEqual({ type: 'resumeHalt', body: { halt: h.id, action: 'newWorktree' } });
+    expect(f.commandFor(h.id, 'newWorktree', '  ')).toEqual({ type: 'resumeHalt', body: { halt: h.id, action: 'newWorktree' } });
+    expect(f.commandFor(h.id, 'newWorktree', 'Stay on your branch.')).toEqual({ type: 'resumeHalt', body: { halt: h.id, action: 'newWorktree', note: 'Stay on your branch.' } });
+    // put back stays note-less
+    expect(f.commandFor(h.id, 'rebranch', 'Stay on your branch.')).toEqual({ type: 'resumeHalt', body: { halt: h.id, action: 'rebranch' } });
+    await d.run.resumeHalt({ halt: h.id, action: 'newWorktree', note: 'Stay on your branch.', by: 'ana' });
+    await d.settle();
+    const v = fold(d, 'ana').view();
+    expect(v.run.items.find((i) => i.id === h.id)?.answered).toMatchObject({ answer: 'newWorktree', label: 'Start A again in a new worktree', comment: 'Stay on your branch.', by: 'you' });
+    expect(v.run.state).toBe('done');
+    // a fresh turn from its brief, told the note
+    expect(turns).toHaveLength(2);
+    expect(turns[1]).not.toHaveProperty('session');
+    expect(present(turns[1], 'try 2').prompt).toMatch(/Stay on your branch\.$/u);
+  });
+
+  it("RV21: the run's own halt (its end could not read the checkout) is a halt item with no step: Retry, or Put back when off the branch, and Abandon…; answered by its way on or by giving up (ADR-0051 amendment 2)", async () => {
+    const reading = (fail: () => Error) => {
+      let reads = 0;
+      return drive(planOf([agent('a')], [['a']]), {
+        answer: (i) => {
+          if (i.kind !== 'work' || i.rebranch !== undefined) return undefined;
+          if (++reads === 1) throw fail();
+          return { kind: 'work', branch: 'flowbench/r1', commits: 1, dirty: 0 };
+        },
+      });
+    };
+    const d = await reading(() => new Error('The worker could not read the checkout.'));
+    const f = fold(d);
+    const v = f.view().run;
+    const h = open(v, 'halt');
+    expect(h).toMatchObject({ kind: 'halt', halt: 'worker', asks: 'the run', question: expect.stringContaining('The worker could not read the checkout.') as string });
+    expect(h.key).toBeUndefined();
+    expect(h.at).toBeUndefined();
+    expect(h.step).toBeUndefined();
+    expect(v).toMatchObject({ state: 'needs-you', open: 1, note: h.question });
+    expect(h.answers.map((a) => [a.id, a.label, a.takesNote])).toEqual([
+      ['retry', 'Retry', undefined],
+      ['abandon', 'Abandon…', undefined],
+    ]);
+    expect(h.answers[0]?.consequence).toBe('Reads what the run left in its checkout again, then ends the run');
+    expect(f.commandFor(h.id, 'retry', 'ignored')).toEqual({ type: 'resumeHalt', body: { halt: h.id, action: 'retry' } });
+    expect(f.commandFor(h.id, 'rebranch')).toBeUndefined();
+    expect(f.commandFor(h.id, 'abandon', 'Not now')).toEqual({ type: 'abandon', body: { why: 'Not now' } });
+    await d.run.resumeHalt({ halt: h.id, action: 'retry', by: 'ana' });
+    await d.settle();
+    const after = fold(d, 'ana').view();
+    expect(after.run.items.find((i) => i.id === h.id)?.answered).toMatchObject({ answer: 'retry', label: 'Retry', by: 'you' });
+    expect(after.run).toMatchObject({ state: 'done', open: 0 });
+    expect(after.lines.map((l) => l.text)).toContain('The run goes on: the engine reads its checkout again.');
+
+    // off the branch: the one way on puts the checkout back first
+    const off = await reading(() => new CheckoutOffBranch({ expected: 'flowbench/r1', on: 'tests/x' }));
+    const g = fold(off);
+    const oh = open(g.view().run, 'halt');
+    expect(oh.answers.map((a) => [a.id, a.label])).toEqual([
+      ['rebranch', 'Put the checkout back on the run branch and read it again'],
+      ['abandon', 'Abandon…'],
+    ]);
+    expect(oh.answers[0]?.consequence).toBe('Switches the checkout back to flowbench/r1 (never forced; tests/x is left as it is), then reads what the run left and ends the run');
+    expect(g.commandFor(oh.id, 'rebranch')).toEqual({ type: 'resumeHalt', body: { halt: oh.id, action: 'rebranch' } });
+    expect(g.commandFor(oh.id, 'retry')).toBeUndefined();
+    // on no branch at all, nothing else is named
+    const detached = await reading(() => new CheckoutOffBranch({ expected: 'flowbench/r1' }));
+    expect(open(run(detached), 'halt').answers[0]?.consequence).toBe('Switches the checkout back to flowbench/r1 (never forced), then reads what the run left and ends the run');
+    // given up: the halt is answered by the Abandon, and the run never reads as finished
+    await off.run.abandon({ why: 'Gone', by: 'ana' });
+    const gone = fold(off, 'ana').view();
+    expect(gone.run).toMatchObject({ state: 'abandoned', note: 'Gone', open: 0 });
+    expect(gone.run.items.find((i) => i.id === oh.id)?.answered).toMatchObject({ answer: 'abandon', comment: 'Gone', by: 'you' });
+    expect(gone.lines.some((l) => l.text.includes('finished'))).toBe(false);
   });
 
   it('RV31: a lane names its instance; working() lists the instances whose turn is in flight, in order', async () => {

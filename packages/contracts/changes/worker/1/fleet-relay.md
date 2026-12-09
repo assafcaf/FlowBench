@@ -1,0 +1,1 @@
+FLOW-3 (Fleet, ADR-0064): `perform.env` carries the call's login env, `failed.limited` says the account is at its limit (`resetsAt?`), and `done`/`failed` carry a per-call message number `n` for replay and dedup.

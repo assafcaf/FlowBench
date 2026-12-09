@@ -29,6 +29,8 @@ export interface PlanBrief {
   params: Array<{ name: string; optional?: boolean; secret?: boolean }>;
   /** Where the step writes a question for the person (decision E3); only a step that may ask has one. */
   question?: string;
+  /** What a try each loop sends back is told, by the loop's key (engine/1.11, QA P9): what its edge carries and the step's own outputs. */
+  again?: Record<string, string>;
 }
 
 const code = (x: string) => '`' + x + '`';
@@ -81,6 +83,8 @@ export function briefOf(m: Model, info: WfInfo, s: AgentStep): PlanBrief {
   if (reads.length) parts.push(['Reads:', ...reads].join('\n'));
 
   const outputs: string[] = [];
+  /** Each output with its port, in `outputs` order (`{wrote:<i>}`). */
+  const own: string[] = [];
   const checks: PlanBrief['checks'] = [];
   const writes: string[] = [];
   const noteOnly = new Set(m.messagesFrom(wf, s.id).filter((x) => !must(g.succ.get(s.id), 'g.succ.get(s.id)').some((y) => y.kind !== 'message' && y.from.port === x.from.port)).map((x) => x.from.port));
@@ -94,7 +98,10 @@ export function briefOf(m: Model, info: WfInfo, s: AgentStep): PlanBrief {
       ...(noteOnly.has(p.name) ? ['only when there is something to say'] : []),
     ];
     writes.push(`- ${p.name}${what(p.artifact)}: ${code(path)}${extra.length ? `; ${extra.join('; ')}` : ''}`);
-    if (!noteOnly.has(p.name)) outputs.push(path);
+    if (!noteOnly.has(p.name)) {
+      own.push(`- ${p.name}${what(p.artifact)}: ${code(path)}, written by your try {wrote:${String(outputs.length)}}`);
+      outputs.push(path);
+    }
     const v = art?.validator ? m.scripts.get(art.validator) : undefined;
     if (v) checks.push({ name: v.name, script: v.name, args: [path] });
   }
@@ -117,7 +124,24 @@ export function briefOf(m: Model, info: WfInfo, s: AgentStep): PlanBrief {
   // halts the step before its turn; their values go into those files, never into this text (ADR-0041)
   for (const p of definitionParams(m, s).params) params.set(p.name, { name: p.name, ...(p.optional ? { optional: true } : {}) });
 
-  return { text: parts.filter(Boolean).join('\n\n'), outputs, checks, params: [...params.values()], ...(question ? { question } : {}) };
+  // a loop is a connection like any other: what its edge carries is named, by its path for the try that sent it back,
+  // and so is what this step already wrote (QA P9; the engine fills {back} and {wrote:<i>} and adds no words)
+  const again: Record<string, string> = {};
+  for (const c of g.loops.filter((x) => x.to.step === s.id)) {
+    const from = g.byId.get(c.from.step);
+    const name = from?.name ?? c.from.step;
+    const fromPorts = info.ports.get(c.from.step);
+    const art = fromPorts?.outputs.find((x) => x.name === c.from.port)?.artifact;
+    const port = c.from.port;
+    const report = port !== undefined && from?.kind === 'check' && (from.args ?? []).some((x) => /\{\{\s*out\.fail\s*\}\}/.test(x)) ? m.outPaths(wf, c.from.step, port)[0]?.path : undefined;
+    const sent =
+      report !== undefined
+        ? [`This is try {attempt}: ${name} sent this step back.`, `Sent back with:`, `- ${port ?? ''}${what(art)}: ${code(report.replace(/\{attempt\}/g, '{back}'))}, from its try {back}`]
+        : [`This is try {attempt}: ${name} sent this step back${from?.kind === 'gate' ? " with the person's words below" : '; what it printed is below'}.`];
+    again[`${wf}.${c.id}`] = [sent.join('\n'), ...(own.length ? [['Your outputs so far:', ...own].join('\n')] : [])].join('\n\n');
+  }
+
+  return { text: parts.filter(Boolean).join('\n\n'), outputs, checks, params: [...params.values()], ...(question ? { question } : {}), ...(Object.keys(again).length ? { again } : {}) };
 }
 
 /**

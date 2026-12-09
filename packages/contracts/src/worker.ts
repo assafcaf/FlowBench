@@ -10,17 +10,11 @@
  * says nothing the receiver can still use.
  */
 import { z } from 'zod';
-import { EffectInput, EffectResult, Progress, RunLayout, RunPlace } from './engine.js';
+import { EffectInput, EffectResult, Progress, RunFilesTracked, RunLayout, RunPlace } from './engine.js';
+import { VERSIONS } from './versions.gen.js';
 
-// 1.1: `perform.pinned` carries the run folder's layout (ADR-0049)
-// 1.2: a tool call's progress carries its id and status from its start (`call`, `status`; ADR-0051)
-// 1.3: a turn effect names its tool servers with their pinned definitions (ADR-0047)
-// 1.4: a `work` effect may ask to commit what the run left (`commit`, ADR-0048 item 6)
-// 1.5: `perform.pinned.layout` may be 3 (ADR-0049 amendment 1).
-// 1.6: a `work` result names the uncommitted files (`files`).
-// 1.7: a turn's result keeps the end of the agent's stderr (`stderr`, ADR-0051)
-// 1.8: `perform.env` carries the call's login env, `failed.limited` says the account is at its limit (`resetsAt?`), and `done`/`failed` carry a per-call message number `n` for replay and dedup (fleet).
-export const WORKER_CONTRACT = 'worker/1.8';
+// The version is worked out from changes/worker/ (one file per change, ADR-0055 item 7); that folder is its history.
+export const WORKER_CONTRACT = VERSIONS.worker;
 export const WORKER_SERVICE = 'worker';
 
 /** A call's id: the engine's effect id. */
@@ -70,6 +64,6 @@ export const FromWorker = z.discriminatedUnion('type', [
   /** The call can take the person's words from now on (`true`), or no longer (`false`). */
   z.strictObject({ type: z.literal('steerable'), call, steerable: z.boolean() }),
   z.strictObject({ type: z.literal('done'), call, n: n.optional(), result: EffectResult }),
-  z.strictObject({ type: z.literal('failed'), call, n: n.optional(), error: z.string().min(1), limited: z.strictObject({ resetsAt: z.iso.datetime().optional() }).optional() }),
+  z.strictObject({ type: z.literal('failed'), call, n: n.optional(), error: z.string().min(1), tracked: RunFilesTracked.optional(), limited: z.strictObject({ resetsAt: z.iso.datetime().optional() }).optional() }),
 ]).meta({ direction: 'command' });
 export type FromWorker = z.infer<typeof FromWorker>;

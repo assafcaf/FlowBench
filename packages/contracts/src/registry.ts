@@ -9,11 +9,13 @@
  * by the client with the schema in `RegistryAnswers`.
  */
 import { z } from 'zod';
+import { mustUnderstand } from './readers.js';
 import { RunPlanSchema } from './runplan.js';
+import { VERSIONS } from './versions.gen.js';
 
 /** The contract this file defines (ADR-0003: a minor only adds, a major breaks). */
-// 1.3: a version's run plan pins its tool servers (ADR-0047)
-export const REGISTRY_CONTRACT = 'registry/1.3';
+// The version is worked out from changes/registry/ (one file per change, ADR-0055 item 7); that folder is its history.
+export const REGISTRY_CONTRACT = VERSIONS.registry;
 /** The service name in a hello. */
 export const REGISTRY_SERVICE = 'registry';
 /** The one event stream the Registry writes: every change of every project, in one order (G13). */
@@ -83,6 +85,8 @@ export type WorkflowDocument = z.infer<typeof WorkflowDocument>;
 export const Problem = z.strictObject({
   message: z.string().min(1).max(REGISTRY_LIMITS.problemChars),
   where: z.string().max(REGISTRY_LIMITS.problemChars).optional(),
+  /** The compile rule that found it (`F31`), kept so a reason can be grouped and looked up; never shown as text. */
+  rule: z.string().min(1).max(32).exactOptional(),
 });
 export type Problem = z.infer<typeof Problem>;
 
@@ -102,6 +106,13 @@ export const SaveDraft = z.strictObject({ project: ProjectId, expectedRevision: 
 export const PublishVersion = z.strictObject({ project: ProjectId, expectedRevision: Revision, note: Note }).meta({ direction: 'command' });
 /** Set the draft to what version `version` holds (discard a draft, or start from an earlier version). */
 export const ResetDraft = z.strictObject({ project: ProjectId, expectedRevision: Revision, version: VersionNumber }).meta({ direction: 'command' });
+/**
+ * Publish version `version` again as the next version, its document unchanged, compiled by the
+ * compiler the Registry has now (ADR-0058, P7-2). Only for a version marked `plan-unreadable`: its
+ * kept plan is in a format this FlowBench cannot read, and its document compiles today. Refused for
+ * any other version, naming why. The draft is not touched; every version stays frozen (invariant 1).
+ */
+export const RepublishVersion = z.strictObject({ project: ProjectId, expectedRevision: Revision, version: VersionNumber }).meta({ direction: 'command' });
 /** What two project names are compared by (G17): case and spacing do not make a name new. */
 export function projectNameKey(name: string): string {
   return name.normalize('NFC').trim().replace(/\s+/gu, ' ').toLowerCase();
@@ -136,6 +147,7 @@ export const RegistryCommands = {
   'project.create': CreateProject,
   'draft.save': SaveDraft,
   'version.publish': PublishVersion,
+  'version.republish': RepublishVersion,
   'draft.reset': ResetDraft,
   'project.rename': RenameProject,
   'project.delete': DeleteProject,
@@ -159,6 +171,8 @@ export const RegistryQueries = {
   'version.get': OfVersion,
   /** The proven run plan of a version that compiles (what the engine starts a run with). */
   'version.plan': OfVersion,
+  /** The build a runnable version dresses (ADR-0058). */
+  'version.build': OfVersion,
   /** Every live project at its newest version, in id order (what Find and MCP search). */
   'catalog.list': z.strictObject({ after: ProjectId.optional(), limit: Limit }),
   /** The Registry's events after `after` (0 = from the start), in order. */
@@ -186,6 +200,43 @@ export type ProjectSummary = z.infer<typeof ProjectSummary>;
 export const Draft = z.strictObject({ project: ProjectId, revision: Revision, basedOn: VersionNumber, hash: DocHash, doc: WorkflowDocument, savedAt: Instant });
 export type Draft = z.infer<typeof Draft>;
 
+/**
+ * A version's build as the Registry keeps it (ADR-0058): the harness its document compiled to, kept
+ * under its pin and dressed as it is, never compiled again. The compiler proves it again, file by
+ * file, when it is dressed (its own `HarnessBuild`); here it is only carried.
+ */
+export const KeptBuild = z.strictObject({
+  source: DocHash,
+  files: z
+    .array(z.strictObject({ path: z.string().min(1), target: z.string().min(1).exactOptional(), policy: z.string().min(1), executable: z.boolean(), sha256: z.string().regex(/^[0-9a-f]{64}$/), content: z.string() }))
+    .min(1),
+});
+export type KeptBuild = z.infer<typeof KeptBuild>;
+
+/** A version's build recorded by the one-time upgrade (ADR-0058): by which compiler, when, and the pin it had before. */
+export const Rebuilt = z.strictObject({ compiler: z.string().min(1), at: Instant, previous: DocHash });
+export type Rebuilt = z.infer<typeof Rebuilt>;
+
+/**
+ * Why a version cannot run as it is kept (ADR-0058, P7-2), and so what a person does about it:
+ *
+ * - `does-not-compile`: today's compiler cannot build its document (the one-time upgrade found no
+ *   build, or its plan is unreadable and the document no longer compiles). The way on is to open it
+ *   as a draft, fix it and publish; `version.republish` refuses it, naming the first problem.
+ * - `plan-unreadable`: its kept plan is in a format this FlowBench cannot read, and its document
+ *   compiles today. The way on is `version.republish`: the same document as the next version, with
+ *   today's build.
+ * - `build-missing`: what a Registry before these two sent for `does-not-compile`; read it as that
+ *   (`republishReason`). This Registry never sends it.
+ *
+ * Must-understand (ADR-0055 item 1): a reader that meets a reason it does not know refuses the
+ * record in plain words, never reading a version that cannot run as one that can.
+ */
+export const Republish = mustUnderstand(['build-missing', 'does-not-compile', 'plan-unreadable'], (v) => `A version cannot run for a reason this FlowBench does not know ("${v}"): update FlowBench.`);
+export type Republish = z.infer<typeof Republish>;
+/** The reason as this FlowBench acts on it: an older Registry's `build-missing` is `does-not-compile`. */
+export const republishReason = (r: Republish): 'does-not-compile' | 'plan-unreadable' => (r === 'build-missing' ? 'does-not-compile' : r);
+
 export const VersionSummary = z.strictObject({
   project: ProjectId,
   version: VersionNumber,
@@ -198,6 +249,10 @@ export const VersionSummary = z.strictObject({
   runnable: z.boolean(),
   /** The compiler that judged it, as the Definitions port names itself. */
   compiler: z.string().min(1),
+  /** Its build was recorded by the one-time upgrade, not at publish (ADR-0058). */
+  rebuilt: Rebuilt.exactOptional(),
+  /** Set when it cannot run until it is published again, and why. */
+  republish: Republish.exactOptional(),
 });
 export type VersionSummary = z.infer<typeof VersionSummary>;
 
@@ -211,6 +266,10 @@ export type PublishedVersion = z.infer<typeof PublishedVersion>;
  */
 export const VersionPlan = z.strictObject({ project: ProjectId, version: VersionNumber, hash: DocHash, harness: DocHash, root: z.string().min(1), plan: RunPlanSchema });
 export type VersionPlan = z.infer<typeof VersionPlan>;
+
+/** A version's build (ADR-0058): what a run dresses, with the pin it hashes to. */
+export const VersionBuild = z.strictObject({ project: ProjectId, version: VersionNumber, harness: DocHash, build: KeptBuild });
+export type VersionBuild = z.infer<typeof VersionBuild>;
 
 export const CatalogEntry = z.strictObject({ project: ProjectId, name: Name, version: VersionNumber, hash: DocHash, runnable: z.boolean(), doc: WorkflowDocument });
 export type CatalogEntry = z.infer<typeof CatalogEntry>;
@@ -227,7 +286,8 @@ export const RegistryEvent = z.discriminatedUnion('type', [
   ev('ProjectCreated', { name: Name, version: VersionNumber, hash: DocHash }),
   ev('ProjectImported', { name: Name, versions: z.number().int().min(1), latest: VersionNumber, hash: DocHash }),
   ev('DraftSaved', { hash: DocHash }),
-  ev('VersionPublished', { version: VersionNumber, hash: DocHash, runnable: z.boolean() }),
+  /** `republishOf`: the version it publishes again, unchanged (`version.republish`). */
+  ev('VersionPublished', { version: VersionNumber, hash: DocHash, runnable: z.boolean(), republishOf: VersionNumber.optional() }),
   ev('DraftReset', { version: VersionNumber, hash: DocHash }),
   ev('ProjectRenamed', { name: Name }),
   ev('ProjectDeleted', {}),
@@ -240,6 +300,7 @@ export const RegistryAnswers = {
   'project.create': ProjectSummary,
   'draft.save': ProjectSummary,
   'version.publish': VersionSummary,
+  'version.republish': VersionSummary,
   'draft.reset': ProjectSummary,
   'project.rename': ProjectSummary,
   'project.delete': z.strictObject({ project: ProjectId, revision: Revision }),
@@ -252,8 +313,10 @@ export const RegistryAnswers = {
   'version.list': pageOf(VersionSummary, VersionNumber),
   'version.get': PublishedVersion,
   'version.plan': VersionPlan,
+  'version.build': VersionBuild,
   'catalog.list': pageOf(CatalogEntry, ProjectId),
-  'events.read': z.strictObject({ items: z.array(RegistryEvent).max(REGISTRY_LIMITS.page), last: z.number().int().min(0) }),
+  /** `head`: the newest seq the Registry holds (0 when it holds none), where a reader of what comes next starts; an older Registry leaves it out. */
+  'events.read': z.strictObject({ items: z.array(RegistryEvent).max(REGISTRY_LIMITS.page), last: z.number().int().min(0), head: z.number().int().min(0).optional() }),
 } as const satisfies Record<RegistryCommandType | RegistryQueryType, z.ZodType>;
 
 export type RegistryRequestType = RegistryCommandType | RegistryQueryType;

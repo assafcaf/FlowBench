@@ -1,8 +1,9 @@
 # ADR-0043: Agents name their harness; the engine runs one ACP agent per harness
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-04
-- **Decided by:** assaf asked for Codex and Pi as agents in workflows, not only Claude Code (2026-12-04, item 2). The coordinator worked it out on his standing delegation.
+- **Decided by:** assaf asked for Codex and Pi as agents in workflows, not only Claude Code (2026-12-04, item 2). The coordinator worked it out on his standing delegation. Accepted by the tech lead on assaf's delegation of 2026-12-06 (FLOW-108, 2026-12-08).
+- **Amended by:** ADR-0046 (the harnesses an engine runs are the machine's setup, kept by the engine and seeded once from `FLOWBENCH_ENGINE_AGENT`/`FLOWBENCH_ENGINE_AGENTS`; readiness answers for each). ADR-0047 (every tool server reaches every harness through ACP; T9 is decided by the harness's capability, never its name, and T8 is gone).
 - **Builds on:** ADR-0026 (any ACP agent from configuration), ADR-0037 (needs bound per repository), ADR-0041 and ADR-0042 (plumbing never touches the user's definitions).
 - **Supersedes:** assumption AC1 (one agent program per engine, "until a run names its harness").
 
@@ -30,7 +31,7 @@ Other tools that run several coding agents (Zed's external agents, Vibe Kanban's
 2. **The run plan names each agent step's harness**, and, for Codex and Pi, the model and effort the agent's `models`/`effort` resolve to for that harness. The engine's turn carries them.
 3. **The engine runs one ACP agent per harness.** `FLOWBENCH_ENGINE_AGENT` stays the default (its `target`, `claude` unless set). `FLOWBENCH_ENGINE_AGENTS` adds more, keyed by harness. Two agents for one harness is an invalid config. Readiness names every agent program that is missing. The engine refuses to start a plan that names a harness it does not run, before any step runs. `GET /v1/agent` (engine-api 1.5) lists the harnesses, and the Run dialog checks against that list. It no longer checks the engine's one target.
 4. **Model, effort and options are set over ACP** (`session/set_config_option`) after the session opens, never by words in the prompt. An agent's config may set options by id (`options`, e.g. Codex's `mode`). A value is matched by exact id, then exact name, then a unique case-insensitive part. Anything else fails the turn, naming what the agent offers.
-5. **The role reaches each harness by that harness's own feature.** Each one reads `.flowbench/agents/<agent>.md` from the run's checkout. The engine fills `{role}` (or `{role|json}`) in the agent's arguments or environment. Codex gets it as developer instructions. Pi gets it through `FLOWBENCH_ROLE`, which the compiled guard extension appends to the system prompt. No FlowBench text is added (assaf, 2026-12-01: no tokens of ours in agent calls).
+5. **The role reaches each harness by that harness's own feature.** Each one reads `.flowbench/agents/<agent>.md` from the run's checkout. The engine fills `{role}` (or `{role|json}`) in the agent's arguments or environment. Codex gets it as developer instructions. Pi gets it through its launcher in the harness (`.pi/flowbench-agents/<agent>`, `--append-system-prompt <role file>`; QA P15-5, before that `FLOWBENCH_ROLE`). No FlowBench text is added (assaf, 2026-12-01: no tokens of ours in agent calls).
 6. **Pi cannot be given tool servers yet.** A step with needs whose agent runs on Pi is compile error T9, so it never starts a run that would stop at that step.
 7. **Docker:** the engine image carries `codex-acp`, `pi-acp` and Pi, pinned in `docker/agents/package-lock.json` and installed with no install scripts. compose ships a default `FLOWBENCH_ENGINE_AGENTS` for both. It passes `OPENAI_API_KEY`, `CODEX_API_KEY`, `GEMINI_API_KEY` and `OPENROUTER_API_KEY` when set. It keeps `~/.codex` and `~/.pi` in volumes, so a `codex login` or Pi `/login` inside the container persists.
 

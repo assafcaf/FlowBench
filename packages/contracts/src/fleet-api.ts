@@ -1,16 +1,18 @@
 /**
  * `fleet-api/1`: HTTP between Fleet and its clients (the Gateway and the engine). The engine asks
  * for a placement, takes and releases a slot, and reports usage and limits. The Gateway asks for
- * an enrolment code, and a node agent redeems it on the one open route (ADR-0058). Since 1.2 the
+ * an enrolment code, and a node agent redeems it on the one open route (ADR-0065). Since 1.2 the
  * Gateway lists the machines with their liveness and slots, and lowers a machine's slots or sets
- * its grace (ADR-0059).
+ * its grace (ADR-0066).
  */
 import { z } from 'zod';
+import { VERSIONS } from './versions.gen.js';
 import { SignInState } from './engine-api.js';
 import { HarnessId } from './machine.js';
 import { LinkNonce } from './node-link.js';
 
-export const FLEET_API_CONTRACT = 'fleet-api/1.2';
+// The version is worked out from changes/fleet-api/ (ADR-0055 item 7).
+export const FLEET_API_CONTRACT = VERSIONS['fleet-api'];
 export const FLEET_API_SERVICE = 'fleet-api';
 
 const id = z.string().min(1).max(200);
@@ -53,7 +55,7 @@ export type FleetEnrolRequest = z.infer<typeof FleetEnrolRequest>;
 
 /**
  * The machine's id, Fleet's public key (PEM) and Fleet's signature over `fleet:<nonce>`. The node
- * reads it strictly before it pins anything, so it is a command (ADR-0055, ADR-0058).
+ * reads it strictly before it pins anything, so it is a command (ADR-0055, ADR-0065).
  */
 export const FleetEnrolAnswer = z.strictObject({ machine: z.string().regex(/^[0-9a-f]{64}$/u), fleetPublicKey: z.string().min(1).max(2000), fleetSignature: z.string().min(1).max(200) }).meta({ direction: 'command' });
 export type FleetEnrolAnswer = z.infer<typeof FleetEnrolAnswer>;
@@ -64,7 +66,7 @@ export const GRACE_SECONDS = { min: 0, max: 3600, default: 120 } as const;
 const grace = z.number().int().min(GRACE_SECONDS.min).max(GRACE_SECONDS.max);
 
 /**
- * An enrolled machine as Fleet sees it (ADR-0059): its status derived from its last heartbeat
+ * An enrolled machine as Fleet sees it (ADR-0066): its status derived from its last heartbeat
  * (offline after 30 s of silence), its slots (the node's offer, lowered by the admin's cap) and how
  * many are busy, and what the last heartbeat said of the machine. Times are ISO.
  */

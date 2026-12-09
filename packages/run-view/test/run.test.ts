@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 import type { EngineEvent, PlanGate, PlanRoute, PlanScript, PlanStep, PlanWf, RunPlanContract } from '@flowbench/contracts';
 import type { NeedsItem, RunView } from '@flowbench/schema/runs';
 import type { RunFold} from '../src/index.js';
-import { endState } from '../src/index.js';
+import { ReviewFold, endState } from '../src/index.js';
+import { runStatus } from '@flowbench/engine';
 import { agent, askingAgent, askOnce, drive, foldAll, logOf, planOf, present, started, type Answer, type Driven } from './support.js';
 
 const go: PlanRoute = { go: { skip: [] } };
@@ -93,30 +94,78 @@ describe('RV6 the run state is worked out from its events', () => {
 
   it('an ended run says what it left uncommitted, while a person commits it and after (ADR-0048 item 6)', async () => {
     let left = 2;
-    const answer: Answer = (i) => (i.kind === 'work' ? (i.commit ? ((left = 0), { kind: 'work', branch: 'flowbench/r1', commits: 3, dirty: 0 }) : { kind: 'work', branch: 'flowbench/r1', commits: 2, dirty: left, ...(left ? { files: ['src/a.ts', 'notes.md'] } : {}) }) : undefined);
-    let hold: (() => void) | undefined;
-    let entered: () => void = () => undefined;
-    const inside = new Promise<void>((r) => (entered = r));
-    const d = await drive(planOf([agent('design'), agent('build')], [['design'], ['build']]), {
-      answer: async (i, ctx, files) => {
-        if (i.kind === 'work' && i.commit) {
-          const held = new Promise<void>((r) => (hold = r));
-          entered();
-          await held;
-        }
-        return answer(i, ctx, files);
-      },
-    });
-    expect(viewOf(d).run.uncommitted).toEqual({ n: 2, files: ['src/a.ts', 'notes.md'], step: 'Build' });
-    const asked = d.run.commitWork({ message: 'Build: what the run left', by: 'dana' });
-    await inside;
-    expect(viewOf(d).run.uncommitted).toMatchObject({ n: 2, committing: true });
-    hold?.();
-    await asked;
-    await d.settle();
+    const author = { name: 'Dana Q', email: 'dana@example.com' };
+    const answer: Answer = (i) => {
+      if (i.kind !== 'work') return undefined;
+      if (i.commit) {
+        left = 0;
+        return { kind: 'work', branch: 'flowbench/r1', commits: 3, dirty: 0, commit: 'cccccccccccccccccccccccccccccccccccccccc', author };
+      }
+      return { kind: 'work', branch: 'flowbench/r1', commits: 2, dirty: left, ...(left ? { files: ['src/a.ts', 'notes.md'] } : {}), author };
+    };
+    const d = await drive(planOf([agent('design'), agent('build')], [['design'], ['build']]), { answer });
+    expect(viewOf(d).run).toMatchObject({ state: 'done', engineStatus: 'ended', uncommitted: { n: 2, files: ['src/a.ts', 'notes.md'], author } });
+    await d.run.commitWork({ message: 'Add CSV export', by: 'dana' });
     const v = viewOf(d);
+    // a fact about the branch: the run is as it ended, by the one derivation the engine API uses too (QA P11-1)
+    expect(v.run).toMatchObject({ state: 'done', engineStatus: 'ended', committed: { commit: 'cccccccccccccccccccccccccccccccccccccccc', by: 'dana', message: 'Add CSV export' } });
+    expect(v.run.engineStatus).toBe(runStatus(d.run.state));
     expect(v.run.uncommitted).toBeUndefined();
-    expect(v.lines.find((l) => l.verb === 'commit')).toMatchObject({ text: 'commit "Build: what the run left" by dana', ok: true });
+    expect(v.lines.at(-1)).toMatchObject({ kind: 'milestone', verb: 'commit', text: 'Committed ccccccc by dana: "Add CSV export"' });
+  });
+
+  it('shows the run controls in force, each with its Undo, and each control on the timeline (ADR-0060)', () => {
+    const p = planOf([agent('slice', { name: 'Slices', items: { list: 'l.md', max: 5, first: false } })], [['slice']]);
+    const log = logOf([
+      started(p),
+      { type: 'RunControlled', change: { what: 'cap', at: 2 }, prior: { what: 'cap', at: null }, by: 'assaf', via: 'orchestrator' },
+      { type: 'RunControlled', change: { what: 'cap', step: 'main.slice', at: 1 }, prior: { what: 'cap', step: 'main.slice', at: null }, by: 'assaf' },
+      { type: 'RunControlled', change: { what: 'pause', paused: true }, prior: { what: 'pause', paused: false } },
+      { type: 'RunControlled', change: { what: 'pause', paused: false }, prior: { what: 'pause', paused: true }, undoes: 4, by: 'assaf' },
+      { type: 'RunControlled', change: { what: 'priority', priority: 'high' }, prior: { what: 'priority', priority: 'normal' } },
+    ]);
+    const v = foldAll(log).view();
+    expect(v.run.controls).toEqual([
+      { setting: 'cap|', text: 'At most 2 at once', at: log[1]?.at, by: 'assaf', via: 'orchestrator', undo: 2 },
+      { setting: 'cap|main.slice', text: 'At most 1 at once in Slices', at: log[2]?.at, by: 'assaf', undo: 3 },
+      { setting: 'priority', text: 'Priority high', at: log[5]?.at, undo: 6 },
+    ]);
+    expect(v.lines.filter((l) => l.verb === 'control').map((l) => l.text)).toEqual(['At most 2 at once · by assaf through the orchestrator', 'At most 1 at once in Slices · by assaf', 'New starts paused', 'Undid "New starts paused": New starts resumed · by assaf', 'Priority high']);
+    expect(foldAll(log.slice(0, 1)).view().run.controls).toBeUndefined();
+  });
+
+  it('a log from before engine/1.9, whose commit was an effect after the end, still reads: committing while it works, then committed', () => {
+    const p = planOf([agent('design')], [['design']]);
+    const log = logOf([
+      started(p),
+      { type: 'RunEnded', result: 'success', notice: 'Done.' },
+      { type: 'EffectRequested', id: 'w1', input: { kind: 'work' } },
+      { type: 'EffectDone', id: 'w1', result: { kind: 'work', branch: 'flowbench/r1', dirty: 1, files: ['a.md'] } },
+      { type: 'EffectRequested', id: 'w2', input: { kind: 'work', commit: { message: 'Keep', by: 'dana' } } },
+    ]);
+    expect(foldAll(log).view().run).toMatchObject({ uncommitted: { n: 1, files: ['a.md'], committing: true } });
+    const done = foldAll([...log, ...logOf([{ type: 'EffectDone', id: 'w2', result: { kind: 'work', branch: 'flowbench/r1', dirty: 0 } }]).map((e) => ({ ...e, seq: log.length + 1 }))]).view();
+    expect(done.run.uncommitted).toBeUndefined();
+    expect(done.run.committed).toMatchObject({ by: 'dana', message: 'Keep' });
+    expect(done.lines.at(-1)).toMatchObject({ text: 'commit "Keep" by dana' });
+  });
+
+  it('a commit that found nothing staged says so, and what is still left stays to commit', () => {
+    const p = planOf([agent('design')], [['design']]);
+    const log = logOf([
+      started(p),
+      { type: 'RunEnded', result: 'success', notice: 'Done.' },
+      { type: 'EffectRequested', id: 'w1', input: { kind: 'work' } },
+      { type: 'EffectDone', id: 'w1', result: { kind: 'work', dirty: 2, files: ['a.md', 'b.md'] } },
+      { type: 'WorkCommitted', message: 'Keep', work: { kind: 'work', dirty: 1 } },
+    ]);
+    const v = foldAll(log).view();
+    expect(v.lines.at(-1)).toMatchObject({ text: 'Nothing to commit: the files were committed already' });
+    expect(v.run.committed).toEqual({ message: 'Keep', at: log.at(-1)?.at });
+    expect(v.run.uncommitted).toEqual({ n: 1, files: [] });
+    const r = new ReviewFold();
+    for (const e of log) r.apply(e);
+    expect(r.review().notes.find((n) => n.kind === 'uncommitted')?.title).toBe('The run ended with 1 changed file not committed');
   });
 
   it('a running run shows nothing to commit, whatever it has changed so far', async () => {
@@ -232,6 +281,43 @@ describe('the files a step wrote, and a script\'s log', () => {
     expect(row(v, 'main.tests').made).toEqual([`.work/runs/${id}/out/tests.log`]);
     expect(v.lanes.find((l) => l.key === 'main.tests')?.log).toBe(`.work/runs/${id}/out/tests.log`);
     expect(v.lanes.find((l) => l.key === 'main.lint')?.log).toBe(`.work/runs/${id}/reports/lint.md`);
+  });
+
+  it('an output a pass-through step left as it was is made and shown unchanged since before the step; one it changed is not (ADR-0051 amendment 1)', async () => {
+    const p = planOf([agent('design'), agent('build')], [['design'], ['build']]);
+    const d = await drive(p, {
+      answer: (i) =>
+        i.kind === 'snapshot'
+          ? { kind: 'snapshot', hashes: Object.fromEntries(i.paths.map((x) => [x, 'h1'])) }
+          : i.kind === 'turn'
+            ? { kind: 'turn', stopReason: 'end_turn', last: '', session: 's', hashes: Object.fromEntries(i.outputs.map((x) => [x, i.inst === 'main:design' ? 'h1' : 'h2'])) }
+            : undefined,
+    });
+    await d.settle();
+    const v = viewOf(d).run;
+    expect(v.state).toBe('done');
+    const out = `.work/runs/${v.runId}/design.md`;
+    expect(row(v, 'main.design')).toMatchObject({ made: [out], unchanged: [{ path: out }] });
+    expect(row(v, 'main.build').made).toHaveLength(1);
+    expect(row(v, 'main.build')).not.toHaveProperty('unchanged');
+  });
+
+  it('an output a loop try left as the try before wrote it is shown unchanged since that try', async () => {
+    let n = 0;
+    const d = await drive(reviewPlan(), {
+      answer: (i) =>
+        i.kind === 'snapshot'
+          ? { kind: 'snapshot', hashes: Object.fromEntries(i.paths.map((x) => [x, n ? 'h2' : null])) }
+          : i.kind === 'turn' && i.inst === 'main:design'
+            ? (n++, { kind: 'turn', stopReason: 'end_turn', last: '', session: 's', hashes: Object.fromEntries(i.outputs.map((x) => [x, 'h2'])) })
+            : undefined,
+    });
+    const out = `.work/runs/${viewOf(d).run.runId}/design.md`;
+    // its first try wrote the file: nothing unchanged
+    expect(row(viewOf(d).run, 'main.design')).not.toHaveProperty('unchanged');
+    await d.run.answer({ item: openItem(viewOf(d).run, 'gate').id, answer: 'needs-work', comment: 'More' });
+    await d.settle();
+    expect(row(viewOf(d).run, 'main.design').unchanged).toEqual([{ path: out, since: 1 }]);
   });
 });
 

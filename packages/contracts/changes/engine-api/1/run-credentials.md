@@ -1,0 +1,1 @@
+engine-api: a start check names the credentials the run's agents will hold (`credentials`) and the run's repository (`repository`); a secret's readiness says what its shape reaches (`reach`; ADR-0047 amendment 1, QA P15-6)

@@ -10,7 +10,7 @@
  *   so no secret reaches the log (SE2).
  */
 import { stderrEnd, type EffectInput, type EffectResult } from '@flowbench/contracts';
-import type { WorkerCtx, Workers } from '@flowbench/engine';
+import { CheckoutOffBranch, RunFilesOnBranch, type WorkerCtx, type Workers } from '@flowbench/engine';
 import { redact, redactDeep, type SecretSource } from './secrets.js';
 
 /**
@@ -43,6 +43,8 @@ export interface GuardOptions {
   effectDeadlineMs: number;
   secrets: SecretSource;
   calls: CallSecrets;
+  /** Values the run holds besides its turns' own (ADR-0048 amendment 5: its push credential), by secret name: redacted from everything its workers say. */
+  held?: () => ReadonlyMap<string, string>;
 }
 
 export class DeadlineError extends Error {
@@ -64,7 +66,7 @@ export function guarded(inner: Workers, o: GuardOptions): Workers {
       const ms = e.kind === 'turn' ? o.turnDeadlineMs : o.effectDeadlineMs;
       const what = e.kind === 'turn' ? 'agent turn' : `${e.kind} step`;
       // secret values by secret name (for redaction) and by param (for the runner)
-      const byName = new Map<string, string>();
+      const byName = new Map<string, string>(o.held?.() ?? []);
       const byParam = new Map<string, string>();
       if (e.kind === 'turn') {
         for (const s of e.secrets ?? []) {
@@ -102,7 +104,9 @@ export function guarded(inner: Workers, o: GuardOptions): Workers {
       } catch (err) {
         // a new Error with no cause, not the original: the original's message, stack and causes
         // may hold a value, so none of them goes on
-        failure = new Error(redact(err instanceof Error ? err.message : String(err), byName));
+        // run files on a branch (ADR-0049 amendment 2) carry paths and a commit, a checkout off its branch
+        // (amendment 3) branch names and a count, never a value: kept, so the step halts naming them
+        failure = err instanceof RunFilesOnBranch || err instanceof CheckoutOffBranch ? err : new Error(redact(err instanceof Error ? err.message : String(err), byName));
       } finally {
         clearTimeout(timer);
         o.calls.forget(ctx.id);

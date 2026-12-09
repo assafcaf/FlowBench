@@ -68,6 +68,18 @@ export function routeVariants(plan: RunPlanContract, root: string, r: Rng, o: { 
           s.routes[a] = rewrite(sKey, 'answer', `answer "${a}"`) ?? had;
         }
     }
+    // what a try a loop sent back is told (engine/1.11) stays only for a loop still going back to it, as the compiler would write it
+    const back = new Set<string>();
+    for (const s of Object.values(wf.steps)) {
+      const routes = s.kind === 'script' || s.kind === 'check' ? [s.pass, s.fail] : s.kind === 'gate' ? Object.values(s.routes) : [];
+      for (const x of routes) if ('loop' in x) back.add(`${x.loop.to}|${x.loop.key}`);
+    }
+    for (const [sKey, s] of Object.entries(wf.steps)) {
+      if (s.kind !== 'agent' || s.brief.again === undefined) continue;
+      const kept = Object.entries(s.brief.again).filter(([key]) => back.has(`${sKey}|${key}`));
+      if (kept.length) s.brief.again = Object.fromEntries(kept);
+      else delete s.brief.again;
+    }
   }
   const proven = checkRunPlan(next, root);
   if (!proven.ok) throw new Error(`a route variant broke the plan contract (${changes.map((c) => `${c.where} → ${c.to}`).join(', ')}): ${proven.error.message}`);

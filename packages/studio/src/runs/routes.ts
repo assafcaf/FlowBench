@@ -58,7 +58,8 @@ export async function runsRoute(
     if (!v || typeof v !== 'object' || Array.isArray(v)) throw new RunError(400, 'Send a JSON object.');
     return v as Record<string, unknown>;
   };
-  const project = new URL(req.url ?? '', 'http://x').searchParams.get('project') || undefined;
+  const query = new URL(req.url ?? '', 'http://x').searchParams;
+  const project = query.get('project') || undefined;
   try {
     if (method === 'POST') crossSite(req);
     // the Run dialog's launch progress (dress, commit, preflight, start)
@@ -90,8 +91,18 @@ export async function runsRoute(
       // ADR-0044: with a repositories folder, the page adds repositories there from anywhere the Gateway lets it
       const into = o.root ? { into: o.root.shown, clones: o.root.clones() } : {};
       const root = o.root;
-      const folders = (await runs.folders(project)).map((f) => (root && root.shownPath(f.path) !== f.path ? { ...f, shown: root.shownPath(f.path) } : f));
+      // FLOW-76: `git=later` lists the rows with no git asked (the page asks each row's in /folders/state); without it, the full rows, as older pages read them
+      const listed = query.get('git') === 'later' ? runs.rows(project) : await runs.folders(project);
+      const folders = listed.map((f) => (root && root.shownPath(f.path) !== f.path ? { ...f, shown: root.shownPath(f.path) } : f));
       json(res, 200, { ok: true, folders, ...(repos && !o.remote ? { canAdd: true } : {}), ...(place ? { place } : {}), ...into, ...(o.addHow !== undefined && !o.root ? { addHow: o.addHow } : {}) });
+      return true;
+    }
+    // FLOW-76: one listed folder's git state, so no row of the list waits for another
+    if (rest === '/folders/state' && method === 'GET') {
+      const folder = query.get('folder') ?? '';
+      const st = await runs.state(folder);
+      if (st === undefined) throw new RunError(404, `${folder || 'That folder'} is not one of the folders a run may use.`);
+      json(res, 200, { ok: true, ...st });
       return true;
     }
     if (o.root && rest === '/folders/create' && method === 'POST') {
@@ -133,6 +144,10 @@ export async function runsRoute(
     }
     if (launcher && rest === '/launch/plan' && method === 'POST') {
       json(res, 200, { ok: true, plan: await launcher.plan(await body()) });
+      return true;
+    }
+    if (launcher && rest === '/install' && method === 'POST') {
+      json(res, 200, { ok: true, install: await launcher.install(await body()) });
       return true;
     }
     if (launcher && rest === '/launch' && method === 'POST') {

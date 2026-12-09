@@ -8,13 +8,21 @@
  * out twice. What the engine's state does not keep (when things happened, what agents said, the
  * tries a loop has gone back) is kept here, every list bounded (R5).
  */
-import { isImportedStart, isSkipped, readEngineEvent, checkRunPlan, type EffectInput, type EngineEvent, type InstanceId, type PlanStep, type PlanWf, type RunPlanContract, type ScopeId } from '@flowbench/contracts';
-import { EngineFault, apply as applyCore, childScope, emptyState, haltActions, haltTarget, inFlight, instId, label, parseInst, planStep, type HaltOption, type InstState, type RunState as CoreState } from '@flowbench/engine';
-import type { AnswerOption, CopyMerge, CopyPass, CopyRow, CopySet, Lane, NeedsItem, PlanEntry, RunState, RunSummary, RunView, StepRef, StepRow, StepStatus, TranscriptLine } from '@flowbench/schema/runs';
+import { isImportedStart, isSkipped, readEngineEvent, checkRunPlan, type ControlChange, type EffectInput, type EngineEvent, type InstanceId, type PlanStep, type PlanWf, type RunPlanContract, type ScopeId } from '@flowbench/contracts';
+import { EngineFault, runStatus, apply as applyCore, childScope, controlSetting, emptyState, haltActions, haltTarget, inFlight, instId, label, openerOf, parseInst, planStep, runHaltActions, type ControlSet, type HaltOption, type InstState, type RunHalt, type RunState as CoreState } from '@flowbench/engine';
+import type { AnswerOption, CopyMerge, CopyPass, CopyRow, CopySet, Lane, NeedsItem, PlanEntry, RunControlView, RunState, RunSummary, RunView, StepRef, StepRow, StepStatus, TranscriptLine } from '@flowbench/schema/runs';
 import { endState } from './end.js';
 import { SHOWN } from './states.js';
 import { LIMIT_NAMES, RunViewFault, VIEW_LIMITS, need, room, type ViewLimits } from './fault.js';
 import { answerLabel, copyLabel, firstLine, itemTitle, outputPaths, short, shown, sumTokens, type RawTokens } from './words.js';
+
+/** A file's content hash by path; null: no such file. */
+type Hashes = Record<string, string | null>;
+/** What an instance's files held before its step and after each try's last turn. */
+interface Held {
+  before?: Hashes;
+  tries: Array<{ attempt: number; after?: Hashes }>;
+}
 
 /** Who reads the view: their answers say "you", everyone else's "elsewhere". */
 export interface RunFoldOptions {
@@ -29,6 +37,12 @@ export interface RunFoldOptions {
  */
 export const HALT_RETRY = 'retry';
 export const HALT_CONTINUE = 'continue';
+/** ADR-0049 amendment 2: take FlowBench's run files off the branch, and go on. */
+export const HALT_UNTRACK = 'untrack';
+/** ADR-0049 amendment 3: put the checkout back on its branch, and do the step's work again. */
+export const HALT_REBRANCH = 'rebranch';
+/** ADR-0049 amendment 4: leave the step's own worktree as it is, and do the step's work again in a new one. */
+export const HALT_NEW_WORKTREE = 'newWorktree';
 export const HALT_ABANDON = 'abandon';
 /** A question's one answer, Answer: the person's words. */
 export const REPLY = 'reply';
@@ -40,7 +54,7 @@ const ABANDONED = 'abandoned';
 /** The engine command a person's answer on the run page becomes (`commandFor`). */
 export type EngineCommandFor =
   | { type: 'answer'; body: { item: string; answer: string; comment?: string } }
-  | { type: 'resumeHalt'; body: { halt: string; action: 'retry' | 'continue'; note?: string } }
+  | { type: 'resumeHalt'; body: { halt: string; action: 'retry' | 'continue' | 'untrack' | 'rebranch' | 'newWorktree'; note?: string; author?: { name: string; email: string } } }
   | { type: 'abandon'; body: { why: string } };
 
 interface ScopeRec {
@@ -84,7 +98,8 @@ interface LaneRec {
 
 interface ItemRec {
   seq: number;
-  inst: InstanceId;
+  /** The step it waits on; none for the run's own halt (ADR-0051 amendment 2). */
+  inst: InstanceId | undefined;
   /** Gate, question and permission items are the engine's own (same id); a halt is the view's. */
   item: Omit<NeedsItem, 'answered' | 'expired'>;
   answered?: NonNullable<NeedsItem['answered']>;
@@ -115,8 +130,16 @@ export class RunFold {
   private readonly laneOf = new Map<InstanceId, string>();
   /** Which lane each effect works for, and its turn's tokens so far. */
   private readonly effectLane = new Map<string, string>();
+  /** ADR-0061: lanes whose step waits for room on the machine (their `now` says why). */
+  private readonly waitingLane = new Set<string>();
   /** The files each instance has written so far, as its effects answered (a turn's hashes, a script's stdout and report). */
   private readonly made = new Map<InstanceId, Set<string>>();
+  /**
+   * What an agent step's files held, by instance (ADR-0051 amendment 1): before the step (its first
+   * snapshot), and after each try's last turn, by try. Unchanged content is a fact the row shows,
+   * never a reason to halt.
+   */
+  private readonly held = new Map<InstanceId, Held>();
   private readonly items = new Map<string, ItemRec>();
   /** The latest halt item of each instance (its id is the engine's halt id). */
   private readonly haltOf = new Map<InstanceId, string>();
@@ -129,6 +152,8 @@ export class RunFold {
   private readonly mergeAsked = new Map<string, string>();
   /** The copy each worktree branch was made for (branch → copy id). */
   private readonly branchCopy = new Map<string, string>();
+  /** The commits people made of what the run left, oldest first (ADR-0048 item 6). */
+  private readonly committedBy: Array<{ commit?: string; by?: string; message: string; at: string }> = [];
   /** The merges of each copy's work into the run's branch (copy id → merges, in order). */
   private readonly merges = new Map<string, CopyMerge[]>();
   private passCount = 0;
@@ -232,6 +257,7 @@ export class RunFold {
       }
       case 'InstanceReady': {
         this.putInst(e.inst, { startedAt: e.at, ...(e.line !== undefined ? { line: e.line } : {}) });
+        this.newTry(e.inst, e.attempt);
         this.rejected.delete(e.inst);
         this.jumpedFrom.delete(e.inst);
         const p = parseInst(e.inst);
@@ -309,7 +335,34 @@ export class RunFold {
         const label = it?.item.answers.find((a) => a.id === action)?.label ?? 'Retry';
         // the person who resumed it reads it as theirs; a 1.0 RetryPressed or a 1.2 HaltResumed names nobody
         if (it && !it.answered) it.answered = { answer: action, label, ...(e.note !== undefined ? { comment: e.note } : {}), at: e.at, by: this.byOf(e.type === 'HaltResumed' ? e.by : undefined) };
-        this.milestone(e.at, action === HALT_CONTINUE ? 'continue' : 'retry', e.inst, e.note !== undefined ? [e.note] : []);
+        this.milestone(e.at, action === HALT_CONTINUE || action === HALT_UNTRACK ? 'continue' : 'retry', e.inst, action === HALT_UNTRACK && e.type === 'HaltResumed' && e.commit !== undefined ? [`Removed FlowBench's run files from the branch in ${e.commit.slice(0, 7)}`] : e.note !== undefined ? [e.note] : []);
+        break;
+      }
+      case 'RunHalted': {
+        // ADR-0051 amendment 2: the run itself halts, at no step: its item names no step and no key
+        const h = need(this.core.runHalt, 'The run halt');
+        const ways = runHaltActions(this.core);
+        this.haltWays.set(h.id, ways);
+        this.putItem(h.id, { seq: e.seq, inst: undefined }, {
+          id: h.id,
+          rid: this.runId(),
+          kind: 'halt',
+          halt: h.kind,
+          asks: 'the run',
+          question: e.why,
+          answers: [...ways.map((w) => this.runWayOn(h, w)), { id: HALT_ABANDON, label: 'Abandon…', needsComment: true, consequence: 'Ends the run for good' }],
+          show: [],
+          since: e.at,
+        });
+        this.push({ at: e.at, kind: 'notice', text: `The run halted: ${e.why}` });
+        break;
+      }
+      case 'RunHaltResumed': {
+        // the engine's fold placed it: the halt is the run's open one, and the way is one it offered
+        const it = need(this.items.get(e.halt), `The run halt ${e.halt}`);
+        const label = need(it.item.answers.find((a) => a.id === e.action), `The way on ${e.action}`).label;
+        it.answered = { answer: e.action, label, at: e.at, by: this.byOf(e.by) };
+        this.push({ at: e.at, kind: 'notice', text: "The run goes on: the engine reads its checkout again." });
         break;
       }
       case 'LoopWentBack': {
@@ -346,6 +399,17 @@ export class RunFold {
       case 'EffectProgress':
         if (live) this.progress(e);
         break;
+      case 'EffectWaiting': {
+        // ADR-0061: no room on the machine yet; the lane says why until the step starts
+        const lane = live ? this.laneOfEffect(e.id) : undefined;
+        if (lane) {
+          lane.now = e.why;
+          lane.lastAt = e.at;
+          this.waitingLane.add(lane.id);
+        }
+        this.push({ at: e.at, kind: 'notice', text: `${e.why}.`, ...(lane ? { lane: lane.id } : {}) });
+        break;
+      }
       case 'Messaged': {
         const lane = this.currentLane(e.inst)?.id;
         this.push({ at: e.at, kind: 'you', text: e.text, ...(lane !== undefined ? { lane } : {}) });
@@ -375,7 +439,27 @@ export class RunFold {
         this.endedAt ??= e.at;
         this.push({ at: e.at, kind: 'notice', text: `The engine stopped the run on a fault: ${e.why}` });
         break;
-      case 'EffectStarted':
+      case 'RunControlled': {
+        // ADR-0060: a control is a fact of its own, on the timeline as it was said back
+        const who = e.by !== undefined ? ` · by ${e.by}${e.via === 'orchestrator' ? ' through the orchestrator' : ''}` : e.via === 'orchestrator' ? ' · through the orchestrator' : '';
+        const text = e.undoes !== undefined ? `Undid "${this.controlText(e.prior)}": ${this.controlText(e.change)}${who}` : `${this.controlText(e.change)}${who}`;
+        this.push({ at: e.at, kind: 'milestone', text, verb: 'control', fields: [text], ok: true });
+        break;
+      }
+      case 'WorkCommitted': {
+        // a person's commit of an ended run's work: a fact about its branch; the run stays as it ended
+        const sha = e.work.commit !== undefined ? ` ${e.work.commit.slice(0, 7)}` : '';
+        const who = e.by !== undefined ? ` by ${e.by}` : '';
+        this.push({ at: e.at, kind: 'milestone', text: e.work.commit !== undefined ? `Committed${sha}${who}: "${e.message}"` : `Nothing to commit${who}: the files were committed already`, verb: 'commit', fields: [e.message], ok: true });
+        room(this.committedBy.length, this.limits.events, 'The commits of the run');
+        this.committedBy.push({ ...(e.work.commit !== undefined ? { commit: e.work.commit } : {}), ...(e.by !== undefined ? { by: e.by } : {}), message: e.message, at: e.at });
+        break;
+      }
+      case 'EffectStarted': {
+        const lane = this.laneOfEffect(e.id);
+        if (lane && this.waitingLane.delete(lane.id)) delete lane.now;
+        break;
+      }
       case 'WaitingForSlot':
       case 'SlotTaken':
       case 'SlotGiven':
@@ -488,6 +572,7 @@ export class RunFold {
   private effectDone(e: Extract<EngineEvent, { type: 'EffectDone' }>): void {
     const r = e.result;
     this.wrote(e.id, r);
+    this.keepHeld(e.id, r);
     if (r.kind === 'commit') {
       const ef = this.core.effects.get(e.id);
       if (ef?.input.kind === 'commit') this.push({ at: e.at, kind: 'milestone', text: `commit "${ef.input.message}"`, verb: 'commit', fields: [ef.input.message], ok: true });
@@ -496,7 +581,10 @@ export class RunFold {
       // a person's commit of what the run left: theirs in the log, in their words (ADR-0048 item 6)
       const ef = this.core.effects.get(e.id);
       const c = ef?.input.kind === 'work' ? ef.input.commit : undefined;
-      if (c) this.push({ at: e.at, kind: 'milestone', text: `commit "${c.message}"${c.by !== undefined ? ` by ${c.by}` : ''}`, verb: 'commit', fields: [c.message], ok: true });
+      if (c) {
+        this.push({ at: e.at, kind: 'milestone', text: `commit "${c.message}"${c.by !== undefined ? ` by ${c.by}` : ''}`, verb: 'commit', fields: [c.message], ok: true });
+        this.committedBy.push({ ...(r.commit !== undefined ? { commit: r.commit } : {}), ...(c.by !== undefined ? { by: c.by } : {}), message: c.message, at: e.at });
+      }
     }
     if (r.kind === 'integrate') {
       const ef = this.core.effects.get(e.id);
@@ -567,6 +655,57 @@ export class RunFold {
     const rec = need(this.insts.get(input.inst), `The instance ${input.inst} of a turn`);
     if (r.stderr === undefined) delete rec.stderr;
     else rec.stderr = r.stderr;
+  }
+
+  private heldBy(inst: InstanceId): Held {
+    let h = this.held.get(inst);
+    if (!h) {
+      room(this.held.size, this.limits.places, 'The instances whose files the view compares');
+      this.held.set(inst, (h = { tries: [] }));
+    }
+    return h;
+  }
+
+  private newTry(inst: InstanceId, attempt: number): void {
+    const h = this.heldBy(inst);
+    room(h.tries.length, this.limits.lanes, `The tries of ${inst}`);
+    h.tries.push({ attempt });
+  }
+
+  /** What the files held before the step (its first snapshot) and after each try's last turn. */
+  private keepHeld(id: string, r: Extract<EngineEvent, { type: 'EffectDone' }>['result']): void {
+    const input = this.core.effects.get(id)?.input;
+    if (input?.kind === 'snapshot' && r.kind === 'snapshot') {
+      const h = this.heldBy(input.inst);
+      h.before ??= { ...r.hashes };
+    }
+    if (input?.kind === 'turn' && r.kind === 'turn') {
+      // a turn runs only in a try that InstanceReady opened
+      const t = need(this.held.get(input.inst)?.tries.at(-1), `The try of ${input.inst} a turn ran in`);
+      t.after = { ...r.hashes };
+    }
+  }
+
+  /**
+   * The outputs whose content the last try left as it was: since before the step (no `since`), or
+   * since the earliest try in an unbroken run of tries that left it the same.
+   */
+  private unchangedOf(inst: InstanceId, outs: readonly string[]): Array<{ path: string; since?: number }> {
+    const h = this.held.get(inst);
+    const done = h ? h.tries.filter((t) => t.after !== undefined) : [];
+    const last = done.at(-1);
+    if (!h || !last) return [];
+    const found: Array<{ path: string; since?: number }> = [];
+    for (const path of outs) {
+      const now = last.after?.[path] ?? null;
+      if (now === null) continue;
+      let i = done.length - 1;
+      while (i > 0 && (done[i - 1]?.after?.[path] ?? null) === now) i--;
+      const first = done[i];
+      if (i === 0 && (h.before?.[path] ?? null) === now) found.push({ path });
+      else if (first && first !== last) found.push({ path, since: first.attempt });
+    }
+    return found;
   }
 
   private wrote(id: string, r: Extract<EngineEvent, { type: 'EffectDone' }>['result']): void {
@@ -717,7 +856,7 @@ export class RunFold {
     }
     const label = it.item.answers.find((a) => a.id === e.answer)?.label ?? answerLabel(e.answer);
     it.answered = { answer: e.answer, label, ...(e.comment !== undefined ? { comment: e.comment } : {}), at: e.at, by };
-    if (it.item.kind === 'gate') this.milestone(e.at, 'gate', it.inst, [e.answer, ...(e.comment !== undefined ? [e.comment] : [])]);
+    if (it.item.kind === 'gate') this.milestone(e.at, 'gate', need(it.inst, `The step of ${e.item}`), [e.answer, ...(e.comment !== undefined ? [e.comment] : [])]);
   }
 
   /** Who answered, as the viewer reads it. */
@@ -731,7 +870,7 @@ export class RunFold {
       if (this.itemState(id, it) === 'open') it.answered = { answer: HALT_ABANDON, label: 'Abandon', ...(e.why !== undefined ? { comment: e.why } : {}), at: e.at, by: this.byOf(e.by) };
   }
 
-  private putItem(id: string, at: { seq: number; inst: InstanceId }, item: ItemRec['item']): void {
+  private putItem(id: string, at: { seq: number; inst: InstanceId | undefined }, item: ItemRec['item']): void {
     room(this.items.size, this.limits.items, 'The items of the run');
     this.items.set(id, { seq: at.seq, inst: at.inst, item });
   }
@@ -739,7 +878,11 @@ export class RunFold {
   /** Open: not answered, and the engine still waits on it. Expired: neither answered nor waited on. */
   private itemState(id: string, it: ItemRec): 'open' | 'answered' | 'expired' {
     if (it.answered) return 'answered';
-    if (it.item.kind === 'halt') return this.haltOf.get(it.inst) === id && this.core.insts.get(it.inst)?.status === 'halted' ? 'open' : 'expired';
+    // the run's own halt waits until the person answers it, or gives the run up (ADR-0051 amendment 2)
+    if (it.item.kind === 'halt') {
+      if (it.inst === undefined) return this.core.runHalt?.id === id ? 'open' : 'expired';
+      return this.haltOf.get(it.inst) === id && this.core.insts.get(it.inst)?.status === 'halted' ? 'open' : 'expired';
+    }
     // the engine marks what nobody can answer any more as answered by itself
     return this.core.items.get(id)?.answered ? 'expired' : 'open';
   }
@@ -787,6 +930,20 @@ export class RunFold {
   private wayOn(st: InstState, w: HaltOption): AnswerOption {
     const h = need(st.halt, `The halt of ${st.id}`);
     const step = this.stepName(st.id);
+    if (w.action === HALT_REBRANCH) {
+      const off = h.offBranch;
+      const left = off?.on !== undefined ? `; ${off.on} is left as it is` : '';
+      // a step's own worktree is put back on its own branch, not the run's (FLOW-133)
+      if (off !== undefined && off.expected !== this.core.place?.branch) {
+        return { id: HALT_REBRANCH, label: `Put the worktree back on its branch and run ${step} again`, consequence: `Switches ${step}'s worktree back to ${off.expected} (never forced${left}), then runs ${step} again from the start` };
+      }
+      return { id: HALT_REBRANCH, label: `Put the checkout back on the run branch and run ${step} again`, consequence: `Switches the checkout back to ${off?.expected ?? 'its branch'} (never forced${left}), then runs ${step} again from the start` };
+    }
+    if (w.action === HALT_NEW_WORKTREE) {
+      const on = h.offBranch?.on !== undefined ? `on ${h.offBranch.on}, ` : '';
+      return { id: HALT_NEW_WORKTREE, label: `Start ${step} again in a new worktree`, consequence: `Leaves try ${String(st.attempt)}'s worktree as it is (${on}with any uncommitted changes, never merged into the run), then runs ${step} again from the start in a new worktree from the run branch`, ...(w.note === 'optional' ? { takesNote: true as const } : {}) };
+    }
+    if (w.action === HALT_UNTRACK) return { id: HALT_UNTRACK, label: 'Remove them from the branch and continue', consequence: `Commits their removal from ${h.tracked?.branch ?? "the run's branch"} as you (the files stay on disk), then ${step} goes on` };
     const note = w.note === 'required' ? { needsComment: true } : w.note === 'optional' ? { takesNote: true as const } : {};
     if (w.action === HALT_CONTINUE) {
       const p = planStep(this.core, st.id);
@@ -804,6 +961,16 @@ export class RunFold {
             ? `Runs ${step} again from its brief`
             : `Runs ${step} again`;
     return { id: HALT_RETRY, label: 'Retry', consequence, ...note };
+  }
+
+  /** A way on from the run's own halt (ADR-0051 amendment 2): no step works next, so none takes a note. */
+  private runWayOn(h: RunHalt, w: HaltOption): AnswerOption {
+    if (w.action === HALT_REBRANCH) {
+      const off = need(h.offBranch, `The branch of ${h.id}`);
+      const left = off.on !== undefined ? `; ${off.on} is left as it is` : '';
+      return { id: HALT_REBRANCH, label: 'Put the checkout back on the run branch and read it again', consequence: `Switches the checkout back to ${off.expected} (never forced${left}), then reads what the run left and ends the run` };
+    }
+    return { id: HALT_RETRY, label: 'Retry', consequence: "Reads what the run left in its checkout again, then ends the run" };
   }
 
   private loopOf(inst: InstanceId, scopedKey: string): { to: string; max: number } | undefined {
@@ -875,14 +1042,18 @@ export class RunFold {
    * comment as its note), its Abandon is `abandon` (the comment as why). Undefined for an item the
    * run never had, an answer the item does not offer, or an Abandon with no reason.
    */
-  commandFor(itemId: string, answerId: string, comment?: string): EngineCommandFor | undefined {
+  commandFor(itemId: string, answerId: string, comment?: string, author?: { name: string; email: string }): EngineCommandFor | undefined {
     this.check();
     const it = this.items.get(itemId);
     if (!it) return undefined;
     const said = comment !== undefined ? { comment } : {};
     switch (it.item.kind) {
       case 'halt':
-        if (answerId === HALT_RETRY || answerId === HALT_CONTINUE) {
+        // the person's commit that takes the run files off the branch: by them, as their repository or they name them
+        if (answerId === HALT_UNTRACK) return this.haltWays.get(itemId)?.some((w) => w.action === HALT_UNTRACK) === true ? { type: 'resumeHalt', body: { halt: itemId, action: HALT_UNTRACK, ...(author !== undefined ? { author } : {}) } } : undefined;
+        // the checkout back on its branch, then the step again: no note, no author (ADR-0049 amendment 3)
+        if (answerId === HALT_REBRANCH) return this.haltWays.get(itemId)?.some((w) => w.action === HALT_REBRANCH) === true ? { type: 'resumeHalt', body: { halt: itemId, action: HALT_REBRANCH } } : undefined;
+        if (answerId === HALT_RETRY || answerId === HALT_CONTINUE || answerId === HALT_NEW_WORKTREE) {
           // the same rule the engine holds: a way that takes no note gets none, one that needs a note has one
           const way = this.haltWays.get(itemId)?.find((w) => w.action === answerId);
           if (way === undefined) return undefined;
@@ -922,7 +1093,57 @@ export class RunFold {
       ...(copies.length ? { copies } : {}),
       names: this.names(),
     };
+    const controls = this.controlList();
+    if (controls.length) run.controls = controls;
     return { run, lines: this.lines.map((l) => ({ ...l, ...(l.paths ? { paths: [...l.paths] } : {}), ...(l.fields ? { fields: [...l.fields] } : {}) })) };
+  }
+
+  /** A run control in words, as the run page and its timeline say it (ADR-0060). */
+  private controlText(c: ControlChange): string {
+    switch (c.what) {
+      case 'cap': {
+        const where = c.step !== undefined ? ` in ${this.blockName(c.step)}` : '';
+        return c.at === null ? `No cap${where}` : `At most ${String(c.at)} at once${where}`;
+      }
+      case 'pause':
+        return c.paused ? 'New starts paused' : 'New starts resumed';
+      case 'hold':
+        return `${this.copyName(c.copy)} ${c.held ? 'held' : 'released'}`;
+      case 'priority':
+        return `Priority ${c.priority}`;
+    }
+  }
+
+  /** A block by its key, `<wf>.<step>`, as the plan names it. */
+  private blockName(key: string): string {
+    const [wf, id] = key.split('.');
+    return (wf !== undefined && id !== undefined ? this.plan().workflows[wf]?.steps[id]?.name : undefined) ?? key;
+  }
+
+  /** A held copy in words: an item of a step (`main:a#2`), or the scope a copy opened (`main/c#2`), by the copy's own place. */
+  private copyName(copy: string): string {
+    const at = this.core.scopes.has(copy) ? openerOf(copy) : copy;
+    return at !== undefined && this.core.insts.has(at) ? this.stepName(at) : copy;
+  }
+
+  /** The controls in force, each with the control that set it, to undo it by (ADR-0060). */
+  private controlList(): RunControlView[] {
+    const k = this.core.controls;
+    const now: ControlChange[] = [
+      ...(k.cap !== undefined ? [{ what: 'cap' as const, at: k.cap }] : []),
+      ...[...k.stepCaps].map(([step, at]) => ({ what: 'cap' as const, step, at })),
+      ...(k.paused ? [{ what: 'pause' as const, paused: true }] : []),
+      ...[...k.held].map((copy) => ({ what: 'hold' as const, copy, held: true })),
+      ...(k.priority !== 'normal' ? [{ what: 'priority' as const, priority: k.priority }] : []),
+    ];
+    const sets = [...this.core.controlled.values()];
+    return now.map((c) => {
+      const setting = controlSetting(c);
+      // only a RunControlled moves a control off its default, so one in force was set by one
+      const last: ControlSet = need(sets.filter((x) => controlSetting(x.change) === setting).at(-1), `The control that set ${setting}`);
+      const undoable = last.undoes === undefined && last.undoneBy === undefined && last.replacedBy === undefined;
+      return { setting, text: this.controlText(c), at: last.at, ...(last.by !== undefined ? { by: last.by } : {}), ...(last.via !== undefined ? { via: last.via } : {}), ...(undoable ? { undo: last.seq } : {}) };
+    });
   }
 
   /** Every block's name as the plan gave it, `<wf>.<step>`, in every workflow of the plan. */
@@ -941,13 +1162,20 @@ export class RunFold {
     const root = this.wf(this.core.workflow);
     const open = items.filter((x) => x.open);
     const halt = open.find((x) => x.item.kind === 'halt');
-    let state: RunState;
-    if (this.core.faulted !== undefined) state = 'failed';
-    else if (this.core.ended?.result === ABANDONED) state = 'abandoned';
-    else if (this.core.ended) state = endState(this.core.ended.result);
-    else if (this.core.stopped) state = 'stopped';
-    else if (open.length) state = 'needs-you';
-    else state = 'running';
+    // the engine's own status, worked out where the engine API works it out (QA P11-1); the page's words follow from it
+    const status = runStatus(this.core);
+    const state: RunState =
+      status === 'faulted'
+        ? 'failed'
+        : status === 'ended'
+          ? this.core.ended?.result === ABANDONED
+            ? 'abandoned'
+            : endState(this.core.ended?.result ?? '')
+          : status === 'stopped'
+            ? 'stopped'
+            : open.length
+              ? 'needs-you'
+              : 'running';
     const finished = state === 'done' || state === 'failed' || state === 'cancelled' || state === 'abandoned';
     const note = this.core.faulted ?? (state === 'abandoned' ? this.core.ended?.why : undefined) ?? (finished ? undefined : halt?.item.question);
     const current = finished ? undefined : steps.find((s) => s.status === 'start')?.name;
@@ -965,6 +1193,7 @@ export class RunFold {
       workflow: root.name,
       ...(place ? { branch: place.branch } : {}),
       state,
+      engineStatus: status,
       ...(current !== undefined ? { current } : {}),
       ...(note !== undefined ? { note } : {}),
       startedAt: started.at,
@@ -978,7 +1207,7 @@ export class RunFold {
       ...(title !== undefined ? { title } : {}),
       ...(this.core.restartOf !== undefined ? { restartOf: this.core.restartOf } : {}),
       ...(this.core.continues !== undefined ? { continues: this.core.continues.run } : {}),
-      ...(finished ? this.uncommitted(steps) : {}),
+      ...(finished ? this.uncommitted() : {}),
       driver: 'engine',
     };
   }
@@ -995,23 +1224,25 @@ export class RunFold {
   }
 
   /**
-   * What the engine's last reading of the checkout found uncommitted (ADR-0048 item 6), and a commit
-   * of it a person asked for that is not done yet. A commit that failed leaves the reading before it.
+   * What the engine's last reading of the checkout found uncommitted (ADR-0048 item 6), the author
+   * a commit would take from the repository's own settings, and the last commit a person made of
+   * it. A commit asked as an effect (logs before engine/1.9) that is not done yet is `committing`.
    */
-  private uncommitted(steps: StepRow[]): Pick<RunSummary, 'uncommitted'> {
-    const work = [...this.core.effects.values()].filter((e) => e.input.kind === 'work');
-    const read = work.filter((e) => e.result?.kind === 'work').at(-1)?.result;
-    if (read?.kind !== 'work' || read.dirty === 0) return {};
-    const committing = work.some((e) => e.input.kind === 'work' && e.input.commit !== undefined && e.result === undefined && e.error === undefined && !e.abandoned);
-    const step = steps.filter((x) => x.status === 'done' && x.kind === 'agent').sort((a, b) => (a.endedAt ?? '').localeCompare(b.endedAt ?? '')).at(-1)?.name;
-    return { uncommitted: { n: read.dirty, files: [...(read.files ?? [])], ...(step !== undefined ? { step } : {}), ...(committing ? { committing: true as const } : {}) } };
+  private uncommitted(): Pick<RunSummary, 'uncommitted' | 'committed'> {
+    const read = this.core.work;
+    const facts = this.committedBy;
+    const committed = facts.at(-1);
+    const out: Pick<RunSummary, 'uncommitted' | 'committed'> = committed !== undefined ? { committed: { ...committed } } : {};
+    if (read === undefined || read.dirty === 0) return out;
+    const committing = [...this.core.effects.values()].some((e) => e.input.kind === 'work' && e.input.commit !== undefined && e.result === undefined && e.error === undefined && !e.abandoned);
+    return { ...out, uncommitted: { n: read.dirty, files: [...(read.files ?? [])], ...(read.author !== undefined ? { author: { ...read.author } } : {}), ...(committing ? { committing: true as const } : {}) } };
   }
 
   /** Oldest first. */
   private laneList(): Lane[] {
     // the steps an open question or permission waits on, found once for every lane
     const asking = new Set<InstanceId>();
-    for (const [id, it] of this.items) if (it.item.kind !== 'halt' && this.itemState(id, it) === 'open') asking.add(it.inst);
+    for (const [id, it] of this.items) if (it.item.kind !== 'halt' && this.itemState(id, it) === 'open') asking.add(need(it.inst, `The step of ${id}`));
     return [...this.lanes.values()].map((l) => this.lane(l, asking));
   }
 
@@ -1108,6 +1339,7 @@ export class RunFold {
     const outs = outputPaths(outputs, { run: this.core.runId, ...(n !== undefined ? { item: n } : {}), ...(copy !== undefined ? { copy } : {}) });
     const wrote = this.made.get(inst);
     const made = wrote ? outs.filter((o) => wrote.has(o)) : [];
+    const same = this.unchangedOf(inst, made);
     return {
       key,
       name: p.name,
@@ -1121,6 +1353,7 @@ export class RunFold {
       ...(st?.answer ? { gate: { decision: st.answer.answer, ...(st.answer.comment !== undefined ? { comment: st.answer.comment } : {}) } } : {}),
       ...(outs.length ? { outputs: outs } : {}),
       ...(made.length ? { made } : {}),
+      ...(same.length ? { unchanged: same } : {}),
     };
   }
 

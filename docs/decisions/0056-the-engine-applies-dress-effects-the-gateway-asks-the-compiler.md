@@ -15,7 +15,7 @@ A first version committed the dress as the run branch's first commit. Then every
 
 ## Decision
 
-1. **The engine keeps its own clone** of each repository, bare, at `<engine data>/clones/<repo>.git`. At every read and start it fetches the person's branches into its own branches and their tags, never with `--prune`, and keeps the person's `flowbench/` branches apart (under `refs/source/flowbench/`) so a fetch never moves a run's branch back. It copies the person's remotes (fetch and push addresses) and their user name and e-mail, so a workflow script that pushes to `origin` or names the base branch works as it did.
+1. **The engine keeps its own clone** of each repository, bare, at `<engine data>/clones/<repo>.git`. At every read and start it fetches the person's branches into its own branches and their tags, never with `--prune`, and keeps the person's `flowbench/` branches apart (under `refs/source/flowbench/`) so a fetch never moves a run's branch back. It copies their user name and e-mail, so a commit in a run is by whom it would be. (Of their remotes it copies only `origin`, without any sign-in its URL carries: since ADR-0048 amendment 5 a run may push there with the credential the person granted in the Run dialog, and with no other. The run's branch still reaches their repository only by the engine's own mirror.)
 2. **The Gateway plans, the engine applies.**
    1. `POST /v1/repos/read` (engine-api/1.11): the engine fetches, then answers the lock files, the base-copy folders and the paths asked, at a branch or commit, read from git objects (never a working tree).
    2. The Gateway asks the Compiler `dress.reads`, reads those paths, then `dress.plan`, pinned to the harness hash the version was published with (finding F3).
@@ -41,6 +41,14 @@ A first version committed the dress as the run branch's first commit. Then every
 - The engine's volume holds a clone per repository (the size of the repository's history, once) and each distinct harness's effects, once.
 - The clone's exclude file accumulates the paths of every harness laid over it. A workflow that creates a file at such a path itself, in another run, would not see it staged by `git add -A`; it can still `git add -f` it.
 - A remote engine (ADR-0032) works the same way: everything the Gateway learns about the repository comes through the engine's API.
+
+### Known limits
+
+A tracked file the harness changes is skip-worktree in the run's index, so git sees no change to it and keeps the harness's version out of every commit. Git commands inside a run that move between commits can still meet it:
+- `git stash` says there is nothing to save, because git does not see the harness's change.
+- `git checkout <branch>` or `git switch` to a commit where that file differs stops with "Your local changes to the following files would be overwritten by checkout", naming the file.
+
+A workflow step that switches branches in its checkout gets git's own error. The engine reports it as the step's failure, in git's words. It never repairs it: it does not clear the flag, does not stash, and does not drop the harness. The person sees what happened and changes the step, for example to work in a worktree or on a new branch made from the run's HEAD.
 
 ## Alternatives considered
 

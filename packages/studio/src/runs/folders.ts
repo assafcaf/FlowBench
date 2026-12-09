@@ -1,7 +1,7 @@
 /**
  * The folders a run may start in: FLOWBENCH_READ_DIRS, the repos added in the app, and every folder
  * in the repositories folder (ADR-0044, read on each ask), each with what the Run dialog shows
- * (dressed, git state, commands).
+ * (dressed, commands), and each folder's git state asked on its own (FLOW-76).
  */
 import { existsSync } from 'node:fs';
 import { basename, isAbsolute } from 'node:path';
@@ -9,7 +9,7 @@ import { foldersIn } from '@flowbench/service-node';
 import { inside, realPath } from '../paths.js';
 import { lockHarness, readManifest, type RunManagerOptions } from './common.js';
 import { defaultBranchAsync, gitInfoAsync, isRunBranch } from './git.js';
-import type { FolderInfo } from './types.js';
+import type { FolderGit, FolderInfo, FolderRow } from './types.js';
 
 export function createFolders(o: Pick<RunManagerOptions, 'readDirs' | 'repos' | 'recents' | 'root'>) {
   /** The repos added in the app that still exist, real paths. */
@@ -35,28 +35,27 @@ export function createFolders(o: Pick<RunManagerOptions, 'readDirs' | 'repos' | 
     return { ordered: [...recent.filter((p, i) => recent.indexOf(p) === i), ...dirs.filter((d) => !recent.includes(d))], recent };
   }
 
-  /** The folders a run may use; with `project`, its recent repos first (marked `recent`). Git is
-   *  asked for all of them at once, off the server's thread, so a long list never stalls it. */
-  async function folders(project?: string): Promise<FolderInfo[]> {
+  /** A folder's git state: asked off the server's thread, so a slow repository stalls nothing else. */
+  async function gitOf(path: string): Promise<FolderGit> {
+    const g = await gitInfoAsync(path, 'normal');
+    const base = isRunBranch(g.branch) ? ((await defaultBranchAsync(path)) ?? 'main') : undefined;
+    return { repo: g.repo, ...(g.branch ? { branch: g.branch } : {}), dirty: g.dirty.length, ...(base ? { base } : {}), ...(g.outside !== undefined ? { outside: g.outside } : {}) };
+  }
+
+  /** FLOW-76: the folders a run may use, with no git asked (paths, names, manifests, commands), so
+   *  the list answers at once; with `project`, its recent repos first (marked `recent`). */
+  function rows(project?: string): FolderRow[] {
     const { ordered, recent } = paths(project);
     const fromApp = new Set(added());
     const fromEnv = o.readDirs.map((x) => realPath(x));
-    const gits = await Promise.all(
-      ordered.map(async (path) => {
-        const g = await gitInfoAsync(path, 'normal');
-        return { g, base: isRunBranch(g.branch) ? ((await defaultBranchAsync(path)) ?? 'main') : undefined };
-      }),
-    );
-    return ordered.map((path, at) => {
+    return ordered.map((path) => {
       const m = readManifest(path);
-      const { g, base } = gits[at]!;
-      const info: FolderInfo = {
+      const info: FolderRow = {
         path,
         name: basename(path),
         dressed: !!m,
         ...(recent.includes(path) ? { recent: true as const } : {}),
         ...(fromApp.has(path) && !fromEnv.some((d) => inside(d, path) && inside(path, d)) ? { added: true as const } : {}),
-        git: { repo: g.repo, ...(g.branch ? { branch: g.branch } : {}), dirty: g.dirty.length, ...(base ? { base } : {}), ...(g.outside !== undefined ? { outside: g.outside } : {}) },
         commands: [],
       };
       const lock = lockHarness(path);
@@ -80,5 +79,16 @@ export function createFolders(o: Pick<RunManagerOptions, 'readDirs' | 'repos' | 
     });
   }
 
-  return { added, readDirs, known, paths, folders };
+  /** The folders with their git state, every folder's asked at once (the full `/folders` answer, kept for older clients). */
+  async function folders(project?: string): Promise<FolderInfo[]> {
+    return Promise.all(rows(project).map(async (f): Promise<FolderInfo> => ({ ...f, git: await gitOf(f.path) })));
+  }
+
+  /** FLOW-76: one listed folder's git state; undefined when the folder is not one a run may use. */
+  async function state(folder: string): Promise<{ path: string; git: FolderGit } | undefined> {
+    const path = known(folder);
+    return path === undefined ? undefined : { path, git: await gitOf(path) };
+  }
+
+  return { added, readDirs, known, paths, rows, folders, state };
 }

@@ -1,5 +1,5 @@
 /**
- * The node link's transport, the node's side (FLOW-6, ADR-0059): a `ws` WebSocket to the pinned
+ * The node link's transport, the node's side (FLOW-6, ADR-0066): a `ws` WebSocket to the pinned
  * Fleet, on Fleet's own port at `NODE_LINK_PATH`, naming `node-link/2.0` in `CONTRACT_HEADER`.
  * `http:` is dialled as `ws:`, `https:` as `wss:`; TLS is Node's own, checked against the system's
  * certificate authorities (FlowBench issues no certificates, US-5).
@@ -82,7 +82,7 @@ type Dropped = { kind: 'dropped'; linked: boolean; why: string };
 function connectOnce(d: NodeRunDeps): Promise<Dropped | { kind: 'refused'; reason: string }> {
   return new Promise((resolve) => {
     const ws = new WebSocket(linkUrlOf(d.pin.url), { headers: { [CONTRACT_HEADER]: NODE_LINK_CONTRACT }, maxPayload: LINK_FRAME_BYTES, handshakeTimeout: 10_000 });
-    // a fresh nonce for each connection (ADR-0058)
+    // a fresh nonce for each connection (ADR-0065)
     const opened = openLink(d.identity, d.info);
     let state: NodeLinkState = opened.state;
     let linked = false;

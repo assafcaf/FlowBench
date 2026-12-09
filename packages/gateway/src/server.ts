@@ -4,9 +4,9 @@
  * reads `process`: the composition root (`main.ts`) passes in the configuration, the engine's
  * token, the Registry, the clock and the randomness, so all of it is tested in one process.
  */
-import { createServer } from 'node:http';
+import { createServer, type Server as HttpServer } from 'node:http';
 import { join } from 'node:path';
-import type { Probe } from '@flowbench/contracts';
+import type { Probe, Build } from '@flowbench/contracts';
 import { mintLaunchGrant, urlOf } from '@flowbench/service-node';
 import type { GatewayConfig } from './config.js';
 import { AssistantLink } from './assistant.js';
@@ -17,6 +17,7 @@ import { LauncherLink } from './launcher.js';
 import { LiveHub } from './live.js';
 import { libraryProbe, type LibraryPort } from './library.js';
 import { registryPlans, type RegistryPort } from './registry.js';
+import { RegistryFeed } from './registry-feed.js';
 import type { CompilerPort } from './dress.js';
 import { GatewayStore } from './store.js';
 
@@ -27,7 +28,9 @@ export const SWEEP_MS = 60 * 60 * 1000;
 
 export interface GatewayDeps {
   /** The commit this process's image was built from (`FLOWBENCH_COMMIT`), named in `/readyz`. */
-  build?: string;
+  build?: () => Build;
+  /** Set while an update waits to be applied (ADR-0055 item 5, QA P16-1): reads are answered, new work is refused. */
+  pending?: () => string | undefined;
   /** The engine's service token (read from its file by the composition root). */
   engineToken: string;
   /** The Assistant's service token, when the configuration names an Assistant. */
@@ -48,6 +51,12 @@ export interface GatewayDeps {
   /** Run `f` every `ms`; the answer stops it. */
   every: (ms: number, f: () => void) => () => void;
   report: (what: string, error: unknown) => void;
+  /**
+   * A server already listening, whose socket the Gateway takes over in this process instead of
+   * binding `cfg.host`:`cfg.port` (`packages/stack`: the port it held from the start, so no other
+   * server takes it between choosing it and listening). The Gateway closes it on `close`.
+   */
+  listenOn?: HttpServer;
 }
 
 export interface RunningGateway {
@@ -65,8 +74,11 @@ export async function startGateway(cfg: GatewayConfig, d: GatewayDeps): Promise<
     const hello = await engine.hello();
     if (!hello.ok && hello.error.code !== 'unavailable') throw new Error(`The engine at ${cfg.engineUrl} cannot be used: ${hello.error.message}`);
     if (!hello.ok) d.report('The engine does not answer yet; the Gateway starts and reports it on /readyz', new Error(hello.error.message));
-    const plans = registryPlans(d.registry, { now: d.now, requestId: d.uuid });
-    const gateway = new Gateway({ store, engine, plans, registry: d.registry, ...(d.library ? { library: d.library } : {}), ...(d.compiler ? { compiler: d.compiler } : {}), now: d.now, secret: d.secret, runId: () => `run-${d.uuid()}`, requestId: d.uuid, sessionMs: cfg.sessionMs });
+    // GW17: every command the Registry accepts through the Gateway wakes the live `registry` topic's readers
+    const feed = new RegistryFeed(d.registry, { now: d.now, requestId: d.uuid });
+    const registry = feed.watch();
+    const plans = registryPlans(registry, { now: d.now, requestId: d.uuid });
+    const gateway = new Gateway({ store, engine, plans, registry, ...(d.library ? { library: d.library } : {}), ...(d.compiler ? { compiler: d.compiler } : {}), now: d.now, secret: d.secret, runId: () => `run-${d.uuid()}`, requestId: d.uuid, sessionMs: cfg.sessionMs });
     const storeProbe = (): Probe => {
       try {
         gateway.sweep();
@@ -76,7 +88,9 @@ export async function startGateway(cfg: GatewayConfig, d: GatewayDeps): Promise<
       }
     };
     if (cfg.assistant !== undefined && d.assistantToken === undefined) throw new Error('The configuration names an Assistant, and no Assistant service token was passed in.');
-    const assistant = cfg.assistant !== undefined && d.assistantToken !== undefined ? new AssistantLink(cfg.assistant.url, d.assistantToken, (p) => gateway.mintGrant(p)) : undefined;
+    const assistant = cfg.assistant !== undefined && d.assistantToken !== undefined ? new AssistantLink(cfg.assistant.url, d.assistantToken, (p, conversation) => gateway.mintGrant(p, conversation), (p, c) => {
+          gateway.openedConversation(p, c);
+        }) : undefined;
     if (cfg.launcher !== undefined && d.launcherKey === undefined) throw new Error('The configuration names a launcher, and no launch key was passed in.');
     const launcherKey = d.launcherKey;
     const launcher = cfg.launcher !== undefined && launcherKey !== undefined ? new LauncherLink(cfg.launcher.url, (c) => mintLaunchGrant(launcherKey, c, d.now())) : undefined;
@@ -86,6 +100,7 @@ export async function startGateway(cfg: GatewayConfig, d: GatewayDeps): Promise<
         run: (person, runId, after, signal) => gateway.stream(person, runId, after, signal),
         ...(assistant !== undefined ? { assistant: (person: string, conversation: string, after: number, signal: AbortSignal) => assistant.open(person, conversation, after, signal) } : {}),
         ...(launcher !== undefined ? { launch: (person: string, signal: AbortSignal) => launcher.open(person, signal) } : {}),
+        registry: (person, after, signal) => feed.open(person, after, signal),
       },
       d.report,
     );
@@ -94,10 +109,12 @@ export async function startGateway(cfg: GatewayConfig, d: GatewayDeps): Promise<
         gateway,
         live,
         report: d.report,
+        now: d.now,
         ...(assistant !== undefined ? { assistant } : {}),
         ...(launcher !== undefined ? { launcher } : {}),
         ...(d.build !== undefined ? { build: d.build } : {}),
-        probes: async () => [storeProbe(), await engine.ready(d.build), await plans.ready(), ...(d.library ? [await libraryProbe(d.library)] : []), ...(assistant !== undefined ? [await assistant.ready(d.build)] : [])],
+        ...(d.pending !== undefined ? { pending: d.pending } : {}),
+        probes: async () => [storeProbe(), await engine.ready(d.build?.()), await plans.ready(), ...(d.library ? [await libraryProbe(d.library)] : []), ...(assistant !== undefined ? [await assistant.ready(d.build?.())] : [])],
       }),
     );
     const stopSweep = d.every(SWEEP_MS, () => {
@@ -109,10 +126,12 @@ export async function startGateway(cfg: GatewayConfig, d: GatewayDeps): Promise<
     });
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);
-      server.listen(cfg.port, cfg.host, () => {
+      const listening = (): void => {
         server.off('error', reject);
         resolve();
-      });
+      };
+      if (d.listenOn !== undefined) server.listen(d.listenOn, listening);
+      else server.listen(cfg.port, cfg.host, listening);
     });
     let closing: Promise<void> | undefined;
     return {

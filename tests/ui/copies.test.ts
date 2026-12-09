@@ -15,8 +15,8 @@ const s = useSuite('copies', {
   mock: {
     rules: [
       { match: 'List exactly three', turns: [{ write: 'outputs', text: '- alpha\n- beta\n- gamma\n', usage: { inputTokens: 300, outputTokens: 30 } }] },
-      // a try after a failed check: the check's report says what is missing
-      { match: 'needs at least three|note-check failed', turns: [{ delayMs: 600, write: 'outputs', text: 'One. Two. Three.\n', usage: { inputTokens: 400, outputTokens: 60 } }] },
+      // a try after a failed check: its brief says the check sent it back, naming the report by path (engine/1.11)
+      { match: 'sent this step back', turns: [{ delayMs: 600, write: 'outputs', text: 'One. Two. Three.\n', usage: { inputTokens: 400, outputTokens: 60 } }] },
       { match: 'Write a short note', turns: [{ delayMs: 600, write: 'outputs', text: 'Too short\n', usage: { inputTokens: 400, outputTokens: 50 } }, { delayMs: 600, write: 'outputs', text: 'One. Two. Three.\n', usage: { inputTokens: 400, outputTokens: 60 } }] },
     ],
   },

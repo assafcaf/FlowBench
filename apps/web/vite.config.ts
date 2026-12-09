@@ -101,11 +101,35 @@ function gatewayDoor(): Plugin {
   };
 }
 
+/**
+ * P16: the one stdout line a FlowBench server writes once it listens, with its URL. `startApp`
+ * (packages/stack) runs this server on `--port 0` and learns the port from this line: the server
+ * binds its own port, nobody picks one for it and hands it over (FLOW-131).
+ */
+function listeningLine(): Plugin {
+  return {
+    name: 'flowbench-listening-line',
+    apply: 'serve',
+    configureServer(server) {
+      const http = server.httpServer;
+      http?.once('listening', () => {
+        const a = http.address();
+        if (a === null || typeof a === 'string') return;
+        const host = a.family === 'IPv6' ? `[${a.address}]` : a.address;
+        process.stdout.write(`${JSON.stringify({ at: new Date().toISOString(), level: 'info', what: 'listening', url: `http://${host}:${String(a.port)}` })}\n`);
+      });
+    },
+  };
+}
+
+// R8: the repo's one hang-only test limit, the same line in every package (assumption C6; `npm run check:standard` holds the standard packages to it).
+const HANG_ONLY = process.platform === 'win32' ? { testTimeout: 120_000, hookTimeout: 120_000 } : { testTimeout: 30_000, hookTimeout: 30_000 };
+
 // The web app runs @flowbench/core in the browser. Workspace packages export their TS sources,
 // so Vite compiles them with the app; `.js` specifiers in core resolve to the `.ts` files.
 export default defineConfig({
   // the workspace packages the app compiles from source: watched by folder (vite-watch.ts)
-  plugins: [react(), serverCode(), gatewayDoor(), claudePanel(), watchDirs([fileURLToPath(new URL('../../packages', import.meta.url))])],
+  plugins: [react(), listeningLine(), serverCode(), gatewayDoor(), claudePanel(), watchDirs([fileURLToPath(new URL('../../packages', import.meta.url))])],
   base: './',
   // several dev servers on one machine (the UI tests start one per stack) each keep their own dependency cache
   ...(process.env.FLOWBENCH_VITE_CACHE_DIR ? { cacheDir: process.env.FLOWBENCH_VITE_CACHE_DIR } : {}),
@@ -115,6 +139,7 @@ export default defineConfig({
   server: { watch: { ignored: ['**/.flowbench/**', '**/.work/**'] }, ...(process.env.FLOWBENCH_WEB_ALLOWED_HOSTS ? { allowedHosts: process.env.FLOWBENCH_WEB_ALLOWED_HOSTS.split(',') } : {}) },
   test: {
     name: 'web',
+    ...HANG_ONLY,
     environment: 'node',
     include: ['test/**/*.test.{ts,tsx}'],
   },

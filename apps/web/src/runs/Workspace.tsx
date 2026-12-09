@@ -23,7 +23,7 @@ import { laneSays, laneTime, proofName, tallyWords, voiceName } from './activity
 import { blockWord, progressWord, type BlockRun, type BlockState } from './graph';
 import { judgedBy } from './progress';
 import { NeedsCard } from './NeedsCard';
-import { outputsOf, OUT_WORD } from './outputs';
+import { outputsOf, OUT_WORD, unchangedWord } from './outputs';
 import { RunBand } from './RunBand';
 import './workspace.css';
 import { Frame, Lines, Story, TaskHead } from './Transcript';
@@ -78,6 +78,8 @@ export interface WorkspaceProps {
   item?: string | undefined;
   /** A step of the run's own workflow picked elsewhere (the Review's Show): selected first. */
   show?: string | undefined;
+  /** Each new value opens the run's talk in the middle (the page's "Tell the orchestrator to change the pace", ADR-0060). */
+  askNow?: number;
 }
 
 const isOpen = (i: NeedsItem) => !i.answered && !i.expired;
@@ -130,6 +132,15 @@ export function Workspace(p: WorkspaceProps) {
     setPicked({ step: at.step, ...(at.lane ? { lane: at.lane } : {}) });
     return true;
   };
+  // A request link that comes while the page is open (the Inbox, a notification, another link) opens
+  // that request's own place, found by its id: the place the page had picked is no answer to it.
+  const linkedTo = useRef(p.item);
+  useEffect(() => {
+    if (p.item === undefined || p.item === linkedTo.current) return;
+    linkedTo.current = p.item;
+    openPlace(p.item);
+    // only a new link moves the page: the run changing under it does not
+  }, [p.item]);
   // Ask: a side talk, in the middle like any agent. About the request you were looking at, if any.
   const ask = (o: { tid?: string; item?: NeedsItem }) => {
     const back = 'talk' in sel ? sel.back : sel;
@@ -137,6 +148,13 @@ export function Workspace(p: WorkspaceProps) {
     const tid = o.tid ?? had?.id;
     setPicked({ talk: tid ?? null, ...(o.item && !tid ? { about: o.item.id } : {}), ...(back ? { back } : {}) });
   };
+  const asked = useRef(p.askNow);
+  useEffect(() => {
+    if (p.askNow === undefined || p.askNow === asked.current) return;
+    asked.current = p.askNow;
+    ask(p.talks[0] ? { tid: p.talks[0].id } : {});
+    // only a new ask moves the page
+  }, [p.askNow]);
   return (
     <div className="fb-rws">
       <RunBand doc={doc} scope={scope} selected={stepId} onPick={(id) => pickAt(scope.path, id)} onPath={up} now={now} />
@@ -1051,6 +1069,7 @@ function Status({ scope, step, now, onFile, onPick }: { scope: Scope; step: Step
                 {f.state === 'made' ? (
                   <button type="button" className="fb-link x-file" onClick={() => onFile(f.path)} title={f.path}>
                     <Icon name="file" size={14} /> {f.path.split('/').pop()}
+                    {f.unchanged ? <span className="x-w">{unchangedWord(f.unchanged)}</span> : null}
                   </button>
                 ) : (
                   <span className="x-file" title={f.path}>

@@ -32,7 +32,9 @@ import {
   type Probe,
   type Result,
   type ServiceError,
-} from '@flowbench/contracts';
+  REASONS,
+  refusedFor,
+  asServiceError, type Build } from '@flowbench/contracts';
 import { ANSWERED, error, header, readBody, send, wrongMethod, type Answered } from '@flowbench/service-node';
 import { z } from 'zod';
 import { probeService } from './probe.js';
@@ -64,12 +66,14 @@ export class AssistantLink {
   constructor(
     private readonly url: string,
     private readonly token: string,
-    /** GW13: a fresh grant for the person, for one turn's tools. */
-    private readonly mint: (person: string) => string,
+    /** GW13: a fresh grant for the person, for one turn's tools of the conversation named (GW21: a run talk's is for its run). */
+    private readonly mint: (person: string, conversation: string) => string,
+    /** GW21: the person opened this conversation (a run talk is recorded by the Gateway, never learned from the Assistant later). */
+    private readonly opened: (person: string, c: Conversation) => void = () => undefined,
   ) {}
 
   /** The Assistant's readiness, whether it speaks the Gateway's major of its contract, and whether its image is the Gateway's build (ADR-0055). */
-  async ready(build?: string): Promise<Probe> {
+  async ready(build?: Build): Promise<Probe> {
     return probeService('assistant', this.url, [ASSISTANT_CONTRACT], build);
   }
 
@@ -93,7 +97,8 @@ export class AssistantLink {
     const last = header(req, 'last-event-id');
     if (last !== undefined) headers['last-event-id'] = last;
     // GW-AS2: a turn's tools act as the person through a grant of their own, minted here and never by the client
-    if (method === 'POST' && rest.endsWith('/turns')) headers[GRANT_HEADER] = this.mint(person);
+    const turnOf = method === 'POST' ? /^\/conversations\/(?<id>[^/]+)\/turns$/.exec(rest)?.groups?.['id'] : undefined;
+    if (turnOf !== undefined) headers[GRANT_HEADER] = this.mint(person, decodeURIComponent(turnOf));
     let body: string | undefined;
     if ((method === 'POST' && !rest.endsWith('/stop')) || method === 'PUT') {
       const b = await readBody(req, res, ASSISTANT_LIMITS.bodyBytes);
@@ -117,12 +122,17 @@ export class AssistantLink {
       const e = readAnswer(ServiceErrorSchema, json);
       if (!e.ok) return error(res, this.broken(`HTTP ${String(up.status)}`, e.error.message));
       // the Assistant refuses the Gateway's token only when the two were given different ones: the Gateway's fault, not the person's
-      if (up.status === 401) return error(res, fail('unavailable', 'The Assistant refused the Gateway\'s service token. The two must read the same token file; restart both after changing it.').error);
+      if (refusedFor(e.value, REASONS.token)) return error(res, fail('unavailable', 'The Assistant refused the Gateway\'s service token. The two must read the same token file; restart both after changing it.').error);
       return send(res, up.status, e.value);
     }
     const a = typeof schema === 'function' ? schema(json) : readAnswer(schema, json);
     // ADR-0055: an Assistant of another version is said in plain words, never as a parse error
     if (!a.ok) return error(res, unreadable('gateway', ASSISTANT_CONTRACT, 'assistant', up.headers.get(CONTRACT_HEADER), { ok: false, error: this.broken(`${method} ${rest}`, a.error.message) }).error);
+    if (method === 'POST' && rest === '/conversations') {
+      // the answer was proven a Conversation above (answerOf): the person's session opened it
+      const c = readAnswer(Conversation, a.value);
+      if (c.ok) this.opened(person, c.value);
+    }
     return send(res, 200, a.value);
   }
 
@@ -148,8 +158,8 @@ export class AssistantLink {
     }
     const e = readAnswer(ServiceErrorSchema, json);
     if (!e.ok) return { ok: false, error: this.broken(`HTTP ${String(up.status)}`, e.error.message) };
-    if (up.status === 401) return fail('unavailable', 'The Assistant refused the Gateway\'s service token. The two must read the same token file; restart both after changing it.');
-    return { ok: false, error: { code: e.value.code, message: e.value.message, retryable: e.value.retryable, ...(e.value.details !== undefined ? { details: e.value.details } : {}) } };
+    if (refusedFor(e.value, REASONS.token)) return fail('unavailable', 'The Assistant refused the Gateway\'s service token. The two must read the same token file; restart both after changing it.');
+    return { ok: false, error: asServiceError(e.value) };
   }
 
   private broken(what: string, why: string): ServiceError {

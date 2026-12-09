@@ -11,22 +11,27 @@
  * - Save version: `version.publish` with the note changeSummary gives.
  * - Discard draft: `draft.reset` to the newest version.
  * Switching needs no open draft.
+ *
+ * A change made elsewhere (another tab, person or the Assistant) reaches an open tab on the live
+ * stream's `registry` topic (`followRegistry`, FLOW-120): the list is read again, and so is the
+ * open project when its revision moved past the one this tab holds. Unsaved edits are never
+ * replaced: the tab says it changed elsewhere and offers Reload.
  */
 import type { Slug, WorkflowFile } from '@flowbench/schema';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import { useStore } from 'zustand';
 import { editor, type Draft, type EditorState } from './editor';
-import { changeSummary, exampleDoc, layoutOnly, type SavedVersion } from './persist';
-import { newWorkflow } from '@flowbench/core';
+import { changeSummary, exampleDoc, layoutOnly, type SavedVersion, type Verdict } from './persist';
+import { adoptDerived, newWorkflow } from '@flowbench/core';
 import { newLayout, slugify } from './ops';
-import { projectNameKey } from '@flowbench/contracts';
+import { REGISTRY_TOPIC, RegistryEvent, isSkipped, projectNameKey, readEvent, republishReason } from '@flowbench/contracts';
+import type { Subscribe } from '@flowbench/gateway-client';
 import { versions } from './versions';
 import type { Route } from './route';
 import { fromDoc, registryClient, RegistryError, type RegistryClient } from '../registry/client';
 import { importLegacy, type ImportReport, type KeyStore } from '../registry/legacy';
 import { KEYS, readText, writeText } from '../storage';
 import { versionWord } from '../ui/stateWords';
-import { notRunnableReason } from '../validate/diagnostics';
 
 export interface ProjectMeta {
   id: string;
@@ -97,12 +102,30 @@ export async function readVersionDoc(project: string, version: number): Promise<
   return fromDoc((await client.getVersion(project, version)).doc);
 }
 
+/** A version's verdict as the Registry keeps it: a runnable one's entries come from its plan. */
+async function verdictOf(id: string, version: number, runnable: boolean, problems: readonly { message: string }[]): Promise<Verdict> {
+  if (!runnable) return { runnable: false, problems: [...problems] };
+  const p = await client.getPlan(id, version);
+  return { runnable: true, entries: p.plan.entries.map((e) => e.workflow) };
+}
+
 async function readVersions(id: string): Promise<SavedVersion[]> {
   const heads = await client.listVersions(id);
   return Promise.all(
     heads.map(async (h) => {
       const v = await client.getVersion(id, h.version);
-      return { id: `${id}@v${h.version}`, n: h.version, at: Date.parse(h.publishedAt), note: h.note, hash: h.hash, doc: fromDoc(v.doc) };
+      const verdict = await verdictOf(id, h.version, v.runnable, v.problems);
+      return {
+        id: `${id}@v${h.version}`,
+        n: h.version,
+        at: Date.parse(h.publishedAt),
+        note: h.note,
+        hash: h.hash,
+        doc: fromDoc(v.doc),
+        verdict,
+        ...(h.rebuilt !== undefined ? { rebuilt: { compiler: h.rebuilt.compiler, at: Date.parse(h.rebuilt.at) } } : {}),
+        ...(h.republish !== undefined ? { republish: republishReason(h.republish) } : {}),
+      };
     }),
   );
 }
@@ -119,18 +142,26 @@ export async function readProject(id: string): Promise<Loaded> {
   return { ...base, doc, draft: { base: newest.doc, since: Date.parse(d.savedAt) } };
 }
 
-/** The project list and every project's newest version. */
-export async function refreshProjects(): Promise<void> {
+/** The project list and every project's newest version. Resolves with the list it read. */
+export async function refreshProjects(): Promise<ProjectMeta[]> {
   const [list, cat] = await Promise.all([client.listProjects(), client.catalog()]);
-  projects.setState({
-    items: list.map((p) => ({ id: p.project, name: p.name, updatedAt: Date.parse(p.updatedAt), createdAt: Date.parse(p.createdAt), revision: p.revision })),
-    docs: Object.fromEntries(cat.map((c) => [c.project, fromDoc(c.doc)])),
-  });
+  const items = list.map((p) => ({ id: p.project, name: p.name, updatedAt: Date.parse(p.updatedAt), createdAt: Date.parse(p.createdAt), revision: p.revision }));
+  projects.setState({ items, docs: Object.fromEntries(cat.map((c) => [c.project, fromDoc(c.doc)])) });
+  return items;
 }
 
-/** Make a project named `name` as typed; the Registry makes its id (ADR-0052). */
+/**
+ * Make a project named `name` as typed; the Registry makes its id (ADR-0052). This is where a
+ * document enters the Registry from the app, so it is the one place a file saved in an older
+ * format is upgraded (ADR-0052's derived names and ports), and v1's note says so (QA P13-4).
+ * Opening a document in the editor never changes it.
+ */
 async function makeProject(name: string, doc: WorkflowFile): Promise<string> {
-  return (await client.createProject(undefined, name.trim(), doc, 'Starting point')).project;
+  const upgraded = structuredClone(doc);
+  const r = adoptDerived(upgraded);
+  const dropped = r.names + r.ports;
+  const note = dropped ? `Starting point. Upgraded to the current format: ${String(r.names)} block name${r.names === 1 ? '' : 's'} and ${String(r.ports)} port list${r.ports === 1 ? '' : 's'} the app now works out were dropped.` : 'Starting point';
+  return (await client.createProject(undefined, name.trim(), dropped ? upgraded : doc, note)).project;
 }
 
 /** The free name the Registry suggests when a name is in use (G17), if that is why it refused. */
@@ -185,7 +216,9 @@ export const useProjectName = (): string => useProjects((r) => r.items.find((p) 
  * the example), and read the project to open (`preferred`, else the one opened last, else the
  * first). Throws when the Registry can't be reached.
  */
-export async function bootRegistry(o: { storage?: KeyStore | undefined; preferred?: string | null } = {}): Promise<{ loaded: Loaded; report: ImportReport }> {
+export async function bootRegistry(o: { storage?: KeyStore | undefined; preferred?: string | null } = {}): Promise<{ loaded: Loaded; report: ImportReport; head: number }> {
+  // read before anything else: a change after it is followed (followRegistry), and one before it is in what is read below
+  const head = await client.eventsHead();
   const report = await importLegacy(client, o.storage, exampleDoc());
   await refreshProjects();
   if (!projects.getState().items.length) {
@@ -198,7 +231,7 @@ export async function bootRegistry(o: { storage?: KeyStore | undefined; preferre
   const want = [o.preferred, readText(KEYS.openProject)].find((x) => x && items.some((p) => p.id === x)) ?? items[0]!.id;
   const loaded = await readProject(want);
   projects.setState({ current: want });
-  return { loaded, report };
+  return { loaded, report, head };
 }
 
 /** Points the app at a read project (no write follows from it). */
@@ -250,6 +283,33 @@ async function reopen(): Promise<void> {
 
 const newest = (): SavedVersion | undefined => versions.getState().list[0];
 
+/**
+ * P7-2 (ADR-0058): version `n`, whose kept plan is in a format this FlowBench cannot read, published
+ * again as the next version, its workflow unchanged, with today's build. Waits for the writes
+ * already sent; the draft is not touched. Rejects with the Registry's reason (it does not compile,
+ * it runs as it is, a conflict, …): the caller says it where the person asked.
+ */
+export function republishVersion(n: number): Promise<SavedVersion> {
+  const job = chain.then(async () => {
+    const p = open;
+    if (!p) throw new Error('No project is open, so there is no version to publish again.');
+    const v = await client.republish(p.id, p.revision, n);
+    p.revision += 1;
+    const doc = versions.getState().list.find((x) => x.n === n)?.doc ?? (await readVersionDoc(p.id, v.version));
+    const verdict = await verdictOf(p.id, v.version, v.runnable, v.runnable ? [] : (await client.getVersion(p.id, v.version)).problems);
+    const saved: SavedVersion = { id: `${p.id}@v${v.version}`, n: v.version, at: Date.parse(v.publishedAt), note: v.note, hash: v.hash, doc, verdict };
+    versions.getState().set([saved, ...versions.getState().list]);
+    void refreshProjects().catch(() => {});
+    return saved;
+  });
+  // the next write waits for this one, whatever its answer
+  chain = job.then(
+    () => undefined,
+    () => undefined,
+  );
+  return job;
+}
+
 /** Autosave: the Registry's draft becomes what the editor shows. */
 async function save(): Promise<void> {
   pending = false;
@@ -274,10 +334,12 @@ async function publish(doc: WorkflowFile, note: string): Promise<void> {
   }
   const v = await client.publish(p.id, p.revision, note.slice(0, 2000));
   p.revision += 1;
-  versions.getState().set([{ id: `${p.id}@v${v.version}`, n: v.version, at: Date.parse(v.publishedAt), note: v.note, hash: v.hash, doc }, ...versions.getState().list]);
+  // The verdict is the Registry's (the compiler judged it at publish), never worked out here.
+  const verdict = await verdictOf(p.id, v.version, v.runnable, v.runnable ? [] : (await client.getVersion(p.id, v.version)).problems);
+  versions.getState().set([{ id: `${p.id}@v${v.version}`, n: v.version, at: Date.parse(v.publishedAt), note: v.note, hash: v.hash, doc, verdict }, ...versions.getState().list]);
   // The number is the Registry's (another tab may have saved meanwhile): said only now that it is known.
   // A version saves even when it would not compile (it is kept as not runnable): say so plainly.
-  const why = v.runnable ? undefined : notRunnableReason(doc);
+  const why = verdict.runnable ? undefined : verdict.problems[0]?.message;
   editor().getState().toast(v.runnable ? `Saved ${versionWord(v.version)}` : `Saved ${versionWord(v.version)}. It won't run yet${why ? `: ${why}` : '. Its problems are on the Versions page.'}`);
   void refreshProjects().catch(() => {});
 }
@@ -342,6 +404,11 @@ export async function showAssistantDraft(turn: string): Promise<boolean> {
     if (!p || !editor().getState().draft) return;
     const d = await client.getDraft(p.id);
     const st = editor().getState();
+    // Already shown as a change from elsewhere (the Registry's event came first): it is shown.
+    if (d.revision === p.revision && shownElsewhere.has(d.revision) && st.doc === serverDoc) {
+      shown = true;
+      return;
+    }
     // The draft closed meanwhile: nothing to show it in (a later save conflicts and re-reads).
     if (d.revision === p.revision || !st.draft || open !== p) return;
     const doc = fromDoc(d.doc);
@@ -358,6 +425,109 @@ export async function showAssistantDraft(turn: string): Promise<boolean> {
   const again = (): void => void showAssistantDraft(turn);
   await enqueue(job, "The assistant's change could not be shown", again);
   return shown;
+}
+
+/** Revisions of the open project this tab showed as they came from elsewhere, while its draft was open. */
+const shownElsewhere = new Set<number>();
+/** The project list is being read again: one more read follows when another change came meanwhile. */
+let listing: Promise<unknown> | undefined;
+let listAgain = false;
+
+/** The list again, once for any number of changes heard while one read is out. */
+function relist(): void {
+  if (listing) {
+    listAgain = true;
+    return;
+  }
+  listing = refreshProjects()
+    .catch(() => undefined)
+    .finally(() => {
+      listing = undefined;
+      if (listAgain) {
+        listAgain = false;
+        relist();
+      }
+    });
+}
+
+/**
+ * Is project `id` in the Registry's list? A link can name a project made elsewhere a moment ago,
+ * before this tab heard of it (its `registry` event may come late, or never while the stream is
+ * down), so an id the list in memory lacks is not refused from it (FLOW-121): a list read already
+ * out is waited for, and when the id is still missing the list is read once more, from now. At
+ * most one read of its own per call, no loop (WEB25). Rejects when that read fails: the caller
+ * says the list could not be read, never that the project is not there.
+ */
+export async function listed(id: string): Promise<boolean> {
+  const has = (items: readonly ProjectMeta[]): boolean => items.some((p) => p.id === id);
+  if (has(projects.getState().items)) return true;
+  if (listing) {
+    await listing;
+    if (has(projects.getState().items)) return true;
+  }
+  return has(await refreshProjects());
+}
+
+/** Does this tab hold a change the Registry has not got yet? */
+const unsaved = (): boolean => pending || editor().getState().doc !== serverDoc;
+
+/**
+ * Project `id` is at `revision` in the Registry. The list is read again when it is behind; the open
+ * project is read again after the writes this tab already sent (its own saves are not news), and
+ * shown, unless the person has unsaved edits: those are kept, and the tab offers Reload (the
+ * revision they were made from is stale, so the Registry refuses them anyway, G12).
+ */
+function heard(id: string, revision: number): void {
+  const listed = projects.getState().items.find((p) => p.id === id);
+  if (listed === undefined || listed.revision < revision) relist();
+  if (open?.id !== id) return;
+  const job = async (): Promise<void> => {
+    const p = open;
+    if (p?.id !== id || revision <= p.revision) return;
+    const st = editor().getState();
+    if (unsaved()) {
+      st.toast('This project changed elsewhere (another tab, person or the assistant). Your unsaved change is still here.', { label: 'Reload', run: () => void reopen() });
+      return;
+    }
+    const l = await readProject(id);
+    if (open !== p || l.revision <= p.revision || unsaved()) return;
+    // the open draft stays a draft: what changed is one undo step, as the Assistant's are
+    if (st.draft && l.draft) {
+      p.revision = l.revision;
+      p.name = l.name;
+      serverDoc = l.doc;
+      versions.getState().set(l.versions);
+      shownElsewhere.add(l.revision);
+      applying = true;
+      try {
+        st.applyAgent(l.doc, `elsewhere:${String(l.revision)}`);
+      } finally {
+        applying = false;
+      }
+      return;
+    }
+    apply(l);
+  };
+  void enqueue(job, 'A change made elsewhere could not be shown', () => void reopen());
+}
+
+/**
+ * Follows the Registry's changes on the live stream from `after` (its head when this tab read
+ * the Registry), for as long as the tab lives. Returns the call that stops it.
+ */
+export function followRegistry(subscribe: Subscribe, after: number): () => void {
+  return subscribe(REGISTRY_TOPIC, after, (f) => {
+    if (f.kind !== 'event') return;
+    // ADR-0055: a kind of event a newer Registry added still says something changed
+    const e = readEvent(RegistryEvent, f.event);
+    if (!e.ok) return;
+    if (isSkipped(e.value)) {
+      relist();
+      if (open) heard(open.id, open.revision + 1);
+      return;
+    }
+    heard(e.value.body.project, e.value.body.revision);
+  });
 }
 
 /** Sends a change still waiting for its 300 ms and waits for every write sent. */

@@ -14,14 +14,29 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { client, methods, ndJsonStream, PROTOCOL_VERSION, type ClientApp, type ClientContext, type InitializeResponse, type McpServer, type NewSessionRequest, type Stream } from '@agentclientprotocol/sdk';
-import { STDERR_MAX, stderrEnd, type HarnessReadiness, type Probe, type SignInState, type ToolServers } from '@flowbench/contracts';
-import type { TurnCall, TurnEnd, TurnRunner } from '@flowbench/engine-node';
+import { STDERR_MAX, hooksOn, stderrEnd, type HarnessReadiness, type PlanServer, type Probe, type SignInState, type ToolServers } from '@flowbench/contracts';
+import { markStepProcess, workflowEnv, type TurnCall, type TurnEnd, type TurnRunner } from '@flowbench/engine-node';
 import { agentEnv, envRefsOf, fillEnv, fillJson, fillParams, fillVars, harnessOf, usesRole, type AgentCommand, type MachineSetup, type ServerDefs, type TurnVars } from './config.js';
+import { unusable, type ToolCheck } from './toolcheck.js';
 import { isAuthRequired, openSignedIn, signInHelp, signInMethods, type SignInMethods } from './signin.js';
 import { Story, detailOf, ranOn, selectChoices, tokensOf } from './updates.js';
 
 /** P16: after Stop, the agent has 2 s to end its turn before its process is ended. */
 export const STOP_GRACE_MS = 2_000;
+
+/**
+ * P16 after a Stop: the agent has `STOP_GRACE_MS` to end its turn (`over`, or its process ends by
+ * itself), then its process is ended, and this resolves once it has exited (`close`). A stopped
+ * turn settles only after this (FLOW-135), so nothing of it still runs in its folder when the
+ * engine lets go. An error of `close` is the caller's to report.
+ */
+export async function closeAfterGrace(conn: Pick<Connection, 'exited' | 'close'>, over: Promise<void>, graceMs: number = STOP_GRACE_MS): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([over, conn.exited.catch(() => undefined), new Promise<void>((r) => (timer = setTimeout(r, graceMs)))]);
+  clearTimeout(timer);
+  await conn.close();
+}
+
 /** The last characters of the agent's stderr kept, to say why it stopped and to keep in the turn's result (ADR-0051). */
 export const STDERR_TAIL = STDERR_MAX;
 /** How long a readiness check waits for an agent to start, initialize and answer `auth/status` (or open and close its checking session), or for its readiness command to end. */
@@ -46,7 +61,12 @@ export interface Connection {
   finish(): Promise<string>;
   /** Why a request failed: the process's own end when that is the cause (its stdout closes before it exits), else `e`. */
   explain(e: unknown): Promise<unknown>;
-  close(): void;
+  /**
+   * Ends the agent, and resolves once its process has exited (or after `EXIT_WAIT_MS` when it does
+   * not end): on Windows a process holds its working folder until it exits, so a caller that removes
+   * or reuses that folder waits for this.
+   */
+  close(): Promise<void>;
 }
 
 /** P17: how long a failed request waits for the agent's exit, to name it, before it names the request's own error. */
@@ -75,6 +95,13 @@ export interface AcpRunnerOptions {
   connect?: Connect;
   /** Whether an agent's program can be started here (the `runner` readiness check asks it for each one). */
   installed: (a: AgentCommand) => Promise<boolean>;
+  /** Whether a tool server, as the agent would be given it, can serve: a check young enough, else one made now (P7-3). Absent: not checked. */
+  toolCheck?: (spec: McpServer) => Promise<ToolCheck>;
+  /**
+   * ADR-0057: the server with the engine's OAuth token for its address, where it has one and its
+   * definition sets no Authorization header of its own (`SignIns.withToken`). Absent: as defined.
+   */
+  signedIn?: (spec: McpServer) => Promise<McpServer>;
 }
 
 export interface AcpRunner {
@@ -88,6 +115,8 @@ export type Probed = Omit<HarnessReadiness, 'from' | 'checkedAt'>;
 /** Start the agent process and wrap its stdio as an ACP stream; `exited` rejects when it ends, with its last stderr lines. */
 export const spawnAgent: Connect = (app, l) => {
   const proc: ChildProcess = spawn(l.command, l.args, { cwd: l.cwd, env: l.env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+  // ADR-0061: under OOM the kernel ends an agent's process, never the engine
+  markStepProcess(proc.pid);
   const { stdin, stdout, stderr } = proc;
   /* c8 ignore next: a child spawned with three pipes always has them */
   if (stdin === null || stdout === null || stderr === null) throw new Error('The agent process has no standard streams.');
@@ -135,9 +164,13 @@ export const spawnAgent: Connect = (app, l) => {
       }
       return ended ?? e;
     },
-    close: () => {
+    close: async () => {
       conn.close();
+      if (proc.exitCode !== null || proc.signalCode !== null) return;
       proc.kill();
+      let timer: NodeJS.Timeout | undefined;
+      await Promise.race([exited.catch(() => undefined), new Promise<void>((r) => (timer = setTimeout(r, EXIT_WAIT_MS)))]);
+      clearTimeout(timer);
     },
   };
 };
@@ -162,24 +195,33 @@ export function acpRunner(o: AcpRunnerOptions): AcpRunner {
  * answer when it advertises the method, else the exit code of its configured readiness command,
  * else whether it opens a session (AC21: signed in first with a variable it reads, as a turn does;
  * only where it can close it again), else `unknown`. No prompt is sent, so no tokens are spent.
- * Never throws.
+ * `signal` ends a check at once, its agent process with it (the engine stopping must not wait on
+ * a check's deadline). Never throws.
  */
-export async function probeHarness(o: Pick<AcpRunnerOptions, 'env' | 'servers' | 'installed'>, harness: string, cmd: AgentCommand, connect: Connect, cwd: string, deadlineMs = SIGN_IN_DEADLINE_MS, exec: Exec = execExit): Promise<Probed> {
-  const base = { harness, command: cmd.command, authMethods: [] as string[] };
+export async function probeHarness(o: Pick<AcpRunnerOptions, 'env' | 'servers' | 'installed'>, harness: string, cmd: AgentCommand, connect: Connect, cwd: string, deadlineMs = SIGN_IN_DEADLINE_MS, exec: Exec = execExit, signal?: AbortSignal): Promise<Probed> {
+  // whether its hooks run in an engine run: a fact of the harness FlowBench proves (QA P15-5), said whether or not it answers
+  const hooks = hooksOn(harnessOf(cmd));
+  const base = { harness, command: cmd.command, authMethods: [] as string[], ...(hooks !== undefined ? { hooks } : {}) };
   if (!(await o.installed(cmd))) return { ...base, found: false, started: false, signIn: 'unknown', signInBy: 'none', reason: `"${cmd.command}" is not on this machine.` };
   let conn: Connection | undefined;
   let timer: NodeJS.Timeout | undefined;
-  const env = (): Record<string, string> => ({ ...agentEnv(o.env, envRefsOf(o.servers)), ...Object.fromEntries(Object.entries(cmd.env).map(([k, v]) => [k, fillVars(v, vars)])) });
+  const env = (): Record<string, string> => workflowEnv([agentEnv(o.env, envRefsOf(o.servers)), Object.fromEntries(Object.entries(cmd.env).map(([k, v]) => [k, fillVars(v, vars)]))]);
   // no agent, role or run yet: the turn variables are empty, so a command that names them still starts
   const vars: TurnVars = { agent: '', cwd, roleFile: '', role: '' };
   let init: InitializeResponse;
+  let onAbort: (() => void) | undefined;
   try {
+    if (signal?.aborted === true) throw new Error('the engine is stopping');
     conn = connect(client({ name: 'flowbench-engine' }), { command: fillVars(cmd.command, vars), args: cmd.args.map((x) => fillVars(x, vars)), cwd, env: env() });
     const c = conn;
     const late = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
         reject(new Error(`it did not answer within ${String(Math.round(deadlineMs / 1000))} s`));
       }, deadlineMs);
+      onAbort = () => {
+        reject(new Error('the engine is stopping'));
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
     });
     const race = <T>(p: Promise<T>): Promise<T> => Promise.race([p, c.exited, late]);
     init = await race(c.agent.request(methods.agent.initialize, { protocolVersion: PROTOCOL_VERSION, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: 'flowbench-engine', version: '0.1.0' } }));
@@ -201,7 +243,7 @@ export async function probeHarness(o: Pick<AcpRunnerOptions, 'env' | 'servers' |
       return { ...seen, signIn, signInBy: 'agent', ...(signIn === 'unknown' ? { reason: 'its answer to "are you signed in?" was not one FlowBench knows' } : {}) };
     }
     if (cmd.readiness !== undefined) {
-      const code = await exec({ command: cmd.readiness.command, args: cmd.readiness.args, cwd, env: env() }, deadlineMs);
+      const code = await race(exec({ command: cmd.readiness.command, args: cmd.readiness.args, cwd, env: env() }, deadlineMs, signal));
       return code === 0 ? { ...seen, signIn: 'signed-in', signInBy: 'command' } : { ...seen, signIn: code === undefined ? 'unknown' : 'signed-out', signInBy: 'command', ...(code === undefined ? { reason: `its readiness command "${cmd.readiness.command}" could not run or did not end in time` } : {}) };
     }
     // AC21: the path a turn takes, with nothing in it: a session opened in the readiness folder (signed in
@@ -228,30 +270,48 @@ export async function probeHarness(o: Pick<AcpRunnerOptions, 'env' | 'servers' |
     return { ...base, found: true, started: false, signIn: 'unknown', signInBy: 'none', reason: `it did not start: ${message(e)}` };
   } finally {
     if (timer !== undefined) clearTimeout(timer);
-    conn?.close();
+    if (onAbort !== undefined) signal?.removeEventListener('abort', onAbort);
+    await conn?.close();
   }
 }
 
 /** Runs a program to its end and answers its exit code; undefined when it could not start or ran past the deadline. */
-export type Exec = (l: Launch, deadlineMs: number) => Promise<number | undefined>;
+export type Exec = (l: Launch, deadlineMs: number, signal?: AbortSignal) => Promise<number | undefined>;
 
 /** `Exec` with a real process: no shell, output thrown away. */
-export const execExit: Exec = (l, deadlineMs) =>
+export const execExit: Exec = (l, deadlineMs, signal) =>
   new Promise((resolve) => {
     const proc = spawn(l.command, l.args, { cwd: l.cwd, env: l.env, stdio: 'ignore', windowsHide: true });
-    const timer = setTimeout(() => {
-      proc.kill();
-      resolve(undefined);
-    }, deadlineMs);
-    proc.on('error', () => {
+    const end = (code: number | undefined): void => {
       clearTimeout(timer);
-      resolve(undefined);
+      signal?.removeEventListener('abort', stop);
+      resolve(code);
+    };
+    const stop = (): void => {
+      proc.kill();
+      end(undefined);
+    };
+    const timer = setTimeout(stop, deadlineMs);
+    signal?.addEventListener('abort', stop, { once: true });
+    proc.on('error', () => {
+      end(undefined);
     });
     proc.on('exit', (code) => {
-      clearTimeout(timer);
-      resolve(code ?? undefined);
+      end(code ?? undefined);
     });
   });
+
+/**
+ * ADR-0063: a step that keeps its session between a loop's tries, whose agent could not continue
+ * that session. The turn fails with this, and its step halts once with Retry (from its brief); a new
+ * session is never started in its place, which would change what the workflow says.
+ */
+export class SessionNotContinued extends Error {
+  constructor(step: string, reason: string) {
+    super(`${step} could not continue its earlier session: ${reason}. Its block keeps its session between tries, so it does not start a new one on its own. Retry starts it again from its brief.`);
+    this.name = 'SessionNotContinued';
+  }
+}
 
 /**
  * A turn's failure in people's words: an agent that says it needs a sign-in (ACP `authRequired`)
@@ -319,8 +379,9 @@ async function turn(o: AcpRunnerOptions, cmd: AgentCommand, connect: Connect, c:
     command: fillVars(cmd.command, vars),
     args: cmd.args.map((a) => fillVars(a, vars)),
     cwd: c.cwd,
-    // the machine's, then the configured agent's, then the run's own (its kit, ADR-0035): the run names its own checkout
-    env: { ...agentEnv(o.env, envRefsOf(o.servers, (c.servers ?? []).map((x) => x.def))), ...Object.fromEntries(Object.entries(cmd.env).map(([k, v]) => [k, fillVars(v, vars)])), ...c.env },
+    // the machine's, then the configured agent's: one way to make a workflow process's environment (QA P15-5),
+    // and no engine variable survives it
+    env: workflowEnv([agentEnv(o.env, new Set([...envRefsOf(o.servers, (c.servers ?? []).map((x) => x.def)), ...(c.withheld ?? [])])), Object.fromEntries(Object.entries(cmd.env).map(([k, v]) => [k, fillVars(v, vars)]))]),
   };
   const conn = connect(app, launch);
   const race = <T>(p: Promise<T>): Promise<T> => Promise.race([p, conn.exited]);
@@ -331,14 +392,17 @@ async function turn(o: AcpRunnerOptions, cmd: AgentCommand, connect: Connect, c:
   let finished = false;
   /** Read afresh after every await: Stop can come at any time (a plain read would be narrowed). */
   const isStopped = (): boolean => stopped || c.ctx.signal.aborted;
+  /** After Stop: the agent's process ending, awaited by the turn's `finally`; `over` once the turn has ended. */
+  let closing: Promise<void> | undefined;
+  let over: () => void = () => undefined;
+  const turnOver = new Promise<void>((r) => (over = r));
   const onStop = (): void => {
     stopped = true;
     if (sessionId !== undefined) {
       conn.agent.notify(methods.agent.session.cancel, { sessionId }).catch(() => undefined);
     }
-    setTimeout(() => {
-      conn.close();
-    }, STOP_GRACE_MS).unref();
+    closing = closeAfterGrace(conn, turnOver);
+    closing.catch(() => undefined); // the finally awaits it and throws its error
   };
   c.ctx.signal.addEventListener('abort', onStop, { once: true });
   try {
@@ -347,15 +411,25 @@ async function turn(o: AcpRunnerOptions, cmd: AgentCommand, connect: Connect, c:
     const caps = init.agentCapabilities ?? {};
     const announced = signInMethods(init);
     signIns = announced;
-    const mcpServers = serversFor(o.servers, { ...c, agent: cmd }, init, secrets, (n) => o.setup.value(n));
+    const defined = serversFor(o.servers, { ...c, agent: cmd }, init, secrets, (n) => o.setup.value(n));
+    const signedIn = o.signedIn;
+    const mcpServers = signedIn === undefined ? defined : await Promise.all(defined.map((m) => signedIn(m)));
     // ADR-0047: never a silent drop; the compiler (T9) and admit refuse this first, so it shows only on a configuration changed mid-run
     if (mcpServers.length > 0 && toolServersOf(cmd, init) === 'none') throw new Error(`This step's agent is given the tool servers ${mcpServers.map((m) => `"${m.name}"`).join(', ')}, and the ${c.harness ?? 'default'} agent takes none. Run it on another harness.`);
+    // P7-3: a server that cannot serve stops the step before its turn, never a turn without its tools
+    if (o.toolCheck !== undefined) {
+      const check = o.toolCheck;
+      const checked = await Promise.all(mcpServers.map(async (m) => ({ m, c: await check(m) })));
+      for (const { m, c } of checked) if (c.state === 'needs-sign-in' || c.state === 'unreachable') throw unusable(m.name, { ...c, state: c.state });
+    }
     const meta = cmd.meta === undefined ? undefined : Object.fromEntries(Object.entries(cmd.meta).map(([k, v]) => [k, fillJson(v, vars)]));
     const extraDirs = c.readDirs.filter((d) => d !== c.cwd);
     const base: NewSessionRequest = { cwd: c.cwd, mcpServers, ...(extraDirs.length > 0 ? { additionalDirectories: extraDirs } : {}), ...(meta !== undefined ? { _meta: meta } : {}) };
 
     let options: unknown;
     let prompt = text;
+    /** Why the agent could not continue the session it was given. */
+    let lost: string | undefined;
     if (c.session !== undefined) {
       try {
         if (caps.sessionCapabilities?.resume) {
@@ -372,10 +446,13 @@ async function turn(o: AcpRunnerOptions, cmd: AgentCommand, connect: Connect, c:
       } catch (e) {
         if (isStopped()) throw e;
         sessionId = undefined;
-        c.ctx.progress({ kind: 'notice', text: `The agent could not continue its session (${message(e)}), so it starts a new one from its brief.` });
+        lost = message(e);
+        // ADR-0063: a step that keeps its session never starts a new one in its place (below)
+        if (c.keep !== true) c.ctx.progress({ kind: 'notice', text: `The agent could not continue its session (${lost}), so it starts a new one from its brief.` });
       } finally {
         replaying = false;
       }
+      if (sessionId === undefined && c.keep === true) throw new SessionNotContinued(c.step, lost ?? `the ${harness} agent offers no way to continue a session`);
       // a session that could not go on: a new one gets the brief and then what it is told (TurnCall)
       if (sessionId === undefined) prompt = `${brief}\n\n${text}`;
     }
@@ -443,7 +520,10 @@ async function turn(o: AcpRunnerOptions, cmd: AgentCommand, connect: Connect, c:
   } finally {
     ended = true;
     c.ctx.signal.removeEventListener('abort', onStop);
-    if (!isStopped() && !finished) conn.close();
+    // a stopped turn settles only once its agent's process has ended (FLOW-135)
+    over();
+    if (closing !== undefined) await closing;
+    else if (!finished) await conn.close();
   }
 }
 
@@ -485,26 +565,31 @@ export function canSteer(init: InitializeResponse): boolean {
  * The MCP servers of one turn (ADR-0047): exactly the ones it is given (`TurnCall.servers`: its
  * bound needs', named as the need, and its agent's own plugins'), each as the plan pins it, unless
  * this machine overrides that server by name (FLOWBENCH_ENGINE_SERVERS, e.g. a local path to its
- * program). Its `${NAME}`s are filled from the machine's setup, its `{param:…}` from the turn's
+ * program). Its `${NAME}`s are filled from the machine's setup (`${FLOWBENCH_REPOSITORY}` from the run), its `{param:…}` from the turn's
  * secrets. A turn of a plan made before servers were pinned names only bindings: those are the
  * machine's own. A server nobody defines, or one the agent cannot reach (a remote server to an
  * agent that takes only local ones), fails the turn naming it.
  */
-export function serversFor(defs: ServerDefs, c: Pick<TurnCall, 'bindings' | 'servers'> & { cwd?: string; agent?: Pick<AgentCommand, 'toolServers' | 'folderSlots'> }, init: InitializeResponse, secrets: ReadonlyMap<string, string>, value: (name: string) => string | undefined): McpServer[] {
+export function serversFor(defs: ServerDefs, c: Pick<TurnCall, 'bindings' | 'servers' | 'repository'> & { cwd?: string; agent?: Pick<AgentCommand, 'toolServers' | 'folderSlots'> }, init: InitializeResponse, secrets: ReadonlyMap<string, string>, value: (name: string) => string | undefined): McpServer[] {
   const folder = c.cwd === undefined ? undefined : { cwd: c.cwd, slots: c.agent?.folderSlots ?? [] };
   const given: NonNullable<TurnCall['servers']> = c.servers ?? (c.bindings ?? []).flatMap((b) => b.servers.map((server, i) => ({ as: i ? `${b.capability}-${String(i + 1)}` : b.capability, server })));
-  const fill = (v: string, server: string) => fillParams(fillEnv(v, value, server, folder), secrets, true);
-  const pairs = (r: Readonly<Record<string, string>>, server: string) => Object.entries(r).map(([k, v]) => ({ name: k, value: fill(v, server) }));
+  const fill = (v: string, server: string) => fillParams(fillEnv(v, value, server, folder, c.repository), secrets, true);
   const remote = toolServersOf(c.agent ?? {}, init) === 'http';
   const takes = init.agentCapabilities?.mcpCapabilities;
   return given.map((g): McpServer => {
     const own = defs[g.server];
     const d = own !== undefined ? (own.type === 'http' ? { transport: 'http' as const, url: own.url, headers: own.headers } : { transport: 'stdio' as const, command: own.command, args: own.args, env: own.env }) : g.def;
     if (d === undefined) throw new Error(`The run gives the tool server "${g.server}", and neither its workflow version nor this machine defines it. Publish the version again, or add "${g.server}" to FLOWBENCH_ENGINE_SERVERS.`);
-    if (d.transport === 'stdio') return { name: g.as, command: fill(d.command, g.server), args: d.args.map((a) => fill(a, g.server)), env: pairs(d.env, g.server) };
-    if (!remote || takes?.[d.transport] !== true) throw new Error(`The tool server "${g.server}" is reached over ${d.transport.toUpperCase()}, and this agent takes only local servers.`);
-    return { type: d.transport, name: g.as, url: fill(d.url, g.server), headers: pairs(d.headers, g.server) };
+    if (d.transport !== 'stdio' && (!remote || takes?.[d.transport] !== true)) throw new Error(`The tool server "${g.server}" is reached over ${d.transport.toUpperCase()}, and this agent takes only local servers.`);
+    return specOf(g.as, d, (v) => fill(v, g.server));
   });
+}
+
+/** A server's definition as an agent is given it (ACP `McpServer`), every value through `fill`. */
+export function specOf(as: string, d: PlanServer, fill: (v: string) => string): McpServer {
+  const pairs = (r: Readonly<Record<string, string>>) => Object.entries(r).map(([k, v]) => ({ name: k, value: fill(v) }));
+  if (d.transport === 'stdio') return { name: as, command: fill(d.command), args: d.args.map(fill), env: pairs(d.env) };
+  return { type: d.transport, name: as, url: fill(d.url), headers: pairs(d.headers) };
 }
 
 function capital(s: string): string {

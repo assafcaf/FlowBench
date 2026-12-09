@@ -1,13 +1,16 @@
 /**
  * `fleet-api/1`: HTTP between Fleet and its clients (the Gateway and the engine). The engine asks
  * for a placement, takes and releases a slot, and reports usage and limits. The Gateway asks for
- * an enrolment code, and a node agent redeems it on the one open route (ADR-0058).
+ * an enrolment code, and a node agent redeems it on the one open route (ADR-0058). Since 1.2 the
+ * Gateway lists the machines with their liveness and slots, and lowers a machine's slots or sets
+ * its grace (ADR-0059).
  */
 import { z } from 'zod';
+import { SignInState } from './engine-api.js';
 import { HarnessId } from './machine.js';
 import { LinkNonce } from './node-link.js';
 
-export const FLEET_API_CONTRACT = 'fleet-api/1.1';
+export const FLEET_API_CONTRACT = 'fleet-api/1.2';
 export const FLEET_API_SERVICE = 'fleet-api';
 
 const id = z.string().min(1).max(200);
@@ -54,3 +57,43 @@ export type FleetEnrolRequest = z.infer<typeof FleetEnrolRequest>;
  */
 export const FleetEnrolAnswer = z.strictObject({ machine: z.string().regex(/^[0-9a-f]{64}$/u), fleetPublicKey: z.string().min(1).max(2000), fleetSignature: z.string().min(1).max(200) }).meta({ direction: 'command' });
 export type FleetEnrolAnswer = z.infer<typeof FleetEnrolAnswer>;
+
+const machineId = z.string().regex(/^[0-9a-f]{64}$/u);
+/** A machine's grace before its work is handed back (FLOW-11), in seconds: 0 to an hour. */
+export const GRACE_SECONDS = { min: 0, max: 3600, default: 120 } as const;
+const grace = z.number().int().min(GRACE_SECONDS.min).max(GRACE_SECONDS.max);
+
+/**
+ * An enrolled machine as Fleet sees it (ADR-0059): its status derived from its last heartbeat
+ * (offline after 30 s of silence), its slots (the node's offer, lowered by the admin's cap) and how
+ * many are busy, and what the last heartbeat said of the machine. Times are ISO.
+ */
+export const FleetMachine = z.strictObject({
+  id: machineId,
+  name: z.string().min(1).max(100),
+  enrolledAt: z.iso.datetime(),
+  status: z.enum(['online', 'busy', 'offline']),
+  lastSeen: z.iso.datetime().optional(),
+  offlineSince: z.iso.datetime().optional(),
+  slots: z.number().int().nonnegative(),
+  busy: z.number().int().nonnegative(),
+  slotsOffered: z.number().int().positive().optional(),
+  slotsCap: z.number().int().positive().optional(),
+  graceSeconds: grace,
+  cpuFree: z.number().min(0).optional(),
+  memoryFreeMb: z.number().nonnegative().optional(),
+  diskFreeMb: z.number().nonnegative().optional(),
+  harnesses: z.array(z.strictObject({ id: HarnessId, installed: z.boolean(), signedIn: SignInState })),
+});
+export type FleetMachine = z.infer<typeof FleetMachine>;
+
+/** `GET /v1/machines`: every enrolled machine. */
+export const FleetMachineList = z.strictObject({ machines: z.array(FleetMachine) });
+export type FleetMachineList = z.infer<typeof FleetMachineList>;
+
+/**
+ * `POST /v1/machines/settings`: the Gateway lowers a machine's slots (1 to what the node offers;
+ * never above it, US-7) or sets its grace. A field left out is left as it is.
+ */
+export const FleetMachineSettings = z.strictObject({ machine: machineId, slots: z.number().int().positive().optional(), graceSeconds: grace.optional() }).meta({ direction: 'command' });
+export type FleetMachineSettings = z.infer<typeof FleetMachineSettings>;

@@ -330,26 +330,29 @@
     },
     "packages/fleet-server": {
       "name": "@flowbench/fleet-server",
-      "role": "Fleet as its own process (ADR-0057): its SQLite store and fleet-api/1 over HTTP to its two clients, the Gateway and the engine, each with its own service token. It decides nothing itself yet: placement, queue and usage arrive with later slices.",
+      "role": "Fleet as its own process (ADR-0057): its SQLite store and fleet-api/1 over HTTP to its two clients, the Gateway and the engine, each with its own service token; enrolment (ADR-0058); and the node link (ADR-0059): the ws WebSocket on its own port, the handshake's timeout, one link per machine, each heartbeat kept, and the machine routes with liveness derived on read. Placement, queue and usage arrive with later slices.",
       "src": {
         "packages": [
           "@flowbench/contracts",
           "@flowbench/fleet",
           "@flowbench/service-node",
           "better-sqlite3",
+          "ws",
           "zod"
         ],
         "builtins": [
           "node:fs",
           "node:http",
           "node:os",
-          "node:path"
+          "node:path",
+          "node:stream"
         ]
       },
       "tooling": {
         "packages": [
           "@flowbench/service-node",
-          "vitest"
+          "vitest",
+          "ws"
         ],
         "builtins": [
           "node:child_process",
@@ -365,11 +368,12 @@
     },
     "packages/node-agent": {
       "name": "@flowbench/node-agent",
-      "role": "The node agent on a machine Fleet runs work on (ADR-0058): its Ed25519 identity (node.key) and its pinned Fleet (fleet.json), enrolment with a one-time code (flowbench-node enrol), and its side of the node-link/2 handshake. The transport and the work it runs arrive with later slices.",
+      "role": "The node agent on a machine Fleet runs work on (ADR-0058): its Ed25519 identity (node.key) and its pinned Fleet (fleet.json), enrolment with a one-time code (flowbench-node enrol), its side of the node-link/2 handshake, and flowbench-node run (ADR-0059): the ws link to its pinned Fleet, heartbeats with the machine's free CPU, memory and disk, and reconnecting with backoff. The work it runs arrives with FLOW-7.",
       "src": {
         "packages": [
           "@flowbench/contracts",
           "@flowbench/fleet",
+          "ws",
           "zod"
         ],
         "builtins": [
@@ -386,6 +390,8 @@
         "builtins": [
           "node:child_process",
           "node:fs",
+          "node:http",
+          "node:net",
           "node:os",
           "node:path",
           "node:url"

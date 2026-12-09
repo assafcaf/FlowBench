@@ -22,6 +22,7 @@
     "@flowbench/fleet": "0.1.0",
     "@flowbench/service-node": "0.1.0",
     "better-sqlite3": "13.2.0",
+    "ws": "8.23.1",
     "zod": "4.6.7"
   },
   "engines": {

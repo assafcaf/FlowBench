@@ -3,7 +3,7 @@
  * pins Fleet by the fingerprint in the code, and the saved identity and pin then complete the
  * handshake. On any failure it saves no pin, and it never prints the code.
  */
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { keyFromPem, newKeyPem } from '@flowbench/fleet';
 import { CONTRACT_HEADER, FLEET_API_CONTRACT } from '@flowbench/contracts';
@@ -188,7 +188,7 @@ describe('flowbench-node enrol', () => {
   });
 
   it('prints usage and exits 2 for missing arguments, an unknown command or option', async () => {
-    for (const argv of [[], ['run'], ['enrol'], ['enrol', fleet.url], ['enrol', 'a', 'b', 'c'], ['enrol', 'a', 'b', '--data-dir'], ['enrol', 'a', 'b', '--data-dir', ''], ['enrol', 'a', 'b', '--force']]) {
+    for (const argv of [[], ['enrol'], ['enrol', fleet.url], ['enrol', 'a', 'b', 'c'], ['enrol', 'a', 'b', '--data-dir'], ['enrol', 'a', 'b', '--data-dir', ''], ['enrol', 'a', 'b', '--force']]) {
       const r = await cli(argv);
       expect(r.code, argv.join(' ')).toBe(2);
       expect(r.err).toEqual([USAGE]);
@@ -205,5 +205,37 @@ describe('flowbench-node enrol', () => {
       await cli(['enrol', fleet.url, code, '--data-dir', tmp()], { fetch: () => Promise.reject(new Error('down')) }),
     ];
     for (const r of runs) expect([...r.out, ...r.err].join('\n')).not.toContain(secret);
+  });
+});
+
+describe('flowbench-node run', () => {
+  it('exits 1 with "enrol first" when this machine has not enrolled, making nothing', async () => {
+    const dir = tmp();
+    const r = await cli(['run', '--data-dir', dir]);
+    expect(r.code).toBe(1);
+    expect(r.err).toEqual([`This machine has not enrolled with a Fleet (no ${PIN_FILE} in ${dir}): enrol first, with flowbench-node enrol <fleet-url> <code>.`]);
+    expect(existsSync(join(dir, 'node.key'))).toBe(false);
+    const fromEnv = tmp();
+    expect((await cli(['run'], { env: { [DATA_ENV]: fromEnv } })).err[0]).toContain(fromEnv);
+  });
+
+  it('exits 1 naming a pin it cannot read, or a key that is not the enrolled one', async () => {
+    const dir = tmp();
+    writeFileSync(join(dir, PIN_FILE), 'not json');
+    expect((await cli(['run', '--data-dir', dir])).err.join('\n')).toMatch(/fleet\.json in .* is not JSON/);
+    const enrolled = tmp();
+    expect((await cli(['enrol', fleet.url, await codeFrom(fleet), '--data-dir', enrolled])).code).toBe(0);
+    rmSync(join(enrolled, 'node.key'));
+    const r = await cli(['run', '--data-dir', enrolled]);
+    expect(r.code).toBe(1);
+    expect(r.err.join('\n')).toMatch(/not the one enrolled with Fleet/);
+  });
+
+  it('prints usage and exits 2 for a bad --slots or an unknown option', async () => {
+    for (const argv of [['run', '--slots', '0'], ['run', '--slots', 'two'], ['run', '--slots', '1001'], ['run', '--slots', '1.5'], ['run', '--slots'], ['run', '--data-dir', ''], ['run', '--force', 'x'], ['run', 'extra']]) {
+      const r = await cli(argv);
+      expect(r.code, argv.join(' ')).toBe(2);
+      expect(r.err).toEqual([USAGE]);
+    }
   });
 });

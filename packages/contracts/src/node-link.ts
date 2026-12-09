@@ -15,6 +15,8 @@ import { ToWorker, FromWorker } from './worker.js';
 export const NODE_LINK_CONTRACT = 'node-link/2.0';
 export const NODE_LINK_SERVICE = 'node-link';
 export const NODE_HEARTBEAT_SECONDS = 10;
+/** Where a node opens its link on Fleet's port: a WebSocket upgrade, with no token (ADR-0059). */
+export const NODE_LINK_PATH = '/v1/node-link';
 
 /** A nonce: base64url, 22 to 64 characters (`NONCE` in `@flowbench/fleet`). */
 export const LinkNonce = z.string().regex(/^[A-Za-z0-9_-]{22,64}$/u, 'a nonce: 22 to 64 base64url characters');

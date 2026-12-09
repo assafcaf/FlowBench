@@ -1,26 +1,32 @@
 /**
  * Fleet's HTTP API (`fleet-api/1`): `node:http`, no framework (ADR-0020). Every request is proven
- * at the door, in this order (ADR-0057, the same as the engine's, ADR-0055; step 3 is ADR-0058):
+ * at the door, in this order (ADR-0057, the same as the engine's, ADR-0055; step 3 is ADR-0058, as
+ * amended by ADR-0059):
  *
  * 1. every answer names the contract it is in;
  * 2. `/livez` and `/readyz` need no token;
- * 3. an open route (today only `POST /v1/enrol`, where the enrolment code is the credential),
- *    matched exactly by method and path: its contract, then its handler, and no token is read;
+ * 3. the two open entry points, where what is sent is the credential: `POST /v1/enrol` (the
+ *    enrolment code), matched exactly by method and path: its contract, then its handler, and no
+ *    token is read; and the WebSocket upgrade on `NODE_LINK_PATH` (the handshake);
  * 4. the token says which client is asking (401 when it is neither's), so without a token any
  *    other path, known or not, is 401 and never 404 (FL5);
  * 5. the contract, for that client, before any route is looked up;
  * 6. the route (404, 405);
  * 7. whether the route is that client's (403);
  * 8. the route's handler.
+ *
+ * Upgrades never reach this handler: `nodelink-socket.ts` answers them in the same order, with the
+ * same refusals (`noToken`, `contractProblem`, `nothingAt`): the open link path and its contract,
+ * else the token (401), then the contract (400), then 404, since no route here takes an upgrade.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { CONTRACT_HEADER, FLEET_API_CONTRACT, FLEET_API_SERVICE, HEALTH_PATHS, HTTP_STATUS, Hello, check, fail, readiness, welcome, type Probe } from '@flowbench/contracts';
+import { CONTRACT_HEADER, FLEET_API_CONTRACT, FLEET_API_SERVICE, HEALTH_PATHS, HTTP_STATUS, Hello, NODE_LINK_CONTRACT, check, fail, readiness, welcome, type Probe, type ServiceError } from '@flowbench/contracts';
 import { ANSWERED, error, header, readBody, send, wrongMethod, type Answered } from '@flowbench/service-node';
 import { CLIENT_NAMES, allowed, clientOf, type FleetClient, type Tokens } from './auth.js';
 
 export const FLEET_VERSION = '0.1.0';
 /** What Fleet speaks, named on /readyz (ADR-0055). */
-export const FLEET_SPEAKS = [FLEET_API_CONTRACT] as const;
+export const FLEET_SPEAKS = [FLEET_API_CONTRACT, NODE_LINK_CONTRACT] as const;
 /** The largest request body Fleet reads, as JSON text in UTF-8. */
 export const FLEET_BODY_BYTES = 1024 * 1024;
 
@@ -59,6 +65,31 @@ export interface ApiOptions {
 }
 
 const refused = (res: ServerResponse, status: 401 | 403, message: string): Answered => send(res, status, fail('refused', message).error);
+
+/**
+ * A refusal with the status it is sent at. The status travels with the error, never looked up from
+ * its code: `HTTP_STATUS.refused` is 422, but the door's token refusal is 401.
+ */
+export interface Refusal {
+  status: number;
+  error: ServiceError;
+}
+
+/** Step 4: no known token. The door and every upgrade send this. */
+export const noToken = (): Refusal => ({ status: 401, error: fail('refused', 'Sign in: Fleet answers only the Gateway and the engine.').error });
+
+/** Step 6: nothing at this path. */
+export const nothingAt = (method: string, path: string): Refusal => ({ status: HTTP_STATUS.not_found, error: fail('not_found', `There is nothing at ${method} ${path}.`).error });
+
+/**
+ * What is wrong with the contract `contract` (a `CONTRACT_HEADER`'s value) that `client` names, for
+ * a service that speaks `speaks`; undefined when Fleet speaks it. Always `incompatible`.
+ */
+export function contractProblem(contract: string | undefined, service: string, speaks: string, client: string): ServiceError | undefined {
+  if (contract === undefined) return fail('incompatible', `Name your contract in the ${CONTRACT_HEADER} header; Fleet speaks ${speaks}.`).error;
+  const hello = welcome({ service, contract, client, capabilities: [] }, speaks);
+  return hello.ok ? undefined : hello.error;
+}
 
 /** `POST /v1/hello`, for both clients: a token cannot say hello as the other client. */
 export const helloRoute: ClosedRoute = {
@@ -113,7 +144,10 @@ async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse):
 
   // 4. FL3: an unknown token is 401, and the answer never holds what was sent
   const client = clientOf(o.tokens, req);
-  if (client === undefined) return refused(res, 401, 'Sign in: Fleet answers only the Gateway and the engine.');
+  if (client === undefined) {
+    const r = noToken();
+    return send(res, r.status, r.error);
+  }
 
   // 5. the contract, for the client the token names (never the request): before any route is looked up
   const spoken = contractOf(req, res, client);
@@ -121,7 +155,10 @@ async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse):
 
   // 6. the route
   const at = o.routes.filter((r) => r.path === path);
-  if (at.length === 0) return error(res, fail('not_found', `There is nothing at ${method} ${path}.`).error);
+  if (at.length === 0) {
+    const r = nothingAt(method, path);
+    return send(res, r.status, r.error);
+  }
   const route = at.filter(isClosed).find((r) => r.method === method);
   if (route === undefined) return wrongMethod(res, [...new Set(at.map((r) => r.method))].join(', '));
 
@@ -134,8 +171,6 @@ async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse):
 
 /** The contract the request names, for `client`: `true` when Fleet speaks it, else answered `incompatible`. */
 function contractOf(req: IncomingMessage, res: ServerResponse, client: string): true | Answered {
-  const contract = header(req, CONTRACT_HEADER);
-  if (contract === undefined) return error(res, fail('incompatible', `Name your contract in the ${CONTRACT_HEADER} header; Fleet speaks ${FLEET_API_CONTRACT}.`).error);
-  const hello = welcome({ service: FLEET_API_SERVICE, contract, client, capabilities: [] }, FLEET_API_CONTRACT);
-  return hello.ok ? true : error(res, hello.error);
+  const problem = contractProblem(header(req, CONTRACT_HEADER), FLEET_API_SERVICE, FLEET_API_CONTRACT, client);
+  return problem === undefined ? true : error(res, problem);
 }

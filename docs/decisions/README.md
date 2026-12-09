@@ -66,6 +66,7 @@ Each file here records one decision: its context, what was decided, what follows
 | [0056-the-engine-applies-dress-effects-the-gateway-asks-the-compiler.md](0056-the-engine-applies-dress-effects-the-gateway-asks-the-compiler.md) | The engine keeps its own clone and lays a run's harness over its checkout, never into history; the Gateway asks the Compiler for it | Accepted |
 | [0057-fleet-is-its-own-service-and-answers-two-clients.md](0057-fleet-is-its-own-service-and-answers-two-clients.md) | Fleet is its own service and answers two clients, each with its own token | Proposed |
 | [0058-nodes-enrol-with-a-one-time-code-and-prove-their-key-on-every-connection.md](0058-nodes-enrol-with-a-one-time-code-and-prove-their-key-on-every-connection.md) | Nodes enrol with a one-time code and prove their key on every connection | Proposed |
+| [0059-the-node-link-is-a-pinned-ws-websocket-and-liveness-is-derived-from-the-last-heartbeat.md](0059-the-node-link-is-a-pinned-ws-websocket-and-liveness-is-derived-from-the-last-heartbeat.md) | The node link is a pinned `ws` WebSocket on Fleet's port, and liveness is derived from the last heartbeat | Proposed |
 
 ## Decisions to write next
 

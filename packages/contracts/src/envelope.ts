@@ -63,6 +63,8 @@ const PART_NAMES: Readonly<Record<string, string>> = {
   // a name, not "the …": "restart Fleet", "Fleet speaks 1"
   fleet: 'Fleet',
   'fleet-api': 'Fleet',
+  // Fleet serves the node link; the node agent is its client
+  'node-link': 'Fleet',
   node: 'the node agent',
   registry: 'the Registry',
   library: 'the Library',

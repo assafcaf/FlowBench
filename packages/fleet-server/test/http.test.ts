@@ -3,7 +3,7 @@
  * contract before any route, 404/405, 403 for a known token on another client's route.
  */
 import { createServer } from 'node:http';
-import { CONTRACT_HEADER, FLEET_API_CONTRACT, type Probe } from '@flowbench/contracts';
+import { CONTRACT_HEADER, FLEET_API_CONTRACT, NODE_LINK_CONTRACT, type Probe } from '@flowbench/contracts';
 import { urlOf } from '@flowbench/service-node';
 import { send } from '@flowbench/service-node';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -33,7 +33,7 @@ const body = async (r: Response): Promise<{ code?: string; message?: string; ok?
 const OTHER_MAJOR = 'fleet-api/2.0';
 
 describe('health', () => {
-  it('answers /livez and /readyz without a token, naming fleet-api/1.1, the store check and the build', async () => {
+  it('answers /livez and /readyz without a token, naming fleet-api/1.2 and node-link/2.0, the store check and the build', async () => {
     const live = await fetch(`${fleet.url}/livez`);
     expect(live.status).toBe(200);
     expect(live.headers.get(CONTRACT_HEADER)).toBe(FLEET_API_CONTRACT);
@@ -41,7 +41,8 @@ describe('health', () => {
     expect(ready.status).toBe(200);
     const r = (await ready.json()) as { service: string; contracts: string[]; checks: { name: string; ok: boolean }[]; build: string };
     expect(r.service).toBe('fleet');
-    expect(r.contracts).toEqual([FLEET_API_CONTRACT]);
+    expect(r.contracts).toEqual([FLEET_API_CONTRACT, NODE_LINK_CONTRACT]);
+    expect(r.contracts).toEqual(['fleet-api/1.2', 'node-link/2.0']);
     expect(r.checks).toEqual([{ name: 'store', ok: true }]);
     expect(r.build).toBe('abc123');
   });

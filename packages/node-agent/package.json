@@ -23,6 +23,7 @@
   "dependencies": {
     "@flowbench/contracts": "0.1.0",
     "@flowbench/fleet": "0.1.0",
+    "ws": "8.23.1",
     "zod": "4.6.7"
   },
   "engines": {

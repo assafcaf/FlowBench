@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { FLEET_API_CONTRACT, FLEET_API_SERVICE, FleetPlacementAnswer, FleetUsageReport, FleetLimitReport, FleetSlotRequest, FleetEnrolCodeRequest, FleetEnrolCode, FleetEnrolRequest, FleetEnrolAnswer, partName, readAnswer, readCommand, parseVersion } from '../src/index.js';
+import { FLEET_API_CONTRACT, FLEET_API_SERVICE, FleetPlacementAnswer, FleetUsageReport, FleetLimitReport, FleetSlotRequest, FleetEnrolCodeRequest, FleetEnrolCode, FleetEnrolRequest, FleetEnrolAnswer, FleetMachine, FleetMachineList, FleetMachineSettings, GRACE_SECONDS, partName, readAnswer, readCommand, parseVersion } from '../src/index.js';
 
 describe('fleet-api/1', () => {
-  it('names itself as a service contract', () => {
+  it('names itself as a service contract, at 1.2 since the machine shapes (ADR-0059)', () => {
+    expect(FLEET_API_CONTRACT).toBe('fleet-api/1.2');
     expect(parseVersion(FLEET_API_CONTRACT)).toMatchObject({ service: FLEET_API_SERVICE, major: 1 });
     expect(FLEET_API_SERVICE).toBe('fleet-api');
   });
@@ -57,8 +58,9 @@ describe('fleet-api/1', () => {
     expect(readCommand(FleetEnrolAnswer, { ...answer, extra: 1 }).ok).toBe(false);
   });
 
-  it('names the node agent in plain words', () => {
+  it('names the node agent, and Fleet as the side that serves the node link, in plain words', () => {
     expect(partName('node')).toBe('the node agent');
+    expect(partName('node-link')).toBe('Fleet');
   });
 
   // Fleet's enrol.ts and the node's cli.ts are not request doors that check:standard scans
@@ -73,5 +75,36 @@ describe('fleet-api/1', () => {
     expect(FleetEnrolCode.meta()?.['direction']).toBeUndefined();
     expect(kept['FleetEnrolCode']).toBeDefined();
     expect(kept['FleetEnrolCode']?.direction).toBeUndefined();
+  });
+
+  const machine = {
+    id: fingerprint, name: 'build-01', enrolledAt: '2026-12-09T12:00:00.000Z', status: 'online', lastSeen: '2026-12-09T14:01:30.000Z',
+    slots: 2, busy: 0, slotsOffered: 3, slotsCap: 2, graceSeconds: 120, cpuFree: 0.5, memoryFreeMb: 1024, diskFreeMb: 2048,
+    harnesses: [{ id: 'claude', installed: true, signedIn: 'signed-in' }],
+  };
+
+  it('lists machines with their status, slots and last heartbeat; a newer field is dropped, a bad one refused', () => {
+    expect(readAnswer(FleetMachineList, { machines: [machine, { ...machine, status: 'offline', offlineSince: '2026-12-09T14:02:00.000Z', lastSeen: undefined }] }).ok).toBe(true);
+    expect(readAnswer(FleetMachine, { ...machine, later: 1 }).ok).toBe(true);
+    expect(FleetMachine.safeParse({ ...machine, later: 1 }).success).toBe(false);
+    for (const bad of [{ status: 'asleep' }, { slots: -1 }, { slotsCap: 0 }, { graceSeconds: 3601 }, { lastSeen: '14:01' }, { id: 'm1' }]) expect(FleetMachine.safeParse({ ...machine, ...bad }).success, JSON.stringify(bad)).toBe(false);
+  });
+
+  it('sets a machine\'s slots (1 or more) and grace (0 to 3600 s, 120 by default), strictly', () => {
+    expect(GRACE_SECONDS).toEqual({ min: 0, max: 3600, default: 120 });
+    for (const ok of [{ machine: fingerprint }, { machine: fingerprint, slots: 1 }, { machine: fingerprint, graceSeconds: 0 }, { machine: fingerprint, graceSeconds: 3600 }]) expect(readCommand(FleetMachineSettings, ok).ok, JSON.stringify(ok)).toBe(true);
+    for (const bad of [{ machine: fingerprint, slots: 0 }, { machine: fingerprint, slots: 1.5 }, { machine: fingerprint, graceSeconds: -1 }, { machine: fingerprint, graceSeconds: 3601 }, { machine: fingerprint, extra: 1 }, { slots: 1 }]) expect(readCommand(FleetMachineSettings, bad).ok, JSON.stringify(bad)).toBe(false);
+  });
+
+  it('marks the settings a command and the machine list an answer, in the schema and in shapes.json', () => {
+    const shapes = JSON.parse(readFileSync(new URL('../shapes.json', import.meta.url), 'utf8')) as Record<string, { version: string; schemas: Record<string, { direction?: string }> }>;
+    const kept = shapes['fleet-api.ts'];
+    expect(kept?.version).toBe(FLEET_API_CONTRACT);
+    expect(FleetMachineSettings.meta()?.['direction']).toBe('command');
+    expect(kept?.schemas['FleetMachineSettings']?.direction).toBe('command');
+    for (const name of ['FleetMachine', 'FleetMachineList']) {
+      expect(kept?.schemas[name], name).toBeDefined();
+      expect(kept?.schemas[name]?.direction, name).toBeUndefined();
+    }
   });
 });

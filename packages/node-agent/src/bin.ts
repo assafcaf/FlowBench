@@ -5,8 +5,14 @@
 import { homedir } from 'node:os';
 import { runCli } from './cli.js';
 
+// SIGINT and SIGTERM stop `run`: its link is closed and no other is dialled
+const stop = new AbortController();
+process.once('SIGINT', () => { stop.abort(); });
+process.once('SIGTERM', () => { stop.abort(); });
+
 runCli(process.argv.slice(2), {
   env: process.env,
+  signal: stop.signal,
   home: homedir,
   fetch,
   out: (line) => process.stdout.write(`${line}\n`),

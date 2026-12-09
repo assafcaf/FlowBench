@@ -29,7 +29,7 @@ A machine joins Fleet so runs can be placed on it. An admin must be able to let 
 - **The limit without TLS (FL9).** Over `ws://` the signatures prove that both keys are present at the start of the link. They do **not** stop an active relay that forwards the messages unchanged, and they do not keep the traffic secret. Only `wss://` does that (US-5, the US-6 warning, the US-26 TLS guard).
 - Losing `node.key` makes the machine a new one; the old entry stays until it is removed (FLOW-13). Losing `fleet.key` makes every node refuse Fleet until it is restored.
 - **What the direction check does not prove.** `check:standard`'s `checkRequestDirections` scans only the request doors in `REQUEST_DOORS` (`packages/*/src/http.ts`, the Gateway's live stream, the engine's worker channel). Fleet's `enrol.ts` and `nodelink.ts`, and the node's `link.ts` and `cli.ts`, are not scanned. The marks of the shapes they read are proven by the contract tests (`packages/contracts/test/node-link.test.ts`, `fleet-api.test.ts`), which check each schema's `meta()` and `shapes.json`. Widening `REQUEST_DOORS` is a follow-up change to the checks package.
-- `NodeEnvelope` is not read in this slice; FLOW-6 reads it strictly and marks it a command then.
+- `NodeEnvelope` is not read in this slice; FLOW-6 reads it strictly and marks it a command then. (See ADR-0059: this moved to FLOW-7.)
 
 ## Alternatives considered
 

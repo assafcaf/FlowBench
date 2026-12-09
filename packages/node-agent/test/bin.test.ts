@@ -22,7 +22,7 @@ describe('flowbench-node', () => {
   it('prints usage and exits 2 with no command', async () => {
     const r = await run([]);
     expect(r.code).toBe(2);
-    expect(r.err).toBe('Usage: flowbench-node enrol <fleet-url> <code> [--data-dir <dir>]\n');
+    expect(r.err).toBe('Usage: flowbench-node enrol <fleet-url> <code> [--data-dir <dir>]\n       flowbench-node run [--data-dir <dir>] [--slots <n>]\n');
   });
 
   it('enrols with a real Fleet and exits 0, never printing the code', async () => {

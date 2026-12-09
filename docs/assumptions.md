@@ -223,6 +223,15 @@ Each number is cited in the code and tests, so it never changes. They are groupe
 | AA16 | An agent check (`GET /v1/agent`) waits at most **60 s** for the agent to start, initialize and open a session, then answers that it did not. Checks asked meanwhile share the one running. | A first start of an agent can download or warm up for tens of seconds; past a minute the person is better told. Sharing keeps many people pressing Check from starting many agent processes. | Approved (on assaf's standing delegation, 2026-12-03: a stated bound; one shared check keeps presses from starting many agent processes) |
 | AA17 | A person's model choice applies from their next turn, to every profile's conversations; it is set on the session only when the agent's model option offers it. The agent itself (`FLOWBENCH_ASSISTANT_AGENT`) is the service's configuration, never a person's setting. | Which program runs is a deployment decision (ADR-0026: agents are configured programs), and a browser must never name a command a server runs. The model is a choice inside that program each person makes for themselves (ADR-0034). | Approved (on assaf's standing delegation, 2026-12-03: which program runs stays deployment configuration (ADR-0026); the model is the person's own choice) |
 
+## Fleet (`packages/fleet-server`, ADR-0057)
+
+| # | What Fleet does | Why | Status |
+|---|---|---|---|
+| FL1 | It listens on `127.0.0.1:7433` unless `FLOWBENCH_FLEET_HOST` and `FLOWBENCH_FLEET_PORT` say otherwise. | Only the Gateway and the engine call it; a server deployment names its interface on purpose. | Proposed |
+| FL2 | It takes two service tokens, one for the Gateway (`FLOWBENCH_FLEET_GATEWAY_TOKEN_FILE`) and one for the engine (`FLOWBENCH_FLEET_ENGINE_TOKEN_FILE`), and refuses to start (exit 78) when they are the same. | One token must never speak for both clients; otherwise the check of each route's clients means nothing. | Proposed |
+| FL3 | An unknown token is **401** `refused`; a known token on the other client's route, or a hello as the other client, is **403** `refused`, naming whose route or token it is. Neither answer holds token text. The client is taken from the token, never from the request. | The operator can tell a missing or wrong secret from a client calling the wrong route. | Proposed |
+| FL4 | A `fleet.db` stamped with a newer schema version than this Fleet knows is refused at start, naming the version. | An older Fleet must not write over tables it does not understand. | Proposed |
+
 ## The service runtime contract (`packages/contracts/src/service.ts`)
 
 | # | What the code does | Why | Status |

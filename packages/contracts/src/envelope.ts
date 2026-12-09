@@ -60,6 +60,9 @@ const PART_NAMES: Readonly<Record<string, string>> = {
   'engine-api': 'the engine',
   assistant: 'the Assistant',
   'assistant-api': 'the Assistant',
+  // a name, not "the …": "restart Fleet", "Fleet speaks 1"
+  fleet: 'Fleet',
+  'fleet-api': 'Fleet',
   registry: 'the Registry',
   library: 'the Library',
   compiler: 'the Compiler',

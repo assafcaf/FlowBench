@@ -99,7 +99,7 @@ describe('fleet-api/1', () => {
   it('marks the settings a command and the machine list an answer, in the schema and in shapes.json', () => {
     const shapes = JSON.parse(readFileSync(new URL('../shapes.json', import.meta.url), 'utf8')) as Record<string, { version: string; schemas: Record<string, { direction?: string }> }>;
     const kept = shapes['fleet-api.ts'];
-    expect(kept?.version).toBe(FLEET_API_CONTRACT);
+    expect(kept?.version).toBe(FLEET_API_CONTRACT.replace(/\.\d+$/u, '')); // shapes are kept per major (ADR-0055)
     expect(FleetMachineSettings.meta()?.['direction']).toBe('command');
     expect(kept?.schemas['FleetMachineSettings']?.direction).toBe('command');
     for (const name of ['FleetMachine', 'FleetMachineList']) {

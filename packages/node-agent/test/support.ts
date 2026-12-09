@@ -22,8 +22,10 @@ export async function aFleet(now: () => number = Date.now, at: { dir?: string; p
 /** A fresh enrolment code from `fleet`, asked for as the Gateway. */
 export async function codeFrom(fleet: RunningFleet, name = 'build-01'): Promise<string> {
   const r = await fetch(`${fleet.url}/v1/enrol/code`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${GATEWAY_TOKEN}`, [CONTRACT_HEADER]: FLEET_API_CONTRACT }, body: JSON.stringify({ name }) });
-  const a = (await r.json()) as { code: string };
-  return a.code;
+  const body = await r.text();
+  // a failed ask names Fleet's answer, so a test that cannot get a code says why
+  if (!r.ok) throw new Error(`Fleet refused an enrolment code: ${String(r.status)} ${body}`);
+  return (JSON.parse(body) as { code: string }).code;
 }
 
 /** Fleet's machine list, asked for as the Gateway. */

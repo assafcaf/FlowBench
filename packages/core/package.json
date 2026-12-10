@@ -19,7 +19,7 @@
   "dependencies": {
     "@flowbench/contracts": "0.1.0",
     "@flowbench/schema": "0.1.0",
-    "@noble/hashes": "2.4.0",
+    "@noble/hashes": "2.5.0",
     "node-diff3": "4.0.0",
     "yaml": "2.9.1"
   },

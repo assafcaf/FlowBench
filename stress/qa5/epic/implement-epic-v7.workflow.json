@@ -1,0 +1,711 @@
+{
+  "format": "flowbench.workflow/v1",
+  "harness": {
+    "name": "implement-epic",
+    "version": "0.5.0",
+    "description": "Take a tracker epic and implement it wave by wave: each wave builds the tickets that are ready now, one copy per ticket (approach, tech lead approval, build, tests, code review), reports to the tracker, then plans the next wave until nothing more can be built."
+  },
+  "params": [
+    {
+      "name": "test_command",
+      "description": "The command that runs this repository's tests (exit 0 = pass). It runs in the run checkout, which has no installed dependencies, so include the install step if the repository needs one.",
+      "scope": "target",
+      "value": "{ cmp -s package-lock.json node_modules/.package-lock.stamp 2>/dev/null || { npm ci --no-audit --no-fund && cp package-lock.json node_modules/.package-lock.stamp; }; } && FLOWBENCH_CONTRACTS_BASE=\"$(bash .flowbench/bin/fb.sh base)\" npm run gate"
+    }
+  ],
+  "library": {
+    "agents": [
+      {
+        "name": "epic-planner",
+        "description": "Reads an epic and orders its ready tickets",
+        "model": "opus",
+        "system": "You read a tracker epic and its child tickets and decide which tickets can be built now and in what order. A ticket is ready when it is not done and nothing that blocks it is still open. You never write code.",
+        "tools": [
+          "Read",
+          "Grep",
+          "Glob",
+          "Write"
+        ]
+      },
+      {
+        "name": "developer",
+        "description": "Plans and builds one ticket",
+        "model": "opus",
+        "workspace": "worktree",
+        "system": "You implement one ticket in this repository. Read the repository's own guidance first (README, CLAUDE.md, contributing and architecture docs) and follow its conventions, tests and standards. Make the smallest complete change the ticket asks for, with tests that prove it.",
+        "tools": [
+          "Read",
+          "Grep",
+          "Glob",
+          "Edit",
+          "Write",
+          "Bash"
+        ]
+      },
+      {
+        "name": "tech-lead",
+        "description": "Keeps design and architecture consistent; approves approaches and code",
+        "model": "opus",
+        "workspace": "readonly",
+        "system": "You are the tech lead of this repository. You know its architecture, decisions and conventions from its docs and code, and you keep every change consistent with them. You judge whether an approach or a change is right, complete and in line with the codebase. You write a verdict whose first line is exactly APPROVED or CHANGES, followed by your reasons and, for CHANGES, exactly what must change.",
+        "tools": [
+          "Read",
+          "Grep",
+          "Glob",
+          "Write",
+          "Bash"
+        ]
+      },
+      {
+        "name": "reporter",
+        "description": "Reports the results back to the tracker",
+        "model": "sonnet",
+        "system": "You report finished work back to the tracker plainly and briefly.",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      }
+    ],
+    "skills": [],
+    "rules": [],
+    "plugins": [
+      {
+        "name": "jira",
+        "description": "Jira (Atlassian Rovo MCP); sign in with OAuth",
+        "provides": [
+          "tracker"
+        ],
+        "servers": [
+          {
+            "name": "atlassian",
+            "transport": "http",
+            "url": "https://mcp.atlassian.com/v2/mcp"
+          }
+        ]
+      }
+    ],
+    "artifacts": [
+      {
+        "name": "epic",
+        "description": "The epic to implement: its key or link, plus any notes",
+        "format": "markdown",
+        "path": ".work/runs/{run}/epic.md"
+      },
+      {
+        "name": "tickets",
+        "description": "This wave's ready tickets in build order and nothing else: one line each, `- <KEY>: <summary>`",
+        "format": "markdown",
+        "path": ".work/runs/{run}/tickets.md",
+        "items": "^- "
+      },
+      {
+        "name": "approach",
+        "description": "How the ticket will be implemented: root cause or design, files, tests, risks",
+        "format": "markdown",
+        "path": ".work/runs/{run}/approach.md"
+      },
+      {
+        "name": "verdict",
+        "description": "A tech lead verdict: first line APPROVED or CHANGES, then reasons",
+        "format": "markdown",
+        "path": ".work/runs/{run}/verdict-{step}.md"
+      },
+      {
+        "name": "change",
+        "description": "What was built for the ticket and how it was tested",
+        "format": "markdown",
+        "path": ".work/runs/{run}/change.md"
+      },
+      {
+        "name": "summary",
+        "description": "What the run delivered per ticket",
+        "format": "markdown",
+        "path": ".work/runs/{run}/summary.md"
+      },
+      {
+        "name": "report",
+        "description": "Why a check failed",
+        "format": "markdown",
+        "path": ".work/runs/{run}/reports/{step}-{attempt}.md"
+      },
+      {
+        "name": "wave-notes",
+        "description": "Why the other open tickets wait (a `Not ready` table) and any notes on the ready ones",
+        "format": "markdown",
+        "path": ".work/runs/{run}/wave-notes.md"
+      }
+    ],
+    "scripts": [
+      {
+        "name": "verdict-approved",
+        "description": "Passes when the verdict's first line is APPROVED",
+        "runtime": "bash",
+        "body": "set -euo pipefail\nverdict=\"${1:?usage: verdict-approved <verdict> <report>}\"\nout=\"${2:?usage: verdict-approved <verdict> <report>}\"\nmkdir -p \"$(dirname \"$out\")\"\nfirst=\"$(grep -m1 -v '^[[:space:]]*$' \"$verdict\" || true)\"\ncase \"$first\" in\n  APPROVED*) exit 0 ;;\nesac\n{ echo \"The reviewer did not approve. Their verdict:\"; echo; cat \"$verdict\"; } >\"$out\"\nexit 1\n"
+      },
+      {
+        "name": "run-tests",
+        "description": "Runs the repository's tests (param test_command), one check at a time across the run's copies, which share one checkout; a failure is run once more before it counts; exit 0 = pass",
+        "runtime": "bash",
+        "body": "set -euo pipefail\nout=\"${1:?usage: run-tests <report>}\"\nmkdir -p \"$(dirname \"$out\")\"\ncmd=\"$(bash .flowbench/bin/fb.sh config test_command)\"\n# copies share this checkout: one tests run at a time, or one copy's install pulls files from under another's\nlock=\".work/tests.lock\"\nmkdir -p .work\nuntil mkdir \"$lock\" 2>/dev/null; do sleep 5; done\ntrap 'rmdir \"$lock\" 2>/dev/null || true' EXIT\nlog=\"$(mktemp)\"\nif bash -c \"$cmd\" >\"$log\" 2>&1; then rm -f \"$log\"; exit 0; fi\nfirst=\"$(tail -n 80 \"$log\")\"\nif bash -c \"$cmd\" >\"$log\" 2>&1; then rm -f \"$log\"; exit 0; fi\n{ echo \"The tests failed twice in a row (\\`$cmd\\`). Last 80 lines of the second run:\"; echo; echo '```'; tail -n 80 \"$log\"; echo '```'; echo; echo 'Last 80 lines of the first run:'; echo; echo '```'; echo \"$first\"; echo '```'; } >\"$out\"\nrm -f \"$log\"\nexit 1\n"
+      },
+      {
+        "name": "epic-finished",
+        "runtime": "bash",
+        "description": "Passes when no further wave can start: this wave had no ready tickets, or no tickets were left waiting (reads tickets.md and wave-notes.md beside the summary)",
+        "body": "set -euo pipefail\nsummary=\"${1:?usage: epic-finished <summary> <report>}\"\ntickets=\"$(dirname \"$summary\")/tickets.md\"\nnotes=\"$(dirname \"$summary\")/wave-notes.md\"\nout=\"${2:?usage: epic-finished <summary> <report>}\"\nmkdir -p \"$(dirname \"$out\")\"\nready=\"$(grep -c '^- ' \"$tickets\" || true)\"\nwaiting=\"$(awk '/^#+ *Not ready/{f=1;next} /^#/{f=0} f && /^\\|/ && !/^\\|[ :|-]*$/{n++} END{print (n>1?n-1:0)}' \"$notes\")\"\nif [ \"$ready\" -eq 0 ] || [ \"$waiting\" -eq 0 ]; then exit 0; fi\necho \"This wave built $ready ticket(s); $waiting ticket(s) wait for a later wave. Plan the next wave.\" >\"$out\"\nexit 1\n"
+      }
+    ]
+  },
+  "workflows": [
+    {
+      "id": "main",
+      "name": "Implement an epic",
+      "description": "Order an epic's ready tickets, build each in its own copy, report back to the tracker.",
+      "steps": [
+        {
+          "id": "start",
+          "kind": "trigger",
+          "name": "Epic",
+          "on": "manual",
+          "command": "implement-epic",
+          "argumentHint": "<epic key or link>",
+          "outputs": [
+            {
+              "name": "epic",
+              "artifact": "epic"
+            }
+          ]
+        },
+        {
+          "id": "plan",
+          "kind": "agent",
+          "name": "Order the ready tickets",
+          "agent": "epic-planner",
+          "needs": [
+            "tracker"
+          ],
+          "task": "Read the epic named in your input and all its child tickets in the tracker, with their descriptions and links. This run builds the epic in waves; the run summary, when there is one, lists what earlier waves of this run built. A ticket counts as done when the tracker says so, your input says it is built, or an earlier wave of this run built it. A ticket is ready now when it is not done and does not depend on another ticket that is not done yet: neither a ticket that blocks it in the tracker, nor one whose code, contract or decision it builds on, including tickets you are listing as ready. Ready tickets are built at the same time, so no ready ticket may depend on another, and two tickets that will change the same files count as dependent: keep the second for a later wave. If your input limits which tickets to take, take only those. Write the ready tickets in the order they should be built, one line each: `- <KEY>: <summary>`, foundations first, and nothing else in that file: every line of it becomes a build. In the wave notes, under a heading `Not ready`, write a table (ticket, reason, what it waits for) of every other open ticket, then anything about this wave the final report should say.",
+          "inputs": [
+            {
+              "name": "epic",
+              "artifact": "epic"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "tickets",
+              "artifact": "tickets"
+            },
+            {
+              "name": "notes",
+              "artifact": "wave-notes"
+            }
+          ],
+          "reads": [
+            "summary"
+          ]
+        },
+        {
+          "id": "build",
+          "kind": "workflow",
+          "name": "Build each ticket",
+          "workflow": "ticket",
+          "inputs": [
+            {
+              "name": "tickets",
+              "artifact": "tickets"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "verdict",
+              "artifact": "verdict"
+            },
+            {
+              "name": "change",
+              "artifact": "change"
+            }
+          ]
+        },
+        {
+          "id": "report",
+          "kind": "agent",
+          "name": "Report to the tracker",
+          "agent": "reporter",
+          "needs": [
+            "tracker"
+          ],
+          "task": "Your inputs are the final code review of the ticket copies and their changes, one section per ticket, saying what was built and the follow-ups found. For each ticket that was built, add a comment in the tracker saying what changed and where to find it (the branch or pull request named in its change). For each item in a change's `Follow-ups` section, create a ticket in the same epic and link it to the ticket it came from. Then write the run summary: keep what earlier waves wrote in it, and add this wave: per ticket, built or not, and why, plus the follow-up tickets you created.",
+          "inputs": [
+            {
+              "name": "verdict",
+              "artifact": "verdict"
+            },
+            {
+              "name": "change",
+              "artifact": "change"
+            },
+            {
+              "name": "notes",
+              "artifact": "wave-notes"
+            }
+          ],
+          "reads": [
+            "tickets"
+          ],
+          "outputs": [
+            {
+              "name": "summary",
+              "artifact": "summary"
+            }
+          ]
+        },
+        {
+          "id": "more",
+          "kind": "check",
+          "name": "Epic finished?",
+          "script": "epic-finished",
+          "args": [
+            "{{in.in}}",
+            "{{out.fail}}"
+          ]
+        },
+        {
+          "id": "done",
+          "kind": "end",
+          "name": "Done",
+          "result": "success",
+          "inputs": [
+            {
+              "name": "summary",
+              "artifact": "summary"
+            }
+          ]
+        }
+      ],
+      "connections": [
+        {
+          "id": "m1",
+          "kind": "handoff",
+          "from": {
+            "step": "start",
+            "port": "epic"
+          },
+          "to": {
+            "step": "plan",
+            "port": "epic"
+          }
+        },
+        {
+          "id": "m2",
+          "kind": "dispatch",
+          "from": {
+            "step": "plan",
+            "port": "tickets"
+          },
+          "to": {
+            "step": "build",
+            "port": "tickets"
+          },
+          "forEach": "tickets",
+          "fanOut": 2,
+          "join": "all"
+        },
+        {
+          "id": "m3",
+          "kind": "handoff",
+          "from": {
+            "step": "build",
+            "port": "verdict"
+          },
+          "to": {
+            "step": "report",
+            "port": "verdict"
+          }
+        },
+        {
+          "id": "m4",
+          "kind": "handoff",
+          "from": {
+            "step": "report",
+            "port": "summary"
+          },
+          "to": {
+            "step": "more",
+            "port": "in"
+          }
+        },
+        {
+          "id": "m5",
+          "kind": "handoff",
+          "from": {
+            "step": "more",
+            "port": "pass"
+          },
+          "to": {
+            "step": "done",
+            "port": "summary"
+          }
+        },
+        {
+          "id": "m6",
+          "kind": "loop",
+          "from": {
+            "step": "more",
+            "port": "fail"
+          },
+          "to": {
+            "step": "plan",
+            "port": "epic"
+          },
+          "maxAttempts": 12
+        },
+        {
+          "id": "m7",
+          "kind": "handoff",
+          "from": {
+            "step": "build",
+            "port": "change"
+          },
+          "to": {
+            "step": "report",
+            "port": "change"
+          }
+        },
+        {
+          "id": "m8",
+          "kind": "handoff",
+          "from": {
+            "step": "plan",
+            "port": "notes"
+          },
+          "to": {
+            "step": "report",
+            "port": "notes"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ticket",
+      "name": "Build one ticket",
+      "description": "Approach first, tech lead approves, build, test, tech lead reviews the code.",
+      "steps": [
+        {
+          "id": "in",
+          "kind": "trigger",
+          "name": "Ticket",
+          "on": "called",
+          "outputs": [
+            {
+              "name": "tickets",
+              "artifact": "tickets"
+            }
+          ]
+        },
+        {
+          "id": "approach",
+          "kind": "agent",
+          "name": "Write the approach",
+          "agent": "developer",
+          "needs": [
+            "tracker"
+          ],
+          "task": "Your input names one ticket. Read it in the tracker and read the code it touches. Do not change code yet. Write your approach: the root cause or design with evidence (file and line), the files you will touch, the tests that will prove it, any decision or contract change it needs, and its risks. If the tech lead sent changes back, address each one.",
+          "inputs": [
+            {
+              "name": "tickets",
+              "artifact": "tickets"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "approach",
+              "artifact": "approach"
+            }
+          ],
+          "doneWhen": [
+            {
+              "text": "The tech lead approves the approach",
+              "judgedBy": "approach-ok"
+            }
+          ]
+        },
+        {
+          "id": "review-approach",
+          "kind": "agent",
+          "name": "Tech lead: approve the approach",
+          "agent": "tech-lead",
+          "task": "Review the approach against the ticket, the code and the repository's architecture, decisions and conventions. APPROVED only if it is correct, complete, consistent with the codebase and testable; otherwise CHANGES with exactly what must change.",
+          "inputs": [
+            {
+              "name": "approach",
+              "artifact": "approach"
+            }
+          ],
+          "reads": [
+            "tickets"
+          ],
+          "outputs": [
+            {
+              "name": "verdict",
+              "artifact": "verdict"
+            }
+          ]
+        },
+        {
+          "id": "approach-ok",
+          "kind": "check",
+          "name": "Approach approved?",
+          "script": "verdict-approved",
+          "args": [
+            "{{in.in}}",
+            "{{out.fail}}"
+          ]
+        },
+        {
+          "id": "implement",
+          "kind": "agent",
+          "name": "Build it",
+          "agent": "developer",
+          "task": "Implement the approved approach, including the tech lead's notes in its verdict, with tests that prove it. Before you finish, run `{{test_command}}` from the repository root, exactly as the tests check will, and make it pass. Change only what this ticket needs: a problem you find outside it, a flaky test included, goes in Follow-ups, not in this change. If the test command fails on code this ticket does not touch, do not fix it: write it under a `Base broken` heading in your change, with the failing test and its error. Commit your work. If tests or the code review sent it back, fix exactly what they name. Write what you built and how you tested it. End with a `Follow-ups` section listing any new work you found (title and one line each), for the reporter to file in the tracker; you have no tracker access yourself.",
+          "inputs": [
+            {
+              "name": "verdict",
+              "artifact": "verdict"
+            }
+          ],
+          "reads": [
+            "tickets",
+            "approach"
+          ],
+          "outputs": [
+            {
+              "name": "change",
+              "artifact": "change"
+            }
+          ],
+          "doneWhen": [
+            {
+              "text": "The tests pass",
+              "judgedBy": "tests"
+            },
+            {
+              "text": "The tech lead approves the code",
+              "judgedBy": "code-ok"
+            }
+          ]
+        },
+        {
+          "id": "tests",
+          "kind": "check",
+          "name": "Tests pass?",
+          "script": "run-tests",
+          "args": [
+            "{{out.fail}}"
+          ]
+        },
+        {
+          "id": "review-code",
+          "kind": "agent",
+          "name": "Tech lead: review the code",
+          "agent": "tech-lead",
+          "task": "Review the change for this ticket: does it do what the approved approach says, is it correct, tested and consistent with the codebase? APPROVED or CHANGES with exactly what must change.",
+          "inputs": [
+            {
+              "name": "change",
+              "artifact": "change"
+            }
+          ],
+          "reads": [
+            "tickets",
+            "approach"
+          ],
+          "outputs": [
+            {
+              "name": "verdict",
+              "artifact": "verdict"
+            }
+          ]
+        },
+        {
+          "id": "code-ok",
+          "kind": "check",
+          "name": "Code approved?",
+          "script": "verdict-approved",
+          "args": [
+            "{{in.in}}",
+            "{{out.fail}}"
+          ]
+        },
+        {
+          "id": "fin",
+          "kind": "end",
+          "name": "Ticket built",
+          "result": "success",
+          "inputs": [
+            {
+              "name": "verdict",
+              "artifact": "verdict"
+            },
+            {
+              "name": "change",
+              "artifact": "change"
+            }
+          ]
+        }
+      ],
+      "connections": [
+        {
+          "id": "t1",
+          "kind": "handoff",
+          "from": {
+            "step": "in",
+            "port": "tickets"
+          },
+          "to": {
+            "step": "approach",
+            "port": "tickets"
+          }
+        },
+        {
+          "id": "t2",
+          "kind": "handoff",
+          "from": {
+            "step": "approach",
+            "port": "approach"
+          },
+          "to": {
+            "step": "review-approach",
+            "port": "approach"
+          }
+        },
+        {
+          "id": "t3",
+          "kind": "handoff",
+          "from": {
+            "step": "review-approach",
+            "port": "verdict"
+          },
+          "to": {
+            "step": "approach-ok",
+            "port": "in"
+          }
+        },
+        {
+          "id": "t4",
+          "kind": "handoff",
+          "from": {
+            "step": "approach-ok",
+            "port": "pass"
+          },
+          "to": {
+            "step": "implement",
+            "port": "verdict"
+          }
+        },
+        {
+          "id": "t5",
+          "kind": "loop",
+          "from": {
+            "step": "approach-ok",
+            "port": "fail"
+          },
+          "to": {
+            "step": "approach",
+            "port": "tickets"
+          },
+          "maxAttempts": 3
+        },
+        {
+          "id": "t6",
+          "kind": "handoff",
+          "from": {
+            "step": "implement",
+            "port": "change"
+          },
+          "to": {
+            "step": "tests",
+            "port": "in"
+          }
+        },
+        {
+          "id": "t7",
+          "kind": "loop",
+          "from": {
+            "step": "tests",
+            "port": "fail"
+          },
+          "to": {
+            "step": "implement",
+            "port": "verdict"
+          },
+          "maxAttempts": 3
+        },
+        {
+          "id": "t8",
+          "kind": "handoff",
+          "from": {
+            "step": "tests",
+            "port": "pass"
+          },
+          "to": {
+            "step": "review-code",
+            "port": "change"
+          }
+        },
+        {
+          "id": "t9",
+          "kind": "handoff",
+          "from": {
+            "step": "review-code",
+            "port": "verdict"
+          },
+          "to": {
+            "step": "code-ok",
+            "port": "in"
+          }
+        },
+        {
+          "id": "t10",
+          "kind": "loop",
+          "from": {
+            "step": "code-ok",
+            "port": "fail"
+          },
+          "to": {
+            "step": "implement",
+            "port": "verdict"
+          },
+          "maxAttempts": 3
+        },
+        {
+          "id": "t11",
+          "kind": "handoff",
+          "from": {
+            "step": "code-ok",
+            "port": "pass"
+          },
+          "to": {
+            "step": "fin",
+            "port": "verdict"
+          }
+        },
+        {
+          "id": "t12",
+          "kind": "handoff",
+          "from": {
+            "step": "implement",
+            "port": "change"
+          },
+          "to": {
+            "step": "fin",
+            "port": "change"
+          }
+        }
+      ]
+    }
+  ],
+  "root": "main"
+}

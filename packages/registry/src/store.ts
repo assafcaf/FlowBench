@@ -21,6 +21,8 @@ export interface ProjectRow {
   latest: number;
   latestHash: string;
   basedOn: number;
+  /** ADR-0065: the branch the draft is on. */
+  branch: string;
   draftHash: string;
   savedAt: string;
   createdAt: string;
@@ -53,6 +55,10 @@ export interface VersionHead {
   /** From what it compiled to (ADR-0058): its build was recorded by the upgrade, or it must be published again. */
   rebuilt?: Rebuilt;
   republish?: Reason;
+  /** ADR-0065: the version its draft started from; absent when it was not recorded. */
+  parent?: number;
+  /** ADR-0065: the branch it is on. */
+  branch: string;
 }
 
 export interface VersionRow extends VersionHead {
@@ -243,6 +249,8 @@ export interface RegistryStore {
   version(project: string, version: number): Promise<VersionRow | undefined>;
   /** Versions newest first, below `before`, at most `limit`. */
   versions(project: string, before: number | undefined, limit: number): Promise<VersionHead[]>;
+  /** ADR-0065: each branch a project's versions are on, with its head (newest version), in name order. */
+  branches(project: string): Promise<Array<{ branch: string; head: number }>>;
   catalog(after: string | undefined, limit: number): Promise<CatalogRow[]>;
   /** Events after seq `after`, in order, at most `limit` rows; a type this Registry does not know is skipped, its seq still read. */
   events(after: number, limit: number): Promise<EventPage>;

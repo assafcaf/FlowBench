@@ -6,10 +6,11 @@
  */
 import type { Slug, WorkflowFile } from '@flowbench/schema';
 import { useMemo, useState } from 'react';
-import { useEditor } from '../store/editor';
+import { editor, useEditor } from '../store/editor';
 import type { SavedVersion } from '../store/persist';
 import { href, versionHref, workflowHref } from '../store/route';
-import { cannotOpenAsDraft, openAsDraft, useVersions, versionBefore, versionOf, wontRun } from '../store/versions';
+import { branchOf, cannotOpenAsDraft, compareBase, openAsDraft, useDraftFrom, useVersions, versionOf, wontRun } from '../store/versions';
+import { BranchName } from '@flowbench/contracts';
 import { Chip } from '../ui/Chip';
 import { Icon, TypeIcon } from '../ui/Icon';
 import { PageHead } from '../ui/PageHead';
@@ -31,11 +32,66 @@ const MARK_WORD: Record<Mark, string> = { added: 'Added', removed: 'Removed', ch
 function OpenAsDraft({ n, small }: { n: number; small?: boolean }) {
   useEditor((s) => !!s.draft); // follows the lock
   useVersions();
+  useDraftFrom();
   const why = cannotOpenAsDraft(n);
   return (
-    <button type="button" className={`fb-btn${small ? ' is-small is-quiet' : ' is-small'}`} disabled={!!why} title={why ?? `Open v${n} as a draft on top of the latest version; Save version makes it the next one`} onClick={() => openAsDraft(n)}>
+    <button type="button" className={`fb-btn${small ? ' is-small is-quiet' : ' is-small'}`} disabled={!!why} title={why ?? `Open v${n} as a draft on its branch; Save version makes the next version, from v${n}`} onClick={() => openAsDraft(n)}>
       <Icon name="edit" size={14} /> Open as draft
     </button>
+  );
+}
+
+/** ADR-0065: start a new branch from version `n`: a name, then the draft opens there. */
+function BranchFrom({ n, small }: { n: number; small?: boolean }) {
+  useEditor((s) => !!s.draft);
+  const list = useVersions();
+  useDraftFrom();
+  const [naming, setNaming] = useState(false);
+  const [name, setName] = useState('');
+  const busy = editorHasDraft();
+  const taken = list.some((v) => branchOf(v) === name);
+  const shape = name === '' ? undefined : BranchName.safeParse(name).success ? undefined : 'Lower-case letters, digits, ".", "_" or "-", up to 40, starting with a letter or digit';
+  const why = busy ? 'Save or discard the open draft first' : !versionOf(list, n) ? `v${n} is no longer kept` : undefined;
+  if (!naming)
+    return (
+      <button type="button" className={`fb-btn${small ? ' is-small is-quiet' : ' is-small'}`} disabled={!!why} title={why ?? `Start a new branch from v${n}: its versions name v${n} as where they came from`} onClick={() => setNaming(true)}>
+        <Icon name="branch" size={14} /> Branch from here
+      </button>
+    );
+  const problem = shape ?? (taken ? `${name} is a branch already: Open as draft on its newest version continues it` : undefined);
+  return (
+    <form
+      className="fb-vbranch"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!name || problem || why) return;
+        setNaming(false);
+        openAsDraft(n, name);
+      }}
+    >
+      <input className="fb-input" aria-label={`New branch from v${n}`} placeholder="Branch name" value={name} autoFocus onChange={(e) => setName(e.target.value.trim())} aria-invalid={!!problem} />
+      <button type="submit" className="fb-btn is-small" disabled={!name || !!problem}>
+        Start branch
+      </button>
+      <button type="button" className="fb-btn is-small is-quiet" onClick={() => setNaming(false)}>
+        Cancel
+      </button>
+      {problem ? <span className="x-why">{problem}</span> : null}
+    </form>
+  );
+}
+
+const editorHasDraft = (): boolean => !!editor().getState().draft;
+
+/** Where a version came from (ADR-0065): its branch when the project has more than one, and its parent when that is not the version before it. */
+function Lineage({ v, branches }: { v: SavedVersion; branches: number }) {
+  const off = v.parent !== undefined && v.parent !== v.n - 1;
+  if (branches < 2 && !off) return null;
+  return (
+    <span className="x-line" data-label>
+      {branches > 1 ? <span className="x-branch">{branchOf(v)}</span> : null}
+      {off ? <span className="x-from">from v{v.parent}</span> : null}
+    </span>
   );
 }
 
@@ -74,10 +130,13 @@ function ComparePicker({ list, a, b }: { list: SavedVersion[]; a?: number; b?: n
 
 export function VersionsPage() {
   const list = useVersions();
+  const from = useDraftFrom();
+  const branches = useMemo(() => new Set(list.map(branchOf)).size, [list]);
   const rows = useMemo(
     () =>
       list.map((v) => {
-        const prev = versionBefore(list, v.n);
+        // ADR-0065: each version against the one it came from
+        const prev = compareBase(list, v)?.v;
         return { v, prev, diff: prev ? diffDocs(prev.doc, v.doc) : undefined };
       }),
     [list],
@@ -95,6 +154,7 @@ export function VersionsPage() {
                   {ago(v.at)}
                 </span>
                 {i === 0 && rows.length > 1 ? <span className="x-when">latest</span> : null}
+                <Lineage v={v} branches={branches} />
                 <VerdictNote v={v} />
                 <BuildNote v={v} />
               </span>
@@ -106,7 +166,8 @@ export function VersionsPage() {
                   Compare with v{prev.n}
                 </a>
               ) : null}
-              {i > 0 ? <OpenAsDraft n={v.n} small /> : null}
+              {v.n !== (from?.n ?? list[0]?.n) ? <OpenAsDraft n={v.n} small /> : null}
+              <BranchFrom n={v.n} small />
             </span>
           </li>
         ))}
@@ -234,7 +295,10 @@ export function VersionPage({ n, vs }: { n: number; vs?: number | undefined }) {
   const list = useVersions();
   const [installing, setInstalling] = useState(false);
   const v = versionOf(list, n);
-  const base = vs !== undefined ? versionOf(list, vs) : v ? versionBefore(list, v.n) : undefined;
+  const from = useDraftFrom();
+  // ADR-0065: by default, the version it came from; one whose parent was not recorded, the version before it
+  const auto = v && vs === undefined ? compareBase(list, v) : undefined;
+  const base = vs !== undefined ? versionOf(list, vs) : auto?.v;
   const diff = useMemo(() => (v && base ? diffDocs(base.doc, v.doc) : undefined), [v, base]);
   if (!v)
     return (
@@ -252,10 +316,12 @@ export function VersionPage({ n, vs }: { n: number; vs?: number | undefined }) {
           <>
             {v.note} · {when(v.at)}
             {latest && list.length > 1 ? ' · latest' : ''}
+            {new Set(list.map(branchOf)).size > 1 ? ` · on ${branchOf(v)}` : ''}
             {base ? (
               <>
                 {' '}
                 · compared with <a href={versionHref(base.n)}>v{base.n}</a>
+                {auto ? (auto.parent ? ', where it came from' : ', the version before, not its parent') : ''}
               </>
             ) : null}
           </>
@@ -263,7 +329,8 @@ export function VersionPage({ n, vs }: { n: number; vs?: number | undefined }) {
         actions={
           <>
             {list.length > 1 ? <ComparePicker list={list} b={v.n} {...(base ? { a: base.n } : {})} /> : null}
-            {!latest ? <OpenAsDraft n={v.n} /> : null}
+            {v.n !== (from?.n ?? list[0]?.n) ? <OpenAsDraft n={v.n} /> : null}
+            <BranchFrom n={v.n} />
             <button type="button" className="fb-btn is-small is-quiet" aria-expanded={installing} title="Put this version's harness on its own branch of a repository, for Claude Code used directly" onClick={() => setInstalling((x) => !x)}>
               <Icon name="branch" size={14} /> Install harness
             </button>

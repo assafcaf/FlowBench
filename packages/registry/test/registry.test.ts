@@ -10,7 +10,7 @@ describe('a project', () => {
   it('is made with v1 holding its document and a draft that starts there (REG1)', async () => {
     const r = rig();
     const p = await create(r);
-    expect(p).toEqual({ project: 'mini', name: 'Mini', revision: 1, latest: 1, basedOn: 1, draftChanged: false, createdAt: '2026-12-02T09:00:00.000Z', updatedAt: '2026-12-02T09:00:00.000Z' });
+    expect(p).toEqual({ project: 'mini', name: 'Mini', revision: 1, latest: 1, basedOn: 1, draftChanged: false, branch: 'main', createdAt: '2026-12-02T09:00:00.000Z', updatedAt: '2026-12-02T09:00:00.000Z' });
     const v1 = await r.must('version.get', { project: 'mini', version: 1 });
     expect(v1).toMatchObject({ version: 1, note: 'Starting point', by: 'assaf', runnable: true, hash: hashOf(doc()), problems: [] });
     expect(v1.doc).toEqual(doc());

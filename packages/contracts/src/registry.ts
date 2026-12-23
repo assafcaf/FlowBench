@@ -61,6 +61,10 @@ export const REGISTRY_LIMITS = {
   contextValueChars: 200,
   /** G21: tokens one result may report: `results` of them sum to at most 9 × 10^15, under 2^53, so a pin's total stays exact. */
   tokens: 9e10,
+  /** G22: branches one project may hold (ADR-0065): the distinct names on its versions and draft. */
+  branches: 200,
+  /** G22: a branch's name. */
+  branchChars: 40,
 } as const;
 
 /** The page size when a list names none (G2). */
@@ -77,6 +81,15 @@ export const VersionNumber = z.number().int().min(1).max(REGISTRY_LIMITS.version
 /** A document's identity: SHA-256 over its canonical JSON (G10). */
 export const DocHash = z.string().regex(/^sha256:[0-9a-f]{64}$/, 'a hash is "sha256:" and 64 lower-case hex digits');
 /** A moment, in UTC, as ISO 8601 with milliseconds. */
+/** ADR-0065: a branch's name. Every project starts on `main`. */
+export const BranchName = z
+  .string()
+  .max(REGISTRY_LIMITS.branchChars)
+  .regex(/^[a-z0-9][a-z0-9._-]*$/u, 'a branch name is 1 to 40 lower-case letters, digits, ".", "_" or "-", starting with a letter or digit');
+export type BranchName = z.infer<typeof BranchName>;
+/** The branch every project starts on, and the one versions from before branches are on. */
+export const MAIN_BRANCH = 'main';
+
 export const Instant = z.iso.datetime({ offset: false, precision: 3 });
 const Name = z.string().trim().min(1).max(REGISTRY_LIMITS.nameChars);
 const Note = z.string().max(REGISTRY_LIMITS.noteChars);
@@ -121,7 +134,11 @@ export const SaveDraft = z.strictObject({ project: ProjectId, expectedRevision: 
 /** Freeze the draft as the next version. Refused when the draft equals the newest version (G11). */
 export const PublishVersion = z.strictObject({ project: ProjectId, expectedRevision: Revision, note: Note }).meta({ direction: 'command' });
 /** Set the draft to what version `version` holds (discard a draft, or start from an earlier version). */
-export const ResetDraft = z.strictObject({ project: ProjectId, expectedRevision: Revision, version: VersionNumber }).meta({ direction: 'command' });
+/**
+ * The draft starts again from `version` (ADR-0065). `branch`: a new name starts a branch there; an
+ * existing one is accepted only at its head; none keeps the version's own branch.
+ */
+export const ResetDraft = z.strictObject({ project: ProjectId, expectedRevision: Revision, version: VersionNumber, branch: BranchName.exactOptional() }).meta({ direction: 'command' });
 /**
  * Publish version `version` again as the next version, its document unchanged, compiled by the
  * compiler the Registry has now (ADR-0058, P7-2). Only for a version marked `plan-unreadable`: its
@@ -275,14 +292,16 @@ export const ProjectSummary = z.strictObject({
   latest: VersionNumber,
   /** The version the draft started from (the newest, unless reset to an earlier one). */
   basedOn: VersionNumber,
-  /** True when the draft differs from the newest version (by hash). */
+  /** True when the draft differs from the newest version (by hash). A draft on a branch compares with its parent instead (ADR-0065). */
   draftChanged: z.boolean(),
+  /** ADR-0065: the branch the draft is on (a Registry from before branches names none: `main`). */
+  branch: BranchName.exactOptional(),
   createdAt: Instant,
   updatedAt: Instant,
 });
 export type ProjectSummary = z.infer<typeof ProjectSummary>;
 
-export const Draft = z.strictObject({ project: ProjectId, revision: Revision, basedOn: VersionNumber, hash: DocHash, doc: WorkflowDocument, savedAt: Instant });
+export const Draft = z.strictObject({ project: ProjectId, revision: Revision, basedOn: VersionNumber, hash: DocHash, doc: WorkflowDocument, savedAt: Instant, branch: BranchName.exactOptional() });
 export type Draft = z.infer<typeof Draft>;
 
 /**
@@ -338,6 +357,10 @@ export const VersionSummary = z.strictObject({
   rebuilt: Rebuilt.exactOptional(),
   /** Set when it cannot run until it is published again, and why. */
   republish: Republish.exactOptional(),
+  /** ADR-0065: the version its draft started from; none for version 1 and versions from before it was recorded. */
+  parent: VersionNumber.exactOptional(),
+  /** ADR-0065: the branch it is on (a Registry from before branches names none: `main`). */
+  branch: BranchName.exactOptional(),
 });
 export type VersionSummary = z.infer<typeof VersionSummary>;
 
@@ -440,8 +463,9 @@ export const RegistryEvent = z.discriminatedUnion('type', [
   ev('ProjectImported', { name: Name, versions: z.number().int().min(1), latest: VersionNumber, hash: DocHash }),
   ev('DraftSaved', { hash: DocHash }),
   /** `republishOf`: the version it publishes again, unchanged (`version.republish`). */
-  ev('VersionPublished', { version: VersionNumber, hash: DocHash, runnable: z.boolean(), republishOf: VersionNumber.optional() }),
-  ev('DraftReset', { version: VersionNumber, hash: DocHash }),
+  /** `parent`, `branch` (ADR-0065): where it came from and the branch it is on. */
+  ev('VersionPublished', { version: VersionNumber, hash: DocHash, runnable: z.boolean(), republishOf: VersionNumber.optional(), parent: VersionNumber.exactOptional(), branch: BranchName.exactOptional() }),
+  ev('DraftReset', { version: VersionNumber, hash: DocHash, branch: BranchName.exactOptional() }),
   ev('ProjectRenamed', { name: Name }),
   ev('ProjectDeleted', {}),
   /**

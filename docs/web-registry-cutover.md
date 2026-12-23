@@ -17,16 +17,17 @@ The web app no longer keeps projects, drafts or versions in the browser. The Reg
 | `flowbench.draft.v1`: the open draft, autosaved | The project's one shared draft: `draft.get`, and `draft.save` with `expectedRevision`, 300 ms after the last change |
 | `flowbench.history.<id>.v1`: the newest 50 versions | `version.list` / `version.get`, every version kept |
 | Save version | `version.publish`, with the note `changeSummary` gives. If the harness name changed, `project.rename` follows. |
-| Discard draft | `draft.reset` to the newest version |
-| Open an earlier version as a draft | The app saves that version's document as the draft (`draft.save`) |
+| Discard draft | `draft.reset` to the version the draft started from, on its branch (ADR-0065) |
+| Open an earlier version as a draft | `draft.reset` to that version first (so the version it makes names it as its parent, ADR-0065), then the app saves its document, with the harness version after the newest's, as the draft |
+| Branch from here (Versions page) | `draft.reset` to that version with a new `branch`, then as Open as draft |
 | New project, Import .json, Open the example | `project.create` (v1 is the document) |
 | Delete a project | `project.delete`. The Registry retires the project, and its id is never used again. |
 | `PUT /__flowbench/claude/catalog` from the browser | Removed. MCP and Find read `catalog.list` from the Registry. |
 
 How the editor maps onto the Registry:
 
-- **No draft open.** The editor shows the newest version. If the shared draft differs from that version only in where blocks sit, the editor shows the draft, still with no draft open, which is how it worked before.
-- **Draft open.** The shared draft differs from the newest version. On load it opens as the draft, with the newest version as its base.
+- **No draft open.** The editor shows the version the draft started from (`basedOn`): the newest, unless a person opened an earlier one (ADR-0065). If the shared draft differs from that version only in where blocks sit, the editor shows the draft, still with no draft open, which is how it worked before. The version chip names that version, and its branch when it is not `main`.
+- **Draft open.** The shared draft differs from the version it started from. On load it opens as the draft, with that version as its base.
 - **Empty Registry.** The first project is the PAD-like example, as `p1`.
 
 ## The one-time import

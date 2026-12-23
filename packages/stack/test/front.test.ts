@@ -64,7 +64,7 @@ describe('the drafts upgrade at start (QA P13-4)', () => {
     try {
       const lines: string[] = [];
       await upgradeDrafts(f, (l) => lines.push(l), (what, e) => { throw new Error(`${what}: ${String(e)}`); });
-      expect(lines).toEqual([`Registry: ${DERIVED_NAMES_FIX}: project mp's draft differed from its newest version only in format; it is that version again.`]);
+      expect(lines).toEqual([`Registry: ${DERIVED_NAMES_FIX}: project mp's draft differed from the version it started from only in format; it is that version again.`]);
       expect(await ask(f.registry.registry, 'project.get', { project: 'mp' })).toMatchObject({ draftChanged: false });
       await upgradeDrafts(f, (l) => lines.push(l), (what, e) => { throw new Error(`${what}: ${String(e)}`); });
       expect(lines.length).toBe(1);

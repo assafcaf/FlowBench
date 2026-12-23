@@ -206,7 +206,7 @@ describe('what the store gives back is proven (R4)', () => {
 
   it('a change for a project that is not there, or a new one with no draft, is a RegistryStoreError (REG41)', async () => {
     const s = new SqliteRegistryStore(':memory:');
-    const project = { project: 'ghost', name: 'G', revision: 2, latest: 1, latestHash: 'h', basedOn: 1, draftHash: 'h', savedAt: 'a', createdAt: 'a', updatedAt: 'a', deletedAt: null };
+    const project = { project: 'ghost', name: 'G', revision: 2, latest: 1, latestHash: 'h', basedOn: 1, branch: 'main', draftHash: 'h', savedAt: 'a', createdAt: 'a', updatedAt: 'a', deletedAt: null };
     const event = { id: 'e', v: 1 as const, at: '2026-12-02T09:00:00.000Z', stream: 'registry' as const, type: 'ProjectRenamed' as const, body: { project: 'ghost', revision: 2, name: 'G' } };
     await expect(s.write({ key: 'k1', requestHash: 'h', answer: {}, at: event.at, since: '1970-01-01T00:00:00.000Z', expected: 1, project, versions: [], event })).rejects.toThrow('ghost is not in the database');
     await expect(s.write({ key: 'k2', requestHash: 'h', answer: {}, at: event.at, since: '1970-01-01T00:00:00.000Z', expected: 'new', project, versions: [], event })).rejects.toThrow('must come with its draft');

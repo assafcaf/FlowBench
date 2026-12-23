@@ -277,7 +277,7 @@ export class GatewayClient {
   versionPublish(key: string, body: { project: string; expectedRevision: number; note: string }): Promise<Result<RegistryAnswer<'version.publish'>>> {
     return this.reg('version.publish', RegistryAnswers['version.publish'], body, key);
   }
-  draftReset(key: string, body: { project: string; expectedRevision: number; version: number }): Promise<Result<RegistryAnswer<'draft.reset'>>> {
+  draftReset(key: string, body: { project: string; expectedRevision: number; version: number; branch?: string }): Promise<Result<RegistryAnswer<'draft.reset'>>> {
     return this.reg('draft.reset', RegistryAnswers['draft.reset'], body, key);
   }
   projectRename(key: string, body: { project: string; expectedRevision: number; name: string }): Promise<Result<RegistryAnswer<'project.rename'>>> {

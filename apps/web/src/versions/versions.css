@@ -98,3 +98,10 @@ div.fb-buildnote ul { padding-left: var(--sp-5); }
 .fb-rate .x-tick { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--fg); border-radius: 1px; }
 .fb-rate .x-num { font-variant-numeric: tabular-nums; font-weight: var(--fw-strong); min-width: 3.5ch; text-align: right; }
 .fb-rate .x-ci { font-variant-numeric: tabular-nums; color: var(--fg-3); white-space: nowrap; }
+
+/* ADR-0065: where a version came from, and starting a branch */
+.fb-vlist .x-line { display: inline-flex; gap: var(--sp-2); align-items: baseline; font-size: var(--fs-sm); color: var(--fg-2); }
+.fb-vlist .x-branch { padding: 0 var(--sp-2); border-radius: var(--r-sm); background: var(--bg-raised); color: var(--fg); }
+.fb-vbranch { display: inline-flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; }
+.fb-vbranch .fb-input { width: 14em; }
+.fb-vbranch .x-why { flex-basis: 100%; font-size: var(--fs-sm); color: var(--fg-2); }

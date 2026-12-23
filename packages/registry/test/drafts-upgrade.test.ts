@@ -52,7 +52,7 @@ describe('upgrading the drafts of a store (REG64)', () => {
     expect(await Promise.all(['stray', 'edited', 'clean'].map((p) => r.must('version.get', { project: p, version: 1 })))).toEqual(versionsBefore);
     const events = (await r.must('events.read', { after: 0, limit: 100 })).items.slice(-2).map((e) => e.type);
     expect(events).toEqual(['DraftSaved', 'DraftReset']);
-    expect(done.map((u) => draftUpgradeLine(FIX, u))[1]).toBe("Registry: test-format: project stray's draft differed from its newest version only in format; it is that version again.");
+    expect(done.map((u) => draftUpgradeLine(FIX, u))[1]).toBe("Registry: test-format: project stray's draft differed from the version it started from only in format; it is that version again.");
 
     // once: recorded, so the next start does nothing
     expect(JSON.parse((await r.store.fixDone(FIX)) ?? '{}')).toMatchObject({ drafts: done });

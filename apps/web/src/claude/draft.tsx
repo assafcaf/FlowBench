@@ -17,7 +17,7 @@ import { draftChanges, type DraftChange } from '../store/persist';
 import { entityHref, href, isEditable, stepHref, wireHref, workflowHref } from '../store/route';
 import type { EntityKind } from '../ui/types';
 import { COLLECTION } from '../ui/types';
-import { openAsDraft, useVersions, versions } from '../store/versions';
+import { draftFrom, openAsDraft, useDraftFrom, useVersions, versions } from '../store/versions';
 import { republishVersion } from '../store/projects';
 import { Icon } from '../ui/Icon';
 import { Popover } from '../ui/layer';
@@ -36,8 +36,8 @@ export function startEdit(): void {
   if (st.ui.toast?.action?.label === 'Edit') st.setUi({ toast: null });
 }
 
-/** Number of the latest saved version (1 before any is recorded). */
-const latest = () => versions.getState().list[0]?.n ?? 1;
+/** The version the draft stands on (ADR-0065: the newest, unless an earlier one was opened), 1 before any is recorded. */
+const latest = () => draftFrom()?.n ?? 1;
 
 /**
  * Save version. A new version gets its number from the Registry when the publish lands, so the
@@ -128,8 +128,10 @@ export function VersionControls() {
   const [open, setOpen] = useMenu();
   const chip = useRef<HTMLButtonElement>(null);
   const pop = useRef<HTMLElement>(null);
-  const top = list[0];
-  const v = versionWord(top?.n ?? 1);
+  const from = useDraftFrom();
+  const here = from?.n ?? list[0]?.n ?? 1;
+  // ADR-0065: the version the draft stands on, and its branch when it is not main
+  const v = `${versionWord(here)}${from && from.branch !== 'main' ? ` · ${from.branch}` : ''}`;
   const word = draft ? draftWords(changes.length) : v;
   // Opening the menu moves focus to its first item; closing it brings focus back to the chip.
   useEffect(() => {
@@ -200,18 +202,18 @@ export function VersionControls() {
                       <button
                         type="button"
                         role="menuitem"
-                        className={i === 0 ? 'is-latest' : undefined}
-                        aria-current={i === 0 || undefined}
-                        disabled={i === 0}
+                        className={x.n === here ? 'is-latest' : undefined}
+                        aria-current={x.n === here || undefined}
+                        disabled={x.n === here}
                         onClick={() => {
                           close();
-                          if (i > 0) openAsDraft(x.n);
+                          if (x.n !== here) openAsDraft(x.n);
                         }}
                       >
                         <span className="x-vn">{versionWord(x.n)}</span>
                         <span className="x-when">{when(x.at)}</span>
                         <span className="x-note">{x.note}</span>
-                        {i === 0 ? <span className="x-tag">latest</span> : <span className="x-open">Open as draft</span>}
+                        {x.n === here ? <span className="x-tag">{i === 0 ? 'latest' : 'open'}</span> : <span className="x-open">Open as draft</span>}
                       </button>
                     </li>
                   ))}

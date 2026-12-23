@@ -102,6 +102,7 @@ The Registry keeps projects, one shared draft each, and frozen published version
 - [ADR-0030](../decisions/0030-agent-tools-edit-the-shared-draft-through-the-gateway.md): An agent's workflow tools edit the project's shared draft through the Gateway, as one person
 - [ADR-0052](../decisions/0052-entities-are-referenced-by-id-names-are-shown-not-copied.md): Entities are referenced by id; names and derived facts are shown, never copied
 - [ADR-0064](../decisions/0064-a-version-keeps-the-results-people-record-against-its-harness.md): A version keeps the results people record against its harness pin; recording one does not move the project's revision
+- [ADR-0065](../decisions/0065-a-version-names-the-version-it-came-from-and-its-branch.md): A version names the version it came from (`parent`) and its branch; branching is `draft.reset` with a new `branch`; numbers stay one sequence
 
 **Traps:**
 
@@ -109,6 +110,7 @@ The Registry keeps projects, one shared draft each, and frozen published version
 - A version that can't compile still publishes, marked not runnable, with the Registry's reason.
 - The web tests' Registry judges runnability with core `runPlan`.
 - Results (`result.record`) are kept by harness pin, not version number: two versions with one pin show the same results. They never touch the project's revision, so they never make an editor's save stale; their events (`ResultRecorded`, `ResultWithdrawn`) make an open tab read only results again.
+- The draft's resting state is the version it started from (`basedOn`), which may not be the newest (ADR-0065). Compare a draft with that version, never with `latest`; `draftChanged` still means "differs from the newest" for older readers. A project's `latest` is the newest on any branch.
 
 ## Web app and run experience (FLOW-34)
 

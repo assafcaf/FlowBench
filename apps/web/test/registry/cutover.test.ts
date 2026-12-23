@@ -5,12 +5,12 @@
  */
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { WorkflowFile } from '@flowbench/schema';
-import { createEditor, editor, installEditor } from '../../src/store/editor';
+import { bumpPatch, createEditor, editor, installEditor } from '../../src/store/editor';
 import { changeSummary, exampleDoc } from '../../src/store/persist';
 import { fromDoc, registryClient } from '../../src/registry/client';
 import { LEGACY } from '../../src/registry/legacy';
 import * as P from '../../src/store/projects';
-import { draftToFix, openAsDraft, versions } from '../../src/store/versions';
+import { compareBase, draftToFix, openAsDraft, versions } from '../../src/store/versions';
 import { update } from '../../src/claude/draft';
 import { inProcess, memoryStorage } from './support';
 
@@ -128,28 +128,43 @@ describe('the draft', () => {
     expect(toast()).toBe('No changes: still v3.');
   });
 
-  it('opens an earlier version as a draft: that doc is saved as the draft', async () => {
+  it('opens an earlier version as a draft: the Registry draft starts from it, and that doc is saved as the draft', async () => {
+    const newestVersion = versions.getState().list[0]!.doc.harness.version;
     expect(openAsDraft(1)).toBe(true);
     await P.flushRegistry();
-    const d = (await other.getDraft('q1')).doc as unknown as WorkflowFile;
+    const draft = await other.getDraft('q1');
+    const d = draft.doc as unknown as WorkflowFile;
     expect(describe_(d)).toBe('v1');
-    expect(d.harness.version).toBe(editor().getState().draft!.base.harness.version);
+    // ADR-0065: it starts from v1, on v1's branch, and the draft's base is v1 itself
+    expect([draft.basedOn, draft.branch]).toEqual([1, 'main']);
+    expect(describe_(editor().getState().draft!.base)).toBe('v1');
+    // the harness version only goes forward: past the newest's
+    expect(d.harness.version).toBe(bumpPatch(newestVersion));
     // ADR-0058, P7-2: "Open as draft" with a draft already open opens that draft and says so; it is never replaced
     const open = editor().getState().draft;
     expect(draftToFix(2)).toBe(true);
     expect(editor().getState().draft).toBe(open);
     expect(toast()).toBe("Your open draft is shown: change what v2's problem names there, and save a version.");
+    // ADR-0065: Discard goes back to the version the draft started from, v1, not the newest
     editor().getState().discardDraft();
     await P.flushRegistry();
-    expect((await other.getProject('q1')).draftChanged).toBe(false);
-    // with none open: an earlier version opens on top of the latest, the latest as Edit opens it
+    const rested = await other.getDraft('q1');
+    expect([rested.basedOn, rested.hash]).toEqual([1, versions.getState().list.find((v) => v.n === 1)!.hash]);
+    expect(describe_(editor().getState().doc)).toBe('v1');
+    expect(editor().getState().draft).toBeNull();
+    // with none open: the version the draft stands on opens as Edit opens it
     expect(draftToFix(1)).toBe(true);
     expect(describe_(editor().getState().doc)).toBe('v1');
     editor().getState().discardDraft();
-    expect(draftToFix(versions.getState().list[0]!.n)).toBe(true);
-    expect(editor().getState().draft).toBeDefined();
+    // and the newest opens as a draft again; discarding that rests on the newest
+    const newest = versions.getState().list[0]!;
+    expect(draftToFix(newest.n)).toBe(true);
+    await P.flushRegistry();
+    expect(editor().getState().draft).not.toBeNull();
     editor().getState().discardDraft();
     await P.flushRegistry();
+    expect(describe_(editor().getState().doc)).toBe(describe_(newest.doc));
+    expect((await other.getProject('q1')).draftChanged).toBe(false);
   });
 
   it("shows the assistant's changes to the Registry draft as one undo step, and never saves them back", async () => {
@@ -302,6 +317,8 @@ describe('a version whose kept plan this FlowBench cannot read (P7-2)', () => {
     const runs = versions.getState().list.find((v) => v.verdict.runnable);
     if (!runs) throw new Error('the project has no version that runs');
     expect(openAsDraft(runs.n)).toBe(true);
+    // the Registry's draft moves to it first (ADR-0065), then the draft opens
+    await P.flushRegistry();
     update();
     await P.flushRegistry();
     await expect.poll(() => versions.getState().list[0]?.verdict.runnable).toBe(true);
@@ -357,5 +374,38 @@ describe('when the Registry can\'t be reached', () => {
     expect(describe_(fromDoc((await other.getDraft('q1')).doc))).toBe('offline');
     editor().getState().discardDraft();
     await P.flushRegistry();
+  });
+});
+
+describe('branches (ADR-0065)', () => {
+  it('starts a branch from an earlier version: its versions name where they came from, and Discard stays on the branch', async () => {
+    const id = P.projects.getState().current;
+    await P.flushRegistry();
+    const list = versions.getState().list;
+    const from = list[list.length - 1]!;
+    expect(openAsDraft(from.n, 'explore')).toBe(true);
+    await P.flushRegistry();
+    const d = await other.getDraft(id);
+    expect([d.basedOn, d.branch]).toEqual([from.n, 'explore']);
+    expect(versions.getState().from).toEqual({ n: from.n, branch: 'explore' });
+    // nothing published on it yet: Discard keeps the new branch, at the version it started from
+    editor().getState().discardDraft();
+    await P.flushRegistry();
+    const kept = await other.getDraft(id);
+    expect([kept.basedOn, kept.branch]).toEqual([from.n, 'explore']);
+    // an edit saved as a version lands on the branch, from that version
+    editor().getState().startDraft();
+    editor().getState().edit((x) => void (x.harness.description = 'an idea'));
+    update();
+    await P.flushRegistry();
+    const made = versions.getState().list[0]!;
+    expect([made.parent, made.branch]).toEqual([from.n, 'explore']);
+    expect((await other.listVersions(id))[0]).toMatchObject({ version: made.n, parent: from.n, branch: 'explore' });
+    expect(versions.getState().from).toEqual({ n: made.n, branch: 'explore' });
+    // compared with where it came from, not the version before it
+    expect(compareBase(versions.getState().list, made)).toMatchObject({ v: { n: from.n }, parent: true });
+    // a reload stands where the Registry's draft stands
+    const back = await P.readProject(id);
+    expect([back.basedOn, back.branch, back.draft]).toEqual([made.n, 'explore', null]);
   });
 });

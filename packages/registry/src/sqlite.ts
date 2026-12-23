@@ -68,6 +68,7 @@ const ProjectSql = z.strictObject({
   latest: z.number().int().min(1),
   latest_hash: z.string(),
   based_on: z.number().int().min(1),
+  branch: z.string(),
   draft_hash: z.string(),
   saved_at: z.string(),
   created_at: z.string(),
@@ -83,6 +84,8 @@ const HeadSql = z.strictObject({
   by_whom: z.string(),
   compiler: z.string(),
   runnable: z.union([z.literal(0), z.literal(1)]),
+  parent: z.number().int().min(1).nullable(),
+  branch: z.string(),
 });
 const VersionSql = z.strictObject({ ...HeadSql.shape, doc: z.string(), compiled: z.string() });
 const CatalogSql = z.strictObject({ ...ProjectSql.shape, doc: z.string(), runnable: z.union([z.literal(0), z.literal(1)]) });
@@ -155,6 +158,7 @@ const projectOf = (r: z.infer<typeof ProjectSql>): ProjectRow => ({
   latest: r.latest,
   latestHash: r.latest_hash,
   basedOn: r.based_on,
+  branch: r.branch,
   draftHash: r.draft_hash,
   savedAt: r.saved_at,
   createdAt: r.created_at,
@@ -171,6 +175,8 @@ const headOf = (r: z.infer<typeof HeadSql>): VersionHead => ({
   by: r.by_whom,
   compiler: r.compiler,
   runnable: r.runnable === 1,
+  ...(r.parent === null ? {} : { parent: r.parent }),
+  branch: r.branch,
 });
 
 const NameSql = z.strictObject({ name: z.string() });
@@ -228,8 +234,8 @@ const TotalsSql = z.strictObject({
   usd_trials: z.number().int().min(0).nullable(),
 });
 const costOf = (total: number | null, trials: number | null): { total: number; trials: number } | undefined => (total === null || trials === null || trials === 0 ? undefined : { total, trials });
-const PROJECT_COLUMNS = 'project, name, revision, latest, latest_hash, based_on, draft_hash, saved_at, created_at, updated_at, deleted_at';
-const HEAD_COLUMNS = 'project, version, hash, note, published_at, by_whom, compiler, runnable';
+const PROJECT_COLUMNS = 'project, name, revision, latest, latest_hash, based_on, branch, draft_hash, saved_at, created_at, updated_at, deleted_at';
+const HEAD_COLUMNS = 'project, version, hash, note, published_at, by_whom, compiler, runnable, parent, branch';
 
 export class SqliteRegistryStore implements RegistryStore {
   private readonly db: Database.Database;
@@ -265,6 +271,7 @@ export class SqliteRegistryStore implements RegistryStore {
           latest      INTEGER NOT NULL CHECK (latest > 0),
           latest_hash TEXT    NOT NULL,
           based_on    INTEGER NOT NULL CHECK (based_on > 0 AND based_on <= latest),
+          branch      TEXT    NOT NULL DEFAULT 'main',
           draft_hash  TEXT    NOT NULL,
           draft_doc   TEXT    NOT NULL,
           saved_at    TEXT    NOT NULL,
@@ -283,6 +290,8 @@ export class SqliteRegistryStore implements RegistryStore {
           runnable     INTEGER NOT NULL CHECK (runnable IN (0, 1)),
           compiled     TEXT    NOT NULL,
           doc          TEXT    NOT NULL,
+          parent       INTEGER CHECK (parent IS NULL OR (parent > 0 AND parent < version)),
+          branch       TEXT    NOT NULL DEFAULT 'main',
           PRIMARY KEY (project, version)
         ) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS builds (
@@ -331,6 +340,7 @@ export class SqliteRegistryStore implements RegistryStore {
       if (schema !== SCHEMA_VERSION) throw new RegistryStoreError(`The Registry database ${path} has schema ${schema}; this Registry reads schema ${SCHEMA_VERSION}.`);
       // After the schema is proven: an older file's tables lack the columns this index names (a new file has it already, and this writes nothing).
       this.db.exec(REQUESTS_AT_INDEX);
+      this.addBranchColumns();
     } catch (e) {
       this.db.close();
       throw e;
@@ -343,14 +353,14 @@ export class SqliteRegistryStore implements RegistryStore {
     const anyLive = this.db.prepare('SELECT 1 AS one FROM projects WHERE deleted_at IS NULL LIMIT 1');
     const otherNames = this.db.prepare('SELECT name FROM projects WHERE deleted_at IS NULL AND project != ?');
     const insertProject = this.db.prepare(
-      `INSERT INTO projects (${PROJECT_COLUMNS}, draft_doc) VALUES (@project, @name, @revision, @latest, @latestHash, @basedOn, @draftHash, @savedAt, @createdAt, @updatedAt, @deletedAt, @draftDoc)`,
+      `INSERT INTO projects (${PROJECT_COLUMNS}, draft_doc) VALUES (@project, @name, @revision, @latest, @latestHash, @basedOn, @branch, @draftHash, @savedAt, @createdAt, @updatedAt, @deletedAt, @draftDoc)`,
     );
     const updateProject = this.db.prepare(
-      `UPDATE projects SET name = @name, revision = @revision, latest = @latest, latest_hash = @latestHash, based_on = @basedOn, draft_hash = @draftHash, saved_at = @savedAt, updated_at = @updatedAt, deleted_at = @deletedAt WHERE project = @project AND revision = @expected`,
+      `UPDATE projects SET name = @name, revision = @revision, latest = @latest, latest_hash = @latestHash, based_on = @basedOn, branch = @branch, draft_hash = @draftHash, saved_at = @savedAt, updated_at = @updatedAt, deleted_at = @deletedAt WHERE project = @project AND revision = @expected`,
     );
     const updateDraft = this.db.prepare('UPDATE projects SET draft_doc = ? WHERE project = ?');
     const insertVersion = this.db.prepare(
-      `INSERT INTO versions (${HEAD_COLUMNS}, compiled, doc) VALUES (@project, @version, @hash, @note, @publishedAt, @by, @compiler, @runnable, @compiled, @doc)`,
+      `INSERT INTO versions (${HEAD_COLUMNS}, compiled, doc) VALUES (@project, @version, @hash, @note, @publishedAt, @by, @compiler, @runnable, @parent, @branch, @compiled, @doc)`,
     );
     const insertEvent = this.db.prepare('INSERT INTO events (seq, id, body) VALUES (?, ?, ?)');
     // OR IGNORE: a build is content-addressed by its pin, so one already kept is the same build
@@ -392,7 +402,7 @@ export class SqliteRegistryStore implements RegistryStore {
           if (!compiled.runnable) throw new RegistryStoreError(`Version ${String(row.version)} of ${row.project} comes with a build but does not compile.`);
           this.keepBuild(compiled.harness, build);
         }
-        insertVersion.run({ ...head, runnable: row.runnable ? 1 : 0, compiled: JSON.stringify(compiled), doc: text });
+        insertVersion.run({ ...head, parent: head.parent ?? null, runnable: row.runnable ? 1 : 0, compiled: JSON.stringify(compiled), doc: text });
       }
       const seq = proven(SeqSql, lastSeq.get(), 'the last event seq').seq + 1;
       insertEvent.run(seq, change.event.id, JSON.stringify({ ...change.event, seq }));
@@ -475,6 +485,24 @@ export class SqliteRegistryStore implements RegistryStore {
   }
 
   /**
+   * ADR-0065: a file from before branches gains `versions.parent` (null: not recorded) and
+   * `versions.branch`, `projects.branch` (`main`, the one line they were). Additive columns, so the
+   * schema number stays: a Registry from before reads the file as it did. Another process that added
+   * them first is seen inside the write lock.
+   */
+  private addBranchColumns(): void {
+    const has = (table: string, column: string): boolean => (this.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).some((c) => c.name === column);
+    if (has('versions', 'parent') && has('projects', 'branch')) return;
+    this.db
+      .transaction((): void => {
+        if (!has('versions', 'parent')) this.db.exec('ALTER TABLE versions ADD COLUMN parent INTEGER CHECK (parent IS NULL OR (parent > 0 AND parent < version))');
+        if (!has('versions', 'branch')) this.db.exec(`ALTER TABLE versions ADD COLUMN branch TEXT NOT NULL DEFAULT 'main'`);
+        if (!has('projects', 'branch')) this.db.exec(`ALTER TABLE projects ADD COLUMN branch TEXT NOT NULL DEFAULT 'main'`);
+      })
+      .immediate();
+  }
+
+  /**
    * Schema 1 to 2 (G9): request keys gain the time they were given. A key kept from schema 1 counts
    * from the upgrade, so it is replayed for KEY_DAYS more and then forgotten, as every key is. A copy of
    * the schema 1 file is kept beside it first (`<file>.schema-1.bak`). Another process that upgraded
@@ -550,6 +578,15 @@ export class SqliteRegistryStore implements RegistryStore {
           const { readable, ...marks } = marksOf(r.compiled, `what v${String(r.version)} of ${project} compiled to`);
           return { ...headOf(r), ...(readable ? {} : { runnable: false }), ...marks };
         }),
+    );
+  }
+
+  branches(project: string): Promise<Array<{ branch: string; head: number }>> {
+    return settle(() =>
+      this.db
+        .prepare('SELECT branch, MAX(version) AS head FROM versions WHERE project = ? GROUP BY branch ORDER BY branch')
+        .all(project)
+        .map((row) => proven(z.strictObject({ branch: z.string(), head: z.number().int().min(1) }), row, `a branch of ${project}`)),
     );
   }
 

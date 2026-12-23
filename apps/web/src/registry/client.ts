@@ -132,7 +132,8 @@ export function registryClient(transport: Transport = fetchTransport(), newKey: 
     importProject: (body: ImportBody, key: string) => ask('project.import', body, key),
     getDraft: (project: string) => ask('draft.get', { project }),
     saveDraft: (project: string, expectedRevision: number, doc: WorkflowFile) => ask('draft.save', { project, expectedRevision, doc: asDoc(doc) }),
-    resetDraft: (project: string, expectedRevision: number, version: number) => ask('draft.reset', { project, expectedRevision, version }),
+    /** ADR-0065: `branch` starts a new one there (or continues one whose newest version is `version`). */
+    resetDraft: (project: string, expectedRevision: number, version: number, branch?: string) => ask('draft.reset', { project, expectedRevision, version, ...(branch === undefined ? {} : { branch }) }),
     publish: (project: string, expectedRevision: number, note: string) => ask('version.publish', { project, expectedRevision, note }),
     /** P7-2: a `plan-unreadable` version published again, unchanged, as the next version with today's build. */
     republish: (project: string, expectedRevision: number, version: number) => ask('version.republish', { project, expectedRevision, version }),

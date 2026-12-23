@@ -9,7 +9,10 @@
  *   in layout); an open draft (Edit) is the Registry's draft, autosaved 300 ms after the last change
  *   with `draft.save` from the revision read. A `conflict` re-reads, never overwrites.
  * - Save version: `version.publish` with the note changeSummary gives.
- * - Discard draft: `draft.reset` to the newest version.
+ * - Discard draft: `draft.reset` to the version the draft started from (ADR-0065: its parent, on
+ *   its branch; the newest until a person opens an earlier version).
+ * - Open as draft (an earlier version, or a new branch from any): `draft.reset` to it first, so the
+ *   version Save version makes names it as its parent.
  * Switching needs no open draft.
  *
  * A change made elsewhere (another tab, person or the Assistant) reaches an open tab on the live
@@ -26,7 +29,7 @@ import { adoptDerived, newWorkflow } from '@flowbench/core';
 import { newLayout, slugify } from './ops';
 import { REGISTRY_TOPIC, RegistryEvent, isSkipped, projectNameKey, readEvent, republishReason } from '@flowbench/contracts';
 import type { Subscribe } from '@flowbench/gateway-client';
-import { versions } from './versions';
+import { branchOf, setDraftStarter, versionOf, versions } from './versions';
 import type { Route } from './route';
 import { fromDoc, registryClient, RegistryError, type RegistryClient } from '../registry/client';
 import { importLegacy, type ImportReport, type KeyStore } from '../registry/legacy';
@@ -82,7 +85,7 @@ export function setRegistryClient(c: RegistryClient): void {
 const said = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 /** The open project as the Registry last answered. `serverDoc` is the editor doc the Registry's draft holds. */
-let open: { id: string; revision: number; name: string } | undefined;
+let open: { id: string; revision: number; name: string; basedOn: number; branch: string } | undefined;
 let serverDoc: WorkflowFile | undefined;
 let applying = false;
 let chain: Promise<void> = Promise.resolve();
@@ -97,6 +100,9 @@ export interface Loaded {
   doc: WorkflowFile;
   draft: Draft | null;
   versions: SavedVersion[];
+  /** ADR-0065: the version the Registry's draft started from, and its branch. */
+  basedOn: number;
+  branch: string;
 }
 
 /** One saved version's workflow, from the Registry (a run of another project draws from it). */
@@ -127,6 +133,8 @@ async function readVersions(id: string): Promise<SavedVersion[]> {
         verdict,
         ...(h.rebuilt !== undefined ? { rebuilt: { compiler: h.rebuilt.compiler, at: Date.parse(h.rebuilt.at) } } : {}),
         ...(h.republish !== undefined ? { republish: republishReason(h.republish) } : {}),
+        ...(h.parent !== undefined ? { parent: h.parent } : {}),
+        ...(h.branch !== undefined ? { branch: h.branch } : {}),
       };
     }),
   );
@@ -137,11 +145,13 @@ export async function readProject(id: string): Promise<Loaded> {
   const newest = list[0];
   if (!newest) throw new Error(`${id} has no version in the Registry.`);
   const doc = fromDoc(d.doc);
-  const base = { id, name: summary.name, revision: d.revision, versions: list };
-  if (d.hash === newest.hash) return { ...base, doc: newest.doc, draft: null };
+  // ADR-0065: the draft is judged against the version it started from, which may not be the newest
+  const from = versionOf(list, d.basedOn) ?? newest;
+  const base = { id, name: summary.name, revision: d.revision, versions: list, basedOn: from.n, branch: d.branch ?? branchOf(from) };
+  if (d.hash === from.hash) return { ...base, doc: from.doc, draft: null };
   // A draft that only moved blocks is not a draft: it is shown, with no draft open.
-  if (layoutOnly(newest.doc, doc)) return { ...base, doc, draft: null };
-  return { ...base, doc, draft: { base: newest.doc, since: Date.parse(d.savedAt) } };
+  if (layoutOnly(from.doc, doc)) return { ...base, doc, draft: null };
+  return { ...base, doc, draft: { base: from.doc, since: Date.parse(d.savedAt) } };
 }
 
 /** The project list and every project's newest version. Resolves with the list it read. */
@@ -238,9 +248,10 @@ export async function bootRegistry(o: { storage?: KeyStore | undefined; preferre
 
 /** Points the app at a read project (no write follows from it). */
 function take(l: Loaded): void {
-  open = { id: l.id, revision: l.revision, name: l.name };
+  open = { id: l.id, revision: l.revision, name: l.name, basedOn: l.basedOn, branch: l.branch };
   serverDoc = l.doc;
   versions.getState().set(l.versions);
+  versions.getState().setFrom({ n: l.basedOn, branch: l.branch });
   projects.setState({ current: l.id });
   writeText(KEYS.openProject, l.id);
 }
@@ -299,8 +310,10 @@ export function republishVersion(n: number): Promise<SavedVersion> {
     p.revision += 1;
     const doc = versions.getState().list.find((x) => x.n === n)?.doc ?? (await readVersionDoc(p.id, v.version));
     const verdict = await verdictOf(p.id, v.version, v.runnable, v.runnable ? [] : (await client.getVersion(p.id, v.version)).problems);
-    const saved: SavedVersion = { id: `${p.id}@v${v.version}`, n: v.version, at: Date.parse(v.publishedAt), note: v.note, hash: v.hash, doc, verdict };
+    const saved: SavedVersion = { id: `${p.id}@v${v.version}`, n: v.version, at: Date.parse(v.publishedAt), note: v.note, hash: v.hash, doc, verdict, ...lineOf(v) };
     versions.getState().set([saved, ...versions.getState().list]);
+    // the Registry moves a draft that holds this very document onto the new version (ADR-0065)
+    if (!editor().getState().draft && p.basedOn === n) moveTo(p, v.version, branchOf(saved));
     void refreshProjects().catch(() => {});
     return saved;
   });
@@ -336,9 +349,10 @@ async function publish(doc: WorkflowFile, note: string): Promise<void> {
   }
   const v = await client.publish(p.id, p.revision, note.slice(0, 2000));
   p.revision += 1;
+  moveTo(p, v.version, v.branch ?? p.branch);
   // The verdict is the Registry's (the compiler judged it at publish), never worked out here.
   const verdict = await verdictOf(p.id, v.version, v.runnable, v.runnable ? [] : (await client.getVersion(p.id, v.version)).problems);
-  versions.getState().set([{ id: `${p.id}@v${v.version}`, n: v.version, at: Date.parse(v.publishedAt), note: v.note, hash: v.hash, doc, verdict }, ...versions.getState().list]);
+  versions.getState().set([{ id: `${p.id}@v${v.version}`, n: v.version, at: Date.parse(v.publishedAt), note: v.note, hash: v.hash, doc, verdict, ...lineOf(v) }, ...versions.getState().list]);
   // The number is the Registry's (another tab may have saved meanwhile): said only now that it is known.
   // A version saves even when it would not compile (it is kept as not runnable): say so plainly.
   const why = verdict.runnable ? undefined : verdict.problems[0]?.message;
@@ -346,17 +360,58 @@ async function publish(doc: WorkflowFile, note: string): Promise<void> {
   void refreshProjects().catch(() => {});
 }
 
-/** Discard draft: the Registry's draft goes back to the newest version. */
+/** Discard draft: the Registry's draft goes back to the version it started from, on its branch (ADR-0065). */
 async function discard(): Promise<void> {
   const p = open;
   const doc = editor().getState().doc;
-  const v = newest();
+  const v = versionOf(versions.getState().list, p?.basedOn ?? 0) ?? newest();
   if (!p || !v || doc === serverDoc) return;
-  // The editor shows exactly the newest version: reset; else (a layout kept with it) save that.
-  const s = doc === v.doc ? await client.resetDraft(p.id, p.revision, v.n) : await client.saveDraft(p.id, p.revision, doc);
+  // The editor shows exactly that version: reset (naming the branch when the draft started a new
+  // one there); else (a layout kept with it) save that.
+  const s = doc === v.doc ? await client.resetDraft(p.id, p.revision, v.n, p.branch === branchOf(v) ? undefined : p.branch) : await client.saveDraft(p.id, p.revision, doc);
   p.revision = s.revision;
   serverDoc = doc;
 }
+
+/** Where a version came from, as the Registry answered it. */
+const lineOf = (v: { parent?: number; branch?: string }): Pick<SavedVersion, 'parent' | 'branch'> => ({ ...(v.parent !== undefined ? { parent: v.parent } : {}), ...(v.branch !== undefined ? { branch: v.branch } : {}) });
+
+/** The draft now stands on version `n` of `branch`. */
+function moveTo(p: NonNullable<typeof open>, n: number, branch: string): void {
+  p.basedOn = n;
+  p.branch = branch;
+  versions.getState().setFrom({ n, branch });
+}
+
+/**
+ * Open as draft (ADR-0065): the Registry's draft starts from version `n` (on `branch`, or n's own),
+ * the editor shows `n` with no draft open, then `then` opens the draft; its first change is saved in
+ * the same job, so a Save version that follows names `n` as its parent.
+ */
+setDraftStarter((n, branch, then) => {
+  const job = async (): Promise<void> => {
+    const p = open;
+    const v = versionOf(versions.getState().list, n);
+    if (!p || !v) return;
+    const s = await client.resetDraft(p.id, p.revision, n, branch);
+    p.revision = s.revision;
+    moveTo(p, n, s.branch ?? branch ?? branchOf(v));
+    serverDoc = v.doc;
+    applying = true;
+    try {
+      editor().getState().replace(v.doc, true);
+    } finally {
+      applying = false;
+    }
+    then();
+    if (pending) {
+      clearTimeout(timer);
+      await save();
+    }
+  };
+  const again = (): void => void enqueue(job, `v${String(n)} could not be opened as a draft`, again);
+  again();
+});
 
 /**
  * Keeps the Registry in step with the editor from here on: `loaded` is what boot read. Returns the
@@ -499,6 +554,7 @@ function heard(id: string, revision: number): void {
       p.name = l.name;
       serverDoc = l.doc;
       versions.getState().set(l.versions);
+      moveTo(p, l.basedOn, l.branch);
       shownElsewhere.add(l.revision);
       applying = true;
       try {

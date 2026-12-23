@@ -16,6 +16,7 @@ import {
   RepublishVersion,
   WithdrawResult,
   REGISTRY_CONTRACT,
+  MAIN_BRANCH,
   REGISTRY_LIMITS,
   REGISTRY_SERVICE,
   REGISTRY_STREAM,
@@ -119,6 +120,7 @@ const summaryOf = (p: ProjectRow): ProjectSummary => ({
   latest: p.latest,
   basedOn: p.basedOn,
   draftChanged: p.draftHash !== p.latestHash,
+  branch: p.branch,
   createdAt: p.createdAt,
   updatedAt: p.updatedAt,
 });
@@ -134,6 +136,8 @@ const headOf = (v: VersionHead): VersionSummary => ({
   compiler: v.compiler,
   ...(v.rebuilt === undefined ? {} : { rebuilt: v.rebuilt }),
   ...(v.republish === undefined ? {} : { republish: v.republish }),
+  ...(v.parent === undefined ? {} : { parent: v.parent }),
+  branch: v.branch,
 });
 
 export class Registry {
@@ -229,8 +233,8 @@ export class Registry {
     // The id is the system's (ADR-0052): made here unless an older client still names one.
     const id = b.project ?? this.o.newId().toLowerCase();
     if ((await this.o.store.project(id)) !== undefined) return taken(id);
-    const version = await this.versionRow(id, 1, b.doc, doc, b.note, act.by, act.at);
-    const project: ProjectRow = { project: id, name: b.name, revision: 1, latest: 1, latestHash: doc.hash, basedOn: 1, draftHash: doc.hash, savedAt: act.at, createdAt: act.at, updatedAt: act.at, deletedAt: null };
+    const version = await this.versionRow(id, 1, b.doc, doc, b.note, act.by, act.at, { branch: MAIN_BRANCH });
+    const project: ProjectRow = { project: id, name: b.name, revision: 1, latest: 1, latestHash: doc.hash, basedOn: 1, branch: MAIN_BRANCH, draftHash: doc.hash, savedAt: act.at, createdAt: act.at, updatedAt: act.at, deletedAt: null };
     const answer = summaryOf(project);
     return this.write(act, answer, {
       expected: 'new',
@@ -255,8 +259,8 @@ export class Registry {
     const doc = checked.value;
     // p1: the id the old app gave the first project; a new one if p1 was used and retired (G8).
     const id = (await this.o.store.project('p1')) === undefined ? 'p1' : this.o.newId().toLowerCase();
-    const version = await this.versionRow(id, 1, b.doc, doc, b.note, act.by, act.at);
-    const project: ProjectRow = { project: id, name: b.name, revision: 1, latest: 1, latestHash: doc.hash, basedOn: 1, draftHash: doc.hash, savedAt: act.at, createdAt: act.at, updatedAt: act.at, deletedAt: null };
+    const version = await this.versionRow(id, 1, b.doc, doc, b.note, act.by, act.at, { branch: MAIN_BRANCH });
+    const project: ProjectRow = { project: id, name: b.name, revision: 1, latest: 1, latestHash: doc.hash, basedOn: 1, branch: MAIN_BRANCH, draftHash: doc.hash, savedAt: act.at, createdAt: act.at, updatedAt: act.at, deletedAt: null };
     const answer: RegistryAnswer<'project.starter'> = { made: true, project: summaryOf(project) };
     const out = await this.write(act, answer, {
       expected: 'first',
@@ -282,7 +286,8 @@ export class Registry {
       const checked = docOf(act.type, v.doc, `v${String(v.version)} doc`);
       if (!checked.ok) return checked;
       const doc = checked.value;
-      versions.push({ row: await this.versionRow(b.project, v.version, v.doc, doc, v.note, act.by, v.at), text: doc.text });
+      // ADR-0065: an import keeps numbers, not lineage: no parent, on main
+      versions.push({ row: await this.versionRow(b.project, v.version, v.doc, doc, v.note, act.by, v.at, { branch: MAIN_BRANCH }), text: doc.text });
     }
     const newest = versions.at(-1);
     if (newest === undefined) throw new RegistryFault('project.import came with no versions, which its schema refuses.');
@@ -293,6 +298,7 @@ export class Registry {
       latest: newest.row.version,
       latestHash: newest.row.hash,
       basedOn: newest.row.version,
+      branch: MAIN_BRANCH,
       draftHash: draft.hash,
       savedAt: act.at,
       createdAt: act.at,
@@ -334,19 +340,21 @@ export class Registry {
     if (!p.ok) return p;
     const was = p.value;
     if (was.draftHash === was.latestHash) return fail('refused', `v${String(was.latest)} of ${was.project} already holds this draft. Change something in the draft first.`);
+    // ADR-0065: nor the version it started from (a saved draft equal to it in the current format is kept as that version, N7)
+    if (was.draftHash === (await this.baseHash(was))) return fail('refused', `The draft of ${was.project} holds v${String(was.basedOn)}, the version it started from. Change something in the draft first.`);
     const n = was.latest + 1;
     if (n > REGISTRY_LIMITS.versions) return fail('refused', `${was.project} holds ${String(REGISTRY_LIMITS.versions)} versions, the most a project may hold. Make a new project from this draft.`);
     const draft = await this.o.store.draft(was.project);
     if (draft === undefined) return fail('not_found', `The draft of ${was.project} is not in the Registry.`);
     const doc = proven(draft);
     if (doc.hash !== was.draftHash) throw new RegistryFault(`The draft of ${was.project} hashes to ${doc.hash}, but its project row says ${was.draftHash}.`);
-    const version = await this.versionRow(was.project, n, draft, doc, b.note, act.by, act.at);
+    const version = await this.versionRow(was.project, n, draft, doc, b.note, act.by, act.at, { parent: was.basedOn, branch: was.branch });
     const project: ProjectRow = { ...was, revision: was.revision + 1, latest: n, latestHash: doc.hash, basedOn: n, updatedAt: act.at };
     return this.write(act, headOf(version), {
       expected: was.revision,
       project,
       versions: [{ row: version, text: doc.text }],
-      event: { ...this.eventBase(act), type: 'VersionPublished', body: { project: was.project, revision: project.revision, version: n, hash: doc.hash, runnable: version.runnable } },
+      event: { ...this.eventBase(act), type: 'VersionPublished', body: { project: was.project, revision: project.revision, version: n, hash: doc.hash, runnable: version.runnable, parent: was.basedOn, branch: was.branch } },
     });
   }
 
@@ -370,15 +378,15 @@ export class Registry {
     if (n > REGISTRY_LIMITS.versions) return fail('refused', `${was.project} holds ${String(REGISTRY_LIMITS.versions)} versions, the most a project may hold. Make a new project from this draft.`);
     const doc = proven(v.doc);
     const note = `v${String(v.version)} published again, unchanged: its run plan was in a format this FlowBench cannot read, so ${this.o.definitions.compiler} built it again.`;
-    const version = await this.versionRow(was.project, n, v.doc, doc, note.slice(0, REGISTRY_LIMITS.noteChars), act.by, act.at);
+    const version = await this.versionRow(was.project, n, v.doc, doc, note.slice(0, REGISTRY_LIMITS.noteChars), act.by, act.at, { parent: v.version, branch: v.branch });
     if (!version.compiled.runnable) return fail('refused', `${name} does not compile with the compiler FlowBench has now. The first problem: ${problemText(version.compiled.problems[0])} Open it as a draft, fix it and publish.`, { republish: 'does-not-compile', problems: version.compiled.problems });
     // a draft that holds this very document now holds the new version
-    const project: ProjectRow = { ...was, revision: was.revision + 1, latest: n, latestHash: doc.hash, ...(was.draftHash === doc.hash ? { basedOn: n } : {}), updatedAt: act.at };
+    const project: ProjectRow = { ...was, revision: was.revision + 1, latest: n, latestHash: doc.hash, ...(was.draftHash === doc.hash ? { basedOn: n, branch: v.branch } : {}), updatedAt: act.at };
     return this.write(act, headOf(version), {
       expected: was.revision,
       project,
       versions: [{ row: version, text: doc.text }],
-      event: { ...this.eventBase(act), type: 'VersionPublished', body: { project: was.project, revision: project.revision, version: n, hash: doc.hash, runnable: true, republishOf: v.version } },
+      event: { ...this.eventBase(act), type: 'VersionPublished', body: { project: was.project, revision: project.revision, version: n, hash: doc.hash, runnable: true, republishOf: v.version, parent: v.version, branch: v.branch } },
     });
   }
 
@@ -387,14 +395,24 @@ export class Registry {
     if (!p.ok) return p;
     const v = await this.o.store.version(b.project, b.version);
     if (v === undefined) return noVersion(b.project, b.version, p.value.latest);
+    const branch = b.branch ?? v.branch;
+    if (b.branch !== undefined) {
+      // ADR-0065: read at the revision the write names, so no other write can move a branch in between
+      const branches = await this.o.store.branches(b.project);
+      const held = branches.find((x) => x.branch === b.branch);
+      if (held !== undefined && held.head !== v.version)
+        return fail('refused', `${b.branch} is at v${String(held.head)}, so it cannot start again from v${String(v.version)}. Name a new branch, or start from v${String(held.head)}.`);
+      if (held === undefined && branches.length >= REGISTRY_LIMITS.branches)
+        return fail('refused', `${b.project} holds ${String(REGISTRY_LIMITS.branches)} branches, the most a project may hold, and branches are never deleted. Continue one of them, or make a new project from this draft.`);
+    }
     const doc = proven(v.doc);
-    const project: ProjectRow = { ...p.value, revision: p.value.revision + 1, basedOn: v.version, draftHash: v.hash, savedAt: act.at, updatedAt: act.at };
+    const project: ProjectRow = { ...p.value, revision: p.value.revision + 1, basedOn: v.version, branch, draftHash: v.hash, savedAt: act.at, updatedAt: act.at };
     return this.write(act, summaryOf(project), {
       expected: p.value.revision,
       project,
       draft: { doc: v.doc, text: doc.text },
       versions: [],
-      event: { ...this.eventBase(act), type: 'DraftReset', body: { project: b.project, revision: project.revision, version: v.version, hash: v.hash } },
+      event: { ...this.eventBase(act), type: 'DraftReset', body: { project: b.project, revision: project.revision, version: v.version, hash: v.hash, branch } },
     });
   }
 
@@ -415,18 +433,30 @@ export class Registry {
 
   /**
    * The draft `doc` as the Registry keeps it (N7): in the current format, and, when that equals
-   * the project's newest version in the current format, that version itself, so a draft that
-   * differs from it only in format is no change (`draftChanged` false).
+   * the version the draft started from in the current format (ADR-0065: its parent, not the newest,
+   * which may be on another branch), that version itself, so a draft that differs from it only in
+   * format is no change.
    */
   private async inFormat(p: ProjectRow, doc: WorkflowDocument, c: Canonical): Promise<{ doc: WorkflowDocument; c: Canonical; asVersion: boolean }> {
     const up = this.o.upgrade(doc);
     const draft = up ? { doc: up.doc, c: proven(up.doc) } : { doc, c };
-    if (draft.c.hash === p.latestHash) return { ...draft, asVersion: true };
-    const newest = await this.o.store.version(p.project, p.latest);
-    if (newest === undefined) throw new RegistryFault(`Project ${p.project} names v${String(p.latest)} as its newest version, which the store does not hold.`);
-    const current = this.o.upgrade(newest.doc);
-    if (current !== undefined && proven(current.doc).hash === draft.c.hash) return { doc: newest.doc, c: proven(newest.doc), asVersion: true };
+    const base = await this.baseRow(p);
+    if (draft.c.hash === base.hash) return { ...draft, asVersion: true };
+    const current = this.o.upgrade(base.doc);
+    if (current !== undefined && proven(current.doc).hash === draft.c.hash) return { doc: base.doc, c: proven(base.doc), asVersion: true };
     return { ...draft, asVersion: false };
+  }
+
+  /** The version the draft started from (ADR-0065). */
+  private async baseRow(p: ProjectRow): Promise<VersionRow> {
+    const base = await this.o.store.version(p.project, p.basedOn);
+    if (base === undefined) throw new RegistryFault(`Project ${p.project} names v${String(p.basedOn)} as the version its draft started from, which the store does not hold.`);
+    return base;
+  }
+
+  /** The hash of the version the draft started from. */
+  private async baseHash(p: ProjectRow): Promise<string> {
+    return p.basedOn === p.latest ? p.latestHash : (await this.baseRow(p)).hash;
   }
 
   /**
@@ -477,9 +507,9 @@ export class Registry {
    * Brings the drafts in this store to the current format (`RegistryOptions.upgrade`), once per
    * store (`fix` names the upgrade; QA P13-4, N7). Drafts saved from now on take it as they are
    * saved; this catches the ones saved before. Opening a document never writes.
-   * - A project with no draft change (its draft is its newest version) is left as it is: rewriting
+   * - A project with no draft change (its draft is the version it started from) is left as it is: rewriting
    *   it would show a change the person never made, and published versions are frozen.
-   * - A draft that differs from its newest version only in format is reset to that version
+   * - A draft that differs from the version it started from only in format is reset to that version
    *   (`DraftReset`), so a stray draft an earlier editor wrote on open reads as no change.
    * - Any other draft is saved upgraded (`DraftSaved`).
    * Each change is one write keyed by the fix, the project and its revision; a project that changed
@@ -490,17 +520,17 @@ export class Registry {
     if ((await s.fixDone(fix)) !== undefined) return [];
     const out: DraftUpgrade[] = [];
     for (const p of await allProjects(s)) {
-      if (p.draftHash === p.latestHash) continue;
+      if (p.draftHash === (await this.baseHash(p))) continue;
       const draft = await s.draft(p.project);
       if (draft === undefined) throw new RegistryFault(`Project ${p.project} has a draft change but the store holds no draft.`);
       const kept = await this.inFormat(p, draft, proven(draft));
       if (kept.c.hash === p.draftHash) continue;
       const at = this.o.now();
       const key = `${fix}:${p.project}:${String(p.revision)}`;
-      const project: ProjectRow = { ...p, revision: p.revision + 1, ...(kept.asVersion ? { basedOn: p.latest } : {}), draftHash: kept.c.hash, savedAt: at, updatedAt: at };
+      const project: ProjectRow = { ...p, revision: p.revision + 1, draftHash: kept.c.hash, savedAt: at, updatedAt: at };
       const head = { id: this.o.newId(), v: 1, at, stream: REGISTRY_STREAM } as const;
       const event: Write['event'] = kept.asVersion
-        ? { ...head, type: 'DraftReset', body: { project: p.project, revision: project.revision, version: p.latest, hash: kept.c.hash } }
+        ? { ...head, type: 'DraftReset', body: { project: p.project, revision: project.revision, version: p.basedOn, hash: kept.c.hash, branch: p.branch } }
         : { ...head, type: 'DraftSaved', body: { project: p.project, revision: project.revision, hash: kept.c.hash } };
       const w = await s.write({ key, requestHash: hashText(key), answer: summaryOf(project), at, since: keptSince(at), expected: p.revision, project, draft: { doc: kept.doc, text: kept.c.text }, versions: [], event });
       out.push({ project: p.project, outcome: w.kind === 'written' ? (kept.asVersion ? 'reset' : 'upgraded') : 'changed', what: this.o.upgrade(draft)?.what ?? 'already in the current format' });
@@ -663,7 +693,7 @@ export class Registry {
         if (!p.ok) return p;
         const doc = await s.draft(b.data.project);
         if (doc === undefined) return fail('not_found', `The draft of ${b.data.project} is not in the Registry.`);
-        const answer: RegistryAnswer<'draft.get'> = { project: p.value.project, revision: p.value.revision, basedOn: p.value.basedOn, hash: p.value.draftHash, doc, savedAt: p.value.savedAt };
+        const answer: RegistryAnswer<'draft.get'> = { project: p.value.project, revision: p.value.revision, basedOn: p.value.basedOn, hash: p.value.draftHash, doc, savedAt: p.value.savedAt, branch: p.value.branch };
         return ok(answer);
       }
       case 'version.list': {
@@ -772,9 +802,9 @@ export class Registry {
     return ok(p);
   }
 
-  private async versionRow(project: string, version: number, doc: WorkflowDocument, c: Canonical, note: string, by: string, at: string): Promise<VersionRow> {
+  private async versionRow(project: string, version: number, doc: WorkflowDocument, c: Canonical, note: string, by: string, at: string, line: { parent?: number; branch: string }): Promise<VersionRow> {
     const { compiled, build } = await compileProven(this.o.definitions, doc);
-    return { project, version, hash: c.hash, note, publishedAt: at, by, compiler: this.o.definitions.compiler, runnable: compiled.runnable, doc, compiled, ...(build === undefined ? {} : { build }) };
+    return { project, version, hash: c.hash, note, publishedAt: at, by, compiler: this.o.definitions.compiler, runnable: compiled.runnable, doc, compiled, ...(build === undefined ? {} : { build }), ...line };
   }
 
   /** What every event this command writes starts with. */
@@ -922,7 +952,7 @@ export function nameRestoreLine(r: NameRestore): string {
   return `Registry: kept ${what}; it changed since, so the newer name stays.`;
 }
 
-/** What `upgradeDrafts` did for one project's draft: `upgraded` (saved in the new format), `reset` to its newest version (it differed only in format), or left because the project `changed` meanwhile. */
+/** What `upgradeDrafts` did for one project's draft: `upgraded` (saved in the new format), `reset` to the version it started from (it differed only in format), or left because the project `changed` meanwhile. */
 export interface DraftUpgrade {
   project: string;
   outcome: 'upgraded' | 'reset' | 'changed';
@@ -932,7 +962,7 @@ export interface DraftUpgrade {
 
 /** One line for the service log. */
 export function draftUpgradeLine(fix: string, u: DraftUpgrade): string {
-  if (u.outcome === 'reset') return `Registry: ${fix}: project ${u.project}'s draft differed from its newest version only in format; it is that version again.`;
+  if (u.outcome === 'reset') return `Registry: ${fix}: project ${u.project}'s draft differed from the version it started from only in format; it is that version again.`;
   if (u.outcome === 'upgraded') return `Registry: ${fix}: project ${u.project}'s draft is in the current format (${u.what}).`;
   return `Registry: ${fix}: project ${u.project} changed meanwhile; its draft is left as it is.`;
 }

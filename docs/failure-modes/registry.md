@@ -39,6 +39,21 @@ What is written here is what `packages/registry` does today. A row marked **Open
 | A plan for a version that does not compile | Refused as `refused`, with its problems in `details`. | REG9 |
 | Duplicated, late, out of order | A query changes nothing, so a repeat answers the state now. | REG17 |
 
+### A result (ADR-0064)
+
+| Case | What happens | Proven by |
+|---|---|---|
+| Malformed (more successes than trials, an empty cost, a bad link, `ran` or `context`) | Refused as `invalid`, naming the field. Nothing is written. | REG85 |
+| No idempotency key | Refused as `invalid`. | REG89 |
+| Duplicated (same key, same result) | The first answer, recorded once. | REG87 |
+| Duplicated key, another result | Refused as `refused`. | REG87 |
+| A `build` that is not the version's pin, a version that never compiled, a version or project not there (also retired) | Refused or `not_found`; nothing is written. | REG84 |
+| One pin full (`results` or `resultTasks`, G21) | Refused as `refused`, naming the bound; nothing is written. | REG88 |
+| Late (the draft moved on) | Recorded: a result names a frozen version, so the project's revision does not matter and does not move. | REG86 |
+| A withdrawal repeated, or of a result already withdrawn | The result as first withdrawn; nothing changes. | REG93 |
+| A withdrawal of a result or project not there | `not_found`. | REG93 |
+| A summary `by` that is not a context key | Refused as `invalid` before any SQL. | REG92 |
+
 ### The compiler's answer (the Definitions port)
 
 | Case | What happens | Proven by |

@@ -17,6 +17,10 @@ describe('queries', () => {
         writes++;
         return inner.recordResult(...a);
       },
+      withdrawResult: (...a: Parameters<RegistryStore['withdrawResult']>) => {
+        writes++;
+        return inner.withdrawResult(...a);
+      },
     });
     const r = rig({ store });
     await r.must('project.create', { project: 'mini', name: 'Mini', doc: doc(), note: '' });
@@ -33,7 +37,7 @@ describe('queries', () => {
       'version.build': [{ project: 'mini', version: 1 }, { project: 'mini', version: 2 }, { project: 'mini', version: 7 }],
       'catalog.list': [{}, { limit: 1 }],
       'result.list': [{ project: 'mini', version: 1 }, { project: 'mini', version: 2 }, { project: 'mini', version: 1, before: 3, limit: 1 }],
-      'result.summary': [{ project: 'mini', version: 1 }, { project: 'mini', version: 2 }, { project: 'nope', version: 1 }],
+      'result.summary': [{ project: 'mini', version: 1 }, { project: 'mini', version: 1, by: 'model' }, { project: 'mini', version: 2 }, { project: 'nope', version: 1 }],
       'events.read': [{ after: 0 }, { after: 99 }],
     };
     for (const [type, list] of Object.entries(bodies)) for (const body of list) await r.registry.handle(envelope(type, body));

@@ -127,7 +127,7 @@ describe('results on a version (ADR-0064)', () => {
   it('records a result as a command whose body is proven, and keeps the event union open (REG91)', () => {
     expect(isRegistryCommand('result.record')).toBe(true);
     expect(isRegistryQuery('result.summary') && isRegistryQuery('result.list')).toBe(true);
-    const body = { project: 'x', version: 2, task: 'open the drawer', trials: 10, successes: 3 };
+    const body = { project: 'x', version: 2, task: 'fix the login bug', trials: 10, successes: 3 };
     expect(RecordResult.parse(body)).toEqual(body);
     expect(RecordResult.safeParse({ ...body, successes: 11 }).success).toBe(false);
     expect(RecordResult.safeParse({ ...body, cost: {} }).success).toBe(false);

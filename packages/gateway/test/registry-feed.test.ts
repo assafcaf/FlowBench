@@ -4,7 +4,7 @@
  */
 import { REGISTRY_LIMITS, SseParser, fail, ok, type RegistryEvent, type RequestEnvelope, type Result } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
-import { IDLE_WAKES, RegistryFeed, type RegistryPort } from '../src/index.js';
+import { IDLE_WAKES, RegistryFeed, askRegistry, type RegistryPort } from '../src/index.js';
 
 const ev = (seq: number): RegistryEvent => ({ id: `e${String(seq)}`, v: 1, at: '2026-12-08T10:00:00.000Z', stream: 'registry', seq, type: 'DraftSaved', body: { project: 'p1', revision: seq + 1, hash: `sha256:${'3'.repeat(64)}` } });
 
@@ -82,6 +82,27 @@ describe('RegistryFeed (GW17, FLOW-120)', () => {
     ctl.abort();
     await expect.poll(() => feed.waiters()).toBe(0);
     expect(await got.reader.read()).toEqual({ done: true, value: undefined });
+  });
+
+  it('passes on an event type a newer Registry added, in its place, so the topic never stops on one (ADR-0055)', async () => {
+    const newer = { id: 'n', v: 1, at: '2026-12-08T10:00:00.000Z', stream: 'registry', seq: 2, type: 'SomethingNewer', body: { project: 'p1', revision: 3 } } as unknown as RegistryEvent;
+    const p = port([ev(1), newer, ev(3)]);
+    const feed = new RegistryFeed(p, ids);
+    const ctl = new AbortController();
+    const res = await feed.open('assaf', 0, ctl.signal);
+    if (!res.ok) throw new Error(res.error.message);
+    const got = await take(res.value, 3);
+    expect(got.seqs).toEqual([1, 2, 3]);
+    ctl.abort();
+    // an event with no type at all still breaks the contract
+    p.answer = () => Promise.resolve(ok({ items: [{ seq: 1 }], last: 1 }));
+    expect((await feed.open('assaf', 0, new AbortController().signal)).ok).toBe(false);
+    // the Gateway's door passes such a page on as it came
+    const door = await askRegistry(p, { ...envelope('events.read'), body: { after: 0, limit: 10 } });
+    expect(door.ok).toBe(false);
+    delete p.answer;
+    const page = await askRegistry(p, { ...envelope('events.read'), body: { after: 0, limit: 10 } });
+    expect(page.ok ? (page.value as { items: Array<{ type: string }> }).items.map((e) => e.type) : []).toEqual(['DraftSaved', 'SomethingNewer', 'DraftSaved']);
   });
 
   it('a Registry that refuses, throws or breaks its contract refuses the topic; one that stops later ends it', async () => {

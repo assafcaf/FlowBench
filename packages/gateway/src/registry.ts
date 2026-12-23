@@ -7,7 +7,7 @@
  * Every answer is proven against the Registry's contract before it is used or passed on (R4): an
  * answer in another shape is the Registry's fault, named, never a person's.
  */
-import { PublishedVersion, RegistryAnswers, VersionBuild, VersionPlan, fail, readAnswer, ok, type Probe, type Readiness, type RequestEnvelope, type Result } from '@flowbench/contracts';
+import { PublishedVersion, RegistryAnswers, VersionBuild, VersionPlan, fail, readAnswer, readRegistryEvents, ok, type Probe, type Readiness, type RequestEnvelope, type Result } from '@flowbench/contracts';
 import type { z } from 'zod';
 import type { Plans, RunnableVersion } from './plans.js';
 
@@ -39,6 +39,11 @@ export async function askRegistry(registry: RegistryPort, request: RequestEnvelo
   if (!answer.ok) return answer;
   // the Registry refuses a type it does not know, so an answer to one is its fault too
   if (schema === undefined) return fail('unavailable', `The Registry answered "${request.type}", which registry/1.1 has no answer for. Nothing was passed on.`);
+  if (request.type === 'events.read') {
+    // the event union is open (ADR-0055): a type a newer Registry added is passed on for the client to skip
+    const page = readRegistryEvents(answer.value);
+    return page.ok ? ok(answer.value) : fail('unavailable', `The Registry answered "events.read" with something registry/1.1 does not allow: ${page.error.message}`);
+  }
   return proven(request.type, schema, answer.value);
 }
 

@@ -15,7 +15,7 @@
  * per project), so a person may see every event; nothing is filtered out today. A Registry that
  * gains per-person projects filters here.
  */
-import { REGISTRY_LIMITS, RegistryAnswers, fail, isRegistryCommand, readAnswer, ok, type RequestEnvelope, type Result } from '@flowbench/contracts';
+import { REGISTRY_LIMITS, fail, isRegistryCommand, readRegistryEvents, ok, type RequestEnvelope, type Result } from '@flowbench/contracts';
 import { GATEWAY_CLIENT, type RegistryPort } from './registry.js';
 
 /** GA20: a reader that waited this many times for a write and found nothing new ends; the client subscribes again from its last seq. */
@@ -120,9 +120,11 @@ export class RegistryFeed {
       return fail('unavailable', `The Registry did not answer for its events: ${e instanceof Error ? e.message : String(e)}`);
     }
     if (!answer.ok) return answer;
-    const read = readAnswer(RegistryAnswers['events.read'], answer.value);
+    // ADR-0055: an event type a newer Registry added is passed on as it came (each tab skips what it does not know), never a reason to stop the topic
+    const read = readRegistryEvents(answer.value);
     if (!read.ok) return fail('unavailable', `The Registry answered "events.read" with something registry/1 does not allow: ${read.error.message}`);
-    return ok(read.value.items);
+    const raw = (answer.value as { items: unknown[] }).items;
+    return ok(read.value.items.map((e, i) => (('unknownType' in e ? raw[i] : e) as { seq: number })));
   }
 
   /** Resolves at the next write, or when `signal` ends. */

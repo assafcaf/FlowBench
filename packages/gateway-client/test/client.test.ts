@@ -154,13 +154,15 @@ describe('GatewayClient (GC1–GC6)', () => {
     await c.projectImport('k', {});
     await c.resultRecord('k3', { project: 'p', version: 1, task: 't', trials: 2, successes: 1 });
     expect(header(seen.at(-1), 'idempotency-key')).toBe('k3');
-    await c.resultSummary('p', 1);
+    await c.resultWithdraw('k4', { project: 'p', result: 1, reason: 'typo' });
+    await c.resultSummary('p', 1, 'model');
+    expect(JSON.parse(bodyOf(seen.at(-1)))).toEqual({ type: 'result.summary', v: 1, body: { project: 'p', version: 1, by: 'model' } });
     await c.resultList({ project: 'p', version: 1 });
     expect(header(seen.at(-1), 'idempotency-key')).toBeUndefined();
     expect(seen.map((s) => (JSON.parse(bodyOf(s)) as { type: string }).type)).toEqual([
       'project.get', 'project.rename', 'project.list', 'draft.get', 'version.list', 'version.get', 'catalog.list',
       'project.create', 'draft.save', 'version.publish', 'draft.reset', 'project.delete', 'project.import',
-      'result.record', 'result.summary', 'result.list',
+      'result.record', 'result.withdraw', 'result.summary', 'result.list',
     ]);
   });
 

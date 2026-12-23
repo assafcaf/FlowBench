@@ -9,7 +9,8 @@
  * by the client with the schema in `RegistryAnswers`.
  */
 import { z } from 'zod';
-import { mustUnderstand } from './readers.js';
+import { mustUnderstand, readAnswer, readEvent, type SkippedEvent } from './readers.js';
+import { fail, ok, type Result } from './envelope.js';
 import { RunPlanSchema } from './runplan.js';
 import { VERSIONS } from './versions.gen.js';
 
@@ -54,6 +55,12 @@ export const REGISTRY_LIMITS = {
   resultTasks: 1_000,
   /** G21: a result's link to its evidence. */
   linkChars: 2_000,
+  /** G21: a result's context: how many keys, and the length of each key and value. */
+  contextKeys: 20,
+  contextKeyChars: 64,
+  contextValueChars: 200,
+  /** G21: tokens one result may report: `results` of them sum to at most 9 × 10^15, under 2^53, so a pin's total stays exact. */
+  tokens: 9e10,
 } as const;
 
 /** The page size when a list names none (G2). */
@@ -158,23 +165,47 @@ export const ImportProject = z.strictObject({
 export const ResultTask = z.string().trim().min(1).max(REGISTRY_LIMITS.taskChars);
 /** What the trials of one result cost, as far as the runner knows: tokens, US dollars, or both. */
 export const ResultCost = z
-  .strictObject({ tokens: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).exactOptional(), usd: z.number().min(0).max(1e12).exactOptional() })
+  .strictObject({ tokens: z.number().int().min(0).max(REGISTRY_LIMITS.tokens).exactOptional(), usd: z.number().min(0).max(1e12).exactOptional() })
   .refine((c) => c.tokens !== undefined || c.usd !== undefined, { error: 'a cost names tokens, usd or both' });
 export type ResultCost = z.infer<typeof ResultCost>;
 /** Where a result's evidence lives: an http(s) address. */
 export const ResultLink = z.url({ protocol: /^https?$/u }).max(REGISTRY_LIMITS.linkChars);
 
 /**
+ * What ran, as the runner knows it (ADR-0064). `build`: the version's own build, dressed by a run
+ * (its hash is the pin, and another hash is refused). `installed`: the harness compiled at install
+ * time (`harness.lock.json`), whose hash is the installable form's and never the pin; it is kept as
+ * said. `compiler` names the compiler that made it, when known.
+ */
+export const ResultRan = z.strictObject({
+  form: z.enum(['build', 'installed']),
+  hash: DocHash,
+  compiler: z.string().trim().min(1).max(REGISTRY_LIMITS.contextValueChars).exactOptional(),
+});
+export type ResultRan = z.infer<typeof ResultRan>;
+/**
+ * What the pin leaves out but a result may depend on (ADR-0064): the runner and its version, the
+ * model actually used, the kit version, repository settings, the repository commit. Free keys, so
+ * any runner can say what it knows; `result.summary` can split by one.
+ */
+export const ContextKey = z.string().regex(/^[a-z][a-z0-9_-]*$/u, 'a context key is lower-case letters, digits, "_" or "-", starting with a letter').max(REGISTRY_LIMITS.contextKeyChars);
+export const ResultContext = z
+  .record(ContextKey, z.string().trim().min(1).max(REGISTRY_LIMITS.contextValueChars))
+  .refine((c) => Object.keys(c).length <= REGISTRY_LIMITS.contextKeys, { error: `a context has at most ${String(REGISTRY_LIMITS.contextKeys)} keys` });
+export type ResultContext = z.infer<typeof ResultContext>;
+
+/**
  * Record one result against a version (ADR-0064): `trials` tries of `task`, `successes` of them
  * succeeded. It is kept under the version's harness pin, so versions with one harness share it.
- * `harness`, when given, is the pin the caller ran: another pin is refused. The project's revision
- * does not move.
+ * `ran` says what ran: a `build` whose hash is not the pin is refused. The project's revision does
+ * not move.
  */
 export const RecordResult = z
   .strictObject({
     project: ProjectId,
     version: VersionNumber,
-    harness: DocHash.exactOptional(),
+    ran: ResultRan.exactOptional(),
+    context: ResultContext.exactOptional(),
     task: ResultTask,
     trials: z.number().int().min(1).max(REGISTRY_LIMITS.trials),
     successes: z.number().int().min(0).max(REGISTRY_LIMITS.trials),
@@ -184,6 +215,9 @@ export const RecordResult = z
   })
   .refine((r) => r.successes <= r.trials, { error: 'successes cannot be more than trials' })
   .meta({ direction: 'command' });
+
+/** Withdraw a result recorded by mistake (ADR-0064): it stays, marked, and no summary counts it. Once withdrawn it stays withdrawn. */
+export const WithdrawResult = z.strictObject({ project: ProjectId, result: z.number().int().min(1), reason: z.string().trim().min(1).max(REGISTRY_LIMITS.noteChars) }).meta({ direction: 'command' });
 
 export const RegistryCommands = {
   'project.create': CreateProject,
@@ -196,6 +230,7 @@ export const RegistryCommands = {
   'project.import': ImportProject,
   'project.starter': StarterProject,
   'result.record': RecordResult,
+  'result.withdraw': WithdrawResult,
 } as const;
 export type RegistryCommandType = keyof typeof RegistryCommands;
 
@@ -220,8 +255,11 @@ export const RegistryQueries = {
   'catalog.list': z.strictObject({ after: ProjectId.optional(), limit: Limit }),
   /** The results kept under a version's harness pin, newest first: `before` is the last id of the page before (ADR-0064). */
   'result.list': z.strictObject({ project: ProjectId, version: VersionNumber, before: z.number().int().min(1).optional(), limit: Limit }),
-  /** A version's results rolled up per task, with each success rate's 95% interval (ADR-0064). */
-  'result.summary': OfVersion,
+  /**
+   * A version's results rolled up per task, with each success rate's 95% interval (ADR-0064). `by`
+   * names a context key: each task is split by its value (results without it form their own row).
+   */
+  'result.summary': z.strictObject({ project: ProjectId, version: VersionNumber, by: ContextKey.optional() }),
   /** The Registry's events after `after` (0 = from the start), in order. */
   'events.read': z.strictObject({ after: z.number().int().min(0), limit: Limit }),
 } as const;
@@ -327,6 +365,8 @@ export const RecordedResult = z.strictObject({
   project: ProjectId,
   version: VersionNumber,
   harness: DocHash,
+  ran: ResultRan.exactOptional(),
+  context: z.record(z.string(), z.string()).exactOptional(),
   task: ResultTask,
   trials: z.number().int().min(1),
   successes: z.number().int().min(0),
@@ -335,6 +375,8 @@ export const RecordedResult = z.strictObject({
   link: z.string().min(1).exactOptional(),
   at: Instant,
   by: z.string().min(1),
+  /** Set once it is withdrawn: when, by whom and why. A summary does not count it. */
+  withdrawn: z.strictObject({ at: Instant, by: z.string().min(1), reason: z.string().min(1) }).exactOptional(),
 });
 export type RecordedResult = z.infer<typeof RecordedResult>;
 
@@ -352,12 +394,18 @@ export const ResultTotals = z.strictObject({
   usd: CostTotal.exactOptional(),
 });
 export type ResultTotals = z.infer<typeof ResultTotals>;
-/** A version's results per task, in task order, and over all of them (`all` is absent when there are none). */
+/**
+ * A version's results per task, in task order, and over all of them (`all` is absent when there are
+ * none); withdrawn results are not counted. With `by`, each task row is one value of that context
+ * key (`group`; absent for results that do not say it). `installed`: how many counted results ran
+ * an installed harness rather than the version's own build, so a reader can tell what it mixes.
+ */
 export const ResultSummary = z.strictObject({
   project: ProjectId,
   version: VersionNumber,
   harness: DocHash,
-  tasks: z.array(z.strictObject({ task: ResultTask, ...ResultTotals.shape })).max(REGISTRY_LIMITS.resultTasks),
+  by: z.string().min(1).exactOptional(),
+  tasks: z.array(z.strictObject({ task: ResultTask, group: z.string().exactOptional(), installed: z.number().int().min(0), ...ResultTotals.shape })).max(REGISTRY_LIMITS.results),
   all: ResultTotals.exactOptional(),
 });
 export type ResultSummary = z.infer<typeof ResultSummary>;
@@ -422,13 +470,42 @@ export const RegistryAnswers = {
   'version.build': VersionBuild,
   'catalog.list': pageOf(CatalogEntry, ProjectId),
   'result.record': RecordedResult,
+  'result.withdraw': RecordedResult,
   'result.list': pageOf(RecordedResult, z.number().int().min(1)),
   'result.summary': ResultSummary,
   /** `head`: the newest seq the Registry holds (0 when it holds none), where a reader of what comes next starts; an older Registry leaves it out. */
+  /** Strict: a page holding a type this reader does not know fails here. Read pages with `readRegistryEvents`, which skips it (ADR-0055). */
   'events.read': z.strictObject({ items: z.array(RegistryEvent).max(REGISTRY_LIMITS.page), last: z.number().int().min(0), head: z.number().int().min(0).optional() }),
 } as const satisfies Record<RegistryCommandType | RegistryQueryType, z.ZodType>;
 
 export type RegistryRequestType = RegistryCommandType | RegistryQueryType;
+
+/** One item of an `events.read` page as a reader holds it: a known event, or one a newer Registry added, skipped with its place kept. */
+export type RegistryEventItem = RegistryEvent | (SkippedEvent & { seq: number });
+const EventsPage = z.looseObject({ items: z.array(z.unknown()), last: z.number().int().min(0), head: z.number().int().min(0).optional() });
+const Seq = z.looseObject({ seq: z.number().int().min(1) });
+/**
+ * Read an `events.read` answer tolerantly (ADR-0055): `RegistryEvent` is an open union, so an item
+ * of a type this reader does not know is kept as skipped, with its seq, never a reason to refuse the
+ * page. Every reader of the Registry's events reads them here.
+ */
+export function readRegistryEvents(answer: unknown): Result<{ items: RegistryEventItem[]; last: number; head?: number }> {
+  const page = readAnswer(EventsPage, answer);
+  if (!page.ok) return page;
+  const items: RegistryEventItem[] = [];
+  for (const raw of page.value.items) {
+    const e = readEvent(RegistryEvent, raw);
+    if (!e.ok) return fail('invalid', `An event of the page: ${e.error.message}`);
+    if (!('unknownType' in e.value)) {
+      items.push(e.value);
+      continue;
+    }
+    const seq = Seq.safeParse(raw);
+    if (!seq.success) return fail('invalid', `An event of type "${e.value.unknownType}" has no seq.`);
+    items.push({ unknownType: e.value.unknownType, seq: seq.data.seq });
+  }
+  return ok({ items, last: page.value.last, ...(page.value.head === undefined ? {} : { head: page.value.head }) });
+}
 export type RegistryAnswer<T extends RegistryRequestType> = z.infer<(typeof RegistryAnswers)[T]>;
 
 export const isRegistryCommand = (type: string): type is RegistryCommandType => Object.hasOwn(RegistryCommands, type);

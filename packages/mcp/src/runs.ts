@@ -69,7 +69,7 @@ export interface Client {
 }
 
 /** What the run tools ask the Gateway: runs, and the Registry's catalog and the Library's Find. */
-export type Door = Gateway & Pick<GatewayClient, 'catalogList' | 'findWorkflows' | 'resultRecord' | 'resultSummary' | 'resultList'>;
+export type Door = Gateway & Pick<GatewayClient, 'catalogList' | 'findWorkflows' | 'resultRecord' | 'resultWithdraw' | 'resultSummary' | 'resultList'>;
 
 const notRunning = (tried: string[]) =>
   new RunToolError(
@@ -411,37 +411,51 @@ export const RUN_TOOLS: RunToolDef[] = [
     name: 'record_result',
     title: 'Record a result against a version',
     description:
-      "Record what a published version's harness achieved on one task: trials tried, successes, and optionally its cost, a note and a link to the evidence. Works for any run, on FlowBench's engine or anywhere else (an installed harness run by hand, a script, an evaluation harness). It is kept under the version's harness pin, so versions with the same harness share it. Pass harness (the pin you ran) to have a result for another harness refused. Pass the same key again on a retry to record it once. Results cannot be changed later: check the numbers first.",
+      "Record what a published version's harness achieved on one task: trials tried, successes, and optionally its cost, a note and a link to the evidence. Works for any run, on FlowBench's engine or anywhere else (an installed harness run by hand, a script, an evaluation harness). It is kept under the version's harness pin, so versions with the same harness share it. Say what ran (ran_form, ran_hash): 'build' is the version's own build, whose hash must be its pin; 'installed' is a harness compiled at install time, whose hash is in its harness.lock.json and is kept as said. Put what the pin leaves out but the result depends on in context (runner, model, kit version, repository settings, commit), so results can be split by it. key is required: the same key on a retry records once. A wrong result can be withdrawn with withdraw_result.",
     input: {
       project: z.string().min(1).describe("The app's project id."),
       version: z.number().int().min(1).describe('The published version whose harness ran.'),
       task: z.string().min(1).max(200).describe('What was tried, in your words; the same words each time for the same task.'),
       trials: z.number().int().min(1).describe('How many tries.'),
       successes: z.number().int().min(0).describe('How many of them succeeded.'),
-      harness: z.string().optional().describe('The harness pin you ran (sha256:…), to be checked against the version.'),
+      key: z.string().min(1).max(200).describe('An idempotency key for this result, e.g. your run id and task: the same key on a retry records it once.'),
+      ran_form: z.enum(['build', 'installed']).optional().describe("What ran: the version's own build, or a harness installed in a repository."),
+      ran_hash: z.string().optional().describe('Its hash (sha256:…): the pin for a build, the lock file’s hash for an installed harness.'),
+      ran_compiler: z.string().optional().describe('The compiler that made it, if known (from the lock file).'),
+      context: z.record(z.string(), z.string()).optional().describe('What the pin leaves out, e.g. {"runner": "claude-code 2.1", "model": "claude-opus-5-5", "commit": "abc123"}. Keys: lower-case letters, digits, "_" or "-"; at most 20.'),
       tokens: z.number().int().min(0).optional().describe('Tokens all the trials used.'),
       usd: z.number().min(0).optional().describe('What all the trials cost, in US dollars.'),
       note: z.string().max(2000).optional(),
       link: z.string().optional().describe('An http(s) address where the evidence lives.'),
-      key: z.string().min(1).max(200).optional().describe('An idempotency key: the same key on a retry records the result once. Default: a new one.'),
     },
     readOnly: false,
+    idempotent: true,
     run: async (c, _ctx, a) => {
       const tokens = typeof a.tokens === 'number' ? a.tokens : undefined;
       const usd = typeof a.usd === 'number' ? a.usd : undefined;
       const cost = tokens === undefined && usd === undefined ? undefined : { ...(tokens === undefined ? {} : { tokens }), ...(usd === undefined ? {} : { usd }) };
-      const harness = s(a, 'harness');
+      const form = s(a, 'ran_form');
+      const hash = s(a, 'ran_hash');
+      const compiler = s(a, 'ran_compiler');
+      if ((form === undefined) !== (hash === undefined)) throw new RunToolError('Give ran_form and ran_hash together, or neither.');
+      const kind: 'build' | 'installed' | undefined = form === 'build' ? 'build' : form === 'installed' ? 'installed' : undefined;
+      if (form !== undefined && kind === undefined) throw new RunToolError("ran_form is 'build' or 'installed'.");
+      const ran = kind === undefined || hash === undefined ? undefined : { form: kind, hash, ...(compiler === undefined ? {} : { compiler }) };
+      const context = typeof a.context === 'object' && a.context !== null ? Object.fromEntries(Object.entries(a.context).map(([k, v]) => [k, String(v)])) : undefined;
       const note = s(a, 'note');
       const link = s(a, 'link');
+      const key = s(a, 'key');
+      if (key === undefined) throw new RunToolError('Give key: the same key on a retry records the result once.');
       const project = String(a.project);
       const version = Number(a.version);
-      const r = await (await c.door()).resultRecord(s(a, 'key') ?? randomUUID(), {
+      const r = await (await c.door()).resultRecord(key, {
         project,
         version,
         task: String(a.task),
         trials: Number(a.trials),
         successes: Number(a.successes),
-        ...(harness === undefined ? {} : { harness }),
+        ...(ran === undefined ? {} : { ran }),
+        ...(context === undefined ? {} : { context }),
         ...(cost === undefined ? {} : { cost }),
         ...(note === undefined ? {} : { note }),
         ...(link === undefined ? {} : { link }),
@@ -451,13 +465,33 @@ export const RUN_TOOLS: RunToolDef[] = [
     },
   },
   {
+    name: 'withdraw_result',
+    title: 'Withdraw a result',
+    description: 'Withdraw a result recorded by mistake (its id from record_result or get_results), with a reason. It stays listed, marked withdrawn, and no summary counts it. It cannot be put back: record it again instead.',
+    input: {
+      project: z.string().min(1).describe("The app's project id."),
+      result: z.number().int().min(1).describe("The result's id."),
+      reason: z.string().min(1).max(2000).describe('Why, in a sentence.'),
+    },
+    readOnly: false,
+    idempotent: true,
+    run: async (c, _ctx, a) => {
+      const project = String(a.project);
+      const result = Number(a.result);
+      const r = await (await c.door()).resultWithdraw(randomUUID(), { project, result, reason: String(a.reason) });
+      if (!r.ok) throw new RunToolError(r.error.message);
+      return { withdrawn: r.value };
+    },
+  },
+  {
     name: 'get_results',
     title: "A version's results",
     description:
-      "What a published version's harness achieved: per task, the results recorded, trials, successes, the success rate and its 95% interval (low, high), and costs over the trials that reported them; then the same over all tasks, and the newest results themselves. To compare two versions, call it for each: rates whose intervals overlap may not differ.",
+      "What a published version's harness achieved: per task, the results recorded, trials, successes, the success rate and its 95% interval (low, high), costs over the trials that reported them, and how many ran an installed harness; then the same over all tasks, and the newest results themselves. Withdrawn results are listed but not counted. by splits each task by a context key (e.g. model). To compare two versions, call it for each: rates whose intervals overlap may not differ.",
     input: {
       project: z.string().min(1).describe("The app's project id."),
       version: z.number().int().min(1).describe('The published version.'),
+      by: z.string().optional().describe('A context key to split each task by, e.g. "model".'),
       newest: z.number().int().min(0).max(100).optional().describe('How many of the newest results to list too. Default 10.'),
     },
     readOnly: true,
@@ -466,7 +500,7 @@ export const RUN_TOOLS: RunToolDef[] = [
       const door = await c.door();
       const project = String(a.project);
       const version = Number(a.version);
-      const summary = await door.resultSummary(project, version);
+      const summary = await door.resultSummary(project, version, s(a, 'by'));
       if (!summary.ok) throw new RunToolError(summary.error.message);
       const newest = typeof a.newest === 'number' ? a.newest : 10;
       if (newest === 0) return { ...summary.value };

@@ -34,8 +34,9 @@ Claude Code / Claude Desktop ──stdio──▶ flowbench-mcp ──HTTP (loca
 | `restart_run` | Starts the run over from scratch as a new run, linked to the old one. | write |
 | `continue_run` | Continues a run that is not running (stopped or ended) on a newer version of its workflow (its project's newest saved version): a linked run from its last commit that carries the finished steps that still hold (ADR-0059). `dryRun` lists each step as keep, again, new or gone; `rerun` runs kept steps again, and what follows; `settings` as for `start_run`. See docs/runs-update.md. | write |
 | `abandon_run` | Ends the run for good, with a reason. | destructive |
-| `record_result` | Records what a published version's harness achieved on one task: `trials`, `successes`, and optionally `tokens`, `usd`, a `note` and a `link`. Any run counts, on the engine or elsewhere. Kept under the version's harness pin (ADR-0064); `harness` is checked against it; the same `key` on a retry records once. | write |
-| `get_results` | A version's results per task and over all tasks: trials, successes, rate and its 95% interval, costs, and the `newest` results. | read-only |
+| `record_result` | Records what a published version's harness achieved on one task: `trials`, `successes`, and optionally `tokens`, `usd`, a `note` and a `link`. Any run counts, on the engine or elsewhere. Kept under the version's harness pin (ADR-0064). Say what ran with `ran_form` and `ran_hash`: a `build` hash must be the pin; an `installed` hash (from the repository's harness lock file) is kept as said. `context` holds what the pin leaves out (runner, model, commit). `key` is required: the same key on a retry records once. | write |
+| `withdraw_result` | Withdraws a result recorded by mistake, with a `reason`. It stays listed, marked, and no summary counts it. | write |
+| `get_results` | A version's results per task (split by a `context` key with `by`) and over all tasks: trials, successes, rate and its 95% interval, costs, how many ran an installed harness, and the `newest` results. | read-only |
 
 A run can be named by its rid, its fb.sh run id or `#n`. Every answer is short JSON with a `next` hint.
 

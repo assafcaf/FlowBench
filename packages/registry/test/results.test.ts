@@ -41,8 +41,10 @@ describe('results on a version (ADR-0064)', () => {
     const r = rig();
     await versions(r);
     const pin = await pinOf(r, 1);
-    const kept = await r.must('result.record', { project: 'm', version: 1, harness: pin, task: 'open the drawer', trials: 10, successes: 7, cost: { tokens: 12_000, usd: 0.5 }, note: 'seed 1', link: 'https://example.com/runs/1' }, { person: 'ana' });
-    expect(kept).toMatchObject({ id: 1, project: 'm', version: 1, harness: pin, task: 'open the drawer', trials: 10, successes: 7, cost: { tokens: 12_000, usd: 0.5 }, note: 'seed 1', link: 'https://example.com/runs/1', by: 'ana' });
+    const ran = { form: 'build', hash: pin, compiler: '@flowbench/core 0.1.0' };
+    const context = { runner: 'claude-code 2.1', model: 'claude-opus-5-5' };
+    const kept = await r.must('result.record', { project: 'm', version: 1, ran, context, task: 'fix the login bug', trials: 10, successes: 7, cost: { tokens: 12_000, usd: 0.5 }, note: 'seed 1', link: 'https://example.com/runs/1' }, { person: 'ana' });
+    expect(kept).toMatchObject({ id: 1, project: 'm', version: 1, harness: pin, ran, context, task: 'fix the login bug', trials: 10, successes: 7, cost: { tokens: 12_000, usd: 0.5 }, note: 'seed 1', link: 'https://example.com/runs/1', by: 'ana' });
     const list = await r.must('result.list', { project: 'm', version: 1 });
     expect(list.items).toEqual([kept]);
     expect(list.next).toBeUndefined();
@@ -56,8 +58,8 @@ describe('results on a version (ADR-0064)', () => {
     await r.must('result.record', { project: 'm', version: 1, task: 'a task', trials: 4, successes: 4, cost: { usd: 2 } });
     const s = await r.must('result.summary', { project: 'm', version: 1 });
     expect(s.tasks.map((t) => t.task)).toEqual(['a task', 'b task']);
-    expect(s.tasks[1]).toEqual({ task: 'b task', records: 2, trials: 20, successes: 10, ...successInterval(10, 20), tokens: { total: 1000, trials: 10 } });
-    expect(s.tasks[0]).toEqual({ task: 'a task', records: 1, trials: 4, successes: 4, ...successInterval(4, 4), usd: { total: 2, trials: 4 } });
+    expect(s.tasks[1]).toEqual({ task: 'b task', installed: 0, records: 2, trials: 20, successes: 10, ...successInterval(10, 20), tokens: { total: 1000, trials: 10 } });
+    expect(s.tasks[0]).toEqual({ task: 'a task', installed: 0, records: 1, trials: 4, successes: 4, ...successInterval(4, 4), usd: { total: 2, trials: 4 } });
     expect(s.all).toEqual({ records: 3, trials: 24, successes: 14, ...successInterval(14, 24), tokens: { total: 1000, trials: 10 }, usd: { total: 2, trials: 4 } });
     const empty = await r.must('result.summary', { project: 'm', version: 3 });
     expect(empty.tasks).toEqual([]);
@@ -91,12 +93,15 @@ describe('results on a version (ADR-0064)', () => {
     const r = rig();
     await versions(r);
     const other = await pinOf(r, 3);
-    const wrong = await r.send('result.record', { project: 'm', version: 1, harness: other, task: 't', trials: 1, successes: 1 });
+    const wrong = await r.send('result.record', { project: 'm', version: 1, ran: { form: 'build', hash: other }, task: 't', trials: 1, successes: 1 });
     expect(wrong.ok ? undefined : [wrong.error.code, wrong.error.details]).toEqual(['refused', { harness: await pinOf(r, 1) }]);
-    expect(wrong.ok ? '' : wrong.error.message).toContain('Record the result against the version whose harness ran it');
+    expect(wrong.ok ? '' : wrong.error.message).toContain('Record the result against the version whose build ran');
+    // an installed harness's hash is the installable form's, never the pin: it is kept as said
+    const installed = await r.must('result.record', { project: 'm', version: 1, ran: { form: 'installed', hash: other }, task: 't', trials: 1, successes: 1 });
+    expect(installed.ran).toEqual({ form: 'installed', hash: other });
     const broken = await r.send('result.record', { project: 'm', version: 4, task: 't', trials: 1, successes: 1 });
     expect(broken.ok ? undefined : broken.error.code).toBe('refused');
-    expect(broken.ok ? '' : broken.error.message).toContain('has no harness');
+    expect(broken.ok ? '' : broken.error.message).toContain('never compiled');
     const missing = await r.send('result.record', { project: 'm', version: 9, task: 't', trials: 1, successes: 1 });
     expect(missing.ok ? undefined : missing.error.code).toBe('not_found');
     const nobody = await r.send('result.record', { project: 'nope', version: 1, task: 't', trials: 1, successes: 1 });
@@ -117,6 +122,10 @@ describe('results on a version (ADR-0064)', () => {
       { ...base, trials: REGISTRY_LIMITS.trials + 1 },
       { ...base, cost: {} },
       { ...base, cost: { tokens: -1 } },
+      { ...base, cost: { tokens: REGISTRY_LIMITS.tokens + 1 } },
+      { ...base, ran: { form: 'docker', hash: `sha256:${'a'.repeat(64)}` } },
+      { ...base, context: { 'Bad Key': 'x' } },
+      { ...base, context: Object.fromEntries(Array.from({ length: REGISTRY_LIMITS.contextKeys + 1 }, (_, i) => [`k${String(i)}`, 'v'])) },
       { ...base, link: 'file:///etc/passwd' },
       { ...base, task: 'x'.repeat(REGISTRY_LIMITS.taskChars + 1) },
       { ...base, task: '   ' },
@@ -185,5 +194,91 @@ describe('results on a version (ADR-0064)', () => {
     const { idempotencyKey: _k, ...env } = envelope('result.record', { project: 'm', version: 1, task: 't', trials: 1, successes: 1 });
     const a = await r.registry.handle(env);
     expect(a.ok ? undefined : a.error.code).toBe('invalid');
+  });
+
+  it('splits a summary by a context key and counts results that ran an installed harness (REG92)', async () => {
+    const r = rig();
+    await versions(r);
+    const hash = `sha256:${'c'.repeat(64)}`;
+    await r.must('result.record', { project: 'm', version: 1, context: { model: 'big' }, task: 't', trials: 10, successes: 9 });
+    await r.must('result.record', { project: 'm', version: 1, context: { model: 'small' }, ran: { form: 'installed', hash }, task: 't', trials: 10, successes: 4 });
+    await r.must('result.record', { project: 'm', version: 1, task: 't', trials: 2, successes: 1 });
+    const whole = await r.must('result.summary', { project: 'm', version: 1 });
+    expect(whole.tasks).toEqual([{ task: 't', installed: 1, records: 3, trials: 22, successes: 14, ...successInterval(14, 22) }]);
+    const split = await r.must('result.summary', { project: 'm', version: 1, by: 'model' });
+    expect(split.by).toBe('model');
+    expect(split.tasks.map((t) => [t.group, t.trials, t.installed])).toEqual([
+      [undefined, 2, 0],
+      ['big', 10, 0],
+      ['small', 10, 1],
+    ]);
+    expect(split.all?.trials).toBe(22);
+    const bad = await r.send('result.summary', { project: 'm', version: 1, by: "x'); DROP TABLE results; --" });
+    expect(bad.ok ? undefined : bad.error.code).toBe('invalid');
+  });
+
+  it('withdraws a result: it stays listed, marked, and no summary counts it, and once withdrawn it stays as it was (REG93)', async () => {
+    const r = rig();
+    await versions(r);
+    const keep = await r.must('result.record', { project: 'm', version: 1, task: 't', trials: 10, successes: 9 });
+    const typo = await r.must('result.record', { project: 'm', version: 1, task: 't', trials: 100, successes: 0 });
+    const out = await r.must('result.withdraw', { project: 'm', result: typo.id, reason: 'typed 100 for 10' }, { person: 'ana' });
+    expect(out).toMatchObject({ id: typo.id, withdrawn: { by: 'ana', reason: 'typed 100 for 10' } });
+    const again = await r.must('result.withdraw', { project: 'm', result: typo.id, reason: 'another reason' });
+    expect(again.withdrawn).toEqual(out.withdrawn);
+    expect((await r.must('result.list', { project: 'm', version: 1 })).items.map((x) => [x.id, x.withdrawn?.reason])).toEqual([
+      [typo.id, 'typed 100 for 10'],
+      [keep.id, undefined],
+    ]);
+    expect((await r.must('result.summary', { project: 'm', version: 1 })).all).toMatchObject({ records: 1, trials: 10 });
+    const before = await r.must('project.get', { project: 'm' });
+    expect(await r.must('project.get', { project: 'm' })).toEqual(before);
+    for (const body of [
+      { project: 'm', result: 99, reason: 'x' },
+      { project: 'nope', result: typo.id, reason: 'x' },
+    ]) {
+      const a = await r.send('result.withdraw', body);
+      expect(a.ok ? undefined : a.error.code).toBe('not_found');
+    }
+    const key = await r.must('result.withdraw', { project: 'm', result: keep.id, reason: 'once' }, { key: 'w1' });
+    expect(await r.must('result.withdraw', { project: 'm', result: keep.id, reason: 'once' }, { key: 'w1' })).toEqual(key);
+    const blank = await r.send('result.withdraw', { project: 'm', result: keep.id, reason: '  ' });
+    expect(blank.ok ? undefined : blank.error.code).toBe('invalid');
+  });
+
+  it('keeps a version’s results when its kept plan becomes unreadable, and still takes new ones (REG94)', async () => {
+    const path = file();
+    const r = rig({ store: new SqliteRegistryStore(path) });
+    await versions(r);
+    await r.must('result.record', { project: 'm', version: 1, task: 't', trials: 4, successes: 2 });
+    const db = new Database(path);
+    db.prepare("UPDATE versions SET compiled = json_set(compiled, '$.plan.format', 'flowbench.runplan/v99') WHERE project = 'm' AND version = 1").run();
+    db.close();
+    await r.registry.judgePlans();
+    expect((await r.must('version.get', { project: 'm', version: 1 })).runnable).toBe(false);
+    expect((await r.must('result.summary', { project: 'm', version: 1 })).all?.trials).toBe(4);
+    await r.must('result.record', { project: 'm', version: 1, task: 't', trials: 1, successes: 1 });
+    expect((await r.must('result.list', { project: 'm', version: 1 })).items).toHaveLength(2);
+    r.store.close();
+  });
+
+  it('reads past an event type a newer Registry wrote, keeping its place in the stream (REG95)', async () => {
+    const path = file();
+    const r = rig({ store: new SqliteRegistryStore(path) });
+    await versions(r);
+    const head = (await r.must('events.read', { after: 0, limit: 100 })).last;
+    const db = new Database(path);
+    db.prepare('INSERT INTO events (seq, id, body) VALUES (?, ?, ?)').run(head + 1, 'future', JSON.stringify({ id: 'future', v: 1, at: '2026-12-02T09:00:00.000Z', stream: 'registry', seq: head + 1, type: 'SomethingNewer', body: { project: 'm', revision: 1 } }));
+    db.close();
+    const p = await r.must('project.get', { project: 'm' });
+    await r.must('project.rename', { project: 'm', expectedRevision: p.revision, name: 'M2' });
+    const page = await r.must('events.read', { after: head, limit: 1 });
+    expect(page.items).toEqual([]);
+    expect(page.last).toBe(head + 1);
+    const next = await r.must('events.read', { after: page.last, limit: 10 });
+    expect(next.items.map((e) => [e.seq, e.type])).toEqual([[head + 2, 'ProjectRenamed']]);
+    // the start-up fixes that read every event still work
+    await r.registry.restoreNames();
+    r.store.close();
   });
 });

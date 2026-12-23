@@ -8,6 +8,8 @@
  * engine's. The client only carries the request and proves the answer.
  */
 import type {
+  RecordResult,
+  WithdrawResult,
   PlanServer,
   ReadinessAsk} from '@flowbench/contracts';
 import {
@@ -285,12 +287,16 @@ export class GatewayClient {
     return this.reg('project.delete', RegistryAnswers['project.delete'], body, key);
   }
   /** ADR-0064: record a result against a version's harness; the same key again records it once. */
-  resultRecord(key: string, body: { project: string; version: number; harness?: string; task: string; trials: number; successes: number; cost?: { tokens?: number; usd?: number }; note?: string; link?: string }): Promise<Result<RegistryAnswer<'result.record'>>> {
+  resultRecord(key: string, body: z.input<typeof RecordResult>): Promise<Result<RegistryAnswer<'result.record'>>> {
     return this.reg('result.record', RegistryAnswers['result.record'], body, key);
   }
-  /** ADR-0064: a version's results rolled up per task, with each rate's 95% interval. */
-  resultSummary(project: string, version: number): Promise<Result<RegistryAnswer<'result.summary'>>> {
-    return this.reg('result.summary', RegistryAnswers['result.summary'], { project, version });
+  /** ADR-0064: withdraw a result recorded by mistake; no summary counts it again. */
+  resultWithdraw(key: string, body: z.input<typeof WithdrawResult>): Promise<Result<RegistryAnswer<'result.withdraw'>>> {
+    return this.reg('result.withdraw', RegistryAnswers['result.withdraw'], body, key);
+  }
+  /** ADR-0064: a version's results rolled up per task (split by context key `by`, when given), with each rate's 95% interval. */
+  resultSummary(project: string, version: number, by?: string): Promise<Result<RegistryAnswer<'result.summary'>>> {
+    return this.reg('result.summary', RegistryAnswers['result.summary'], { project, version, ...(by === undefined ? {} : { by }) });
   }
   /** ADR-0064: a version's results, newest first, a page at a time. */
   resultList(body: { project: string; version: number; before?: number; limit?: number }): Promise<Result<RegistryAnswer<'result.list'>>> {

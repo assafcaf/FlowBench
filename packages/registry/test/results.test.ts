@@ -234,9 +234,10 @@ describe('results on a version (ADR-0064)', () => {
       [keep.id, undefined],
     ]);
     expect((await r.must('result.summary', { project: 'm', version: 1 })).all).toMatchObject({ records: 1, trials: 10 });
-    // one ResultWithdrawn for the first withdrawal; the repeat writes none
+    // one ResultWithdrawn for the first withdrawal, at the project's revision; the repeat writes none
+    const p = await r.must('project.get', { project: 'm' });
     const withdrawn = (await r.must('events.read', { after: 0 })).items.filter((e) => e.type === 'ResultWithdrawn');
-    expect(withdrawn).toEqual([expect.objectContaining({ body: expect.objectContaining({ project: 'm', version: 1, result: typo.id }) })]);
+    expect(withdrawn).toEqual([expect.objectContaining({ body: { project: 'm', revision: p.revision, version: 1, harness: typo.harness, result: typo.id } })]);
     for (const body of [
       { project: 'm', result: 99, reason: 'x' },
       { project: 'nope', result: typo.id, reason: 'x' },
@@ -245,7 +246,9 @@ describe('results on a version (ADR-0064)', () => {
       expect(a.ok ? undefined : a.error.code).toBe('not_found');
     }
     const key = await r.must('result.withdraw', { project: 'm', result: keep.id, reason: 'once' }, { key: 'w1' });
+    const head = (await r.must('events.read', { after: 0 })).last;
     expect(await r.must('result.withdraw', { project: 'm', result: keep.id, reason: 'once' }, { key: 'w1' })).toEqual(key);
+    expect((await r.must('events.read', { after: head })).items).toEqual([]);
     const blank = await r.send('result.withdraw', { project: 'm', result: keep.id, reason: '  ' });
     expect(blank.ok ? undefined : blank.error.code).toBe('invalid');
   });

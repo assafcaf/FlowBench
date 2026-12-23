@@ -8,8 +8,8 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { successInterval } from '@flowbench/contracts';
-import type { ResultSummary } from '../../src/store/results';
-import { callOf, rateWords, ResultsCompare, ResultsView } from '../../src/versions/Results';
+import { loadResults, results, resultsChanged, retryResults, setResultsReader, watchResults, type ResultsEntry, type ResultSummary } from '../../src/store/results';
+import { callOf, rateWords, ResultsCompare, ResultsSection, ResultsView } from '../../src/versions/Results';
 
 const PIN = `sha256:${'1'.repeat(64)}`;
 const OTHER = `sha256:${'2'.repeat(64)}`;
@@ -55,7 +55,7 @@ describe('two versions compared by results', () => {
     expect(callOf(undefined, r(1, 1))).toBe('only-old');
   });
 
-  it('show each task side by side on one scale, with all tasks, and a task one version never ran', () => {
+  it('show each task side by side on one scale with its trials, all tasks shown but not compared, and a task one version never ran', () => {
     const now = summary(4, [task('a', 95, 100), task('b', 3, 4), task('new', 1, 1)], OTHER);
     const was = summary(3, [task('a', 50, 100), task('b', 2, 4), task('gone', 1, 2)]);
     const html = renderToStaticMarkup(<ResultsCompare n={4} s={now} was={3} w={was} />);
@@ -67,17 +67,89 @@ describe('two versions compared by results', () => {
     ])
       expect(html).toMatch(new RegExp(`data-call="${call}"><th scope="row">${t}</th>`));
     expect(html).toContain('Not run on v3');
+    expect(html).toContain('Not run on v4');
     expect(html).toContain('May not differ');
-    expect(html).toContain('<th scope="row">All tasks</th>');
+    expect(html).toContain('· 100 trials');
+    expect(html).toMatch(/data-call="none"><th scope="row">All tasks<\/th>/);
+    expect(html).toContain('Not compared');
     expect(html).not.toContain('data-same-harness');
   });
 
-  it('say when the two versions build one harness and so share their results', () => {
+  it('show shared results once when the two versions build one harness', () => {
     const s = summary(4, [task('a', 1, 2)]);
-    expect(renderToStaticMarkup(<ResultsCompare n={4} s={s} was={3} w={{ ...s, version: 3 }} />)).toContain('data-same-harness');
+    const html = renderToStaticMarkup(<ResultsCompare n={4} s={s} was={3} w={{ ...s, version: 3 }} />);
+    expect(html).toContain('data-same-harness');
+    expect(html).not.toContain('data-call');
+  });
+
+  it('say on which version results ran an installed harness', () => {
+    const html = renderToStaticMarkup(<ResultsCompare n={4} s={summary(4, [task('a', 1, 2)], OTHER)} was={3} w={summary(3, [task('a', 1, 2, { installed: 1 })])} />);
+    expect(html).toContain('On v3, 1 of 1 result ran a harness installed');
   });
 
   it('with none on either, say how to record them', () => {
-    expect(renderToStaticMarkup(<ResultsCompare n={4} s={summary(4, [])} was={3} w={summary(3, [])} />)).toContain('No results yet on v4 or v3');
+    expect(renderToStaticMarkup(<ResultsCompare n={4} s={summary(4, [], OTHER)} was={3} w={summary(3, [])} />)).toContain('No results yet on v4 or v3');
+  });
+});
+
+describe("a version page's Results section", () => {
+  const K = (n: number) => `p@${String(n)}`;
+  const show = (entries: Record<string, ResultsEntry>, props: { n: number; runs: boolean; was?: number; wasRuns?: boolean }): string =>
+    renderToStaticMarkup(<ResultsSection {...props} project="p" mine={entries[K(props.n)]} theirs={props.was === undefined ? undefined : entries[K(props.was)]} />);
+
+  it('says a version that never compiled has no results, and asks nothing for it', () => {
+    expect(show({}, { n: 3, runs: false })).toContain('v3 never compiled, so nothing ran it and it has no results.');
+  });
+
+  it('reads, then shows a failure with Try again', () => {
+    expect(show({}, { n: 3, runs: true })).toContain('data-results="reading"');
+    const html = show({ [K(3)]: { state: 'failed', message: 'The Registry is down.' } }, { n: 3, runs: true });
+    expect(html).toContain('Results of v3 could not be read: The Registry is down.');
+    expect(html).toContain('Try again');
+  });
+
+  it("shows this version's own results when the one compared never compiled or could not be read", () => {
+    const mine: ResultsEntry = { state: 'ok', summary: summary(4, [task('a', 1, 2)], OTHER) };
+    let html = show({ [K(4)]: mine }, { n: 4, runs: true, was: 3, wasRuns: false });
+    expect(html).toContain('v3 never compiled');
+    expect(html).toContain('<th scope="row">a</th>');
+    html = show({ [K(4)]: mine, [K(3)]: { state: 'failed', message: 'no' } }, { n: 4, runs: true, was: 3, wasRuns: true });
+    expect(html).toContain('Results of v3 could not be read: no');
+    expect(html).toContain('<th scope="row">a</th>');
+  });
+
+  it('compares the two when both are read', () => {
+    const html = show({ [K(4)]: { state: 'ok', summary: summary(4, [task('a', 95, 100)], OTHER) }, [K(3)]: { state: 'ok', summary: summary(3, [task('a', 50, 100)]) } }, { n: 4, runs: true, was: 3, wasRuns: true });
+    expect(html).toContain('data-call="better"');
+  });
+});
+
+describe('the results store', () => {
+  it('keeps the newest answer when an older ask answers last, says a failed read, and reads again on Try again', async () => {
+    const answers: Array<{ go: (s: ResultSummary) => void; fail: (e: Error) => void }> = [];
+    setResultsReader(() => new Promise((go, fail) => answers.push({ go, fail })));
+    results.setState({ entries: {}, epoch: {}, asked: {} });
+    const unwatch = watchResults('q', 1);
+    const first = loadResults('q', 1);
+    expect(results.getState().entries['q@1']).toEqual({ state: 'loading' });
+    resultsChanged('q');
+    await Promise.resolve(); // the change's one read
+    expect(answers).toHaveLength(2);
+    answers[1]?.go(summary(1, [task('new', 1, 1)]));
+    answers[0]?.go(summary(1, [task('old', 1, 1)]));
+    await first;
+    await expect.poll(() => results.getState().entries['q@1']).toMatchObject({ state: 'ok', summary: { tasks: [{ task: 'new' }] } });
+    resultsChanged('q');
+    resultsChanged('q');
+    await Promise.resolve();
+    expect(answers).toHaveLength(3); // two events in one turn: one read
+    answers[2]?.fail(new Error('down'));
+    await expect.poll(() => results.getState().entries['q@1']).toEqual({ state: 'failed', message: 'down' });
+    retryResults('q', 1);
+    expect(answers).toHaveLength(4);
+    unwatch();
+    resultsChanged('q');
+    await Promise.resolve();
+    expect(answers).toHaveLength(4); // no page shows it: not read
   });
 });

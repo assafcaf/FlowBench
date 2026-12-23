@@ -5,7 +5,8 @@
  * overlap; otherwise it says they may not differ. The numbers are the Registry's (`result.summary`).
  */
 import { useProjects } from '../store/projects';
-import { useResults, type ResultSummary, type ResultsEntry } from '../store/results';
+import { retryResults, useResults, type ResultSummary, type ResultsEntry } from '../store/results';
+import { Button } from '../ui/controls';
 import { Icon } from '../ui/Icon';
 import { versionWord } from '../ui/stateWords';
 
@@ -19,7 +20,7 @@ const plural = (n: number, w: string): string => `${n.toLocaleString('en')} ${w}
 export const rateWords = (r: Rate): string => `${pct(r.rate)}, 95% interval ${pct(r.low)}–${pct(r.high)}, over ${plural(r.trials, 'trial')}`;
 
 /** A rate on a 0–100% track: the interval as a band, the rate as a tick. */
-export function RateBar({ r }: { r: Rate }) {
+export function RateBar({ r, trials = false }: { r: Rate; trials?: boolean }) {
   return (
     <span className="fb-rate" role="img" aria-label={rateWords(r)} title={rateWords(r)}>
       <span className="x-track" data-label>
@@ -30,6 +31,7 @@ export function RateBar({ r }: { r: Rate }) {
       <span className="x-ci">
         {pct(r.low)}–{pct(r.high)}
       </span>
+      {trials ? <span className="x-ci">· {plural(r.trials, 'trial')}</span> : null}
     </span>
   );
 }
@@ -45,17 +47,21 @@ function perTrial(t: Pick<Totals, 'tokens' | 'usd'>): string {
 const installedOf = (s: ResultSummary): number => s.tasks.reduce((n, t) => n + t.installed, 0);
 
 /** What an installed harness's results mean (its hash is kept as said, not checked against the build). */
-function InstalledNote({ s }: { s: ResultSummary }) {
+function InstalledNote({ s, on }: { s: ResultSummary; on?: number }) {
   const n = installedOf(s);
   if (!n) return null;
   return (
     <p className="x-lead" data-installed={n}>
-      {n.toLocaleString('en')} of {plural(s.all?.records ?? n, 'result')} ran a harness installed in a repository: FlowBench keeps what they say they ran and could not check it against this version's build.
+      {on === undefined ? '' : `On ${versionWord(on)}, `}
+      {n.toLocaleString('en')} of {plural(s.all?.records ?? n, 'result')} ran a harness installed in a repository: FlowBench keeps what they say they ran and could not check it against {on === undefined ? "this version's" : 'its'} build.
     </p>
   );
 }
 
-const EMPTY = 'No results yet. Record them from any run of this version, in FlowBench or elsewhere, with the record_result tool of FlowBench’s MCP server.';
+/** Results pool whatever context each names (runner, model…); the Registry can split them, this page does not yet. */
+const POOLED = 'Rates pool every runner and model the results name.';
+
+const EMPTY = 'No results yet. They come from runs of this version, in FlowBench or elsewhere, recorded through FlowBench’s MCP server or its Gateway.';
 
 /** One version's results: a row per task, then all tasks. */
 export function ResultsView({ s }: { s: ResultSummary }) {
@@ -96,6 +102,7 @@ export function ResultsView({ s }: { s: ResultSummary }) {
           </tfoot>
         ) : null}
       </table>
+      <p className="x-lead">{POOLED}</p>
       <InstalledNote s={s} />
     </>
   );
@@ -117,23 +124,31 @@ const CALL: Record<Call, { word: (was: number) => string; cls: string; icon: 'ch
   worse: { word: () => 'Worse', cls: 'is-removed', icon: 'error' },
   unclear: { word: () => 'May not differ', cls: 'is-same', icon: 'minus' },
   'only-new': { word: (was) => `Not run on ${versionWord(was)}`, cls: 'is-same', icon: 'idle' },
-  'only-old': { word: () => 'Not run on this version', cls: 'is-same', icon: 'idle' },
+  'only-old': { word: () => '', cls: 'is-same', icon: 'idle' },
 };
+const callWord = (c: Call, n: number, was: number): string => (c === 'only-old' ? `Not run on ${versionWord(n)}` : CALL[c].word(was));
 
-/** Version `n`'s results beside version `was`'s, task by task, on one scale. */
+/**
+ * Version `n`'s results beside version `was`'s, task by task, on one scale. The all-tasks row is
+ * shown but not called: it pools different tasks, weighted by their trials.
+ */
 export function ResultsCompare({ n, s, was, w }: { n: number; s: ResultSummary; was: number; w: ResultSummary }) {
-  const tasks = [...new Set([...s.tasks.map((t) => t.task), ...w.tasks.map((t) => t.task)])].sort();
-  if (!tasks.length) return <p className="x-lead">No results yet on {versionWord(n)} or {versionWord(was)}. Record them from any run, in FlowBench or elsewhere, with the record_result tool of FlowBench’s MCP server.</p>;
-  const now = new Map(s.tasks.map((t) => [t.task, t]));
-  const then = new Map(w.tasks.map((t) => [t.task, t]));
-  const rows = [...tasks.map((task) => ({ task, a: now.get(task), b: then.get(task), all: false })), ...(tasks.length > 1 ? [{ task: 'All tasks', a: s.all, b: w.all, all: true }] : [])];
-  return (
-    <>
-      {s.harness === w.harness ? (
+  if (s.harness === w.harness)
+    return (
+      <>
         <p className="x-lead" data-same-harness>
           {versionWord(n)} and {versionWord(was)} build the same harness, so they share their results.
         </p>
-      ) : null}
+        <ResultsView s={s} />
+      </>
+    );
+  const tasks = [...new Set([...s.tasks.map((t) => t.task), ...w.tasks.map((t) => t.task)])].sort();
+  if (!tasks.length) return <p className="x-lead">No results yet on {versionWord(n)} or {versionWord(was)}. They come from runs, in FlowBench or elsewhere, recorded through FlowBench’s MCP server or its Gateway.</p>;
+  const now = new Map(s.tasks.map((t) => [t.task, t]));
+  const then = new Map(w.tasks.map((t) => [t.task, t]));
+  const cell = (r: Rate | undefined) => (r ? <RateBar r={r} trials /> : <span className="x-none">—</span>);
+  return (
+    <>
       <table className="fb-results is-compare">
         <thead>
           <tr>
@@ -144,55 +159,101 @@ export function ResultsCompare({ n, s, was, w }: { n: number; s: ResultSummary; 
           </tr>
         </thead>
         <tbody>
-          {rows.map(({ task, a, b, all }) => {
-            const c = CALL[callOf(a, b)];
+          {tasks.map((task) => {
+            const call = callOf(now.get(task), then.get(task));
+            const c = CALL[call];
             return (
-              <tr key={all ? '' : task} className={all ? 'is-all' : undefined} data-call={callOf(a, b)}>
+              <tr key={task} data-call={call}>
                 <th scope="row">{task}</th>
-                <td>{b ? <RateBar r={b} /> : <span className="x-none">—</span>}</td>
-                <td>{a ? <RateBar r={a} /> : <span className="x-none">—</span>}</td>
+                <td>{cell(then.get(task))}</td>
+                <td>{cell(now.get(task))}</td>
                 <td>
                   <span className={`fb-mark ${c.cls}`}>
-                    <Icon name={c.icon} size={14} /> {c.word(was)}
+                    <Icon name={c.icon} size={14} /> {callWord(call, n, was)}
                   </span>
                 </td>
               </tr>
             );
           })}
         </tbody>
+        {tasks.length > 1 ? (
+          <tfoot>
+            <tr data-call="none">
+              <th scope="row">All tasks</th>
+              <td>{cell(w.all)}</td>
+              <td>{cell(s.all)}</td>
+              <td className="x-none">Not compared</td>
+            </tr>
+          </tfoot>
+        ) : null}
       </table>
-      <p className="x-lead">Better or worse only when the two 95% intervals do not overlap. Where they overlap, more trials can tell.</p>
-      <InstalledNote s={s} />
+      <p className="x-lead">A task is better or worse only when its two 95% intervals do not overlap; where they overlap, more trials can tell. All tasks is not compared: it pools different tasks, weighted by their trials. {POOLED}</p>
+      <InstalledNote s={w} on={was} />
+      <InstalledNote s={s} on={n} />
     </>
   );
 }
 
-function said(e: ResultsEntry | undefined): string | undefined {
-  if (e === undefined || e.state === 'loading') return 'Reading results…';
-  if (e.state === 'failed') return `Results could not be read: ${e.message}`;
-  return undefined;
+const NEVER = (n: number): string => `${versionWord(n)} never compiled, so nothing ran it and it has no results.`;
+
+/** What stands in for results not read (yet): reading, or a failure with Try again. */
+function Waiting({ e, project, n }: { e: ResultsEntry | undefined; project: string; n: number }) {
+  if (e?.state === 'failed')
+    return (
+      <div className="x-lead" role="status" data-results="failed">
+        <p>Results of {versionWord(n)} could not be read: {e.message}</p>
+        <Button size="md" onClick={() => retryResults(project, n)}>
+          Try again
+        </Button>
+      </div>
+    );
+  return (
+    <p className="x-lead" role="status" data-results="reading">
+      Reading results…
+    </p>
+  );
 }
 
-/** The Results section of a version's page: its own, or beside the version it is compared with. */
-export function VersionResults({ n, was }: { n: number; was?: number | undefined }) {
-  const project = useProjects((p) => p.current);
-  const mine = useResults(project, n);
-  const theirs = useResults(project, was);
-  const wait = said(mine) ?? (was === undefined ? undefined : said(theirs));
+/**
+ * The Results section of a version's page: its own, or beside the version it is compared with. A
+ * version that never compiled has no harness, so nothing is asked for it.
+ */
+export function VersionResults(p: Shown) {
+  const project = useProjects((x) => x.current);
+  const mine = useResults(project, p.runs ? p.n : undefined);
+  const theirs = useResults(project, p.was !== undefined && p.wasRuns === true ? p.was : undefined);
+  return <ResultsSection {...p} project={project} mine={mine} theirs={theirs} />;
+}
+
+interface Shown {
+  n: number;
+  runs: boolean;
+  was?: number | undefined;
+  wasRuns?: boolean;
+}
+
+/** The section as drawn from what has been read: `mine` is version `n`'s, `theirs` the compared one's. */
+export function ResultsSection({ n, runs, was, wasRuns, project, mine, theirs }: Shown & { project: string; mine: ResultsEntry | undefined; theirs: ResultsEntry | undefined }) {
+  const other = was !== undefined && wasRuns === true ? was : undefined;
+  let body;
+  if (!runs) body = <p className="x-lead">{NEVER(n)}</p>;
+  else if (mine?.state !== 'ok') body = <Waiting e={mine} project={project} n={n} />;
+  else if (other === undefined || theirs?.state === 'failed')
+    body = (
+      <>
+        {was !== undefined && wasRuns !== true ? <p className="x-lead">{NEVER(was)}</p> : null}
+        {theirs?.state === 'failed' && other !== undefined ? <Waiting e={theirs} project={project} n={other} /> : null}
+        <ResultsView s={mine.summary} />
+      </>
+    );
+  else if (theirs?.state !== 'ok') body = <Waiting e={theirs} project={project} n={other} />;
+  else body = <ResultsCompare n={n} s={mine.summary} was={other} w={theirs.summary} />;
   return (
     <section aria-labelledby="h-results" className="fb-vresults">
       <div className="x-sh">
         <h3 id="h-results">Results</h3>
       </div>
-      {wait !== undefined || mine?.state !== 'ok' ? (
-        <p className="x-lead" role="status">
-          {wait}
-        </p>
-      ) : was !== undefined && theirs?.state === 'ok' ? (
-        <ResultsCompare n={n} s={mine.summary} was={was} w={theirs.summary} />
-      ) : (
-        <ResultsView s={mine.summary} />
-      )}
+      {body}
     </section>
   );
 }

@@ -34,13 +34,46 @@ export function setResultsReader(r: Reader): void {
 
 const keyOf = (project: string, version: number): string => `${project}@${String(version)}`;
 
-/** A result under `project` was recorded or withdrawn: every summary of it read so far is read again. */
+/** How many shown places watch each summary: only those are read again when results change. */
+const watched = new Map<string, number>();
+const due = new Set<string>();
+
+/** A page shows version `version`'s results until the returned function is called. */
+export function watchResults(project: string, version: number): () => void {
+  const k = keyOf(project, version);
+  watched.set(k, (watched.get(k) ?? 0) + 1);
+  return () => {
+    const n = (watched.get(k) ?? 1) - 1;
+    if (n) watched.set(k, n);
+    else watched.delete(k);
+  };
+}
+
+/**
+ * A result under `project` was recorded or withdrawn: the summaries of it shown now are read again,
+ * once for every event heard in the same turn (a page of events is one read, not one per event).
+ */
 export function resultsChanged(project: string): void {
   results.setState((s) => ({ epoch: { ...s.epoch, [project]: (s.epoch[project] ?? 0) + 1 } }));
-  for (const k of Object.keys(results.getState().asked)) {
-    const at = k.lastIndexOf('@');
-    if (k.slice(0, at) === project) void loadResults(project, Number(k.slice(at + 1)));
-  }
+  if (due.has(project)) return;
+  due.add(project);
+  queueMicrotask(() => {
+    due.delete(project);
+    for (const k of watched.keys()) {
+      const at = k.lastIndexOf('@');
+      if (k.slice(0, at) === project) void loadResults(project, Number(k.slice(at + 1)));
+    }
+  });
+}
+
+/** Reads a summary that could not be read again, now (Try again). */
+export function retryResults(project: string, version: number): void {
+  const k = keyOf(project, version);
+  results.setState((s) => {
+    const { [k]: _gone, ...asked } = s.asked;
+    return { asked };
+  });
+  void loadResults(project, version);
 }
 
 /** Reads one version's summary unless it was already asked at this epoch. */
@@ -61,13 +94,14 @@ export async function loadResults(project: string, version: number): Promise<voi
   results.setState((x) => ({ entries: { ...x.entries, [k]: entry } }));
 }
 
-/** One version's results, read when first shown and again when they change. */
+/** One version's results, read when first shown and again when they change (undefined `version`: none). */
 export function useResults(project: string, version: number | undefined): ResultsEntry | undefined {
   const k = version === undefined ? '' : keyOf(project, version);
-  const epoch = useStore(results, (s) => s.epoch[project] ?? 0);
   const entry = useStore(results, (s) => s.entries[k]);
   useEffect(() => {
-    if (version !== undefined && project !== '') void loadResults(project, version);
-  }, [project, version, epoch]);
+    if (version === undefined || project === '') return undefined;
+    void loadResults(project, version);
+    return watchResults(project, version);
+  }, [project, version]);
   return version === undefined ? undefined : entry;
 }

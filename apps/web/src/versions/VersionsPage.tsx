@@ -25,6 +25,9 @@ import { Button } from '../ui/controls';
 import { versionWord } from '../ui/stateWords';
 import { republishVersion } from '../store/projects';
 
+/** Whether a version has a harness to run (it compiled once: a plan this FlowBench cannot read keeps its build). */
+const hasBuild = (v: SavedVersion): boolean => v.verdict.runnable || v.republish === 'plan-unreadable';
+
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const MARK_WORD: Record<Mark, string> = { added: 'Added', removed: 'Removed', changed: 'Changed', same: 'Same' };
 
@@ -273,7 +276,7 @@ export function VersionPage({ n, vs }: { n: number; vs?: number | undefined }) {
       <VerdictNote v={v} full />
       <BuildNote v={v} full />
       {installing ? <InstallHarness n={v.n} onClose={() => setInstalling(false)} /> : null}
-      <VersionResults n={v.n} was={base?.n} />
+      <VersionResults n={v.n} runs={hasBuild(v)} was={base?.n} wasRuns={base ? hasBuild(base) : false} />
       {diff ? <DiffView diff={diff} doc={v.doc} /> : <Snapshot doc={v.doc} />}
     </div>
   );

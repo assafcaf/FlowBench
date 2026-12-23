@@ -29,9 +29,9 @@ const RAW = {
 };
 const DOC = RAW as unknown as WorkflowDocument;
 type Raw = typeof RAW;
-const [first] = RAW.workflows;
-const main = (d: Raw): typeof first => d.workflows[0] ?? first;
-const stepOf = (d: Raw, i: number) => main(d).steps[i] as Record<string, unknown>;
+type Wf = { layout?: unknown; steps: Array<Record<string, unknown>>; connections: unknown[] };
+const main = (d: Raw): Wf => d.workflows[0] as unknown as Wf;
+const stepOf = (d: Raw, i: number): Record<string, unknown> => main(d).steps[i] ?? {};
 
 const edit = (f: (d: Raw & Record<string, unknown>) => void): WorkflowDocument => {
   const d = structuredClone(RAW);

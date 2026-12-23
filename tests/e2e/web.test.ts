@@ -298,8 +298,8 @@ describe.skipIf(!pw)('protected parts (ADR-0066)', () => {
       const pick = p.locator('select[aria-label="Protect a part"]');
       await pick.waitFor();
       const options = await pick.locator('option').allTextContents();
-      const agent = options.find((o) => o.startsWith('Agent '))!;
-      const param = options.find((o) => o.startsWith('Parameter '));
+      const agent = options.find((o: string) => o.startsWith('Agent '))!;
+      const param = options.find((o: string) => o.startsWith('Parameter '));
       await pick.selectOption({ label: agent });
       await p.locator(`.x-parts li:has-text("${agent}")`).waitFor();
       if (param !== undefined) await pick.selectOption({ label: param });

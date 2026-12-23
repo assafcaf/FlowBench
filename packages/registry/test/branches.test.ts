@@ -99,14 +99,13 @@ describe('version branches (ADR-0065)', () => {
   it('refuses a new branch past the bound, naming the way on (REG99)', async () => {
     const r = rig();
     await three(r);
-    const store = r.store as SqliteRegistryStore;
     // fill the bound straight in the store: 200 versions each on its own branch would be slow to publish
-    const db = (store as unknown as { db: Database.Database }).db;
+    const db = (r.store as unknown as { db: Database.Database }).db;
     const extra = REGISTRY_LIMITS.branches - 1;
     const row = db.prepare("SELECT * FROM versions WHERE project = 'm' AND version = 3").get() as Record<string, unknown>;
     const insert = db.prepare('INSERT INTO versions (project, version, hash, note, published_at, by_whom, compiler, runnable, compiled, doc, parent, branch) VALUES (@project, @version, @hash, @note, @published_at, @by_whom, @compiler, @runnable, @compiled, @doc, @parent, @branch)');
     for (let i = 0; i < extra; i++) insert.run({ ...row, version: 4 + i, parent: 3, branch: `b${String(i)}` });
-    db.prepare("UPDATE projects SET latest = ?, latest_hash = ? WHERE project = 'm'").run(3 + extra, row.hash);
+    db.prepare("UPDATE projects SET latest = ?, latest_hash = ? WHERE project = 'm'").run(3 + extra, row['hash']);
     const full = await reset(r, 3, 'one-more');
     expect(full.ok ? undefined : [full.error.code, full.error.message]).toEqual(['refused', `m holds ${String(REGISTRY_LIMITS.branches)} branches, the most a project may hold, and branches are never deleted. Continue one of them, or make a new project from this draft.`]);
     // an existing branch still takes its head

@@ -147,3 +147,12 @@ describe("where a copy came from, as a draft change", () => {
     expect(draftChanges(b, c).map((x) => x.label)).toEqual(["Added fresh"]);
   });
 });
+
+describe("the note of a version that changed nothing but its harness version (ADR-0065)", () => {
+  it("says so, naming the harness version, instead of calling it a layout change", () => {
+    const a = exampleDoc();
+    const b = { ...a, harness: { ...a.harness, version: "9.9.9" } };
+    expect(changeSummary(a, b)).toBe("No change but the harness version (9.9.9)");
+    expect(changeSummary(a, a)).toBe("Layout only");
+  });
+});

@@ -284,6 +284,55 @@ describe.skipIf(!pw)('a saved version that cannot run', () => {
   });
 });
 
+describe.skipIf(!pw)('version branches (ADR-0065)', () => {
+  it('starts a branch from an earlier version on the Versions page; its version says where it came from', async () => {
+    const browser = await pw!.chromium.launch();
+    const errors: string[] = [];
+    try {
+      const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 }, colorScheme: 'light', deviceScaleFactor: 1 });
+      await registryDoor(ctx);
+      const example = readFileSync(FIXTURE, 'utf8');
+      await ctx.addInitScript((v: string) => {
+        localStorage.clear();
+        const d = JSON.parse(v) as { harness: { description?: string } };
+        const two = { ...d, harness: { ...d.harness, description: 'two' } };
+        localStorage.setItem('flowbench.projects.v1', JSON.stringify({ current: 'q1', items: [{ id: 'q1', name: 'Kept', updatedAt: 5 }] }));
+        localStorage.setItem('flowbench.doc.v1', JSON.stringify(two));
+        localStorage.setItem('flowbench.history.q1.v1', JSON.stringify([
+          { id: 'b', n: 2, at: 2000, note: 'two', doc: two },
+          { id: 'a', n: 1, at: 1000, note: 'one', doc: d },
+        ]));
+      }, example);
+      const p = await ctx.newPage();
+      p.on('pageerror', (e: Error) => errors.push(String(e)));
+      await p.goto(base + '#/versions');
+      await p.waitForSelector('.fb-vlist');
+      const v1 = p.locator('.fb-vlist > li').nth(1);
+      await v1.locator('button:has-text("Branch from here")').click();
+      await v1.locator('input[aria-label="New branch from v1"]').fill('explore');
+      await v1.locator('button:has-text("Start branch")').click();
+      await p.locator('text=v1 is open as a draft on the new branch explore').waitFor();
+      // Save version lives with the workflow
+      await p.click('nav >> text=Spec to tested change');
+      await p.waitForSelector('.fb-head button:has-text("Save version")');
+      await p.click('.fb-head button:has-text("Save version")');
+      await p.goto(base + '#/versions');
+      const top = p.locator('.fb-vlist > li').first();
+      await top.locator('.x-vn:has-text("v3")').waitFor();
+      expect([await top.locator('.x-branch').textContent(), await top.locator('.x-from').textContent()]).toEqual(['explore', 'from v1']);
+      await p.screenshot({ path: join(SHOTS, 'versions-branches.png') });
+      await p.goto(base + '#/versions/3');
+      await p.waitForSelector('.fb-ver');
+      expect(await p.locator('.fb-ver .fb-phead').textContent()).toMatch(/on explore.*compared with v1, where it came from/u);
+      await noRuleCodes(p);
+      await ctx.close();
+    } finally {
+      await browser.close();
+    }
+    expect(errors).toEqual([]);
+  });
+});
+
 describe.skipIf(!pw)('sidebar workflow tree', () => {
   it('open on the canvas, folded on Collapse: one Workflows button whose flyout names every workflow once; the breadcrumb is the full path', async () => {
     const browser = await pw!.chromium.launch();

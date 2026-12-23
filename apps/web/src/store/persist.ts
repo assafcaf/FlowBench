@@ -84,6 +84,8 @@ export function changeSummary(a: WorkflowFile, b: WorkflowFile): string {
   // Save version bumps the harness version itself: that alone is not a settings change.
   const settings = (d: WorkflowFile) => JSON.stringify([{ ...d.harness, version: '' }, d.params]);
   if (settings(a) !== settings(b)) parts.push('project settings');
+  // ADR-0065: an earlier version opened as a draft and saved as it was differs only in its harness version
+  if (!parts.length && a.harness.version !== b.harness.version) return `No change but the harness version (${b.harness.version})`;
   return parts.length ? parts.join(' · ') : 'Layout only';
 }
 

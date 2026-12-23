@@ -17,7 +17,7 @@
 import { existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import Database from 'better-sqlite3';
-import { KeptBuild, Problem, REGISTRY_LIMITS, Rebuilt, RegistryEvent, Republish, RunPlanSchema, WorkflowDocument, isSkipped, readEvent, republishReason, runPlanReadable, type Probe } from '@flowbench/contracts';
+import { KeptBuild, Problem, ProtectedPart, REGISTRY_LIMITS, Rebuilt, RegistryEvent, Republish, RunPlanSchema, WorkflowDocument, isSkipped, readEvent, republishReason, runPlanReadable, type Probe } from '@flowbench/contracts';
 import { z } from 'zod';
 import {
   nameKey,
@@ -69,6 +69,7 @@ const ProjectSql = z.strictObject({
   latest_hash: z.string(),
   based_on: z.number().int().min(1),
   branch: z.string(),
+  protected_parts: z.string().nullable(),
   draft_hash: z.string(),
   saved_at: z.string(),
   created_at: z.string(),
@@ -159,12 +160,30 @@ const projectOf = (r: z.infer<typeof ProjectSql>): ProjectRow => ({
   latestHash: r.latest_hash,
   basedOn: r.based_on,
   branch: r.branch,
+  ...(r.protected_parts === null ? {} : { protected: keptParts(r.protected_parts, r.project) }),
   draftHash: r.draft_hash,
   savedAt: r.saved_at,
   createdAt: r.created_at,
   updatedAt: r.updated_at,
   deletedAt: r.deleted_at,
 });
+
+/**
+ * The protected parts as kept. Read tolerantly: a part of a kind a newer Registry wrote (and was
+ * rolled back from) is left out, so the project and the catalog still read; the text must be a list.
+ */
+function keptParts(text: string, project: string): ProtectedPart[] {
+  return json(z.array(z.unknown()), text, `the protected parts of ${project}`).flatMap((p) => {
+    const part = ProtectedPart.safeParse(p);
+    return part.success ? [part.data] : [];
+  });
+}
+
+/** A project row as the statements name its columns: the protected parts as JSON text, or null for none. */
+const projectParams = (p: ProjectRow): Record<string, unknown> => {
+  const { protected: parts, ...rest } = p;
+  return { ...rest, protectedParts: parts === undefined || parts.length === 0 ? null : JSON.stringify(parts) };
+};
 
 const headOf = (r: z.infer<typeof HeadSql>): VersionHead => ({
   project: r.project,
@@ -234,7 +253,7 @@ const TotalsSql = z.strictObject({
   usd_trials: z.number().int().min(0).nullable(),
 });
 const costOf = (total: number | null, trials: number | null): { total: number; trials: number } | undefined => (total === null || trials === null || trials === 0 ? undefined : { total, trials });
-const PROJECT_COLUMNS = 'project, name, revision, latest, latest_hash, based_on, branch, draft_hash, saved_at, created_at, updated_at, deleted_at';
+const PROJECT_COLUMNS = 'project, name, revision, latest, latest_hash, based_on, branch, protected_parts, draft_hash, saved_at, created_at, updated_at, deleted_at';
 const HEAD_COLUMNS = 'project, version, hash, note, published_at, by_whom, compiler, runnable, parent, branch';
 
 export class SqliteRegistryStore implements RegistryStore {
@@ -272,6 +291,7 @@ export class SqliteRegistryStore implements RegistryStore {
           latest_hash TEXT    NOT NULL,
           based_on    INTEGER NOT NULL CHECK (based_on > 0 AND based_on <= latest),
           branch      TEXT    NOT NULL DEFAULT 'main',
+          protected_parts TEXT,
           draft_hash  TEXT    NOT NULL,
           draft_doc   TEXT    NOT NULL,
           saved_at    TEXT    NOT NULL,
@@ -353,10 +373,10 @@ export class SqliteRegistryStore implements RegistryStore {
     const anyLive = this.db.prepare('SELECT 1 AS one FROM projects WHERE deleted_at IS NULL LIMIT 1');
     const otherNames = this.db.prepare('SELECT name FROM projects WHERE deleted_at IS NULL AND project != ?');
     const insertProject = this.db.prepare(
-      `INSERT INTO projects (${PROJECT_COLUMNS}, draft_doc) VALUES (@project, @name, @revision, @latest, @latestHash, @basedOn, @branch, @draftHash, @savedAt, @createdAt, @updatedAt, @deletedAt, @draftDoc)`,
+      `INSERT INTO projects (${PROJECT_COLUMNS}, draft_doc) VALUES (@project, @name, @revision, @latest, @latestHash, @basedOn, @branch, @protectedParts, @draftHash, @savedAt, @createdAt, @updatedAt, @deletedAt, @draftDoc)`,
     );
     const updateProject = this.db.prepare(
-      `UPDATE projects SET name = @name, revision = @revision, latest = @latest, latest_hash = @latestHash, based_on = @basedOn, branch = @branch, draft_hash = @draftHash, saved_at = @savedAt, updated_at = @updatedAt, deleted_at = @deletedAt WHERE project = @project AND revision = @expected`,
+      `UPDATE projects SET name = @name, revision = @revision, latest = @latest, latest_hash = @latestHash, based_on = @basedOn, branch = @branch, protected_parts = @protectedParts, draft_hash = @draftHash, saved_at = @savedAt, updated_at = @updatedAt, deleted_at = @deletedAt WHERE project = @project AND revision = @expected`,
     );
     const updateDraft = this.db.prepare('UPDATE projects SET draft_doc = ? WHERE project = ?');
     const insertVersion = this.db.prepare(
@@ -386,12 +406,12 @@ export class SqliteRegistryStore implements RegistryStore {
       if (change.expected === 'new' || change.expected === 'first') {
         if (now !== undefined) return { kind: 'taken' };
         if (change.draft === undefined) throw new RegistryStoreError(`A new project (${p.project}) must come with its draft.`);
-        insertProject.run({ ...p, draftDoc: change.draft.text });
+        insertProject.run({ ...projectParams(p), draftDoc: change.draft.text });
       } else {
         if (now === undefined) throw new RegistryStoreError(`Project ${p.project} is not in the database, so it cannot change from revision ${String(change.expected)}.`);
         const at = proven(RevisionSql, now, `the revision of ${p.project}`).revision;
         if (at !== change.expected) return { kind: 'stale', revision: at };
-        const changed = updateProject.run({ ...p, expected: change.expected }).changes;
+        const changed = updateProject.run({ ...projectParams(p), expected: change.expected }).changes;
         if (changed !== 1) throw new RegistryStoreError(`Project ${p.project} changed ${String(changed)} rows where one was expected.`);
         if (change.draft !== undefined) updateDraft.run(change.draft.text, p.project);
       }
@@ -487,17 +507,19 @@ export class SqliteRegistryStore implements RegistryStore {
   /**
    * ADR-0065: a file from before branches gains `versions.parent` (null: not recorded) and
    * `versions.branch`, `projects.branch` (`main`, the one line they were). Additive columns, so the
-   * schema number stays: a Registry from before reads the file as it did. Another process that added
+   * schema number stays: a Registry from before reads the file as it did. ADR-0066 adds
+   * `projects.protected_parts` (null: none) the same way. Another process that added
    * them first is seen inside the write lock.
    */
   private addBranchColumns(): void {
     const has = (table: string, column: string): boolean => (this.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).some((c) => c.name === column);
-    if (has('versions', 'parent') && has('projects', 'branch')) return;
+    if (has('versions', 'parent') && has('projects', 'branch') && has('projects', 'protected_parts')) return;
     this.db
       .transaction((): void => {
         if (!has('versions', 'parent')) this.db.exec('ALTER TABLE versions ADD COLUMN parent INTEGER CHECK (parent IS NULL OR (parent > 0 AND parent < version))');
         if (!has('versions', 'branch')) this.db.exec(`ALTER TABLE versions ADD COLUMN branch TEXT NOT NULL DEFAULT 'main'`);
         if (!has('projects', 'branch')) this.db.exec(`ALTER TABLE projects ADD COLUMN branch TEXT NOT NULL DEFAULT 'main'`);
+        if (!has('projects', 'protected_parts')) this.db.exec('ALTER TABLE projects ADD COLUMN protected_parts TEXT');
       })
       .immediate();
   }

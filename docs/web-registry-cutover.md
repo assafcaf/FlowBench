@@ -18,6 +18,7 @@ The web app no longer keeps projects, drafts or versions in the browser. The Reg
 | `flowbench.history.<id>.v1`: the newest 50 versions | `version.list` / `version.get`, every version kept |
 | Save version | `version.publish`, with the note `changeSummary` gives. If the harness name changed, `project.rename` follows. |
 | Discard draft | `draft.reset` to the version the draft started from, on its branch (ADR-0065) |
+| Protect a part from agents (Project settings) | `project.protect` with the whole list; its own change, not part of the draft (ADR-0066) |
 | Open an earlier version as a draft | `draft.reset` to that version first (so the version it makes names it as its parent, ADR-0065), then the app saves its document, with the harness version after the newest's, as the draft |
 | Branch from here (Versions page) | `draft.reset` to that version with a new `branch`, then as Open as draft |
 | New project, Import .json, Open the example | `project.create` (v1 is the document) |

@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { fail } from '@flowbench/contracts';
+import { REASONS, fail, refuse } from '@flowbench/contracts';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ASK_MODE, DRAFT_MOVED, ONLY_THE_DRAFT, READ_ONLY, draftTools, modeFromFile, runTool, type ToolLoopOptions } from '../src/index.js';
+import { ASK_MODE, DRAFT_MOVED, ONLY_THE_DRAFT, PROTECTED_NOTE, PROTECTED_REFUSED, READ_ONLY, draftTools, modeFromFile, runTool, type ToolLoopOptions } from '../src/index.js';
 import { DOC, FAKE_TOOLS, FakeDrafts } from './support.js';
 
 const loop = (drafts: FakeDrafts, extra: Partial<ToolLoopOptions> = {}): ToolLoopOptions => ({ tools: FAKE_TOOLS, drafts, project: 'demo', readOnly: false, newKey: () => 'k1', ...extra });
@@ -123,5 +123,23 @@ describe('the tool loop over the shared draft', () => {
     const d = new FakeDrafts();
     const winCwd = { ...FAKE_TOOLS, call: (ctx: Parameters<typeof FAKE_TOOLS.call>[0], name: string, args: Record<string, unknown>) => FAKE_TOOLS.call({ ...ctx, cwd: 'C:\\flowbench-draft' }, name, { ...args, file: 'workflow.json' }) };
     expect(await runTool(loop(d, { tools: winCwd }), 'describe', { file: 'workflow.json' })).toEqual({ ok: true, doc: DOC });
+  });
+
+  it('describe names the parts a person protected, and a save refused for touching one says which to keep (WT17)', async () => {
+    const d = new FakeDrafts();
+    const o = loop(d);
+    // nothing protected: describe answers as it always did
+    expect(await runTool(o, 'describe', { file: 'workflow.json' })).toEqual({ ok: true, doc: DOC });
+    d.protected = [{ kind: 'entity', collection: 'agents', name: 'judge' }, { kind: 'step', workflow: 'main', step: 'review' }];
+    expect(await runTool(o, 'describe', { file: 'workflow.json' })).toEqual({
+      ok: true,
+      doc: DOC,
+      protected: ['agents "judge"', 'step "review" in workflow "main" (with its connections)'],
+      protectedNote: PROTECTED_NOTE,
+    });
+    d.refuseSave = refuse(REASONS.protectedPart, 'refused', 'This save changes agents "judge".', { parts: [d.protected[0], { kind: 'later' }] });
+    expect(await runTool(o, 'rename', { file: 'workflow.json', name: 'x' })).toEqual({ ok: false, error: `${PROTECTED_REFUSED} agents "judge".`, code: 'refused' });
+    d.refuseSave = refuse(REASONS.protectedPart, 'refused', 'This save changes a part.');
+    expect(await runTool(o, 'rename', { file: 'workflow.json', name: 'x' })).toEqual({ ok: false, error: `${PROTECTED_REFUSED} the protected parts describe lists.`, code: 'refused' });
   });
 });

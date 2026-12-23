@@ -12,6 +12,7 @@ import { LEGACY } from '../../src/registry/legacy';
 import * as P from '../../src/store/projects';
 import { compareBase, draftToFix, openAsDraft, versions } from '../../src/store/versions';
 import { update } from '../../src/claude/draft';
+import { partsOf } from '../../src/project/ProtectedBlock';
 import { inProcess, memoryStorage } from './support';
 
 const r = inProcess();
@@ -450,6 +451,39 @@ describe('branches (ADR-0065)', () => {
     const d = await other.getDraft(id);
     expect(versions.getState().from).toEqual({ n: d.basedOn, branch: d.branch });
     expect(describe_(editor().getState().doc)).toBe('theirs');
+    editor().getState().discardDraft();
+    await P.flushRegistry();
+  });
+});
+
+describe('protected parts (ADR-0066)', () => {
+  it('a person protects parts from the project settings; an agent’s save that changes one is refused, and the person’s own edits still save', async () => {
+    const id = P.projects.getState().current;
+    await P.flushRegistry();
+    const doc = editor().getState().doc;
+    const groups = partsOf(doc);
+    // picked from the project's own Library, workflows, steps and parameters
+    expect(groups.map((g) => g.group)).toContain('Agents');
+    expect(groups.map((g) => g.group)).toContain('Workflows');
+    const agent = groups.find((g) => g.group === 'Agents')!.items[0]!;
+    const set = await P.protectParts([agent.part]);
+    expect(set).toEqual({ absent: [] });
+    expect(P.projects.getState().protected).toEqual([agent.part]);
+    const d = await other.getDraft(id);
+    expect(d.protected).toEqual([agent.part]);
+    // what the Gateway sends for an agent: the same save, which must keep the protected parts
+    const changed = fromDoc(d.doc);
+    changed.library.agents[0]!.description = 'looser';
+    await expect(other.ask('draft.save', { project: id, expectedRevision: d.revision, doc: changed as never, keep: 'protected' })).rejects.toMatchObject({ error: { reason: 'protected-part' } });
+    // the person's own edit of that agent saves: the list never limits a person
+    editor().getState().startDraft();
+    editor().getState().edit((x) => void (x.library.agents[0]!.description = 'tighter'));
+    await P.flushRegistry();
+    expect(fromDoc((await other.getDraft(id)).doc).library.agents[0]!.description).toBe('tighter');
+    // a reload reads the list with the draft
+    expect((await P.readProject(id)).protected).toEqual([agent.part]);
+    expect(await P.protectParts([])).toEqual({ absent: [] });
+    expect(P.projects.getState().protected).toEqual([]);
     editor().getState().discardDraft();
     await P.flushRegistry();
   });

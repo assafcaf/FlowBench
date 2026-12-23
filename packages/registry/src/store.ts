@@ -8,7 +8,7 @@
  * The contract is asynchronous so that a server store (Postgres) fits behind it unchanged; the
  * local store (SQLite through better-sqlite3, ADR-0010) answers at once.
  */
-import { RUN_PLAN_FORMAT, type KeptBuild, type Probe, type Problem, type Rebuilt, type RegistryEvent, type RunPlanContract, type WorkflowDocument } from '@flowbench/contracts';
+import { RUN_PLAN_FORMAT, type KeptBuild, type ProtectedPart, type Probe, type Problem, type Rebuilt, type RegistryEvent, type RunPlanContract, type WorkflowDocument } from '@flowbench/contracts';
 
 /** Why a version cannot run as it is kept (contracts `Republish`, as this Registry writes it: never the older `build-missing`). */
 export type Reason = 'does-not-compile' | 'plan-unreadable';
@@ -23,6 +23,8 @@ export interface ProjectRow {
   basedOn: number;
   /** ADR-0065: the branch the draft is on. */
   branch: string;
+  /** ADR-0066: the parts an agent's save may not change; absent: none. */
+  protected?: ProtectedPart[];
   draftHash: string;
   savedAt: string;
   createdAt: string;

@@ -21,7 +21,7 @@ export function instructions(readOnly: boolean): string {
   const file = `The project's shared draft is the file "${DRAFT_FILE}": pass file "${DRAFT_FILE}" to every tool.`;
   return readOnly
     ? `${file} This conversation can only read it: edit tools refuse. Tell the person what you would change.`
-    : `${file} Each edit is saved to the draft at once, where everyone on the project sees it. If a tool answers that the draft changed since you read it, run describe again before editing.`;
+    : `${file} Each edit is saved to the draft at once, where everyone on the project sees it. If a tool answers that the draft changed since you read it, run describe again before editing. Keep every part describe lists as protected as it is.`;
 }
 
 export function buildServer(o: ToolLoopOptions): McpServer {

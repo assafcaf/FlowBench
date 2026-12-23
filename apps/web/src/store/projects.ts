@@ -27,7 +27,7 @@ import { editor, type Draft, type EditorState } from './editor';
 import { changeSummary, exampleDoc, layoutOnly, type SavedVersion, type Verdict } from './persist';
 import { adoptDerived, newWorkflow } from '@flowbench/core';
 import { newLayout, slugify } from './ops';
-import { REGISTRY_TOPIC, RegistryEvent, isSkipped, projectNameKey, readEvent, republishReason } from '@flowbench/contracts';
+import { REGISTRY_TOPIC, RegistryEvent, isSkipped, projectNameKey, readEvent, republishReason, type ProtectedPart } from '@flowbench/contracts';
 import type { Subscribe } from '@flowbench/gateway-client';
 import { branchOf, setDraftStarter, versionOf, versions } from './versions';
 import type { Route } from './route';
@@ -51,9 +51,11 @@ interface ProjectsState {
   items: ProjectMeta[];
   /** Every project's newest version (catalog.list): its card, and what Run runs. */
   docs: Record<string, WorkflowFile>;
+  /** ADR-0066: the parts of the open project an agent's save may not change. */
+  protected: ProtectedPart[];
 }
 
-export const projects = createStore<ProjectsState>()(() => ({ current: '', items: [], docs: {} }));
+export const projects = createStore<ProjectsState>()(() => ({ current: '', items: [], docs: {}, protected: [] }));
 export const useProjects = <T,>(sel: (r: ProjectsState) => T): T => useStore(projects, sel);
 
 /** Names two or more live projects share (compared as the Registry compares them, G17), each with
@@ -103,6 +105,8 @@ export interface Loaded {
   /** ADR-0065: the version the Registry's draft started from, and its branch. */
   basedOn: number;
   branch: string;
+  /** ADR-0066: the parts an agent's save may not change. */
+  protected: ProtectedPart[];
 }
 
 /** One saved version's workflow, from the Registry (a run of another project draws from it). */
@@ -147,7 +151,7 @@ export async function readProject(id: string): Promise<Loaded> {
   const doc = fromDoc(d.doc);
   // ADR-0065: the draft is judged against the version it started from, which may not be the newest
   const from = versionOf(list, d.basedOn) ?? newest;
-  const base = { id, name: summary.name, revision: d.revision, versions: list, basedOn: from.n, branch: d.branch ?? branchOf(from) };
+  const base = { id, name: summary.name, revision: d.revision, versions: list, basedOn: from.n, branch: d.branch ?? branchOf(from), protected: d.protected ?? [] };
   if (d.hash === from.hash) return { ...base, doc: from.doc, draft: null };
   // A draft that only moved blocks is not a draft: it is shown, with no draft open.
   if (layoutOnly(from.doc, doc)) return { ...base, doc, draft: null };
@@ -209,6 +213,27 @@ export async function renameProject(name: string): Promise<NameRefusal | undefin
   }
 }
 
+/**
+ * ADR-0066: the open project's protected parts become `parts` (the whole list), a person's own
+ * change, not part of the draft. Answers the parts the draft does not hold, or why it was refused.
+ */
+export async function protectParts(parts: ProtectedPart[]): Promise<{ absent: ProtectedPart[] } | { refused: string }> {
+  const p = open;
+  if (!p) return { refused: 'No project is open.' };
+  try {
+    await flushRegistry();
+    const r = await client.protectProject(p.id, p.revision, parts);
+    p.revision = r.project.revision;
+    projects.setState({ protected: r.project.protected ?? [] });
+    return { absent: r.absent };
+  } catch (e) {
+    return { refused: `Not changed. ${said(e)}` };
+  }
+}
+
+/** The open project's protected parts. */
+export const useProtected = (): ProtectedPart[] => useProjects((r) => r.protected);
+
 /** `name`, or the first free "<name> <n>" when a project in the list has it (the Registry's own rule, G17). */
 function freeName(name: string): string {
   const key = projectNameKey;
@@ -252,7 +277,7 @@ function take(l: Loaded): void {
   serverDoc = l.doc;
   versions.getState().set(l.versions);
   versions.getState().setFrom({ n: l.basedOn, branch: l.branch });
-  projects.setState({ current: l.id });
+  projects.setState({ current: l.id, protected: l.protected });
   writeText(KEYS.openProject, l.id);
 }
 
@@ -564,6 +589,7 @@ function heard(id: string, revision: number): void {
       serverDoc = l.doc;
       versions.getState().set(l.versions);
       moveTo(p, l.basedOn, l.branch);
+      projects.setState({ protected: l.protected });
       shownElsewhere.add(l.revision);
       applying = true;
       try {

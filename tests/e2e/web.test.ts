@@ -284,6 +284,40 @@ describe.skipIf(!pw)('a saved version that cannot run', () => {
   });
 });
 
+describe.skipIf(!pw)('protected parts (ADR-0066)', () => {
+  it('protects a part from the project settings, picked from the project, and stops protecting it', async () => {
+    const browser = await pw!.chromium.launch();
+    const errors: string[] = [];
+    try {
+      const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 }, colorScheme: 'light', deviceScaleFactor: 1 });
+      await registryDoor(ctx);
+      await ctx.addInitScript(() => localStorage.clear());
+      const p = await ctx.newPage();
+      p.on('pageerror', (e: Error) => errors.push(String(e)));
+      await p.goto(base + '#/project');
+      const pick = p.locator('select[aria-label="Protect a part"]');
+      await pick.waitFor();
+      const options = await pick.locator('option').allTextContents();
+      const agent = options.find((o: string) => o.startsWith('Agent '))!;
+      const param = options.find((o: string) => o.startsWith('Parameter '));
+      await pick.selectOption({ label: agent });
+      await p.locator(`.x-parts li:has-text("${agent}")`).waitFor();
+      if (param !== undefined) await pick.selectOption({ label: param });
+      // a part already protected is not offered again
+      expect(await pick.locator('option').allTextContents()).not.toContain(agent);
+      await p.locator('.x-protect').scrollIntoViewIfNeeded();
+      await p.screenshot({ path: join(SHOTS, 'project-protected.png') });
+      await p.click(`button[aria-label="Stop protecting ${agent}"]`);
+      await p.locator(`.x-parts li:has-text("${agent}")`).waitFor({ state: 'detached' });
+      await noRuleCodes(p);
+      await ctx.close();
+    } finally {
+      await browser.close();
+    }
+    expect(errors).toEqual([]);
+  });
+});
+
 describe.skipIf(!pw)('version branches (ADR-0065)', () => {
   it('starts a branch from an earlier version on the Versions page; its version says where it came from', async () => {
     const browser = await pw!.chromium.launch();

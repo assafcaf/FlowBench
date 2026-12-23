@@ -10,6 +10,7 @@ import {
   CONTRACT_HEADER,
   GATEWAY_CONTRACT,
   IDEMPOTENCY_HEADER,
+  ProtectedPart,
   type RegistryCall,
   ServiceErrorSchema,
   readAnswer,
@@ -33,7 +34,7 @@ export const ANSWER_MAX_BYTES = 5 * 1024 * 1024;
 
 const Revision = z.number().int().min(1);
 /** `draft.get`: the Registry's `Draft`, of which the tools need the revision and the document. */
-export const DraftAnswer = z.looseObject({ revision: Revision, doc: z.record(z.string(), z.unknown()) });
+export const DraftAnswer = z.looseObject({ revision: Revision, doc: z.record(z.string(), z.unknown()), protected: z.array(z.unknown()).optional() });
 /** `draft.save`: the Registry's `ProjectSummary`, of which the tools need the new revision. */
 export const SaveAnswer = z.looseObject({ revision: Revision });
 
@@ -63,7 +64,13 @@ export function gatewayDrafts(o: GatewayDraftsOptions): Drafts {
       const r = await call(o, { type: 'draft.get', v: 1, body: { project } }, {});
       if (!r.ok) return r;
       const a = readAnswer(DraftAnswer, r.value);
-      return a.ok ? ok({ doc: a.value.doc, revision: a.value.revision }) : broken(o.url, 'a draft', a.error.message);
+      if (!a.ok) return broken(o.url, 'a draft', a.error.message);
+      // tolerant (ADR-0055): a part of a kind this server does not know is left out of describe; the Registry still keeps it
+      const parts = (a.value.protected ?? []).flatMap((p) => {
+        const part = ProtectedPart.safeParse(p);
+        return part.success ? [part.data] : [];
+      });
+      return ok({ doc: a.value.doc, revision: a.value.revision, ...(parts.length === 0 ? {} : { protected: parts }) });
     },
 
     async save(project: string, doc: Doc, expectedRevision: number, idempotencyKey: string): Promise<Result<{ revision: number }>> {

@@ -7,13 +7,15 @@
  * The tools never import the Registry: the HTTP adapter (`gateway.ts`) reaches it through the
  * Gateway as the person, and tests use an in-memory fake.
  */
-import type { Result } from '@flowbench/contracts';
+import type { ProtectedPart, Result } from '@flowbench/contracts';
 import type { Doc } from './toolset.js';
 
 /** The draft as it was read: the document (a JSON object) and the revision it is at. */
 export interface DraftRead {
   doc: Doc;
   revision: number;
+  /** ADR-0066: the parts a person protected, which an agent's save may not change (absent: none). */
+  protected?: readonly ProtectedPart[];
 }
 
 export interface Drafts {

@@ -11,6 +11,7 @@ import {
   isRegistryCommand,
   readAnswer,
   type ImportProject,
+  type ProtectedPart,
   type RegistryAnswer,
   type RegistryCommands,
   type RegistryQueries,
@@ -129,6 +130,8 @@ export function registryClient(transport: Transport = fetchTransport(), newKey: 
     starterProject: (name: string, doc: WorkflowFile, note: string) => ask('project.starter', { name, doc: asDoc(doc), note }),
     renameProject: (project: string, expectedRevision: number, name: string) => ask('project.rename', { project, expectedRevision, name }),
     deleteProject: (project: string, expectedRevision: number) => ask('project.delete', { project, expectedRevision }),
+    /** ADR-0066: the whole list of parts an agent's save may not change. */
+    protectProject: (project: string, expectedRevision: number, parts: ProtectedPart[]) => ask('project.protect', { project, expectedRevision, parts }),
     importProject: (body: ImportBody, key: string) => ask('project.import', body, key),
     getDraft: (project: string) => ask('draft.get', { project }),
     saveDraft: (project: string, expectedRevision: number, doc: WorkflowFile) => ask('draft.save', { project, expectedRevision, doc: asDoc(doc) }),

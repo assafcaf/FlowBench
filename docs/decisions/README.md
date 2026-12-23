@@ -73,6 +73,7 @@ Each file here records one decision: its context, what was decided, what follows
 | [0063-a-loops-re-entered-step-keeps-its-session-only-when-its-author-says-so.md](0063-a-loops-re-entered-step-keeps-its-session-only-when-its-author-says-so.md) | A loop's re-entered step keeps its session only when its author says so (`session: keep`); a session that cannot be continued halts with Retry, never starts fresh | Accepted |
 | [0064-a-version-keeps-the-results-people-record-against-its-harness.md](0064-a-version-keeps-the-results-people-record-against-its-harness.md) | A version keeps the results people record against its harness pin; recording one does not move the project's revision | Accepted |
 | [0065-a-version-names-the-version-it-came-from-and-its-branch.md](0065-a-version-names-the-version-it-came-from-and-its-branch.md) | A version names the version it came from and the branch it is on; branching is starting the draft from a version | Accepted |
+| [0066-a-person-protects-parts-of-a-project-from-agents.md](0066-a-person-protects-parts-of-a-project-from-agents.md) | A person protects parts of a project; an agent's save may not change them, checked by the Registry inside the write | Accepted |
 
 ## Decisions to write next
 

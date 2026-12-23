@@ -11,7 +11,9 @@ import {
   CreateProject,
   DeleteProject,
   ImportProject,
+  ProtectProject,
   PublishVersion,
+  REASONS,
   RecordResult,
   RepublishVersion,
   WithdrawResult,
@@ -33,7 +35,12 @@ import {
   isRegistryQuery,
   issuesText,
   ok,
+  distinctParts,
+  protectedAbsent,
+  protectedPartWords,
+  protectedTouched,
   readiness,
+  refuse,
   successInterval,
   welcome,
   type CatalogEntry,
@@ -121,6 +128,7 @@ const summaryOf = (p: ProjectRow): ProjectSummary => ({
   basedOn: p.basedOn,
   draftChanged: p.draftHash !== p.latestHash,
   branch: p.branch,
+  ...(p.protected === undefined || p.protected.length === 0 ? {} : { protected: p.protected }),
   createdAt: p.createdAt,
   updatedAt: p.updatedAt,
 });
@@ -198,6 +206,8 @@ export class Registry {
         return this.command(r, r.type, ResetDraft, (act, b) => this.reset(act, b));
       case 'project.rename':
         return this.command(r, r.type, RenameProject, (act, b) => this.rename(act, b));
+      case 'project.protect':
+        return this.command(r, r.type, ProtectProject, (act, b) => this.protect(act, b));
       case 'project.delete':
         return this.command(r, r.type, DeleteProject, (act, b) => this.remove(act, b));
       case 'result.record':
@@ -325,6 +335,10 @@ export class Registry {
     const doc = kept.c;
     // A save that changes nothing writes nothing (G14): autosave never adds an empty change.
     if (doc.hash === p.value.draftHash) return ok(summaryOf(p.value));
+    if (b.keep === 'protected') {
+      const keeps = await this.keepsProtected(p.value, kept.doc);
+      if (!keeps.ok) return keeps;
+    }
     const project: ProjectRow = { ...p.value, revision: p.value.revision + 1, draftHash: doc.hash, savedAt: act.at, updatedAt: act.at };
     return this.write(act, summaryOf(project), {
       expected: p.value.revision,
@@ -424,6 +438,43 @@ export class Registry {
     if (!p.ok) return p;
     const project: ProjectRow = { ...p.value, name: b.name, revision: p.value.revision + 1, updatedAt: act.at };
     return this.write(act, summaryOf(project), { expected: p.value.revision, project, uniqueName: true, versions: [], event: { ...this.eventBase(act), type: 'ProjectRenamed', body: { project: b.project, revision: project.revision, name: b.name } } });
+  }
+
+  /**
+   * ADR-0066: a save that must keep the project's protected parts, checked against the draft as it
+   * stands at the revision the save names. Both are compared in the current format (N7), so a draft
+   * kept in an older format does not read as changed.
+   */
+  private async keepsProtected(p: ProjectRow, next: WorkflowDocument): Promise<Result<undefined>> {
+    const parts = p.protected ?? [];
+    if (parts.length === 0) return ok(undefined);
+    const now = await this.draftInFormat(p.project);
+    // N7: `next` may be the base version as it is kept, in an older format
+    const changed = protectedTouched(parts, now, this.o.upgrade(next)?.doc ?? next);
+    if (changed.length === 0) return ok(undefined);
+    return refuse(
+      REASONS.protectedPart,
+      'refused',
+      `This save changes ${changed.map(protectedPartWords).join(', ')}, which a person protected in ${p.project}, so nothing was saved. Keep ${changed.length === 1 ? 'it' : 'them'} as ${changed.length === 1 ? 'it is' : 'they are'} and save again: only a person can change a protected part.`,
+      { parts: changed },
+    );
+  }
+
+  /** The project's draft in the current format. */
+  private async draftInFormat(project: string): Promise<WorkflowDocument> {
+    const draft = await this.o.store.draft(project);
+    if (draft === undefined) throw new RegistryFault(`Project ${project} has no draft in the store.`);
+    return this.o.upgrade(draft)?.doc ?? draft;
+  }
+
+  /** ADR-0066: a person sets the whole list of parts an agent's save may not change. */
+  private async protect(act: Act, b: Body<typeof ProtectProject>): Promise<Result<unknown>> {
+    const p = await this.live(b.project, b.expectedRevision);
+    if (!p.ok) return p;
+    const parts = distinctParts(b.parts);
+    const project: ProjectRow = { ...p.value, protected: parts, revision: p.value.revision + 1, updatedAt: act.at };
+    const answer: RegistryAnswer<'project.protect'> = { project: summaryOf(project), absent: protectedAbsent(parts, await this.draftInFormat(b.project)) };
+    return this.write(act, answer, { expected: p.value.revision, project, versions: [], event: { ...this.eventBase(act), type: 'ProjectProtected', body: { project: b.project, revision: project.revision, parts } } });
   }
 
   private async remove(act: Act, b: Body<typeof DeleteProject>): Promise<Result<unknown>> {
@@ -704,7 +755,7 @@ export class Registry {
         if (!p.ok) return p;
         const doc = await s.draft(b.data.project);
         if (doc === undefined) return fail('not_found', `The draft of ${b.data.project} is not in the Registry.`);
-        const answer: RegistryAnswer<'draft.get'> = { project: p.value.project, revision: p.value.revision, basedOn: p.value.basedOn, hash: p.value.draftHash, doc, savedAt: p.value.savedAt, branch: p.value.branch };
+        const answer: RegistryAnswer<'draft.get'> = { project: p.value.project, revision: p.value.revision, basedOn: p.value.basedOn, hash: p.value.draftHash, doc, savedAt: p.value.savedAt, branch: p.value.branch, ...(p.value.protected === undefined || p.value.protected.length === 0 ? {} : { protected: p.value.protected }) };
         return ok(answer);
       }
       case 'version.list': {

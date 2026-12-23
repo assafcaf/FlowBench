@@ -186,6 +186,8 @@ export const REASONS = {
    * the project draft; a run talk's grant only that run's controls and reads.
    */
   grantScope: 'grant-scope',
+  /** registry/1 (ADR-0066): a save that must keep the project's protected parts changed one; `details.parts` names them. */
+  protectedPart: 'protected-part',
 } as const;
 export type Reason = (typeof REASONS)[keyof typeof REASONS];
 

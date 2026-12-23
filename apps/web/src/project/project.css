@@ -46,3 +46,10 @@
 @media (max-width: 640px) {
   .fb-proj .x-params.is-read li { grid-template-columns: minmax(0, 1fr); gap: 0; }
 }
+
+/* ADR-0066: the parts agents may not change */
+.fb-proj .x-parts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-1); }
+.fb-proj .x-parts li { display: flex; align-items: center; gap: var(--sp-2); min-height: var(--h-md); }
+.fb-proj .x-addpart { align-self: flex-start; max-width: 320px; }
+.fb-proj .x-protect { margin-top: var(--sp-6); padding-top: var(--sp-6); border-top: 1px solid var(--line); }
+.fb-proj .x-protect .x-h { max-width: 640px; }

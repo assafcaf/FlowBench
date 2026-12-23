@@ -4,7 +4,7 @@ The Registry keeps what people design: projects, the one shared draft of each, a
 
 - **Contract:** `packages/contracts/src/registry.ts`.
 - **Service:** `packages/registry` (`Registry.handle`, `SqliteRegistryStore`, `openRegistry`).
-- **Decision:** ADR-0013. **Failure modes:** `docs/failure-modes/registry.md`. **Assumptions:** G1–G19 in `docs/assumptions.md`.
+- **Decision:** ADR-0013. **Failure modes:** `docs/failure-modes/registry.md`. **Assumptions:** G1–G21 in `docs/assumptions.md`.
 
 ## 1. What it keeps, and what it does not
 
@@ -13,6 +13,7 @@ The Registry keeps what people design: projects, the one shared draft of each, a
 | Projects: an id, a name, a revision, when made and changed, and whether retired | Runs, their logs or their files (the engine) |
 | Each project's draft: one workflow document, shared by everyone | Repositories, their settings or secrets (Repos) |
 | Versions: frozen documents, numbered, each with its note, who published it, and what it compiled to | Anything in a browser (ADR-0008) |
+| Results recorded against a version's harness pin: a task, its trials and successes, optionally its cost, note and link (ADR-0064) | How a run that made a result went: that is the engine's, or the runner's outside FlowBench |
 | The events of every change, in one stream | Chats, inbox items, insights |
 
 The **catalog** is not kept: it is a read, `catalog.list`, of every live project at its newest version. Nobody writes it, so a fresh browser has nothing to push and can't overwrite it. This replaces `PUT /__flowbench/claude/catalog` and `.flowbench/catalog.json`.
@@ -32,6 +33,8 @@ Every request is an envelope (`RequestEnvelope`), proven first. Its `type` names
 | `project.delete` | Retires the project (G8). | `{project, revision}` |
 | `project.import` | Brings a project with its history, once, from the old app's browser storage. | `ProjectSummary` |
 | `project.starter` | The first project, made once by the Registry when it has none; every caller gets the same one (G18). | `{made, project: ProjectSummary}` |
+| `result.record` | Records a result against a version, kept under its harness pin (ADR-0064, G21), with what ran (`ran`: the version's `build`, whose hash must be the pin, or an `installed` harness, whose lock hash is kept as said) and the `context` the pin leaves out. A version that never compiled is refused. The project's revision does not move, and no event is written yet: `RegistryEvent` is now open, so a later minor can add `ResultRecorded` for open tabs. | `RecordedResult` |
+| `result.withdraw` | Withdraws a result recorded by mistake, with a reason: it stays listed, marked, and no summary counts it. Once withdrawn it stays as it was. | `RecordedResult` |
 
 | Query | Answers |
 |---|---|
@@ -41,6 +44,8 @@ Every request is an envelope (`RequestEnvelope`), proven first. Its `type` names
 | `version.plan` | A runnable version's run plan, proven again, with the hash and root it pins |
 | `version.build` | A runnable version's build (ADR-0058): the harness it was compiled to, kept under its pin, which a run dresses as it is |
 | `catalog.list` | Every live project at its newest version |
+| `result.list` | A version's results (all those under its harness pin), newest first, a page at a time (`before`) |
+| `result.summary` | A version's results per task (split by a `context` key when `by` names one), and over all tasks: records, trials, successes, the rate and its 95% Wilson interval (`successInterval`), each cost with the trials that reported it, and how many ran an installed harness. Withdrawn results are not counted |
 | `events.read` | The events after a seq, in order, and the `head`: the newest seq it holds (where a reader of what comes next starts, the live stream's `registry` topic) |
 
 Refusals use the one `ServiceError` shape. `invalid`: the request breaks the contract. `not_found`: no such project or version, or the project was deleted. `conflict`: the project moved on since the caller read it; read again, then decide (not retryable as sent). `refused`: an id is taken, the draft has nothing new to publish, a bound is reached, a key was reused, a version doesn't compile, or a version asked to be published again is not `plan-unreadable`. `unavailable`: the store or the compiler failed; nothing was changed. `incompatible`: another major, or another body version.
@@ -184,3 +189,19 @@ Each browser's storage is imported once with `project.import`, keyed by a hash o
 | REG74 | A compiler that does not answer stops the upgrade unrecorded, so the next start goes on from the versions not done yet. | `packages/registry/test/builds.test.ts` › a compiler that does not answer leaves the upgrade unrecorded, so the next start goes on (REG74) | — |
 | REG75 | A problem's message is a sentence for a person and its compile rule a field (`rule`), never in the text: a compiler's "F31: …" and problems kept before the field existed read as the sentence alone with the rule moved to `rule` (`sentenceOf`, at the port and when a version is read). | `packages/registry/test/problems.test.ts` › reads a rule-prefixed message from the compiler as the sentence with its rule, and keeps it so (REG75); `packages/registry/test/problems.test.ts` › reads a problem kept with its rule in the text as the sentence with its rule (REG75); `packages/registry/test/problems.test.ts` › moves only a leading rule id, and keeps a rule the problem already names | — |
 | REG57 | A request envelope is strict; its body is left for its type. | `packages/contracts/test/registry.test.ts` › a request envelope is strict, and its body is left for its type (REG57) | — |
+| REG80 | A result is kept under the version's harness pin, with who recorded it and when. | `packages/registry/test/results.test.ts` › keeps a result under the version’s harness pin and answers it with who recorded it and when (REG80) | — |
+| REG81 | `result.summary` adds results up per task and over all tasks, with the 95% Wilson interval, and each cost over the trials that reported it. | `packages/registry/test/results.test.ts` › rolls results up per task with the 95% Wilson interval, and costs over the trials that reported them (REG81) | — |
+| REG82 | Versions with one harness pin share their results; another pin's are apart. | `packages/registry/test/results.test.ts` › shares results between versions with one harness, and keeps another harness’s apart (REG82) | — |
+| REG83 | `result.list` gives results newest first, a page at a time. | `packages/registry/test/results.test.ts` › lists results newest first, a page at a time (REG83) | — |
+| REG84 | A result whose `build` hash is not the version's pin, for a version that never compiled, or for a version or project that is not there is refused, and nothing is written; an `installed` hash is kept as said. | `packages/registry/test/results.test.ts` › refuses a result for another harness, a version that cannot run, a version or project that is not there (REG84) | — |
+| REG85 | A result body that breaks the contract (counts, cost, link, task, `ran`, `context` keys and their number) is `invalid`. | `packages/registry/test/results.test.ts` › refuses a body that breaks the contract: more successes than trials, an empty cost, a link that is not http(s), a long task (REG85) | — |
+| REG86 | Recording a result moves neither the project's revision nor its events. | `packages/registry/test/results.test.ts` › does not move the project’s revision or its events, and a draft saved from it still lands (REG86) | — |
+| REG87 | A result is recorded once per idempotency key; the key for another result is refused. | `packages/registry/test/results.test.ts` › records once per idempotency key, and refuses the key for another result (REG87) | — |
+| REG88 | One pin holds at most `results` results and `resultTasks` tasks (G21); past either, the result is refused naming the bound. | `packages/registry/test/results.test.ts` › refuses a result past the bounds of one harness, and records nothing (REG88) | — |
+| REG89 | `result.record` is a command: it needs an idempotency key. | `packages/registry/test/results.test.ts` › is a command: without an idempotency key it is refused (REG89) | — |
+| REG90 | `successInterval` is the 95% Wilson interval, inside [0, 1], exact at none or all. | `packages/contracts/test/registry.test.ts` › gives the 95% Wilson interval of a success rate, inside 0 and 1 and exact at none or all (REG90) | — |
+| REG91 | `result.record` is a command, its body is proven, and `RegistryEvent` is open: a reader skips a type it does not know. | `packages/contracts/test/registry.test.ts` › records a result as a command whose body is proven, and keeps the event union open (REG91) | — |
+| REG92 | `result.summary` with `by` splits each task by that `context` key, and every task counts the results that ran an installed harness. A `by` that is not a key is `invalid`. | `packages/registry/test/results.test.ts` › splits a summary by a context key and counts results that ran an installed harness (REG92) | — |
+| REG93 | `result.withdraw` marks a result with who, when and why: it stays listed and no summary counts it; withdrawing it again changes nothing; a result or project that is not there is `not_found`. | `packages/registry/test/results.test.ts` › withdraws a result: it stays listed, marked, and no summary counts it, and once withdrawn it stays as it was (REG93) | — |
+| REG94 | A version keeps its results, and takes new ones, when its kept plan becomes unreadable: results follow the build's pin, not the plan. | `packages/registry/test/results.test.ts` › keeps a version’s results when its kept plan becomes unreadable, and still takes new ones (REG94) | — |
+| REG95 | `events.read` reads past an event type a newer Registry wrote, keeping its place (`last`) in the stream (ADR-0055). | `packages/registry/test/results.test.ts` › reads past an event type a newer Registry wrote, keeping its place in the stream (REG95) | — |

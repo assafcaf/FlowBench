@@ -11,8 +11,8 @@
  * - a step: the step, with every connection into or out of it, in a stable order;
  * - a parameter: the item named `name` in `params`.
  * What points at a protected part is part of it too: each step that names a protected agent or
- * script, or a protected workflow, keeps naming it; and `root` stays while a workflow or step is
- * protected.
+ * script, or a protected workflow, keeps naming it (a new step may use it too); and `root` stays
+ * while a workflow or step is protected.
  */
 import type { ProtectedPart, WorkflowDocument } from './registry.js';
 
@@ -75,8 +75,8 @@ function valueOf(doc: WorkflowDocument, part: ProtectedPart): string {
   }
 }
 
-/** Every place in `doc` that points at `part`: "workflow/step.field", in a stable order. */
-function pointersTo(doc: WorkflowDocument, part: ProtectedPart): string {
+/** Every place in `doc` that points at `part`: "workflow/step.field". */
+function pointersTo(doc: WorkflowDocument, part: ProtectedPart): Set<string> {
   const at: string[] = [];
   for (const w of workflows(doc))
     for (const step of list(w['steps']))
@@ -84,15 +84,21 @@ function pointersTo(doc: WorkflowDocument, part: ProtectedPart): string {
         const v = step[p.field];
         if (typeof v === 'string' && same(p.points(v), part)) at.push(`${String(w['id'])}/${String(step['id'])}.${p.field}`);
       }
-  return at.sort().join('\n');
+  return new Set(at);
 }
+
+/** Whether every place that pointed at `part` before still points at it (a new use is no change to it). */
+const kept = (before: WorkflowDocument, after: WorkflowDocument, part: ProtectedPart): boolean => {
+  const now = pointersTo(after, part);
+  return [...pointersTo(before, part)].every((at) => now.has(at));
+};
 
 /** The parts of `parts` that `after` holds differently from `before`: changed, added, removed, or pointed at differently. */
 export function protectedTouched(parts: readonly ProtectedPart[], before: WorkflowDocument, after: WorkflowDocument): ProtectedPart[] {
   const rootMoved = stable(before['root']) !== stable(after['root']);
   return parts.filter((p) => {
     if (rootMoved && (p.kind === 'workflow' || p.kind === 'step')) return true;
-    return valueOf(before, p) !== valueOf(after, p) || pointersTo(before, p) !== pointersTo(after, p);
+    return valueOf(before, p) !== valueOf(after, p) || !kept(before, after, p);
   });
 }
 

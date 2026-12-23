@@ -449,7 +449,8 @@ export class Registry {
     const parts = p.protected ?? [];
     if (parts.length === 0) return ok(undefined);
     const now = await this.draftInFormat(p.project);
-    const changed = protectedTouched(parts, now, next);
+    // N7: `next` may be the base version as it is kept, in an older format
+    const changed = protectedTouched(parts, now, this.o.upgrade(next)?.doc ?? next);
     if (changed.length === 0) return ok(undefined);
     return refuse(
       REASONS.protectedPart,

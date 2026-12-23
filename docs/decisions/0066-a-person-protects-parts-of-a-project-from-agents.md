@@ -29,7 +29,7 @@ How leading products do it:
    - **a step,** by workflow id and step id, with every connection into or out of it (loops included), so an agent cannot route around a protected gate.
    - **a parameter,** by name (`params`), because a parameter such as a test command decides what a check runs.
    A part the document does not hold, under a collection that is missing or empty, is "absent" either way.
-2. **What points at a protected part stays pointed at it.** A step whose `agent` or `script` names a protected entity, or whose `workflow` names a protected workflow, keeps that reference: removing the step or repointing it counts as touching the part. While a workflow or step is protected, the document's `root` stays as it is. Otherwise protecting the judge would be worthless, because an agent could point the judging step at a new agent.
+2. **What points at a protected part stays pointed at it.** A step whose `agent` or `script` names a protected entity, or whose `workflow` names a protected workflow, keeps that reference: removing the step or repointing it counts as touching the part. A new step may use a protected part: that adds a use and changes nothing in the part. While a workflow or step is protected, the document's `root` stays as it is. Otherwise protecting the judge would be worthless, because an agent could point the judging step at a new agent.
 3. **A person sets the list.** `project.protect` names the whole list and the revision it read. Like any change, it raises the revision, with a `ProjectProtected` event that carries the list. Protecting a part the draft does not hold yet is allowed, so a part can be reserved before it exists. The answer names those parts so a typo shows. `ProjectSummary` and `Draft` answer the list.
 4. **A save that must keep protected parts may not change them, and the Registry checks it inside the write.**
    - `draft.save` takes an optional `keep: "protected"`. With it, the Registry compares each protected part between the draft as it stands and the document being saved. It compares both in the current format (N7), after the revision check, in the save's transaction.
@@ -56,6 +56,9 @@ How leading products do it:
 - A save that touches one protected part fails as a whole. The agent must leave the part as it found it and save again.
 - A protected skill or rule is kept as written, but an unprotected agent may stop using it. To pin that use, protect the agent too.
 - Protection is per project and not versioned. Changing the list does not change any version.
+- Only the references in item 2 are kept. Another step's `doneWhen` judge or `peers` may still be changed by an agent. To keep a step that judges, protect that step too.
+- `project.import` does not carry the list. A project exported and imported again starts with nothing protected.
+- A Registry reads its kept list tolerantly: after a rollback from a newer Registry, a part of a kind it does not know is left out.
 
 ## Alternatives considered
 

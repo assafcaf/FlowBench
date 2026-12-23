@@ -160,13 +160,24 @@ const projectOf = (r: z.infer<typeof ProjectSql>): ProjectRow => ({
   latestHash: r.latest_hash,
   basedOn: r.based_on,
   branch: r.branch,
-  ...(r.protected_parts === null ? {} : { protected: json(z.array(ProtectedPart), r.protected_parts, `the protected parts of ${r.project}`) }),
+  ...(r.protected_parts === null ? {} : { protected: keptParts(r.protected_parts, r.project) }),
   draftHash: r.draft_hash,
   savedAt: r.saved_at,
   createdAt: r.created_at,
   updatedAt: r.updated_at,
   deletedAt: r.deleted_at,
 });
+
+/**
+ * The protected parts as kept. Read tolerantly: a part of a kind a newer Registry wrote (and was
+ * rolled back from) is left out, so the project and the catalog still read; the text must be a list.
+ */
+function keptParts(text: string, project: string): ProtectedPart[] {
+  return json(z.array(z.unknown()), text, `the protected parts of ${project}`).flatMap((p) => {
+    const part = ProtectedPart.safeParse(p);
+    return part.success ? [part.data] : [];
+  });
+}
 
 /** A project row as the statements name its columns: the protected parts as JSON text, or null for none. */
 const projectParams = (p: ProjectRow): Record<string, unknown> => {

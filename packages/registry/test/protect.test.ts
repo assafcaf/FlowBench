@@ -110,9 +110,10 @@ describe('protected parts (ADR-0066)', () => {
       step(x, 'write')['agent'] = 'other';
     });
     expect(touched([WRITER], d, other)).toEqual([WRITER]);
-    // a new step that names it too
+    // a new step that uses it too is no change to it: only the places that named it must stay
     const twice = edited((x) => main(x).steps.push({ id: 'again', kind: 'agent', name: 'Again', agent: 'writer' }));
-    expect(touched([WRITER], d, twice)).toEqual([WRITER]);
+    expect(touched([WRITER], d, twice)).toEqual([]);
+    expect(touched([WRITER], twice, d)).toEqual([WRITER]);
     // the root moves only while no workflow or step is protected
     const rooted = edited((x) => (x['root'] = 'elsewhere'));
     expect(touched([GATE, WRITER], d, rooted)).toEqual([GATE]);
@@ -145,9 +146,12 @@ describe('protected parts (ADR-0066)', () => {
     const r = rig({ store: r0.store, upgrade, ids: 'later-' });
     const next = edited((x) => ((x as unknown as { harness: { description: string } }).harness.description = 'agent edit'));
     expect((await agentSave(r, next)).ok).toBe(true);
+    // back to the base as it is kept (older format): the Registry keeps the base itself, and still compares in the current format
+    expect((await agentSave(r, doc())).ok).toBe(true);
+    expect((await r.must('draft.get', { project: 'm' })).hash).toBe((await r.must('version.get', { project: 'm', version: 1 })).hash);
   });
 
-  it('bounds the list: at most the parts G23 allows, each named within its length; anything else is invalid (REG109)', async () => {
+  it('bounds the list: at most the parts G23 allows, each named within its length, and anything else is invalid (REG109)', async () => {
     const r = rig();
     await r.must('project.create', { project: 'm', name: 'M', doc: doc(), note: '' });
     const many = Array.from({ length: REGISTRY_LIMITS.protectedParts + 1 }, (_, i): ProtectedPart => ({ kind: 'param', name: `p${String(i)}` }));

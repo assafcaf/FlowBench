@@ -133,6 +133,6 @@ describe('results on a version (ADR-0064)', () => {
     expect(RecordResult.safeParse({ ...body, cost: {} }).success).toBe(false);
     expect(RecordResult.safeParse({ ...body, link: 'javascript:alert(1)' }).success).toBe(false);
     // a reader skips an event type a newer Registry adds (ADR-0055)
-    expect(readEvent(RegistryEvent, { type: 'ResultRecorded', seq: 4 })).toEqual({ ok: true, value: { unknownType: 'ResultRecorded' } });
+    expect(readEvent(RegistryEvent, { type: 'ResultArchived', seq: 4 })).toEqual({ ok: true, value: { unknownType: 'ResultArchived' } });
   });
 });

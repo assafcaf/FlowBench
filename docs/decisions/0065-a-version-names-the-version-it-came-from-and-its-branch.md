@@ -54,6 +54,8 @@ How leading products do it:
 - One draft per project still means two people (or agents) cannot work on two branches at the same moment. That is FLOW-170.
 - A branch name is kept with each frozen version, so there is no rename and no delete; a new branch is started instead.
 - New runs default to the newest version on any branch until FLOW-170 lets a project choose.
+- Republishing an older version of a branch (ADR-0058) adds a second line on that branch, from that version, as a revert would.
+- Rolling the Registry back to a build from before branches is safe for reading, but such a build writes every new version on `main` and keeps the draft's branch as it was.
 
 ## Alternatives considered
 

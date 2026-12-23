@@ -9,7 +9,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { SqliteRegistryStore } from '../src/index.js';
+import type { WorkflowDocument } from '@flowbench/contracts';
 import { changed, doc, rig, type Rig } from './support.js';
+
+/** The older format of these tests (as drafts-upgrade.test.ts): the harness carries `legacy`; the upgrade drops it. */
+const older = (d: WorkflowDocument): WorkflowDocument => ({ ...d, harness: { ...d.harness, legacy: true } });
+function upgrade(d: WorkflowDocument): { doc: WorkflowDocument; what: string } | undefined {
+  if (!('legacy' in d.harness)) return undefined;
+  const { legacy: _dropped, ...harness } = d.harness;
+  return { doc: { ...d, harness }, what: 'legacy dropped' };
+}
 
 const dirs: string[] = [];
 afterAll(() => {
@@ -159,5 +168,33 @@ describe('version branches (ADR-0065)', () => {
       [5, undefined, 'main'],
       [2, undefined, 'main'],
     ]);
+  });
+
+  it('judges a draft on a branch against its parent, not the newest, in the current format (REG103)', async () => {
+    // made before the upgrade existed: every version in the older format
+    const r = rig({ upgrade: () => undefined });
+    await r.must('project.create', { project: 'm', name: 'M', doc: older(doc()), note: 'first' });
+    for (const t of ['two', 'three']) {
+      await r.must('draft.save', { project: 'm', expectedRevision: await rev(r), doc: older(changed(doc(), t)) });
+      await publish(r);
+    }
+    expect((await reset(r, 2, 'explore')).ok).toBe(true);
+    // an editor wrote v2 in the current format: no change but the format
+    await r.must('draft.save', { project: 'm', expectedRevision: await rev(r), doc: changed(doc(), 'two') });
+    const now = rig({ store: r.store, upgrade, ids: 'later-' });
+    expect(await now.registry.upgradeDrafts('test-format')).toEqual([{ project: 'm', outcome: 'reset', what: 'already in the current format' }]);
+    const d = await now.must('draft.get', { project: 'm' });
+    expect([d.basedOn, d.branch, d.doc]).toEqual([2, 'explore', older(changed(doc(), 'two'))]);
+    const last = (await now.must('events.read', { after: 0, limit: 100 })).items.at(-1);
+    expect(last?.type === 'DraftReset' ? last.body : last).toMatchObject({ version: 2, branch: 'explore' });
+    // a save of v2 in the current format keeps v2 itself, and publishing it is refused
+    await now.must('draft.save', { project: 'm', expectedRevision: await rev(now), doc: changed(doc(), 'two') });
+    expect((await now.must('draft.get', { project: 'm' })).doc).toEqual(older(changed(doc(), 'two')));
+    const same = await now.send('version.publish', { project: 'm', expectedRevision: await rev(now), note: '' });
+    expect(same.ok ? undefined : same.error.message).toBe('The draft of m holds v2, the version it started from. Change something in the draft first.');
+    // the newest, v3, in the current format: refused as a copy of it
+    await now.must('draft.save', { project: 'm', expectedRevision: await rev(now), doc: changed(doc(), 'three') });
+    const copy = await now.send('version.publish', { project: 'm', expectedRevision: await rev(now), note: '' });
+    expect(copy.ok ? undefined : copy.error.message).toBe('v3 of m already holds this draft. Change something in the draft first.');
   });
 });

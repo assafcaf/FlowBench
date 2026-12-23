@@ -342,6 +342,9 @@ export class Registry {
     if (was.draftHash === was.latestHash) return fail('refused', `v${String(was.latest)} of ${was.project} already holds this draft. Change something in the draft first.`);
     // ADR-0065: nor the version it started from (a saved draft equal to it in the current format is kept as that version, N7)
     if (was.draftHash === (await this.baseHash(was))) return fail('refused', `The draft of ${was.project} holds v${String(was.basedOn)}, the version it started from. Change something in the draft first.`);
+    // ADR-0065: and the newest, compared in the current format, when the draft started elsewhere
+    if (was.basedOn !== was.latest && (await this.sameInFormat(was.project, was.latest, was.draftHash)))
+      return fail('refused', `v${String(was.latest)} of ${was.project} already holds this draft. Change something in the draft first.`);
     const n = was.latest + 1;
     if (n > REGISTRY_LIMITS.versions) return fail('refused', `${was.project} holds ${String(REGISTRY_LIMITS.versions)} versions, the most a project may hold. Make a new project from this draft.`);
     const draft = await this.o.store.draft(was.project);
@@ -445,6 +448,14 @@ export class Registry {
     const current = this.o.upgrade(base.doc);
     if (current !== undefined && proven(current.doc).hash === draft.c.hash) return { doc: base.doc, c: proven(base.doc), asVersion: true };
     return { ...draft, asVersion: false };
+  }
+
+  /** Whether version `n`, in the current format, hashes to `hash`. */
+  private async sameInFormat(project: string, n: number, hash: string): Promise<boolean> {
+    const v = await this.o.store.version(project, n);
+    if (v === undefined) return false;
+    const up = this.o.upgrade(v.doc);
+    return (up ? proven(up.doc).hash : v.hash) === hash;
   }
 
   /** The version the draft started from (ADR-0065). */

@@ -408,4 +408,49 @@ describe('branches (ADR-0065)', () => {
     const back = await P.readProject(id);
     expect([back.basedOn, back.branch, back.draft]).toEqual([made.n, 'explore', null]);
   });
+
+  it('Discard after opening an older version of main stays on main at that version, with no refusal', async () => {
+    const id = P.projects.getState().current;
+    const one = versions.getState().list.find((v) => v.n === 1)!;
+    expect(openAsDraft(1)).toBe(true);
+    await P.flushRegistry();
+    editor().getState().edit((x) => void (x.harness.description = 'reverting'));
+    await P.flushRegistry();
+    editor().getState().discardDraft();
+    await P.flushRegistry();
+    const d = await other.getDraft(id);
+    expect([d.basedOn, d.branch, d.hash]).toEqual([1, 'main', one.hash]);
+    expect(toast()).not.toMatch(/Try again|refused|not/u);
+  });
+
+  it('never replaces a draft the person opened before the version could be opened', async () => {
+    const id = P.projects.getState().current;
+    const before = await other.getDraft(id);
+    const target = versions.getState().list.find((v) => v.n !== before.basedOn)!;
+    expect(openAsDraft(target.n)).toBe(true);
+    // Edit, before the Registry's draft moved
+    editor().getState().startDraft();
+    editor().getState().edit((x) => void (x.harness.description = 'mine'));
+    await P.flushRegistry();
+    expect(toast()).toBe(`v${target.n} was not opened: a draft is open. Save or discard it first.`);
+    expect(describe_(editor().getState().doc)).toBe('mine');
+    expect((await other.getDraft(id)).basedOn).toBe(before.basedOn);
+    editor().getState().discardDraft();
+    await P.flushRegistry();
+  });
+
+  it('a conflict while opening a version shows what the Registry holds, and stands where its draft stands', async () => {
+    const id = P.projects.getState().current;
+    const now = await other.getDraft(id);
+    await other.saveDraft(id, now.revision, { ...fromDoc(now.doc), harness: { ...fromDoc(now.doc).harness, description: 'theirs' } });
+    const target = versions.getState().list.find((v) => v.n !== now.basedOn)!;
+    expect(openAsDraft(target.n)).toBe(true);
+    await P.flushRegistry();
+    expect(toast()).toMatch(/changed somewhere else/u);
+    const d = await other.getDraft(id);
+    expect(versions.getState().from).toEqual({ n: d.basedOn, branch: d.branch });
+    expect(describe_(editor().getState().doc)).toBe('theirs');
+    editor().getState().discardDraft();
+    await P.flushRegistry();
+  });
 });

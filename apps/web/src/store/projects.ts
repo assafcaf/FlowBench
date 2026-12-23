@@ -287,6 +287,8 @@ async function failed(e: unknown, what: string, retry: () => void): Promise<void
     }
     return;
   }
+  // a refusal is the Registry's answer to this request as it stands: trying it again gets the same one
+  if (e instanceof RegistryError && e.code === 'refused') return st.toast(`${what}. ${said(e)}`);
   st.toast(`${what}. ${said(e)}`, { label: 'Try again', run: retry });
 }
 
@@ -393,8 +395,15 @@ setDraftStarter((n, branch, then) => {
     const p = open;
     const v = versionOf(versions.getState().list, n);
     if (!p || !v) return;
+    // the person opened a draft meanwhile (Edit): theirs is never replaced
+    if (editor().getState().draft) return editor().getState().toast(`v${String(n)} was not opened: a draft is open. Save or discard it first.`);
     const s = await client.resetDraft(p.id, p.revision, n, branch);
     p.revision = s.revision;
+    if (editor().getState().draft) {
+      // Edit came while the reset was out: show what the Registry holds now, as a change from elsewhere would
+      apply(await readProject(p.id));
+      return editor().getState().toast(`The draft now starts from v${String(n)}. A draft was opened meanwhile, so it was not shown: open v${String(n)} again if you need it.`);
+    }
     moveTo(p, n, s.branch ?? branch ?? branchOf(v));
     serverDoc = v.doc;
     applying = true;

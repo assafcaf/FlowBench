@@ -28,7 +28,7 @@
       "path": "bin/dress.mjs",
       "policy": "harness-only",
       "mode": "644",
-      "sha256": "e95e468a5b12edec93b1444d71d2ee9888d0a5085b0750fea774cca9bdcd5176"
+      "sha256": "bd045a2d675b96d42f973709dc07540234d09e2fd4b34a7cd385f2a5f2ebd14a"
     },
     {
       "path": "harness.json",
@@ -40,7 +40,7 @@
       "path": "harness.lock.json",
       "policy": "harness-only",
       "mode": "644",
-      "sha256": "a931820acd726015884963b43c97712f3cff082985d00513332c9e1a6eb97e59"
+      "sha256": "d65e3818854bf5637eeeaf074083d7ba5cecb0b3c1711ad4c36f543e7c681769"
     },
     {
       "path": "install.sh",

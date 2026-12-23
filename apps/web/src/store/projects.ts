@@ -32,6 +32,7 @@ import { fromDoc, registryClient, RegistryError, type RegistryClient } from '../
 import { importLegacy, type ImportReport, type KeyStore } from '../registry/legacy';
 import { KEYS, readText, writeText } from '../storage';
 import { versionWord } from '../ui/stateWords';
+import { resultsChanged, setResultsReader } from './results';
 
 export interface ProjectMeta {
   id: string;
@@ -72,6 +73,7 @@ export const sharedIds = (items: ReadonlyArray<Pick<ProjectMeta, 'id' | 'name'>>
 /* ───────── the Registry ───────── */
 
 let client: RegistryClient = registryClient();
+setResultsReader((project, version) => client.resultSummary(project, version));
 /** Tests hand in a client over the real Registry. */
 export function setRegistryClient(c: RegistryClient): void {
   client = c;
@@ -524,6 +526,11 @@ export function followRegistry(subscribe: Subscribe, after: number): () => void 
     if (isSkipped(e.value)) {
       relist();
       if (open) heard(open.id, open.revision + 1);
+      return;
+    }
+    // ADR-0064: a result is not a change to the design; only that project's results are read again
+    if (e.value.type === 'ResultRecorded' || e.value.type === 'ResultWithdrawn') {
+      resultsChanged(e.value.body.project);
       return;
     }
     heard(e.value.body.project, e.value.body.revision);

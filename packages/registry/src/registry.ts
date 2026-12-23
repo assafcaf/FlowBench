@@ -572,7 +572,8 @@ export class Registry {
 
   /**
    * ADR-0064: one result, kept under the version's harness pin. Not a change to the design: the
-   * project's revision does not move, and nothing else of the project is written.
+   * project's revision does not move, and nothing else of the project is written. Its event,
+   * `ResultRecorded`, carries the revision as it is, so open tabs read only the pin's results again.
    */
   private async recordResult(act: Act, b: Body<typeof RecordResult>): Promise<Result<unknown>> {
     const pin = await this.pinOf(b.project, b.version);
@@ -595,7 +596,7 @@ export class Registry {
       at: act.at,
       by: act.by,
     };
-    const out = await this.o.store.recordResult({ key: act.key, requestHash: act.requestHash, at: act.at, since: keptSince(act.at), row, answer: recordedOf });
+    const out = await this.o.store.recordResult({ key: act.key, requestHash: act.requestHash, at: act.at, since: keptSince(act.at), row, answer: recordedOf, event: (k, revision) => ({ ...this.eventBase(act), type: 'ResultRecorded', body: { project: k.project, revision, version: k.version, harness: k.harness, result: k.id } }) });
     switch (out.kind) {
       case 'written':
         return ok(out.answer);
@@ -612,7 +613,7 @@ export class Registry {
 
   /** ADR-0064: a result recorded by mistake stays, marked withdrawn, and no summary counts it. */
   private async withdrawResult(act: Act, b: Body<typeof WithdrawResult>): Promise<Result<unknown>> {
-    const out = await this.o.store.withdrawResult({ key: act.key, requestHash: act.requestHash, at: act.at, since: keptSince(act.at), project: b.project, result: b.result, by: act.by, reason: b.reason, answer: recordedOf });
+    const out = await this.o.store.withdrawResult({ key: act.key, requestHash: act.requestHash, at: act.at, since: keptSince(act.at), project: b.project, result: b.result, by: act.by, reason: b.reason, answer: recordedOf, event: (k, revision) => ({ ...this.eventBase(act), type: 'ResultWithdrawn', body: { project: k.project, revision, version: k.version, harness: k.harness, result: k.id } }) });
     switch (out.kind) {
       case 'written':
         return ok(out.answer);

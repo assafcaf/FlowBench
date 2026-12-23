@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-23
-- **Decided by:** the tech lead on assaf's delegation of 2026-12-02 (FLOW-166, PR #266 review in two rounds, 2026-12-23).
+- **Decided by:** the coordinator on assaf's delegation of 2026-12-02, after an independent reviewer agent briefed as tech lead approved it in two rounds (FLOW-166, PR #266, 2026-12-23).
 - **Builds on:**
   - ADR-0013: the Registry keeps projects, drafts and frozen versions in its own database.
   - ADR-0058: a published version freezes its build, content-addressed by its pin (the hash of its intent files).
@@ -52,3 +52,11 @@ How leading products do it:
 - **Key results by version number.** Simpler, but two versions with the same harness would split their evidence, and a republished version (ADR-0058) would lose it.
 - **Bump the project's revision on each result.** It keeps one write path, but every result recorded during an evaluation would make the editor's next save stale. Rejected.
 - **Let the engine record results from its runs.** Useful later (FLOW-172, repeat a version N times), but most comparisons today run outside the engine. The command serves both.
+
+## Amendment 1 (2026-12-23): results have events, and a version's page compares them
+
+Decided with FLOW-167, after an independent reviewer agent briefed as tech lead reviewed it (three rounds).
+
+1. **Two events.** Recording a result writes `ResultRecorded`; a first withdrawal writes `ResultWithdrawn`. Each names the version, its pin and the result, and carries the project's revision unmoved, in the same transaction as the write. A retried key or a repeated withdrawal writes none. An open tab reads that project's results again and nothing of its design. A tab from before this minor reads them as an unknown type: it reads the list and the open project again, until it reloads.
+2. **A version's page shows its results**, per task: the rate on its 95% interval, the trials and the cost per trial.
+3. **Compared with another version, a task is called better or worse only when the two 95% intervals do not overlap.** Otherwise it says the two may not differ. The all-tasks row is shown but not called: it pools different tasks, weighted by their trials. Two versions with one harness show their shared results once. The page says that rates pool every context the results name. Splitting by one context key stays a Registry query (`by`), not yet on the page.

@@ -173,6 +173,8 @@ export interface WithdrawWrite {
   by: string;
   reason: string;
   answer: (kept: KeptResult) => unknown;
+  /** The event a first withdrawal writes (a repeat writes none). */
+  event: (kept: KeptResult, revision: number) => EventToWrite;
 }
 
 export type WithdrawOutcome =
@@ -200,6 +202,8 @@ export interface ResultWrite {
   row: ResultRow;
   /** What the command answers, from the kept result: kept under `key`. */
   answer: (kept: KeptResult) => unknown;
+  /** The event it writes, from the kept result and the project's revision (unmoved). */
+  event: (kept: KeptResult, revision: number) => EventToWrite;
 }
 
 export type ResultOutcome =

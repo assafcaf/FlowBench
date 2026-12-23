@@ -101,14 +101,14 @@ The Registry keeps projects, one shared draft each, and frozen published version
 - [ADR-0015](../decisions/0015-the-library-keeps-shared-entities-projects-keep-copies.md): The Library keeps shared entities with frozen versions in its own database; a project keeps a copy of each entity it uses
 - [ADR-0030](../decisions/0030-agent-tools-edit-the-shared-draft-through-the-gateway.md): An agent's workflow tools edit the project's shared draft through the Gateway, as one person
 - [ADR-0052](../decisions/0052-entities-are-referenced-by-id-names-are-shown-not-copied.md): Entities are referenced by id; names and derived facts are shown, never copied
-- [ADR-0064](../decisions/0064-a-version-keeps-the-results-people-record-against-its-harness.md): A version keeps the results people record against its harness pin; recording one does not move the project's revision (Proposed)
+- [ADR-0064](../decisions/0064-a-version-keeps-the-results-people-record-against-its-harness.md): A version keeps the results people record against its harness pin; recording one does not move the project's revision
 
 **Traps:**
 
 - Opening a draft never writes. Format upgrades happen in the Registry: on save, and once at start.
 - A version that can't compile still publishes, marked not runnable, with the Registry's reason.
 - The web tests' Registry judges runnability with core `runPlan`.
-- Results (`result.record`) are kept by harness pin, not version number: two versions with one pin show the same results. They never touch the project's revision, so they never make an editor's save stale.
+- Results (`result.record`) are kept by harness pin, not version number: two versions with one pin show the same results. They never touch the project's revision, so they never make an editor's save stale; their events (`ResultRecorded`, `ResultWithdrawn`) make an open tab read only results again.
 
 ## Web app and run experience (FLOW-34)
 

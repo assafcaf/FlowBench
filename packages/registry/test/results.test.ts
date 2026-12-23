@@ -136,14 +136,17 @@ describe('results on a version (ADR-0064)', () => {
     }
   });
 
-  it('does not move the project’s revision or its events, and a draft saved from it still lands (REG86)', async () => {
+  it('does not move the project’s revision, writes one ResultRecorded event at it, and a draft saved from it still lands (REG86)', async () => {
     const r = rig();
     await versions(r);
     const before = await r.must('project.get', { project: 'm' });
     const events = await r.must('events.read', { after: 0 });
-    await r.must('result.record', { project: 'm', version: 3, task: 't', trials: 3, successes: 2 });
+    const kept = await r.must('result.record', { project: 'm', version: 3, task: 't', trials: 3, successes: 2 }, { key: 'k86' });
+    await r.must('result.record', { project: 'm', version: 3, task: 't', trials: 3, successes: 2 }, { key: 'k86' });
     expect(await r.must('project.get', { project: 'm' })).toEqual(before);
-    expect(await r.must('events.read', { after: 0 })).toEqual(events);
+    const after = await r.must('events.read', { after: events.last });
+    expect(after.items).toHaveLength(1);
+    expect(after.items[0]).toMatchObject({ seq: events.last + 1, type: 'ResultRecorded', body: { project: 'm', revision: before.revision, version: 3, harness: kept.harness, result: kept.id } });
     await r.must('draft.save', { project: 'm', expectedRevision: before.revision, doc: doc('mini') });
   });
 
@@ -231,8 +234,10 @@ describe('results on a version (ADR-0064)', () => {
       [keep.id, undefined],
     ]);
     expect((await r.must('result.summary', { project: 'm', version: 1 })).all).toMatchObject({ records: 1, trials: 10 });
-    const before = await r.must('project.get', { project: 'm' });
-    expect(await r.must('project.get', { project: 'm' })).toEqual(before);
+    // one ResultWithdrawn for the first withdrawal, at the project's revision; the repeat writes none
+    const p = await r.must('project.get', { project: 'm' });
+    const withdrawn = (await r.must('events.read', { after: 0 })).items.filter((e) => e.type === 'ResultWithdrawn');
+    expect(withdrawn).toEqual([expect.objectContaining({ body: { project: 'm', revision: p.revision, version: 1, harness: typo.harness, result: typo.id } })]);
     for (const body of [
       { project: 'm', result: 99, reason: 'x' },
       { project: 'nope', result: typo.id, reason: 'x' },
@@ -241,7 +246,9 @@ describe('results on a version (ADR-0064)', () => {
       expect(a.ok ? undefined : a.error.code).toBe('not_found');
     }
     const key = await r.must('result.withdraw', { project: 'm', result: keep.id, reason: 'once' }, { key: 'w1' });
+    const head = (await r.must('events.read', { after: 0 })).last;
     expect(await r.must('result.withdraw', { project: 'm', result: keep.id, reason: 'once' }, { key: 'w1' })).toEqual(key);
+    expect((await r.must('events.read', { after: head })).items).toEqual([]);
     const blank = await r.send('result.withdraw', { project: 'm', result: keep.id, reason: '  ' });
     expect(blank.ok ? undefined : blank.error.code).toBe('invalid');
   });
@@ -259,6 +266,14 @@ describe('results on a version (ADR-0064)', () => {
     expect((await r.must('result.summary', { project: 'm', version: 1 })).all?.trials).toBe(4);
     await r.must('result.record', { project: 'm', version: 1, task: 't', trials: 1, successes: 1 });
     expect((await r.must('result.list', { project: 'm', version: 1 })).items).toHaveLength(2);
+    // one marked as not compiling today keeps its build, so its pin, too
+    await r.must('result.record', { project: 'm', version: 3, task: 't', trials: 3, successes: 3 });
+    const db2 = new Database(path);
+    db2.prepare("UPDATE versions SET compiled = json_set(compiled, '$.plan.format', 'flowbench.runplan/v99') WHERE project = 'm' AND version = 3").run();
+    db2.close();
+    await r.store.markRepublish({ project: 'm', version: 3, republish: 'does-not-compile', problems: [{ message: 'It does not compile today.' }] });
+    expect((await r.must('version.get', { project: 'm', version: 3 })).runnable).toBe(false);
+    expect((await r.must('result.summary', { project: 'm', version: 3 })).all?.trials).toBe(3);
     r.store.close();
   });
 

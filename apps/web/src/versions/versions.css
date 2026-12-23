@@ -80,3 +80,21 @@ div.fb-buildnote p, div.fb-buildnote ul { margin: 0; }
 div.fb-buildnote ul { padding-left: var(--sp-5); }
 .fb-buildnote.is-republish { color: var(--fg); }
 .fb-buildnote .x-again { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-1); }
+
+/* results on a version (ADR-0064): a rate is a tick on its 95% interval band, the number beside it */
+.fb-vresults { max-width: 880px; }
+.fb-results { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
+.fb-results th, .fb-results td { text-align: left; padding: var(--sp-1h) var(--sp-2); border-bottom: 1px solid var(--line); vertical-align: middle; }
+.fb-results thead th { color: var(--fg-3); font-weight: var(--fw-medium); }
+.fb-results tbody th, .fb-results tfoot th { font-weight: var(--fw-medium); max-width: 280px; overflow-wrap: anywhere; }
+.fb-results tfoot th, .fb-results tfoot td, .fb-results tr.is-all > * { border-bottom: 0; font-weight: var(--fw-strong); }
+.fb-results .x-n { font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--fg-2); }
+.fb-results .x-none { color: var(--fg-3); }
+.fb-mark.is-same { color: var(--fg-2); background: var(--bg-raised); }
+.fb-results .fb-mark { gap: 2px; }
+.fb-rate { display: inline-flex; align-items: center; gap: var(--sp-2); }
+.fb-rate .x-track { position: relative; width: 120px; height: 8px; border-radius: 4px; background: var(--bg-sunken); box-shadow: inset 0 0 0 1px var(--line); }
+.fb-rate .x-band { position: absolute; top: 0; bottom: 0; border-radius: 4px; background: var(--line-strong); box-shadow: inset 0 0 0 1px var(--fg-3); }
+.fb-rate .x-tick { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--fg); border-radius: 1px; }
+.fb-rate .x-num { font-variant-numeric: tabular-nums; font-weight: var(--fw-strong); min-width: 3.5ch; text-align: right; }
+.fb-rate .x-ci { font-variant-numeric: tabular-nums; color: var(--fg-3); white-space: nowrap; }

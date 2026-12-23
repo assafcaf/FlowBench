@@ -68,6 +68,8 @@ export function publishRenames(events: readonly RegistryEvent[], harnessOf: (pro
 function byProject(events: readonly RegistryEvent[]): Map<string, RegistryEvent[]> {
   const m = new Map<string, RegistryEvent[]>();
   for (const e of events) {
+    // a result is not a change to the design: it never stands between a publish and its rename
+    if (e.type === 'ResultRecorded' || e.type === 'ResultWithdrawn') continue;
     const list = m.get(e.body.project);
     if (list) list.push(e);
     else m.set(e.body.project, [e]);

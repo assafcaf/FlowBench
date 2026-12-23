@@ -420,7 +420,7 @@ export class SqliteRegistryStore implements RegistryStore {
       const row = w.row;
       const live = liveRevision.get(row.project);
       if (live === undefined) return { kind: 'gone' };
-      proven(RevisionSql, live, `the revision of ${row.project}`);
+      const rev = proven(RevisionSql, live, `the revision of ${row.project}`).revision;
       if (proven(CountSql, pinCount.get(row.project, row.harness), 'a count of results').n >= REGISTRY_LIMITS.results) return { kind: 'full', bound: 'results' };
       if (taskKnown.get(row.project, row.harness, row.task) === undefined && proven(CountSql, pinTasks.get(row.project, row.harness), 'a count of tasks').n >= REGISTRY_LIMITS.resultTasks) return { kind: 'full', bound: 'tasks' };
       const id = Number(
@@ -435,6 +435,9 @@ export class SqliteRegistryStore implements RegistryStore {
         }).lastInsertRowid,
       );
       const result: KeptResult = { id, ...row };
+      const event = w.event(result, rev);
+      const seq = proven(SeqSql, lastSeq.get(), 'the last event seq').seq + 1;
+      insertEvent.run(seq, event.id, JSON.stringify({ ...event, seq }));
       const answer = w.answer(result);
       insertRequest.run(w.key, w.requestHash, JSON.stringify(answer), w.at);
       return { kind: 'written', result, answer };
@@ -448,7 +451,9 @@ export class SqliteRegistryStore implements RegistryStore {
         const r = proven(RecallSql, kept, `the answer kept for a request key`);
         return { kind: 'replay', recalled: { requestHash: r.request_hash, answer: json(z.unknown(), r.answer, 'a kept answer') } };
       }
-      if (liveRevision.get(w.project) === undefined) return { kind: 'gone' };
+      const live = liveRevision.get(w.project);
+      if (live === undefined) return { kind: 'gone' };
+      const rev = proven(RevisionSql, live, `the revision of ${w.project}`).revision;
       const row = resultById.get(w.project, w.result);
       if (row === undefined) return { kind: 'gone' };
       let result = resultOf(proven(ResultSql, row, `result ${String(w.result)} of ${w.project}`));
@@ -458,6 +463,9 @@ export class SqliteRegistryStore implements RegistryStore {
         const changed = markWithdrawn.run(JSON.stringify(withdrawn), w.project, w.result).changes;
         if (changed !== 1) throw new RegistryStoreError(`Withdrawing result ${String(w.result)} of ${w.project} changed ${String(changed)} rows where one was expected.`);
         result = { ...result, withdrawn };
+        const event = w.event(result, rev);
+        const seq = proven(SeqSql, lastSeq.get(), 'the last event seq').seq + 1;
+        insertEvent.run(seq, event.id, JSON.stringify({ ...event, seq }));
       }
       const answer = w.answer(result);
       insertRequest.run(w.key, w.requestHash, JSON.stringify(answer), w.at);

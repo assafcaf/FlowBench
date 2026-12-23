@@ -444,7 +444,14 @@ export const RegistryEvent = z.discriminatedUnion('type', [
   ev('DraftReset', { version: VersionNumber, hash: DocHash }),
   ev('ProjectRenamed', { name: Name }),
   ev('ProjectDeleted', {}),
-  // open (ADR-0055): every reader reads it with `readEvent`, which skips a type it does not know, so a minor may add one (ADR-0064's ResultRecorded is next)
+  /**
+   * ADR-0064: a result was recorded, or withdrawn, under the harness pin `harness`. Not a change to
+   * the design: `revision` is the project's, unmoved, so a tab holding it reads nothing again but
+   * that pin's results.
+   */
+  ev('ResultRecorded', { version: VersionNumber, harness: DocHash, result: z.number().int().min(1) }),
+  ev('ResultWithdrawn', { version: VersionNumber, harness: DocHash, result: z.number().int().min(1) }),
+  // open (ADR-0055): every reader reads it with `readEvent`, which skips a type it does not know, so a minor may add one
 ]).meta({ open: true });
 export type RegistryEvent = z.infer<typeof RegistryEvent>;
 export type RegistryEventType = RegistryEvent['type'];

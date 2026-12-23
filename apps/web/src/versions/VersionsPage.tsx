@@ -20,6 +20,7 @@ import { blockSummary, diffDocs, type DocDiff, type Mark, type WorkflowDiff } fr
 import './versions.css';
 import { asShown } from '../store/names';
 import { InstallHarness } from './InstallHarness';
+import { hasBuild, VersionResults } from './Results';
 import { Button } from '../ui/controls';
 import { versionWord } from '../ui/stateWords';
 import { republishVersion } from '../store/projects';
@@ -272,6 +273,7 @@ export function VersionPage({ n, vs }: { n: number; vs?: number | undefined }) {
       <VerdictNote v={v} full />
       <BuildNote v={v} full />
       {installing ? <InstallHarness n={v.n} onClose={() => setInstalling(false)} /> : null}
+      <VersionResults n={v.n} runs={hasBuild(v)} was={base?.n} wasRuns={base ? hasBuild(base) : false} />
       {diff ? <DiffView diff={diff} doc={v.doc} /> : <Snapshot doc={v.doc} />}
     </div>
   );

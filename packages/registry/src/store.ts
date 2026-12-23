@@ -136,6 +136,95 @@ export type WriteOutcome =
   /** `expected` was 'first' and a live project exists: nothing was written. */
   | { kind: 'notFirst' };
 
+/** A result as the store keeps it (ADR-0064), before it has its id. */
+export interface ResultRow {
+  project: string;
+  version: number;
+  harness: string;
+  /** What ran, as the runner said (ADR-0064). */
+  ran?: { form: 'build' | 'installed'; hash: string; compiler?: string };
+  /** What the pin leaves out, as the runner said. */
+  context?: Record<string, string>;
+  task: string;
+  trials: number;
+  successes: number;
+  tokens?: number;
+  usd?: number;
+  note?: string;
+  link?: string;
+  at: string;
+  by: string;
+}
+
+/** A kept result, with the id the store gave it, and when it was withdrawn if it was. */
+export interface KeptResult extends ResultRow {
+  id: number;
+  withdrawn?: { at: string; by: string; reason: string };
+}
+
+/** Withdraw one result, done whole with its answer under its idempotency key. */
+export interface WithdrawWrite {
+  key: string;
+  requestHash: string;
+  at: string;
+  since: string;
+  project: string;
+  result: number;
+  by: string;
+  reason: string;
+  answer: (kept: KeptResult) => unknown;
+}
+
+export type WithdrawOutcome =
+  | { kind: 'written'; answer: unknown }
+  | { kind: 'replay'; recalled: Recalled }
+  /** The project is retired or not there, or holds no result with that id. */
+  | { kind: 'gone' };
+
+/** A page of the event stream as the store holds it: the events this Registry knows, and the last seq read, which may be one it skipped (ADR-0055: a newer Registry's type). */
+export interface EventPage {
+  items: RegistryEvent[];
+  last: number;
+  /** Rows read, known or skipped: fewer than asked means the stream ended. */
+  read: number;
+}
+
+/** One result recorded, done whole: its row and its answer under its idempotency key. The project's revision does not move. */
+export interface ResultWrite {
+  key: string;
+  requestHash: string;
+  /** When the command was asked: the time its key and answer are kept from. */
+  at: string;
+  /** Keys answered before this time are forgotten in the same transaction (G7). */
+  since: string;
+  row: ResultRow;
+  /** What the command answers, from the kept result: kept under `key`. */
+  answer: (kept: KeptResult) => unknown;
+}
+
+export type ResultOutcome =
+  | { kind: 'written'; result: KeptResult; answer: unknown }
+  | { kind: 'replay'; recalled: Recalled }
+  /** The project is retired, or not there. */
+  | { kind: 'gone' }
+  /** The pin holds as many results, or tasks, as it may (G21): nothing was written. */
+  | { kind: 'full'; bound: 'results' | 'tasks' };
+
+/** What one task's results add up to under a pin, before the rate and its interval are worked out. */
+export interface TaskTotals {
+  task: string;
+  /** The value of the context key the totals are split by, when they are and the results say it. */
+  group?: string;
+  /** How many of these results ran an installed harness, not the version's build. */
+  installed: number;
+  records: number;
+  trials: number;
+  successes: number;
+  /** Cost totals and the trials of the results that reported them; absent when none did. */
+  tokens?: { total: number; trials: number };
+  usd?: { total: number; trials: number };
+}
+
 /** What two project names are compared by (G17); one rule for the Registry and its clients. */
 export { projectNameKey as nameKey } from '@flowbench/contracts';
 
@@ -151,8 +240,8 @@ export interface RegistryStore {
   /** Versions newest first, below `before`, at most `limit`. */
   versions(project: string, before: number | undefined, limit: number): Promise<VersionHead[]>;
   catalog(after: string | undefined, limit: number): Promise<CatalogRow[]>;
-  /** Events after seq `after`, in order, at most `limit`. */
-  events(after: number, limit: number): Promise<RegistryEvent[]>;
+  /** Events after seq `after`, in order, at most `limit` rows; a type this Registry does not know is skipped, its seq still read. */
+  events(after: number, limit: number): Promise<EventPage>;
   /** The newest event's seq, 0 when there is none. */
   head(): Promise<number>;
   write(change: Write): Promise<WriteOutcome>;
@@ -168,6 +257,16 @@ export interface RegistryStore {
   fixDone(fix: string): Promise<string | undefined>;
   /** Records that the one-time data fix `fix` is done, with what it did, so it never runs again on this store. */
   markFixDone(fix: string, record: string): Promise<void>;
+  /** Records one result (ADR-0064), checking its key, the project and the bounds inside one transaction. */
+  recordResult(w: ResultWrite): Promise<ResultOutcome>;
+  /** A project's results under the pin `harness`, newest first, below id `before`, at most `limit`. */
+  results(project: string, harness: string, before: number | undefined, limit: number): Promise<KeptResult[]>;
+  /** Withdraws one result of a live project (ADR-0064); one already withdrawn answers as it is. */
+  withdrawResult(w: WithdrawWrite): Promise<WithdrawOutcome>;
+  /** A project's results under the pin `harness` that are not withdrawn, added up per task (and per value of context key `by`), in task order. */
+  resultTotals(project: string, harness: string, by?: string): Promise<TaskTotals[]>;
+  /** The harness pin a version was built with, whether or not it runs today (a plan this FlowBench cannot read keeps it); undefined when it never had one. */
+  pin(project: string, version: number): Promise<string | undefined>;
   /** Whether the store can do its work now (readiness). */
   check(): Promise<Probe>;
   close(): void;

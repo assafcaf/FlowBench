@@ -5,6 +5,7 @@
  * app reads it; a refusal or a door that does not answer is a RegistryError.
  */
 import {
+  readRegistryEvents,
   RegistryAnswers,
   ServiceErrorSchema,
   isRegistryCommand,
@@ -141,8 +142,10 @@ export function registryClient(transport: Transport = fetchTransport(), newKey: 
     getPlan: (project: string, version: number) => ask('version.plan', { project, version }),
     /** The newest seq the Registry holds: where a tab that wants only what changes next follows its events from. */
     eventsHead: async () => {
-      const r = await ask('events.read', { after: 0, limit: 1 });
-      return r.head ?? r.last;
+      // read tolerantly (ADR-0055): the first event may be of a type a newer Registry added
+      const r = readRegistryEvents(await transport({ type: 'events.read', v: 1, body: { after: 0, limit: 1 } }, undefined));
+      if (!r.ok) throw new RegistryError({ code: 'unavailable', message: `The Registry answered events.read in a shape this app does not read: ${r.error.message} Nothing here was changed.`, retryable: false });
+      return r.value.head ?? r.value.last;
     },
     catalog: () => all<RegistryAnswer<'catalog.list'>['items'][number], string>((after) => ask('catalog.list', { limit: 100, ...(after ? { after } : {}) })),
   };

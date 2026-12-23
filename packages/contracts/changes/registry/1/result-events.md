@@ -1,0 +1,1 @@
+Two event types (ADR-0064): `ResultRecorded` when a result is kept and `ResultWithdrawn` when one is first withdrawn, each naming the version, its harness pin and the result, with the project's revision unmoved. `RegistryEvent` is open, so a reader that does not know them skips them.

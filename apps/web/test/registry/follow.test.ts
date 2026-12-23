@@ -14,6 +14,7 @@ import { followUnknown, type HashPort } from '../../src/routes';
 import { href, parseLocation } from '../../src/store/route';
 import * as P from '../../src/store/projects';
 import { versions } from '../../src/store/versions';
+import { loadResults, results } from '../../src/store/results';
 import { inProcess } from './support';
 
 const r = inProcess();
@@ -138,6 +139,24 @@ describe('a change made elsewhere reaches an open tab (FLOW-120)', () => {
     reader.on({ kind: 'link', state: 'open' });
     await expect.poll(() => r.sent.filter((x) => x.type === 'project.list').length).toBeGreaterThan(reads);
     await settled();
+  });
+
+  it('a result recorded elsewhere reads that version’s results again, and nothing of the design (ADR-0064)', async () => {
+    const st = editor().getState();
+    st.setUi({ toast: null });
+    const n = versions.getState().list[0]?.n ?? 1;
+    await loadResults(id, n);
+    expect(results.getState().entries[`${id}@${String(n)}`]).toMatchObject({ state: 'ok', summary: { tasks: [] } });
+    const reads = r.sent.filter((x) => x.type === 'project.get' || x.type === 'draft.get' || x.type === 'project.list').length;
+    const kept = (await other.ask('result.record', { project: id, version: n, task: 'sort the list', trials: 4, successes: 3 })) as { id: number };
+    await deliver();
+    await expect.poll(() => results.getState().entries[`${id}@${String(n)}`]).toMatchObject({ state: 'ok', summary: { tasks: [{ task: 'sort the list', trials: 4, successes: 3 }] } });
+    await other.ask('result.withdraw', { project: id, result: kept.id, reason: 'a test' });
+    await deliver();
+    await expect.poll(() => results.getState().entries[`${id}@${String(n)}`]).toMatchObject({ state: 'ok', summary: { tasks: [] } });
+    await settled();
+    expect(r.sent.filter((x) => x.type === 'project.get' || x.type === 'draft.get' || x.type === 'project.list').length).toBe(reads);
+    expect(toast()).toBe('');
   });
 });
 

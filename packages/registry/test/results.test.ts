@@ -136,14 +136,17 @@ describe('results on a version (ADR-0064)', () => {
     }
   });
 
-  it('does not move the project’s revision or its events, and a draft saved from it still lands (REG86)', async () => {
+  it('does not move the project’s revision, writes one ResultRecorded event at it, and a draft saved from it still lands (REG86)', async () => {
     const r = rig();
     await versions(r);
     const before = await r.must('project.get', { project: 'm' });
     const events = await r.must('events.read', { after: 0 });
-    await r.must('result.record', { project: 'm', version: 3, task: 't', trials: 3, successes: 2 });
+    const kept = await r.must('result.record', { project: 'm', version: 3, task: 't', trials: 3, successes: 2 }, { key: 'k86' });
+    await r.must('result.record', { project: 'm', version: 3, task: 't', trials: 3, successes: 2 }, { key: 'k86' });
     expect(await r.must('project.get', { project: 'm' })).toEqual(before);
-    expect(await r.must('events.read', { after: 0 })).toEqual(events);
+    const after = await r.must('events.read', { after: events.last });
+    expect(after.items).toHaveLength(1);
+    expect(after.items[0]).toMatchObject({ seq: events.last + 1, type: 'ResultRecorded', body: { project: 'm', revision: before.revision, version: 3, harness: kept.harness, result: kept.id } });
     await r.must('draft.save', { project: 'm', expectedRevision: before.revision, doc: doc('mini') });
   });
 
@@ -231,8 +234,9 @@ describe('results on a version (ADR-0064)', () => {
       [keep.id, undefined],
     ]);
     expect((await r.must('result.summary', { project: 'm', version: 1 })).all).toMatchObject({ records: 1, trials: 10 });
-    const before = await r.must('project.get', { project: 'm' });
-    expect(await r.must('project.get', { project: 'm' })).toEqual(before);
+    // one ResultWithdrawn for the first withdrawal; the repeat writes none
+    const withdrawn = (await r.must('events.read', { after: 0 })).items.filter((e) => e.type === 'ResultWithdrawn');
+    expect(withdrawn).toEqual([expect.objectContaining({ body: expect.objectContaining({ project: 'm', version: 1, result: typo.id }) })]);
     for (const body of [
       { project: 'm', result: 99, reason: 'x' },
       { project: 'nope', result: typo.id, reason: 'x' },

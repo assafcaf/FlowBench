@@ -147,6 +147,8 @@ export function registryClient(transport: Transport = fetchTransport(), newKey: 
       if (!r.ok) throw new RegistryError({ code: 'unavailable', message: `The Registry answered events.read in a shape this app does not read: ${r.error.message} Nothing here was changed.`, retryable: false });
       return r.value.head ?? r.value.last;
     },
+    /** ADR-0064: a version's results per task, with the rate and its 95% interval. */
+    resultSummary: (project: string, version: number) => ask('result.summary', { project, version }),
     catalog: () => all<RegistryAnswer<'catalog.list'>['items'][number], string>((after) => ask('catalog.list', { limit: 100, ...(after ? { after } : {}) })),
   };
 }

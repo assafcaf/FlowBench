@@ -41,6 +41,18 @@ describe('names an old publish overwrote (REG63)', () => {
     expect(await eventCount(r)).toBe(before);
   });
 
+  it('see through a result recorded between a publish and its rename: a result is not a change to the design', async () => {
+    const r = rig();
+    await r.must('project.create', { project: 'p', name: 'person named', doc: doc(), note: 'Starting point' });
+    const p = await r.must('project.get', { project: 'p' });
+    const d = changed(doc(), 'two');
+    const s = await r.must('draft.save', { project: 'p', expectedRevision: p.revision, doc: d });
+    await r.must('version.publish', { project: 'p', expectedRevision: s.revision, note: 'two' });
+    await r.must('result.record', { project: 'p', version: 2, task: 't', trials: 1, successes: 1 });
+    await r.must('project.rename', { project: 'p', expectedRevision: s.revision + 1, name: d.harness.name.trim() });
+    expect(await r.registry.restoreNames()).toEqual([expect.objectContaining({ project: 'p', to: 'person named', outcome: 'restored' })]);
+  });
+
   it('go back over publish-renames in a row to the name before the first', async () => {
     const r = rig();
     await r.must('project.create', { project: 'p', name: 'Mine', doc: doc(), note: 'Starting point' });

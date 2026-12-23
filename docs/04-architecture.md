@@ -400,7 +400,7 @@ copies (`test/skill.test.ts`), and the web app opening the built file
 3. **Agent panel in the editor** `packages/studio` + `apps/web/src/claude/` + `apps/web/src/settings/`.
    The Vite dev server (`apps/web/vite.config.ts`, plugin `flowbench-claude-panel`) loads
    `@flowbench/studio` through `ssrLoadModule` on the first request under `/__flowbench/claude`. The
-   server is an **Agent Client Protocol** client (`@agentclientprotocol/sdk` 2.12.0, ACP v1): per turn it
+   server is an **Agent Client Protocol** client (`@agentclientprotocol/sdk` 2.12.1, ACP v1): per turn it
    starts the agent chosen on Settings · Agent over stdio (`agents.ts`: Claude Code through
    `@agentclientprotocol/claude-agent-acp`, Codex through `codex-acp`, Gemini CLI with `--acp`),
    `initialize`s, then `session/resume` (or `session/load`, replay ignored) when the stored session key —

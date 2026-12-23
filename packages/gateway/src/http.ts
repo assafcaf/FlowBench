@@ -57,7 +57,7 @@ import {
   type Result, type Build } from '@flowbench/contracts';
 import { ANSWERED, bearer, error, header, pendingField, query, readBody, send, wrongMethod, type Answered } from '@flowbench/service-node';
 import { ASSISTANT_PREFIX, type AssistantLink } from './assistant.js';
-import { GRANT_CALLS, type Acting, type Gateway } from './gateway.js';
+import { GRANT_CALLS, asGrantCall, type Acting, type Gateway } from './gateway.js';
 import type { LauncherLink } from './launcher.js';
 import type { LiveHub } from './live.js';
 
@@ -451,7 +451,7 @@ async function asGranted(o: ApiOptions, req: IncomingMessage, res: ServerRespons
   const call = check(RegistryCall, body.json);
   if (!call.ok) return error(res, call.error);
   if (!GRANT_CALLS.has(call.value.type)) return send(res, 403, refuse(REASONS.grantScope, 'refused', only).error);
-  return reply(res, await o.gateway.registry(by, key.value, call.value));
+  return reply(res, await o.gateway.registry(by, key.value, asGrantCall(call.value)));
 }
 
 /**

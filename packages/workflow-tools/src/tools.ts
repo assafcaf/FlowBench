@@ -6,6 +6,7 @@
  * agent is told to read it again.
  */
 import { randomUUID } from 'node:crypto';
+import { ProtectedPart, REASONS, protectedPartWords, refusedFor } from '@flowbench/contracts';
 import type { Drafts } from './drafts.js';
 import type { Doc, DocStore, ToolAnswer, ToolSet, ToolSpec } from './toolset.js';
 
@@ -23,6 +24,12 @@ export const ASK_MODE = 'This turn may only read the workflow: the person has no
 
 /** WT5: what an edit answers when the draft moved on since it was read. */
 export const DRAFT_MOVED = 'The draft changed since you read it: someone else saved it meanwhile, so your edit was not saved and nothing was overwritten. Run describe again to see the draft as it is now, then make your change again if it still applies.';
+
+/** WT17 (ADR-0066): what `describe` adds when a person protected parts of the project. */
+export const PROTECTED_NOTE = 'A person protected these parts of the project: keep each as it is, with what points at it. A save that changes one is refused. Tell the person if your task needs one changed.';
+
+/** WT17: what an edit answers when the save changed a protected part. */
+export const PROTECTED_REFUSED = 'The edit was not saved because it changes a part a person protected; nothing was changed. Run describe again, then make your change without touching:';
 
 /** WT4: what a tool answers when it names any file but the draft. */
 export const ONLY_THE_DRAFT = `Only the project's draft can be read or edited here: pass file "${DRAFT_FILE}".`;
@@ -99,7 +106,10 @@ export async function runTool(o: ToolLoopOptions, name: string, args: Record<str
     return { ok: false, error: `The project's draft is not a workflow these tools can read, so nothing was changed. Fix it in the editor first: ${shown.join(' ')}${more > 0 ? ` And ${String(more)} more.` : ''}` };
   }
   const { store, written } = draftStore(parsed.doc);
-  const r = o.tools.call({ cwd: DRAFT_CWD, store }, t.name, args);
+  const called = o.tools.call({ cwd: DRAFT_CWD, store }, t.name, args);
+  const parts = read.value.protected ?? [];
+  // WT17: describe names the protected parts, so an agent plans around them
+  const r = t.name === 'describe' && called.ok && parts.length > 0 ? { ...called, protected: parts.map(protectedPartWords), protectedNote: PROTECTED_NOTE } : called;
   const next = written();
   // WT7: only an edit that changed the document saves; reads, refusals and edits that change nothing never do
   if (t.readOnly || !r.ok || next === undefined || JSON.stringify(next) === JSON.stringify(parsed.doc)) return r;
@@ -107,5 +117,16 @@ export async function runTool(o: ToolLoopOptions, name: string, args: Record<str
   const saved = await o.drafts.save(o.project, next, read.value.revision, (o.newKey ?? randomUUID)());
   if (saved.ok) return { ...r, revision: saved.value.revision };
   if (saved.error.code === 'conflict') return { ok: false, error: DRAFT_MOVED, code: 'conflict' };
+  if (refusedFor(saved.error, REASONS.protectedPart)) return { ok: false, error: `${PROTECTED_REFUSED} ${touchedWords(saved.error.details)}.`, code: 'refused' };
   return { ok: false, error: `The edit was not saved: ${saved.error.message}`, code: saved.error.code };
+}
+
+/** The parts a refused save touched, in words; the Registry names them in `details.parts`. */
+function touchedWords(details: Record<string, unknown> | undefined): string {
+  const parts = details?.['parts'];
+  const named = Array.isArray(parts) ? parts.map((p) => {
+    const part = ProtectedPart.safeParse(p);
+    return part.success ? protectedPartWords(part.data) : undefined;
+  }).filter((w): w is string => w !== undefined) : [];
+  return named.length === 0 ? 'the protected parts describe lists' : named.join(', ');
 }

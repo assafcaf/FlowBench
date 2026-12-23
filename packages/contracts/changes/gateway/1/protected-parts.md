@@ -1,0 +1,1 @@
+Protected parts (ADR-0066). Every `draft.save` made with a grant reaches the Registry with `keep: "protected"`, whatever its body asked, so an agent cannot change a part a person protected. No shape changes: a grant still reaches only `draft.get` and `draft.save`, and a person's own save is passed on as it was.

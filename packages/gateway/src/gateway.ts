@@ -93,6 +93,17 @@ export const GRANT_MS = 60 * 60 * 1000;
 /** GW13: the only requests a grant may make: the Registry's draft of a project, read and saved. */
 export const GRANT_CALLS: ReadonlySet<string> = new Set(['draft.get', 'draft.save']);
 
+/**
+ * ADR-0066: a call as a grant may make it. A save made with a grant must keep the project's
+ * protected parts (`keep: "protected"`), whatever the body asked; a person's own save never is. Every
+ * command in `GRANT_CALLS` must be narrowed here (tested), so a later grant call cannot reach past
+ * the list unnoticed.
+ */
+export function asGrantCall<C extends { type: string; body: unknown }>(call: C): C {
+  if (call.type !== 'draft.save' || call.body === null || typeof call.body !== 'object' || Array.isArray(call.body)) return call;
+  return { ...call, body: { ...call.body, keep: 'protected' } };
+}
+
 /** Who a grant acts for (GW13), and the one run it may control when it is a run talk's (GW21). */
 export interface Granted {
   person: string;

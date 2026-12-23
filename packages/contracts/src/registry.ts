@@ -65,6 +65,11 @@ export const REGISTRY_LIMITS = {
   branches: 200,
   /** G22: a branch's name. */
   branchChars: 40,
+  /** G23: parts one project may protect from agents (ADR-0066). */
+  protectedParts: 200,
+  /** G23: a protected part's collection key, and its names and ids. */
+  partKeyChars: 64,
+  partChars: 200,
 } as const;
 
 /** The page size when a list names none (G2). */
@@ -130,7 +135,8 @@ export type Problem = z.infer<typeof Problem>;
  */
 export const CreateProject = z.strictObject({ project: ProjectId.optional(), name: Name, doc: WorkflowDocument, note: Note }).meta({ direction: 'command' });
 /** Replace the project's draft with `doc`, if nobody changed the project since `expectedRevision`. */
-export const SaveDraft = z.strictObject({ project: ProjectId, expectedRevision: Revision, doc: WorkflowDocument }).meta({ direction: 'command' });
+/** `keep: "protected"` (ADR-0066): the save may not change a part the project protects; the Gateway sets it on an agent's save. */
+export const SaveDraft = z.strictObject({ project: ProjectId, expectedRevision: Revision, doc: WorkflowDocument, keep: z.literal('protected').exactOptional() }).meta({ direction: 'command' });
 /** Freeze the draft as the next version. Refused when the draft equals the newest version (G11). */
 export const PublishVersion = z.strictObject({ project: ProjectId, expectedRevision: Revision, note: Note }).meta({ direction: 'command' });
 /** Set the draft to what version `version` holds (discard a draft, or start from an earlier version). */
@@ -159,6 +165,40 @@ export function projectNameKey(name: string): string {
 export const StarterProject = z.strictObject({ name: Name, doc: WorkflowDocument, note: Note }).meta({ direction: 'command' });
 
 /** Rename a project; a name another live project uses is refused as on create (G17). */
+/* ─────────── protected parts (ADR-0066): what an agent's save may not change ─────────── */
+
+const PartText = z.string().min(1).max(REGISTRY_LIMITS.partChars);
+/**
+ * One part of a project a person keeps as written: a Library entity (any collection of the
+ * document's `library`, by name), a workflow (by id), a step (by workflow and step id, with its
+ * connections) or a parameter (by name).
+ */
+export const ProtectedPart = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('entity'), collection: z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]*$/u, 'a collection is a key of the library: letters, digits, "_" or "-"').max(REGISTRY_LIMITS.partKeyChars), name: PartText }),
+  z.strictObject({ kind: z.literal('workflow'), workflow: PartText }),
+  z.strictObject({ kind: z.literal('step'), workflow: PartText, step: PartText }),
+  z.strictObject({ kind: z.literal('param'), name: PartText }),
+]);
+export type ProtectedPart = z.infer<typeof ProtectedPart>;
+const ProtectedParts = z.array(ProtectedPart).max(REGISTRY_LIMITS.protectedParts);
+
+/** One protected part in plain words, as a person or an agent reads it. */
+export function protectedPartWords(p: ProtectedPart): string {
+  switch (p.kind) {
+    case 'entity':
+      return `${p.collection} "${p.name}"`;
+    case 'workflow':
+      return `workflow "${p.workflow}"`;
+    case 'step':
+      return `step "${p.step}" in workflow "${p.workflow}" (with its connections)`;
+    case 'param':
+      return `parameter "${p.name}"`;
+  }
+}
+
+/** The whole list a project protects, replacing the one it had (ADR-0066). A person's command: a grant never reaches it. */
+export const ProtectProject = z.strictObject({ project: ProjectId, expectedRevision: Revision, parts: ProtectedParts }).meta({ direction: 'command' });
+
 export const RenameProject = z.strictObject({ project: ProjectId, expectedRevision: Revision, name: Name }).meta({ direction: 'command' });
 /** Retire a project (G8): it leaves every list, its id is never reused, and its versions are kept. */
 export const DeleteProject = z.strictObject({ project: ProjectId, expectedRevision: Revision }).meta({ direction: 'command' });
@@ -243,6 +283,7 @@ export const RegistryCommands = {
   'version.republish': RepublishVersion,
   'draft.reset': ResetDraft,
   'project.rename': RenameProject,
+  'project.protect': ProtectProject,
   'project.delete': DeleteProject,
   'project.import': ImportProject,
   'project.starter': StarterProject,
@@ -296,12 +337,14 @@ export const ProjectSummary = z.strictObject({
   draftChanged: z.boolean(),
   /** ADR-0065: the branch the draft is on (a Registry from before branches names none: `main`). */
   branch: BranchName.exactOptional(),
+  /** ADR-0066: the parts an agent's save may not change (none named: none). */
+  protected: ProtectedParts.exactOptional(),
   createdAt: Instant,
   updatedAt: Instant,
 });
 export type ProjectSummary = z.infer<typeof ProjectSummary>;
 
-export const Draft = z.strictObject({ project: ProjectId, revision: Revision, basedOn: VersionNumber, hash: DocHash, doc: WorkflowDocument, savedAt: Instant, branch: BranchName.exactOptional() });
+export const Draft = z.strictObject({ project: ProjectId, revision: Revision, basedOn: VersionNumber, hash: DocHash, doc: WorkflowDocument, savedAt: Instant, branch: BranchName.exactOptional(), protected: ProtectedParts.exactOptional() });
 export type Draft = z.infer<typeof Draft>;
 
 /**
@@ -467,6 +510,8 @@ export const RegistryEvent = z.discriminatedUnion('type', [
   ev('VersionPublished', { version: VersionNumber, hash: DocHash, runnable: z.boolean(), republishOf: VersionNumber.optional(), parent: VersionNumber.exactOptional(), branch: BranchName.exactOptional() }),
   ev('DraftReset', { version: VersionNumber, hash: DocHash, branch: BranchName.exactOptional() }),
   ev('ProjectRenamed', { name: Name }),
+  /** ADR-0066: the list of parts the project protects from agents, as set. */
+  ev('ProjectProtected', { parts: ProtectedParts }),
   ev('ProjectDeleted', {}),
   /**
    * ADR-0064: a result was recorded, or withdrawn, under the harness pin `harness`. Not a change to
@@ -488,6 +533,8 @@ export const RegistryAnswers = {
   'version.republish': VersionSummary,
   'draft.reset': ProjectSummary,
   'project.rename': ProjectSummary,
+  /** `absent`: the parts the draft does not hold now (kept, so a part can be reserved; named, so a typo shows). */
+  'project.protect': z.strictObject({ project: ProjectSummary, absent: ProtectedParts }),
   'project.delete': z.strictObject({ project: ProjectId, revision: Revision }),
   'project.import': ProjectSummary,
   /** `made`: whether this request made it (false: a project was there already, and this is the first live one). */

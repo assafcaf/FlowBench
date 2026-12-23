@@ -2,7 +2,7 @@
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fail, ok, type Result } from '@flowbench/contracts';
+import { fail, ok, type ProtectedPart, type Result } from '@flowbench/contracts';
 import { z } from 'zod';
 import type { Doc, DocStore, Drafts, ToolAnswer, ToolSet, ToolSpec } from '../src/index.js';
 
@@ -19,6 +19,8 @@ export class FakeDrafts implements Drafts {
   refuseSave: Result<never> | undefined;
   /** Called between the read and the save, as someone else would. */
   meanwhile: (() => void) | undefined;
+  /** ADR-0066: the parts a person protected, as `draft.get` answers them. */
+  protected: ProtectedPart[] = [];
 
   constructor(doc: Doc = DOC) {
     this.doc = structuredClone(doc);
@@ -30,10 +32,10 @@ export class FakeDrafts implements Drafts {
     this.revision += 1;
   }
 
-  read(): Promise<Result<{ doc: Doc; revision: number }>> {
+  read(): Promise<Result<{ doc: Doc; revision: number; protected?: ProtectedPart[] }>> {
     this.reads += 1;
     if (this.refuseRead !== undefined) return Promise.resolve(this.refuseRead);
-    const r = ok({ doc: structuredClone(this.doc), revision: this.revision });
+    const r = ok({ doc: structuredClone(this.doc), revision: this.revision, ...(this.protected.length === 0 ? {} : { protected: this.protected }) });
     this.meanwhile?.();
     return Promise.resolve(r);
   }

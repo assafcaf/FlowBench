@@ -13,17 +13,19 @@ import { Button } from '../ui/controls';
 import { NameField } from '../ui/NameField';
 import { Icon } from '../ui/Icon';
 import { HarnessIdentityBlock } from './HarnessBlock';
+import { ProtectedBlock } from './ProtectedBlock';
 import './project.css';
 
 const when = (t: number) => new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 /** The open project's settings (`…/settings`): the harness it compiles to, its targets with the
- *  model map, its params. The project's workflows, Library and versions live on its home. */
+ *  model map, its params, and the parts agents may not change (ADR-0066). The project's workflows, Library and versions live on its home. */
 export function ProjectPage() {
   const doc = useEditor((s) => s.doc);
   return (
     <div className="fb-page fb-proj">
       <HarnessIdentityBlock doc={doc} />
+      <ProtectedBlock doc={doc} />
     </div>
   );
 }

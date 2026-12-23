@@ -158,4 +158,10 @@ describe('the Gateway adapter of the drafts port', () => {
     await drafts(g.url).read('a b/c');
     expect(JSON.parse(g.seen[0]?.body ?? '')).toEqual({ type: 'draft.get', v: 1, body: { project: 'a b/c' } });
   });
+
+  it('reads the parts a person protected with the draft, leaving out a kind it does not know (WT17)', async () => {
+    const judge = { kind: 'entity', collection: 'agents', name: 'judge' };
+    const g = await gateway(() => json(200, { revision: 2, doc: DOC, protected: [judge, { kind: 'later', what: 'x' }] }));
+    expect(await drafts(g.url).read('demo')).toEqual({ ok: true, value: { doc: DOC, revision: 2, protected: [judge] } });
+  });
 });

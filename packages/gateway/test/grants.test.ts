@@ -1,7 +1,7 @@
 /** A turn's grant (GW13): the person's, for the project's draft only, while it lasts. */
-import { RUN_TALK_PROFILE, fail, ok, type RequestEnvelope } from '@flowbench/contracts';
+import { RUN_TALK_PROFILE, RegistryCommands, fail, ok, type RequestEnvelope } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
-import { GRANT_MS } from '../src/index.js';
+import { GRANT_CALLS, GRANT_MS, asGrantCall } from '../src/index.js';
 import { TableRegistry, newKey, startOf, world } from './support.js';
 
 const SUMMARY = { project: 'p1', name: 'P one', revision: 2, latest: 1, basedOn: 1, draftChanged: true, createdAt: '2026-12-02T10:00:00.000Z', updatedAt: '2026-12-02T10:00:00.000Z' };
@@ -17,7 +17,8 @@ describe("a turn's grant (GW13)", () => {
       const key = newKey();
       const save = { type: 'draft.save', v: 1, body: { project: 'p1', expectedRevision: 1, doc: DOC } };
       expect(await w.call('/v1/registry', { method: 'POST', session: grant, key, body: save, headers: { 'flowbench-client': 'assistant-tools' } })).toEqual({ status: 200, body: SUMMARY });
-      expect(registry.requests.at(-1)).toMatchObject({ type: 'draft.save', by: { person: 'assaf', client: 'assistant-tools' }, idempotencyKey: `assaf:${key}` } satisfies Partial<RequestEnvelope>);
+      // ADR-0066: a grant's save must keep the project's protected parts, whatever it asked
+      expect(registry.requests.at(-1)).toMatchObject({ type: 'draft.save', by: { person: 'assaf', client: 'assistant-tools' }, idempotencyKey: `assaf:${key}`, body: { ...save.body, keep: 'protected' } } satisfies Partial<RequestEnvelope>);
       expect(await w.call('/v1/registry', { method: 'POST', session: grant, body: { type: 'draft.get', v: 1, body: { project: 'p1' } } })).toMatchObject({ status: 404, body: { message: 'Project p1 has no draft.' } });
       expect(registry.requests.at(-1)).toMatchObject({ type: 'draft.get', by: { person: 'assaf' } });
       // a save needs a key, as for a person
@@ -131,5 +132,16 @@ describe("a run talk's grant (GW21, ADR-0060)", () => {
     } finally {
       await w.close();
     }
+  });
+
+  it('makes every save a grant may send keep the protected parts, and reaches no command it does not narrow (ADR-0066)', () => {
+    // a later grant call must be narrowed in asGrantCall first: this fails when GRANT_CALLS gains a command
+    expect([...GRANT_CALLS].filter((t) => t in RegistryCommands)).toEqual(['draft.save']);
+    const save = { type: 'draft.save', v: 1, body: { project: 'p1', expectedRevision: 1, doc: DOC, keep: 'nothing' } };
+    expect(asGrantCall(save).body).toEqual({ project: 'p1', expectedRevision: 1, doc: DOC, keep: 'protected' });
+    const read = { type: 'draft.get', v: 1, body: { project: 'p1' } };
+    expect(asGrantCall(read)).toBe(read);
+    // a body that is not an object is left for the Registry to refuse
+    expect(asGrantCall({ type: 'draft.save', v: 1, body: [] }).body).toEqual([]);
   });
 });

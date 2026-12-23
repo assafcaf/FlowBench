@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { successInterval } from '@flowbench/contracts';
 import { loadResults, results, resultsChanged, retryResults, setResultsReader, watchResults, type ResultsEntry, type ResultSummary } from '../../src/store/results';
-import { callOf, rateWords, ResultsCompare, ResultsSection, ResultsView } from '../../src/versions/Results';
+import { callOf, rateWords, ResultsCompare, ResultsSection, ResultsView, hasBuild } from '../../src/versions/Results';
 
 const PIN = `sha256:${'1'.repeat(64)}`;
 const OTHER = `sha256:${'2'.repeat(64)}`;
@@ -97,6 +97,11 @@ describe("a version page's Results section", () => {
   const show = (entries: Record<string, ResultsEntry>, props: { n: number; runs: boolean; was?: number; wasRuns?: boolean }): string =>
     renderToStaticMarkup(<ResultsSection {...props} project="p" mine={entries[K(props.n)]} theirs={props.was === undefined ? undefined : entries[K(props.was)]} />);
 
+  it('a version has results when it compiled once, even if it cannot run as kept now', () => {
+    const v = (runnable: boolean, republish?: 'plan-unreadable' | 'does-not-compile') => ({ verdict: runnable ? { runnable, entries: [] } : { runnable, problems: [] }, ...(republish ? { republish } : {}) });
+    expect([hasBuild(v(true)), hasBuild(v(false, 'plan-unreadable')), hasBuild(v(false, 'does-not-compile')), hasBuild(v(false))]).toEqual([true, true, true, false]);
+  });
+
   it('says a version that never compiled has no results, and asks nothing for it', () => {
     expect(show({}, { n: 3, runs: false })).toContain('v3 never compiled, so nothing ran it and it has no results.');
   });
@@ -143,13 +148,19 @@ describe('the results store', () => {
     resultsChanged('q');
     await Promise.resolve();
     expect(answers).toHaveLength(3); // two events in one turn: one read
-    answers[2]?.fail(new Error('down'));
-    await expect.poll(() => results.getState().entries['q@1']).toEqual({ state: 'failed', message: 'down' });
+    answers[2]?.fail(Object.assign(new Error('There is no version 1 of q.'), { code: 'not_found' }));
+    await expect.poll(() => results.getState().entries['q@1']).toEqual({ state: 'failed', message: 'this version or its project is no longer in the Registry.' });
     retryResults('q', 1);
+    expect(results.getState().entries['q@1']).toEqual({ state: 'loading' });
     expect(answers).toHaveLength(4);
+    answers[3]?.fail(new Error('down'));
+    await expect.poll(() => results.getState().entries['q@1']).toEqual({ state: 'failed', message: 'down' });
     unwatch();
     resultsChanged('q');
     await Promise.resolve();
     expect(answers).toHaveLength(4); // no page shows it: not read
+    retryResults('q', 1);
+    answers[4]?.fail(Object.assign(new Error('v1 of q: refused'), { code: 'refused' }));
+    await expect.poll(() => results.getState().entries['q@1']).toEqual({ state: 'failed', message: 'the Registry refused to answer.' });
   });
 });

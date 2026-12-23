@@ -7,6 +7,7 @@
 import { useProjects } from '../store/projects';
 import { retryResults, useResults, type ResultSummary, type ResultsEntry } from '../store/results';
 import { Button } from '../ui/controls';
+import type { SavedVersion } from '../store/persist';
 import { Icon } from '../ui/Icon';
 import { versionWord } from '../ui/stateWords';
 
@@ -193,6 +194,12 @@ export function ResultsCompare({ n, s, was, w }: { n: number; s: ResultSummary; 
     </>
   );
 }
+
+/**
+ * Whether a version has a harness pin, so results: it compiled once. One the Registry found it
+ * cannot run as kept (`republish`, either reason) keeps the build it had.
+ */
+export const hasBuild = (v: Pick<SavedVersion, 'verdict' | 'republish'>): boolean => v.verdict.runnable || v.republish !== undefined;
 
 const NEVER = (n: number): string => `${versionWord(n)} never compiled, so nothing ran it and it has no results.`;
 

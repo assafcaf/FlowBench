@@ -266,6 +266,14 @@ describe('results on a version (ADR-0064)', () => {
     expect((await r.must('result.summary', { project: 'm', version: 1 })).all?.trials).toBe(4);
     await r.must('result.record', { project: 'm', version: 1, task: 't', trials: 1, successes: 1 });
     expect((await r.must('result.list', { project: 'm', version: 1 })).items).toHaveLength(2);
+    // one marked as not compiling today keeps its build, so its pin, too
+    await r.must('result.record', { project: 'm', version: 3, task: 't', trials: 3, successes: 3 });
+    const db2 = new Database(path);
+    db2.prepare("UPDATE versions SET compiled = json_set(compiled, '$.plan.format', 'flowbench.runplan/v99') WHERE project = 'm' AND version = 3").run();
+    db2.close();
+    await r.store.markRepublish({ project: 'm', version: 3, republish: 'does-not-compile', problems: [{ message: 'It does not compile today.' }] });
+    expect((await r.must('version.get', { project: 'm', version: 3 })).runnable).toBe(false);
+    expect((await r.must('result.summary', { project: 'm', version: 3 })).all?.trials).toBe(3);
     r.store.close();
   });
 

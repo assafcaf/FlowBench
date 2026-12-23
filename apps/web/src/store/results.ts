@@ -71,7 +71,7 @@ export function retryResults(project: string, version: number): void {
   const k = keyOf(project, version);
   results.setState((s) => {
     const { [k]: _gone, ...asked } = s.asked;
-    return { asked };
+    return { asked, entries: { ...s.entries, [k]: { state: 'loading' } } };
   });
   void loadResults(project, version);
 }
@@ -87,11 +87,19 @@ export async function loadResults(project: string, version: number): Promise<voi
   try {
     entry = { state: 'ok', summary: await reader(project, version) };
   } catch (e) {
-    entry = { state: 'failed', message: e instanceof Error ? e.message : String(e) };
+    entry = { state: 'failed', message: failure(e) };
   }
   // an answer to an older ask never replaces a newer one
   if (results.getState().asked[k] !== epoch) return;
   results.setState((x) => ({ entries: { ...x.entries, [k]: entry } }));
+}
+
+/** A failed read in plain words: a refusal names the project by its id, so it is said without it. */
+function failure(e: unknown): string {
+  const code = typeof e === 'object' && e !== null && 'code' in e ? e.code : undefined;
+  if (code === 'not_found') return 'this version or its project is no longer in the Registry.';
+  if (code === 'unavailable' && e instanceof Error) return e.message;
+  return code === undefined && e instanceof Error ? e.message : 'the Registry refused to answer.';
 }
 
 /** One version's results, read when first shown and again when they change (undefined `version`: none). */

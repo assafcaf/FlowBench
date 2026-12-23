@@ -20,13 +20,10 @@ import { blockSummary, diffDocs, type DocDiff, type Mark, type WorkflowDiff } fr
 import './versions.css';
 import { asShown } from '../store/names';
 import { InstallHarness } from './InstallHarness';
-import { VersionResults } from './Results';
+import { hasBuild, VersionResults } from './Results';
 import { Button } from '../ui/controls';
 import { versionWord } from '../ui/stateWords';
 import { republishVersion } from '../store/projects';
-
-/** Whether a version has a harness to run (it compiled once: a plan this FlowBench cannot read keeps its build). */
-const hasBuild = (v: SavedVersion): boolean => v.verdict.runnable || v.republish === 'plan-unreadable';
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const MARK_WORD: Record<Mark, string> = { added: 'Added', removed: 'Removed', changed: 'Changed', same: 'Same' };

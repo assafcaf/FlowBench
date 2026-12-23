@@ -8,6 +8,7 @@
  * - `versions`: one row per version, `(project, version)` unique, never changed once written.
  * - `events`: the one stream, `seq` 1, 2, 3 … with no gaps.
  * - `requests`: each command's answer under its idempotency key (G7).
+ * - `results`: results recorded against a project's harness pins (ADR-0064), never changed once written.
  *
  * A write is one IMMEDIATE transaction: it takes the write lock first, then checks the key and the
  * revision, then writes everything or nothing. A second process on the same file waits for the
@@ -16,9 +17,30 @@
 import { existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import Database from 'better-sqlite3';
-import { KeptBuild, Problem, Rebuilt, RegistryEvent, Republish, RunPlanSchema, WorkflowDocument, republishReason, runPlanReadable, type Probe } from '@flowbench/contracts';
+import { KeptBuild, Problem, REGISTRY_LIMITS, Rebuilt, RegistryEvent, Republish, RunPlanSchema, WorkflowDocument, isSkipped, readEvent, republishReason, runPlanReadable, type Probe } from '@flowbench/contracts';
 import { z } from 'zod';
-import { nameKey, type CatalogRow, type Compiled, type Judged, unreadablePlan, type ProjectRow, type Rebuild, type Recalled, type RegistryStore, type VersionHead, type VersionRow, type Write, type WriteOutcome } from './store.js';
+import {
+  nameKey,
+  type CatalogRow,
+  type Compiled,
+  type EventPage,
+  type Judged,
+  type KeptResult,
+  unreadablePlan,
+  type ProjectRow,
+  type Rebuild,
+  type Recalled,
+  type RegistryStore,
+  type ResultOutcome,
+  type ResultWrite,
+  type TaskTotals,
+  type WithdrawOutcome,
+  type WithdrawWrite,
+  type VersionHead,
+  type VersionRow,
+  type Write,
+  type WriteOutcome,
+} from './store.js';
 import { sentenceOf } from './problems.js';
 
 /** The schema this code writes; a database of another version is refused, never guessed at (G9). */
@@ -152,6 +174,60 @@ const headOf = (r: z.infer<typeof HeadSql>): VersionHead => ({
 });
 
 const NameSql = z.strictObject({ name: z.string() });
+const ResultSql = z.strictObject({
+  id: z.number().int().min(1),
+  project: z.string(),
+  version: z.number().int().min(1),
+  harness: z.string(),
+  ran: z.string().nullable(),
+  context: z.string().nullable(),
+  task: z.string(),
+  trials: z.number().int().min(1),
+  successes: z.number().int().min(0),
+  tokens: z.number().int().min(0).nullable(),
+  usd: z.number().min(0).nullable(),
+  note: z.string().nullable(),
+  link: z.string().nullable(),
+  at: z.string(),
+  by_whom: z.string(),
+  withdrawn: z.string().nullable(),
+});
+const RESULT_COLUMNS = 'id, project, version, harness, ran, context, task, trials, successes, tokens, usd, note, link, at, by_whom, withdrawn';
+const RanJson = z.strictObject({ form: z.enum(['build', 'installed']), hash: z.string(), compiler: z.string().exactOptional() });
+const ContextJson = z.record(z.string(), z.string());
+const WithdrawnJson = z.strictObject({ at: z.string(), by: z.string(), reason: z.string() });
+const resultOf = (r: z.infer<typeof ResultSql>): KeptResult => ({
+  id: r.id,
+  project: r.project,
+  version: r.version,
+  harness: r.harness,
+  ...(r.ran === null ? {} : { ran: json(RanJson, r.ran, `what ran for result ${String(r.id)}`) }),
+  ...(r.context === null ? {} : { context: json(ContextJson, r.context, `the context of result ${String(r.id)}`) }),
+  task: r.task,
+  trials: r.trials,
+  successes: r.successes,
+  ...(r.tokens === null ? {} : { tokens: r.tokens }),
+  ...(r.usd === null ? {} : { usd: r.usd }),
+  ...(r.note === null ? {} : { note: r.note }),
+  ...(r.link === null ? {} : { link: r.link }),
+  at: r.at,
+  by: r.by_whom,
+  ...(r.withdrawn === null ? {} : { withdrawn: json(WithdrawnJson, r.withdrawn, `the withdrawal of result ${String(r.id)}`) }),
+});
+const CountSql = z.strictObject({ n: z.number().int().min(0) });
+const TotalsSql = z.strictObject({
+  task: z.string(),
+  grp: z.string().nullable(),
+  installed: z.number().int().min(0),
+  records: z.number().int().min(1),
+  trials: z.number().int().min(1),
+  successes: z.number().int().min(0),
+  tokens: z.number().min(0).nullable(),
+  token_trials: z.number().int().min(0).nullable(),
+  usd: z.number().min(0).nullable(),
+  usd_trials: z.number().int().min(0).nullable(),
+});
+const costOf = (total: number | null, trials: number | null): { total: number; trials: number } | undefined => (total === null || trials === null || trials === 0 ? undefined : { total, trials });
 const PROJECT_COLUMNS = 'project, name, revision, latest, latest_hash, based_on, draft_hash, saved_at, created_at, updated_at, deleted_at';
 const HEAD_COLUMNS = 'project, version, hash, note, published_at, by_whom, compiler, runnable';
 
@@ -159,6 +235,8 @@ export class SqliteRegistryStore implements RegistryStore {
   private readonly db: Database.Database;
   private readonly keepBuild: (harness: string, build: KeptBuild) => void;
   private readonly writeAll: (change: Write) => WriteOutcome;
+  private readonly writeResult: (w: ResultWrite) => ResultOutcome;
+  private readonly writeWithdraw: (w: WithdrawWrite) => WithdrawOutcome;
 
   /**
    * `path`: the Registry's database file, or `:memory:` (tests). `opts.now`, the service's clock, lets a
@@ -222,6 +300,26 @@ export class SqliteRegistryStore implements RegistryStore {
           answer       TEXT NOT NULL,
           at           TEXT NOT NULL
         ) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS results (
+          id        INTEGER PRIMARY KEY AUTOINCREMENT,
+          project   TEXT    NOT NULL REFERENCES projects (project),
+          version   INTEGER NOT NULL CHECK (version > 0),
+          harness   TEXT    NOT NULL,
+          ran       TEXT,
+          context   TEXT,
+          task      TEXT    NOT NULL,
+          trials    INTEGER NOT NULL CHECK (trials > 0),
+          successes INTEGER NOT NULL CHECK (successes >= 0 AND successes <= trials),
+          tokens    INTEGER CHECK (tokens IS NULL OR tokens >= 0),
+          usd       REAL    CHECK (usd IS NULL OR usd >= 0),
+          note      TEXT,
+          link      TEXT,
+          at        TEXT    NOT NULL,
+          by_whom   TEXT    NOT NULL,
+          withdrawn TEXT
+        );
+        CREATE INDEX IF NOT EXISTS results_pin ON results (project, harness, id);
+        CREATE INDEX IF NOT EXISTS results_task ON results (project, harness, task);
       `);
         // a new file gets its index in the same commit (FLOW-117); an older file's tables lack the column it names, so it gets it below, once its schema is proven
         if (proven(SchemaRow, this.db.prepare(`SELECT v FROM meta WHERE k = 'schema'`).get(), 'its schema version').v === SCHEMA_VERSION) this.db.exec(REQUESTS_AT_INDEX);
@@ -302,6 +400,70 @@ export class SqliteRegistryStore implements RegistryStore {
       return { kind: 'written', seq };
     });
     this.writeAll = (change) => tx.immediate(change);
+
+    const liveRevision = this.db.prepare('SELECT revision FROM projects WHERE project = ? AND deleted_at IS NULL');
+    const pinCount = this.db.prepare('SELECT COUNT(*) AS n FROM results WHERE project = ? AND harness = ?');
+    const resultById = this.db.prepare(`SELECT ${RESULT_COLUMNS} FROM results WHERE project = ? AND id = ?`);
+    const markWithdrawn = this.db.prepare('UPDATE results SET withdrawn = ? WHERE project = ? AND id = ? AND withdrawn IS NULL');
+    const pinTasks = this.db.prepare('SELECT COUNT(DISTINCT task) AS n FROM results WHERE project = ? AND harness = ?');
+    const taskKnown = this.db.prepare('SELECT 1 AS one FROM results WHERE project = ? AND harness = ? AND task = ? LIMIT 1');
+    const insertResult = this.db.prepare(
+      'INSERT INTO results (project, version, harness, ran, context, task, trials, successes, tokens, usd, note, link, at, by_whom) VALUES (@project, @version, @harness, @ran, @context, @task, @trials, @successes, @tokens, @usd, @note, @link, @at, @by)',
+    );
+    const resultTx = this.db.transaction((w: ResultWrite): ResultOutcome => {
+      forget.run(w.since);
+      const kept = recall.get(w.key, w.since);
+      if (kept !== undefined) {
+        const r = proven(RecallSql, kept, `the answer kept for a request key`);
+        return { kind: 'replay', recalled: { requestHash: r.request_hash, answer: json(z.unknown(), r.answer, 'a kept answer') } };
+      }
+      const row = w.row;
+      const live = liveRevision.get(row.project);
+      if (live === undefined) return { kind: 'gone' };
+      proven(RevisionSql, live, `the revision of ${row.project}`);
+      if (proven(CountSql, pinCount.get(row.project, row.harness), 'a count of results').n >= REGISTRY_LIMITS.results) return { kind: 'full', bound: 'results' };
+      if (taskKnown.get(row.project, row.harness, row.task) === undefined && proven(CountSql, pinTasks.get(row.project, row.harness), 'a count of tasks').n >= REGISTRY_LIMITS.resultTasks) return { kind: 'full', bound: 'tasks' };
+      const id = Number(
+        insertResult.run({
+          ...row,
+          ran: row.ran === undefined ? null : JSON.stringify(row.ran),
+          context: row.context === undefined ? null : JSON.stringify(row.context),
+          tokens: row.tokens ?? null,
+          usd: row.usd ?? null,
+          note: row.note ?? null,
+          link: row.link ?? null,
+        }).lastInsertRowid,
+      );
+      const result: KeptResult = { id, ...row };
+      const answer = w.answer(result);
+      insertRequest.run(w.key, w.requestHash, JSON.stringify(answer), w.at);
+      return { kind: 'written', result, answer };
+    });
+    this.writeResult = (w) => resultTx.immediate(w);
+
+    const withdrawTx = this.db.transaction((w: WithdrawWrite): WithdrawOutcome => {
+      forget.run(w.since);
+      const kept = recall.get(w.key, w.since);
+      if (kept !== undefined) {
+        const r = proven(RecallSql, kept, `the answer kept for a request key`);
+        return { kind: 'replay', recalled: { requestHash: r.request_hash, answer: json(z.unknown(), r.answer, 'a kept answer') } };
+      }
+      if (liveRevision.get(w.project) === undefined) return { kind: 'gone' };
+      const row = resultById.get(w.project, w.result);
+      if (row === undefined) return { kind: 'gone' };
+      let result = resultOf(proven(ResultSql, row, `result ${String(w.result)} of ${w.project}`));
+      // once withdrawn it stays as it was withdrawn: a second withdrawal changes nothing
+      if (result.withdrawn === undefined) {
+        const withdrawn = { at: w.at, by: w.by, reason: w.reason };
+        const changed = markWithdrawn.run(JSON.stringify(withdrawn), w.project, w.result).changes;
+        if (changed !== 1) throw new RegistryStoreError(`Withdrawing result ${String(w.result)} of ${w.project} changed ${String(changed)} rows where one was expected.`);
+        result = { ...result, withdrawn };
+      }
+      const answer = w.answer(result);
+      insertRequest.run(w.key, w.requestHash, JSON.stringify(answer), w.at);
+      return { kind: 'written', answer };
+    });
+    this.writeWithdraw = (w) => withdrawTx.immediate(w);
   }
 
   /**
@@ -402,18 +564,24 @@ export class SqliteRegistryStore implements RegistryStore {
     return settle(() => proven(SeqSql, this.db.prepare('SELECT COALESCE(MAX(seq), 0) AS seq FROM events').get(), 'the last event seq').seq);
   }
 
-  events(after: number, limit: number): Promise<RegistryEvent[]> {
+  events(after: number, limit: number): Promise<EventPage> {
     return settle(() => {
       const rows = this.db.prepare('SELECT seq, body FROM events WHERE seq > ? ORDER BY seq LIMIT ?').all(after, limit);
-      const out: RegistryEvent[] = [];
+      const items: RegistryEvent[] = [];
+      let last = after;
       for (const row of rows) {
         const r = proven(z.strictObject({ seq: z.number().int().min(1), body: z.string() }), row, 'an event');
-        const e = json(RegistryEvent, r.body, `event ${String(r.seq)}`);
-        const expected = after + out.length + 1;
-        if (e.seq !== r.seq || r.seq !== expected) throw new RegistryStoreError(`The Registry's events skip or repeat: seq ${String(expected)} was expected, the database holds ${String(r.seq)} (its body says ${String(e.seq)}).`);
-        out.push(e);
+        const what = `event ${String(r.seq)}`;
+        // ADR-0055: a type a newer Registry wrote is skipped, its place in the stream still kept
+        const read = readEvent(RegistryEvent, json(z.unknown(), r.body, what));
+        if (!read.ok) throw new RegistryStoreError(`The Registry database holds ${what} in a shape this Registry does not write: ${read.error.message}`);
+        const seq = isSkipped(read.value) ? json(z.looseObject({ seq: z.number().int() }), r.body, what).seq : read.value.seq;
+        const expected = last + 1;
+        if (seq !== r.seq || r.seq !== expected) throw new RegistryStoreError(`The Registry's events skip or repeat: seq ${String(expected)} was expected, the database holds ${String(r.seq)} (its body says ${String(seq)}).`);
+        if (!isSkipped(read.value)) items.push(read.value);
+        last = r.seq;
       }
-      return out;
+      return { items, last, read: rows.length };
     });
   }
 
@@ -478,6 +646,55 @@ export class SqliteRegistryStore implements RegistryStore {
     return settle(() => {
       // OR IGNORE: a second process that did the same fix meanwhile keeps the first record.
       this.db.prepare('INSERT OR IGNORE INTO meta (k, v) VALUES (?, ?)').run(`fix:${fix}`, record);
+    });
+  }
+
+  recordResult(w: ResultWrite): Promise<ResultOutcome> {
+    return settle(() => this.writeResult(w));
+  }
+
+  results(project: string, harness: string, before: number | undefined, limit: number): Promise<KeptResult[]> {
+    return settle(() =>
+      this.db
+        .prepare(`SELECT ${RESULT_COLUMNS} FROM results WHERE project = ? AND harness = ? AND id < ? ORDER BY id DESC LIMIT ?`)
+        .all(project, harness, before ?? Number.MAX_SAFE_INTEGER, limit)
+        .map((row) => resultOf(proven(ResultSql, row, `a result of ${project}`))),
+    );
+  }
+
+  withdrawResult(w: WithdrawWrite): Promise<WithdrawOutcome> {
+    return settle(() => this.writeWithdraw(w));
+  }
+
+  resultTotals(project: string, harness: string, by?: string): Promise<TaskTotals[]> {
+    // `by` is a context key (contracts ContextKey: lower-case letters, digits, "_" and "-"), so it is safe inside a quoted JSON path
+    if (by !== undefined && !/^[a-z][a-z0-9_-]*$/u.test(by)) return Promise.reject(new RegistryStoreError(`"${by}" is not a context key.`));
+    const group = by === undefined ? 'NULL' : `json_extract(context, '$."${by}"')`;
+    return settle(() =>
+      this.db
+        .prepare(
+          `SELECT task, ${group} AS grp, COUNT(*) AS records, SUM(trials) AS trials, SUM(successes) AS successes,
+                  SUM(CASE WHEN json_extract(ran, '$.form') = 'installed' THEN 1 ELSE 0 END) AS installed,
+                  SUM(tokens) AS tokens, SUM(CASE WHEN tokens IS NULL THEN 0 ELSE trials END) AS token_trials,
+                  SUM(usd) AS usd, SUM(CASE WHEN usd IS NULL THEN 0 ELSE trials END) AS usd_trials
+             FROM results WHERE project = ? AND harness = ? AND withdrawn IS NULL GROUP BY task, grp ORDER BY task, grp IS NOT NULL, grp`,
+        )
+        .all(project, harness)
+        .map((row) => {
+          const r = proven(TotalsSql, row, `the results of ${project}`);
+          const tokens = costOf(r.tokens, r.token_trials);
+          const usd = costOf(r.usd, r.usd_trials);
+          return { task: r.task, ...(r.grp === null ? {} : { group: r.grp }), installed: r.installed, records: r.records, trials: r.trials, successes: r.successes, ...(tokens === undefined ? {} : { tokens }), ...(usd === undefined ? {} : { usd }) };
+        }),
+    );
+  }
+
+  pin(project: string, version: number): Promise<string | undefined> {
+    return settle(() => {
+      const row = this.db.prepare("SELECT json_extract(compiled, '$.harness') AS harness FROM versions WHERE project = ? AND version = ?").get(project, version);
+      if (row === undefined) return undefined;
+      const h = proven(z.strictObject({ harness: z.string().regex(/^sha256:[0-9a-f]{64}$/).nullable() }), row, `the pin of v${String(version)} of ${project}`).harness;
+      return h ?? undefined;
     });
   }
 

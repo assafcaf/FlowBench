@@ -31,7 +31,25 @@ function fakeGateway(logs: Record<string, EngineEvent[]>, later: Record<string, 
   const starts: unknown[] = [];
   const mine = (id: string): MyRun => ({ runId: id, project: 'p1', version: 3, createdAt: AT, engine: { runId: id, status: 'running', seq: 1, workflow: 'main', project: 'p1', startedAt: AT } });
   const asked: unknown[] = [];
+  const recorded: Array<{ key: string; body: unknown }> = [];
+  const pin = `sha256:${'2'.repeat(64)}`;
   const gw: Door = {
+    resultRecord: (key, body) => {
+      recorded.push({ key, body });
+      if (body.ran?.form === 'build' && body.ran.hash !== pin) return Promise.resolve(fail('refused', 'v3 of p1 is another harness.', { harness: pin }) as never);
+      return Promise.resolve(ok({ id: recorded.length, ...body, harness: pin, at: AT, by: 'ana' }) as never);
+    },
+    resultWithdraw: (key, body) => {
+      recorded.push({ key, body });
+      return Promise.resolve(body.result === 1 ? (ok({ id: 1, project: body.project, version: 3, harness: pin, task: 't', trials: 4, successes: 3, at: AT, by: 'ana', withdrawn: { at: AT, by: 'ana', reason: body.reason } }) as never) : fail('not_found', 'There is no result 9.'));
+    },
+    resultSummary: (project, version, by) =>
+      Promise.resolve(
+        project === 'p1'
+          ? ok({ project, version, harness: pin, ...(by === undefined ? {} : { by }), tasks: [{ task: 't', installed: 0, records: 1, trials: 4, successes: 3, rate: 0.75, low: 0.3, high: 0.95 }], all: { records: 1, trials: 4, successes: 3, rate: 0.75, low: 0.3, high: 0.95 } })
+          : fail('not_found', `There is no project ${project}.`),
+      ),
+    resultList: (body) => Promise.resolve(ok({ items: recorded.slice(0, body.limit).map((r, i) => ({ id: i + 1, ...(r.body as object), harness: pin, at: AT, by: 'ana' })), ...(recorded.length > (body.limit ?? 50) ? { next: 1 } : {}) }) as never),
     catalogList: (body) => {
       const at = projects.findIndex((p) => p.project === body?.after) + 1;
       const page = projects.slice(at, at + 1).map((p) => ({ ...p, hash: `sha256:${'1'.repeat(64)}`, runnable: true }));
@@ -73,7 +91,7 @@ function fakeGateway(logs: Record<string, EngineEvent[]>, later: Record<string, 
     deleteRun: (runId, branches) =>
       Promise.resolve(runId === 'run-b' ? fail('conflict', 'The run is still going. Abandon it first, then delete it.') : ok({ runId, removed: { lines: 4, files: true, branches: branches ? ['flowbench/run-x'] : [] } })),
   };
-  return { gw, commands, starts, asked };
+  return { gw, commands, starts, asked, recorded };
 }
 
 const ctx = (gateway: Door): RunsCtx => ({ cwd: '/', url: 'http://app.test', gateway });
@@ -236,5 +254,33 @@ describe('run tools on the Gateway', () => {
     };
     const r = await callRunTool(createClient(c), c, 'start_run', { repo: 'shop' });
     expect(r).toMatchObject({ ok: false, error: expect.stringContaining('saved version of a project') });
+  });
+
+  it('record_result, withdraw_result and get_results go to the Registry with keys, and a version reads back its rates (ADR-0064)', async () => {
+    const f = fakeGateway({});
+    const pin = `sha256:${'2'.repeat(64)}`;
+    let r = await tool(f.gw, 'record_result', { project: 'p1', version: 3, task: 't', trials: 4, successes: 3, tokens: 900, usd: 0.2, note: 'n', link: 'https://e.example/1', key: 'k1', ran_form: 'build', ran_hash: pin, ran_compiler: 'core 1', context: { model: 'm' } });
+    expect(r).toMatchObject({ ok: true, recorded: { id: 1, task: 't', harness: pin } });
+    expect(f.recorded[0]).toEqual({ key: 'k1', body: { project: 'p1', version: 3, task: 't', trials: 4, successes: 3, ran: { form: 'build', hash: pin, compiler: 'core 1' }, context: { model: 'm' }, cost: { tokens: 900, usd: 0.2 }, note: 'n', link: 'https://e.example/1' } });
+    await tool(f.gw, 'record_result', { project: 'p1', version: 3, task: 't', trials: 1, successes: 1, key: 'k2' });
+    expect(f.recorded[1]).toEqual({ key: 'k2', body: { project: 'p1', version: 3, task: 't', trials: 1, successes: 1 } });
+    r = await tool(f.gw, 'record_result', { project: 'p1', version: 3, task: 't', trials: 1, successes: 1, key: 'k3', ran_form: 'build', ran_hash: `sha256:${'9'.repeat(64)}` });
+    expect(r).toMatchObject({ ok: false, error: 'v3 of p1 is another harness.', details: { harness: pin } });
+    r = await tool(f.gw, 'record_result', { project: 'p1', version: 3, task: 't', trials: 1, successes: 1, key: 'k4', ran_form: 'build' });
+    expect(r).toMatchObject({ ok: false, error: expect.stringContaining('together') });
+    r = await tool(f.gw, 'record_result', { project: 'p1', version: 3, task: 't', trials: 1, successes: 1, key: 'k5', ran_form: 'kit', ran_hash: pin });
+    expect(r).toMatchObject({ ok: false });
+    r = await tool(f.gw, 'record_result', { project: 'p1', version: 3, task: 't', trials: 1, successes: 1 });
+    expect(r).toMatchObject({ ok: false, error: expect.stringContaining('key') });
+    r = await tool(f.gw, 'withdraw_result', { project: 'p1', result: 1, reason: 'typo' });
+    expect(r).toMatchObject({ ok: true, withdrawn: { withdrawn: { reason: 'typo' } } });
+    expect(f.recorded.at(-1)).toMatchObject({ body: { project: 'p1', result: 1, reason: 'typo' } });
+    expect(await tool(f.gw, 'withdraw_result', { project: 'p1', result: 9, reason: 'x' })).toMatchObject({ ok: false, error: 'There is no result 9.' });
+    r = await tool(f.gw, 'get_results', { project: 'p1', version: 3, newest: 1, by: 'model' });
+    expect(r).toMatchObject({ ok: true, by: 'model', tasks: [{ task: 't', rate: 0.75 }], newest: [{ id: 1 }], more: true });
+    r = await tool(f.gw, 'get_results', { project: 'p1', version: 3, newest: 0 });
+    expect(r).not.toHaveProperty('newest');
+    r = await tool(f.gw, 'get_results', { project: 'nope', version: 1 });
+    expect(r).toMatchObject({ ok: false, error: 'There is no project nope.' });
   });
 });

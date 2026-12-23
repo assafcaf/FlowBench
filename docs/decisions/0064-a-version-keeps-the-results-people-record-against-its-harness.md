@@ -1,8 +1,8 @@
 # ADR-0064: A version keeps the results people record against its harness
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-23
-- **Decided by:** proposed in FLOW-166, reviewed by the tech lead in assaf's name.
+- **Decided by:** the tech lead on assaf's delegation of 2026-12-02 (FLOW-166, PR #266 review in two rounds, 2026-12-23).
 - **Builds on:**
   - ADR-0013: the Registry keeps projects, drafts and frozen versions in its own database.
   - ADR-0058: a published version freezes its build, content-addressed by its pin (the hash of its intent files).

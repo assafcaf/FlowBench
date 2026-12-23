@@ -12,7 +12,9 @@ import {
   DeleteProject,
   ImportProject,
   PublishVersion,
+  RecordResult,
   RepublishVersion,
+  WithdrawResult,
   REGISTRY_CONTRACT,
   REGISTRY_LIMITS,
   REGISTRY_SERVICE,
@@ -31,6 +33,7 @@ import {
   issuesText,
   ok,
   readiness,
+  successInterval,
   welcome,
   type CatalogEntry,
   type Hello,
@@ -43,7 +46,9 @@ import {
   type RegistryCommandType,
   type RegistryEvent,
   type RegistryQueryType,
+  type RecordedResult,
   type Result,
+  type ResultTotals,
   type VersionSummary,
   type WorkflowDocument,
 } from '@flowbench/contracts';
@@ -51,7 +56,7 @@ import type { z } from 'zod';
 import { REQUEST_BOUNDS, canonicalOf, hashText, type Canonical } from './canonical.js';
 import { compileProven, DefinitionsFault, type Definitions } from './definitions.js';
 import { publishesFollowedByRename, publishRenames } from './names.js';
-import { nameKey, unreadablePlan, type ProjectRow, type Reason, type RegistryStore, type VersionHead, type VersionRow, type Write } from './store.js';
+import { nameKey, unreadablePlan, type KeptResult, type ProjectRow, type Reason, type RegistryStore, type ResultRow, type TaskTotals, type VersionHead, type VersionRow, type Write } from './store.js';
 
 export interface RegistryOptions {
   store: RegistryStore;
@@ -191,6 +196,10 @@ export class Registry {
         return this.command(r, r.type, RenameProject, (act, b) => this.rename(act, b));
       case 'project.delete':
         return this.command(r, r.type, DeleteProject, (act, b) => this.remove(act, b));
+      case 'result.record':
+        return this.command(r, r.type, RecordResult, (act, b) => this.recordResult(act, b));
+      case 'result.withdraw':
+        return this.command(r, r.type, WithdrawResult, (act, b) => this.withdrawResult(act, b));
     }
   }
 
@@ -561,6 +570,74 @@ export class Registry {
     return out;
   }
 
+  /**
+   * ADR-0064: one result, kept under the version's harness pin. Not a change to the design: the
+   * project's revision does not move, and nothing else of the project is written.
+   */
+  private async recordResult(act: Act, b: Body<typeof RecordResult>): Promise<Result<unknown>> {
+    const pin = await this.pinOf(b.project, b.version);
+    if (!pin.ok) return pin;
+    if (b.ran?.form === 'build' && b.ran.hash !== pin.value)
+      return fail('refused', `v${String(b.version)} of ${b.project} was built as ${pin.value}, not ${b.ran.hash}. Record the result against the version whose build ran.`, { harness: pin.value });
+    const row: ResultRow = {
+      project: b.project,
+      version: b.version,
+      harness: pin.value,
+      ...(b.ran === undefined ? {} : { ran: b.ran }),
+      ...(b.context === undefined ? {} : { context: b.context }),
+      task: b.task,
+      trials: b.trials,
+      successes: b.successes,
+      ...(b.cost?.tokens === undefined ? {} : { tokens: b.cost.tokens }),
+      ...(b.cost?.usd === undefined ? {} : { usd: b.cost.usd }),
+      ...(b.note === undefined ? {} : { note: b.note }),
+      ...(b.link === undefined ? {} : { link: b.link }),
+      at: act.at,
+      by: act.by,
+    };
+    const out = await this.o.store.recordResult({ key: act.key, requestHash: act.requestHash, at: act.at, since: keptSince(act.at), row, answer: recordedOf });
+    switch (out.kind) {
+      case 'written':
+        return ok(out.answer);
+      case 'replay':
+        return this.replayed(act, out.recalled.requestHash, out.recalled.answer);
+      case 'gone':
+        return fail('not_found', `There is no live project ${b.project} in the Registry.`);
+      case 'full':
+        return out.bound === 'results'
+          ? fail('refused', `The harness of v${String(b.version)} of ${b.project} holds ${String(REGISTRY_LIMITS.results)} results, as many as one harness may. Nothing was recorded.`, { bound: 'results' })
+          : fail('refused', `The harness of v${String(b.version)} of ${b.project} has results for ${String(REGISTRY_LIMITS.resultTasks)} tasks, as many as one harness may; "${b.task}" would be one more. Record it under a task it has, or nothing was recorded.`, { bound: 'tasks' });
+    }
+  }
+
+  /** ADR-0064: a result recorded by mistake stays, marked withdrawn, and no summary counts it. */
+  private async withdrawResult(act: Act, b: Body<typeof WithdrawResult>): Promise<Result<unknown>> {
+    const out = await this.o.store.withdrawResult({ key: act.key, requestHash: act.requestHash, at: act.at, since: keptSince(act.at), project: b.project, result: b.result, by: act.by, reason: b.reason, answer: recordedOf });
+    switch (out.kind) {
+      case 'written':
+        return ok(out.answer);
+      case 'replay':
+        return this.replayed(act, out.recalled.requestHash, out.recalled.answer);
+      case 'gone':
+        return fail('not_found', `There is no result ${String(b.result)} of a live project ${b.project}.`);
+    }
+  }
+
+  /**
+   * The harness pin of a version of a live project (ADR-0064). A version whose kept plan this
+   * FlowBench cannot read keeps its pin and its results; one that never had a build has nothing
+   * that ran.
+   */
+  private async pinOf(project: string, version: number): Promise<Result<string>> {
+    const p = await this.live(project);
+    if (!p.ok) return p;
+    const pin = await this.o.store.pin(project, version);
+    if (pin !== undefined) return ok(pin);
+    const v = await this.o.store.version(project, version);
+    if (v === undefined) return noVersion(project, version, p.value.latest);
+    return fail('refused', `v${String(version)} of ${project} has no harness: it never compiled, so no result can come from it.`);
+  }
+
   /* ─────────── queries ─────────── */
 
   private async query(type: RegistryQueryType, raw: unknown): Promise<Result<unknown>> {
@@ -647,13 +724,36 @@ export class Registry {
         const entries = rows.map((r): CatalogEntry => ({ project: r.project.project, name: r.project.name, version: r.project.latest, hash: r.project.latestHash, runnable: r.runnable, doc: r.doc }));
         return ok(page(entries, b.data.limit, (x) => x.project));
       }
+      case 'result.list': {
+        const b = RegistryQueries[type].safeParse(raw);
+        if (!b.success) return badQuery(type, b.error);
+        const pin = await this.pinOf(b.data.project, b.data.version);
+        if (!pin.ok) return pin;
+        const rows = await s.results(b.data.project, pin.value, b.data.before, b.data.limit + 1);
+        return ok(page(rows.map(recordedOf), b.data.limit, (x) => x.id));
+      }
+      case 'result.summary': {
+        const b = RegistryQueries[type].safeParse(raw);
+        if (!b.success) return badQuery(type, b.error);
+        const pin = await this.pinOf(b.data.project, b.data.version);
+        if (!pin.ok) return pin;
+        const tasks = await s.resultTotals(b.data.project, pin.value, b.data.by);
+        const answer: RegistryAnswer<'result.summary'> = {
+          project: b.data.project,
+          version: b.data.version,
+          harness: pin.value,
+          ...(b.data.by === undefined ? {} : { by: b.data.by }),
+          tasks: tasks.map((t) => ({ task: t.task, ...(t.group === undefined ? {} : { group: t.group }), installed: t.installed, ...totalsOf(t) })),
+        };
+        const all = allOf(tasks);
+        return ok(all === undefined ? answer : { ...answer, all });
+      }
       case 'events.read': {
         const b = RegistryQueries[type].safeParse(raw);
         if (!b.success) return badQuery(type, b.error);
-        const items = await s.events(b.data.after, b.data.limit);
-        const last = items.at(-1)?.seq ?? b.data.after;
+        const { items, last } = await s.events(b.data.after, b.data.limit);
         // read after the items: a write between the two only moves the head on
-        const head = Math.max(await s.head(), items.at(-1)?.seq ?? 0);
+        const head = Math.max(await s.head(), last);
         const answer: RegistryAnswer<'events.read'> = { items, last, head };
         return ok(answer);
       }
@@ -704,6 +804,55 @@ export class Registry {
     if (requestHash !== act.requestHash) return fail('refused', `The idempotency key "${act.key}" was used for a different request. Use a new key for a new request.`);
     return ok(answer);
   }
+}
+
+/** A kept result as the contract answers it. */
+function recordedOf(r: KeptResult): RecordedResult {
+  const cost = r.tokens === undefined && r.usd === undefined ? undefined : { ...(r.tokens === undefined ? {} : { tokens: r.tokens }), ...(r.usd === undefined ? {} : { usd: r.usd }) };
+  return {
+    id: r.id,
+    project: r.project,
+    version: r.version,
+    harness: r.harness,
+    ...(r.ran === undefined ? {} : { ran: r.ran }),
+    ...(r.context === undefined ? {} : { context: r.context }),
+    task: r.task,
+    trials: r.trials,
+    successes: r.successes,
+    ...(cost === undefined ? {} : { cost }),
+    ...(r.note === undefined ? {} : { note: r.note }),
+    ...(r.link === undefined ? {} : { link: r.link }),
+    at: r.at,
+    by: r.by,
+    ...(r.withdrawn === undefined ? {} : { withdrawn: r.withdrawn }),
+  };
+}
+
+/** One task's totals with its rate and the rate's 95% interval. */
+function totalsOf(t: Omit<TaskTotals, 'task' | 'group' | 'installed'>): ResultTotals {
+  return {
+    records: t.records,
+    trials: t.trials,
+    successes: t.successes,
+    ...successInterval(t.successes, t.trials),
+    ...(t.tokens === undefined ? {} : { tokens: t.tokens }),
+    ...(t.usd === undefined ? {} : { usd: t.usd }),
+  };
+}
+
+/** Every task's totals added up, or undefined when there are none. */
+function allOf(tasks: readonly TaskTotals[]): ResultTotals | undefined {
+  if (tasks.length === 0) return undefined;
+  const add = (a: { total: number; trials: number } | undefined, b: { total: number; trials: number } | undefined) => (a === undefined ? b : b === undefined ? a : { total: a.total + b.total, trials: a.trials + b.trials });
+  const sum = tasks.reduce<Omit<TaskTotals, 'task' | 'group' | 'installed'>>(
+    (acc, t) => {
+      const tokens = add(acc.tokens, t.tokens);
+      const usd = add(acc.usd, t.usd);
+      return { records: acc.records + t.records, trials: acc.trials + t.trials, successes: acc.successes + t.successes, ...(tokens === undefined ? {} : { tokens }), ...(usd === undefined ? {} : { usd }) };
+    },
+    { records: 0, trials: 0, successes: 0 },
+  );
+  return totalsOf(sum);
 }
 
 /** The one-time fix that gives back names the old publish overwrote. */
@@ -820,10 +969,12 @@ async function allVersions(s: RegistryStore, project: string): Promise<VersionHe
 
 async function allEvents(s: RegistryStore): Promise<RegistryEvent[]> {
   const out: RegistryEvent[] = [];
+  let after = 0;
   for (let i = 0; i < MAX_EVENT_PAGES; i++) {
-    const page = await s.events(out.at(-1)?.seq ?? 0, EVENT_PAGE);
-    out.push(...page);
-    if (page.length < EVENT_PAGE) return out;
+    const page = await s.events(after, EVENT_PAGE);
+    out.push(...page.items);
+    after = page.last;
+    if (page.read < EVENT_PAGE) return out;
   }
   throw new RegistryFault(`The Registry's event stream holds more than ${String(EVENT_PAGE * MAX_EVENT_PAGES)} events, more than one read takes.`);
 }

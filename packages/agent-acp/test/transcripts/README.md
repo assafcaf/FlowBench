@@ -31,4 +31,4 @@ to the prompt. It holds the temporary folder's path and the agent's words; nothi
 
 Each harness in `PENDING` (`transcripts.test.ts`) has its own dated TODO: past that date it fails
 the suite. Claude Code was recorded on 2026-12-06 (claude-agent-acp 0.113.0); Codex and Pi are due
-2026-12-20, once they are signed in and have credits.
+2027-03-31 (moved from 2026-12-20: recording them is parked until a key for them is on the PC, FLOW-84).

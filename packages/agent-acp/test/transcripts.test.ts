@@ -17,10 +17,10 @@ const HARNESSES = ['claude', 'codex', 'pi'];
  * suite: record it (test/transcripts/README.md), or move its date with a reason in a PR.
  */
 const PENDING: Record<string, { why: string; until: string }> = {
-  // TODO(2026-12-20): Codex needs assaf's sign-in on the PC before QA records it
-  codex: { why: 'waits on a signed-in Codex on the PC', until: '2026-12-20' },
-  // TODO(2026-12-20): Pi needs credits on assaf's account before QA records it
-  pi: { why: 'waits on Pi credits on the PC', until: '2026-12-20' },
+  // TODO(2027-03-31): Codex needs a signed-in Codex on the PC before QA records it. Moved from 2026-12-20: the owner parked Codex and Pi recording until he adds a key for them (FLOW-84)
+  codex: { why: 'waits on a signed-in Codex on the PC', until: '2027-03-31' },
+  // TODO(2027-03-31): Pi needs credits on the owner's account before QA records it. Moved from 2026-12-20 for the same reason (FLOW-84)
+  pi: { why: 'waits on Pi credits on the PC', until: '2027-03-31' },
 };
 
 const all = transcripts();

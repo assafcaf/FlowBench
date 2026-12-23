@@ -17,6 +17,7 @@
  * - `wait_for_run` blocks on the run's own event stream until it needs someone, ends or stops, so
  *   an agent never has to poll.
  */
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 import { z } from 'zod';
@@ -68,7 +69,7 @@ export interface Client {
 }
 
 /** What the run tools ask the Gateway: runs, and the Registry's catalog and the Library's Find. */
-export type Door = Gateway & Pick<GatewayClient, 'catalogList' | 'findWorkflows'>;
+export type Door = Gateway & Pick<GatewayClient, 'catalogList' | 'findWorkflows' | 'resultRecord' | 'resultSummary' | 'resultList'>;
 
 const notRunning = (tried: string[]) =>
   new RunToolError(
@@ -404,6 +405,74 @@ export const RUN_TOOLS: RunToolDef[] = [
         ...(appError ? { app: `Not searched: ${appError}` } : {}),
         next: 'Pick by meaning from these keys only. To run one, ask the person, then start_run with repo, project and workflow (a file match: repo, file and workflow).',
       };
+    },
+  },
+  {
+    name: 'record_result',
+    title: 'Record a result against a version',
+    description:
+      "Record what a published version's harness achieved on one task: trials tried, successes, and optionally its cost, a note and a link to the evidence. Works for any run, on FlowBench's engine or anywhere else (an installed harness run by hand, a script, an evaluation harness). It is kept under the version's harness pin, so versions with the same harness share it. Pass harness (the pin you ran) to have a result for another harness refused. Pass the same key again on a retry to record it once. Results cannot be changed later: check the numbers first.",
+    input: {
+      project: z.string().min(1).describe("The app's project id."),
+      version: z.number().int().min(1).describe('The published version whose harness ran.'),
+      task: z.string().min(1).max(200).describe('What was tried, in your words; the same words each time for the same task.'),
+      trials: z.number().int().min(1).describe('How many tries.'),
+      successes: z.number().int().min(0).describe('How many of them succeeded.'),
+      harness: z.string().optional().describe('The harness pin you ran (sha256:…), to be checked against the version.'),
+      tokens: z.number().int().min(0).optional().describe('Tokens all the trials used.'),
+      usd: z.number().min(0).optional().describe('What all the trials cost, in US dollars.'),
+      note: z.string().max(2000).optional(),
+      link: z.string().optional().describe('An http(s) address where the evidence lives.'),
+      key: z.string().min(1).max(200).optional().describe('An idempotency key: the same key on a retry records the result once. Default: a new one.'),
+    },
+    readOnly: false,
+    run: async (c, _ctx, a) => {
+      const tokens = typeof a.tokens === 'number' ? a.tokens : undefined;
+      const usd = typeof a.usd === 'number' ? a.usd : undefined;
+      const cost = tokens === undefined && usd === undefined ? undefined : { ...(tokens === undefined ? {} : { tokens }), ...(usd === undefined ? {} : { usd }) };
+      const harness = s(a, 'harness');
+      const note = s(a, 'note');
+      const link = s(a, 'link');
+      const project = String(a.project);
+      const version = Number(a.version);
+      const r = await (await c.door()).resultRecord(s(a, 'key') ?? randomUUID(), {
+        project,
+        version,
+        task: String(a.task),
+        trials: Number(a.trials),
+        successes: Number(a.successes),
+        ...(harness === undefined ? {} : { harness }),
+        ...(cost === undefined ? {} : { cost }),
+        ...(note === undefined ? {} : { note }),
+        ...(link === undefined ? {} : { link }),
+      });
+      if (!r.ok) throw new RunToolError(r.error.message, r.error.details === undefined ? {} : { details: r.error.details });
+      return { recorded: r.value, next: `get_results with project ${project} and version ${String(version)} shows every task's rate.` };
+    },
+  },
+  {
+    name: 'get_results',
+    title: "A version's results",
+    description:
+      "What a published version's harness achieved: per task, the results recorded, trials, successes, the success rate and its 95% interval (low, high), and costs over the trials that reported them; then the same over all tasks, and the newest results themselves. To compare two versions, call it for each: rates whose intervals overlap may not differ.",
+    input: {
+      project: z.string().min(1).describe("The app's project id."),
+      version: z.number().int().min(1).describe('The published version.'),
+      newest: z.number().int().min(0).max(100).optional().describe('How many of the newest results to list too. Default 10.'),
+    },
+    readOnly: true,
+    idempotent: true,
+    run: async (c, _ctx, a) => {
+      const door = await c.door();
+      const project = String(a.project);
+      const version = Number(a.version);
+      const summary = await door.resultSummary(project, version);
+      if (!summary.ok) throw new RunToolError(summary.error.message);
+      const newest = typeof a.newest === 'number' ? a.newest : 10;
+      if (newest === 0) return { ...summary.value };
+      const list = await door.resultList({ project, version, limit: newest });
+      if (!list.ok) throw new RunToolError(list.error.message);
+      return { ...summary.value, newest: list.value.items, ...(list.value.next === undefined ? {} : { more: true }) };
     },
   },
   {

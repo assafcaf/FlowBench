@@ -8,6 +8,7 @@
  * - `versions`: one row per version, `(project, version)` unique, never changed once written.
  * - `events`: the one stream, `seq` 1, 2, 3 … with no gaps.
  * - `requests`: each command's answer under its idempotency key (G7).
+ * - `results`: results recorded against a project's harness pins (ADR-0064), never changed once written.
  *
  * A write is one IMMEDIATE transaction: it takes the write lock first, then checks the key and the
  * revision, then writes everything or nothing. A second process on the same file waits for the
@@ -16,9 +17,27 @@
 import { existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import Database from 'better-sqlite3';
-import { KeptBuild, Problem, Rebuilt, RegistryEvent, Republish, RunPlanSchema, WorkflowDocument, republishReason, runPlanReadable, type Probe } from '@flowbench/contracts';
+import { KeptBuild, Problem, REGISTRY_LIMITS, Rebuilt, RegistryEvent, Republish, RunPlanSchema, WorkflowDocument, republishReason, runPlanReadable, type Probe } from '@flowbench/contracts';
 import { z } from 'zod';
-import { nameKey, type CatalogRow, type Compiled, type Judged, unreadablePlan, type ProjectRow, type Rebuild, type Recalled, type RegistryStore, type VersionHead, type VersionRow, type Write, type WriteOutcome } from './store.js';
+import {
+  nameKey,
+  type CatalogRow,
+  type Compiled,
+  type Judged,
+  type KeptResult,
+  unreadablePlan,
+  type ProjectRow,
+  type Rebuild,
+  type Recalled,
+  type RegistryStore,
+  type ResultOutcome,
+  type ResultWrite,
+  type TaskTotals,
+  type VersionHead,
+  type VersionRow,
+  type Write,
+  type WriteOutcome,
+} from './store.js';
 import { sentenceOf } from './problems.js';
 
 /** The schema this code writes; a database of another version is refused, never guessed at (G9). */
@@ -152,6 +171,49 @@ const headOf = (r: z.infer<typeof HeadSql>): VersionHead => ({
 });
 
 const NameSql = z.strictObject({ name: z.string() });
+const ResultSql = z.strictObject({
+  id: z.number().int().min(1),
+  project: z.string(),
+  version: z.number().int().min(1),
+  harness: z.string(),
+  task: z.string(),
+  trials: z.number().int().min(1),
+  successes: z.number().int().min(0),
+  tokens: z.number().int().min(0).nullable(),
+  usd: z.number().min(0).nullable(),
+  note: z.string().nullable(),
+  link: z.string().nullable(),
+  at: z.string(),
+  by_whom: z.string(),
+});
+const RESULT_COLUMNS = 'id, project, version, harness, task, trials, successes, tokens, usd, note, link, at, by_whom';
+const resultOf = (r: z.infer<typeof ResultSql>): KeptResult => ({
+  id: r.id,
+  project: r.project,
+  version: r.version,
+  harness: r.harness,
+  task: r.task,
+  trials: r.trials,
+  successes: r.successes,
+  ...(r.tokens === null ? {} : { tokens: r.tokens }),
+  ...(r.usd === null ? {} : { usd: r.usd }),
+  ...(r.note === null ? {} : { note: r.note }),
+  ...(r.link === null ? {} : { link: r.link }),
+  at: r.at,
+  by: r.by_whom,
+});
+const CountSql = z.strictObject({ n: z.number().int().min(0) });
+const TotalsSql = z.strictObject({
+  task: z.string(),
+  records: z.number().int().min(1),
+  trials: z.number().int().min(1),
+  successes: z.number().int().min(0),
+  tokens: z.number().min(0).nullable(),
+  token_trials: z.number().int().min(0).nullable(),
+  usd: z.number().min(0).nullable(),
+  usd_trials: z.number().int().min(0).nullable(),
+});
+const costOf = (total: number | null, trials: number | null): { total: number; trials: number } | undefined => (total === null || trials === null || trials === 0 ? undefined : { total, trials });
 const PROJECT_COLUMNS = 'project, name, revision, latest, latest_hash, based_on, draft_hash, saved_at, created_at, updated_at, deleted_at';
 const HEAD_COLUMNS = 'project, version, hash, note, published_at, by_whom, compiler, runnable';
 
@@ -159,6 +221,7 @@ export class SqliteRegistryStore implements RegistryStore {
   private readonly db: Database.Database;
   private readonly keepBuild: (harness: string, build: KeptBuild) => void;
   private readonly writeAll: (change: Write) => WriteOutcome;
+  private readonly writeResult: (w: ResultWrite) => ResultOutcome;
 
   /**
    * `path`: the Registry's database file, or `:memory:` (tests). `opts.now`, the service's clock, lets a
@@ -222,6 +285,23 @@ export class SqliteRegistryStore implements RegistryStore {
           answer       TEXT NOT NULL,
           at           TEXT NOT NULL
         ) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS results (
+          id        INTEGER PRIMARY KEY AUTOINCREMENT,
+          project   TEXT    NOT NULL REFERENCES projects (project),
+          version   INTEGER NOT NULL CHECK (version > 0),
+          harness   TEXT    NOT NULL,
+          task      TEXT    NOT NULL,
+          trials    INTEGER NOT NULL CHECK (trials > 0),
+          successes INTEGER NOT NULL CHECK (successes >= 0 AND successes <= trials),
+          tokens    INTEGER CHECK (tokens IS NULL OR tokens >= 0),
+          usd       REAL    CHECK (usd IS NULL OR usd >= 0),
+          note      TEXT,
+          link      TEXT,
+          at        TEXT    NOT NULL,
+          by_whom   TEXT    NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS results_pin ON results (project, harness, id);
+        CREATE INDEX IF NOT EXISTS results_task ON results (project, harness, task);
       `);
         // a new file gets its index in the same commit (FLOW-117); an older file's tables lack the column it names, so it gets it below, once its schema is proven
         if (proven(SchemaRow, this.db.prepare(`SELECT v FROM meta WHERE k = 'schema'`).get(), 'its schema version').v === SCHEMA_VERSION) this.db.exec(REQUESTS_AT_INDEX);
@@ -302,6 +382,34 @@ export class SqliteRegistryStore implements RegistryStore {
       return { kind: 'written', seq };
     });
     this.writeAll = (change) => tx.immediate(change);
+
+    const liveRevision = this.db.prepare('SELECT revision FROM projects WHERE project = ? AND deleted_at IS NULL');
+    const pinCount = this.db.prepare('SELECT COUNT(*) AS n FROM results WHERE project = ? AND harness = ?');
+    const pinTasks = this.db.prepare('SELECT COUNT(DISTINCT task) AS n FROM results WHERE project = ? AND harness = ?');
+    const taskKnown = this.db.prepare('SELECT 1 AS one FROM results WHERE project = ? AND harness = ? AND task = ? LIMIT 1');
+    const insertResult = this.db.prepare(
+      'INSERT INTO results (project, version, harness, task, trials, successes, tokens, usd, note, link, at, by_whom) VALUES (@project, @version, @harness, @task, @trials, @successes, @tokens, @usd, @note, @link, @at, @by)',
+    );
+    const resultTx = this.db.transaction((w: ResultWrite): ResultOutcome => {
+      forget.run(w.since);
+      const kept = recall.get(w.key, w.since);
+      if (kept !== undefined) {
+        const r = proven(RecallSql, kept, `the answer kept for a request key`);
+        return { kind: 'replay', recalled: { requestHash: r.request_hash, answer: json(z.unknown(), r.answer, 'a kept answer') } };
+      }
+      const row = w.row;
+      const live = liveRevision.get(row.project);
+      if (live === undefined) return { kind: 'gone' };
+      proven(RevisionSql, live, `the revision of ${row.project}`);
+      if (proven(CountSql, pinCount.get(row.project, row.harness), 'a count of results').n >= REGISTRY_LIMITS.results) return { kind: 'full', bound: 'results' };
+      if (taskKnown.get(row.project, row.harness, row.task) === undefined && proven(CountSql, pinTasks.get(row.project, row.harness), 'a count of tasks').n >= REGISTRY_LIMITS.resultTasks) return { kind: 'full', bound: 'tasks' };
+      const id = Number(insertResult.run({ ...row, tokens: row.tokens ?? null, usd: row.usd ?? null, note: row.note ?? null, link: row.link ?? null }).lastInsertRowid);
+      const result: KeptResult = { id, ...row };
+      const answer = w.answer(result);
+      insertRequest.run(w.key, w.requestHash, JSON.stringify(answer), w.at);
+      return { kind: 'written', result, answer };
+    });
+    this.writeResult = (w) => resultTx.immediate(w);
   }
 
   /**
@@ -479,6 +587,38 @@ export class SqliteRegistryStore implements RegistryStore {
       // OR IGNORE: a second process that did the same fix meanwhile keeps the first record.
       this.db.prepare('INSERT OR IGNORE INTO meta (k, v) VALUES (?, ?)').run(`fix:${fix}`, record);
     });
+  }
+
+  recordResult(w: ResultWrite): Promise<ResultOutcome> {
+    return settle(() => this.writeResult(w));
+  }
+
+  results(project: string, harness: string, before: number | undefined, limit: number): Promise<KeptResult[]> {
+    return settle(() =>
+      this.db
+        .prepare(`SELECT ${RESULT_COLUMNS} FROM results WHERE project = ? AND harness = ? AND id < ? ORDER BY id DESC LIMIT ?`)
+        .all(project, harness, before ?? Number.MAX_SAFE_INTEGER, limit)
+        .map((row) => resultOf(proven(ResultSql, row, `a result of ${project}`))),
+    );
+  }
+
+  resultTotals(project: string, harness: string): Promise<TaskTotals[]> {
+    return settle(() =>
+      this.db
+        .prepare(
+          `SELECT task, COUNT(*) AS records, SUM(trials) AS trials, SUM(successes) AS successes,
+                  SUM(tokens) AS tokens, SUM(CASE WHEN tokens IS NULL THEN 0 ELSE trials END) AS token_trials,
+                  SUM(usd) AS usd, SUM(CASE WHEN usd IS NULL THEN 0 ELSE trials END) AS usd_trials
+             FROM results WHERE project = ? AND harness = ? GROUP BY task ORDER BY task`,
+        )
+        .all(project, harness)
+        .map((row) => {
+          const r = proven(TotalsSql, row, `the results of ${project}`);
+          const tokens = costOf(r.tokens, r.token_trials);
+          const usd = costOf(r.usd, r.usd_trials);
+          return { task: r.task, records: r.records, trials: r.trials, successes: r.successes, ...(tokens === undefined ? {} : { tokens }), ...(usd === undefined ? {} : { usd }) };
+        }),
+    );
   }
 
   write(change: Write): Promise<WriteOutcome> {

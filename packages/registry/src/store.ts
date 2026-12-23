@@ -136,6 +136,59 @@ export type WriteOutcome =
   /** `expected` was 'first' and a live project exists: nothing was written. */
   | { kind: 'notFirst' };
 
+/** A result as the store keeps it (ADR-0064), before it has its id. */
+export interface ResultRow {
+  project: string;
+  version: number;
+  harness: string;
+  task: string;
+  trials: number;
+  successes: number;
+  tokens?: number;
+  usd?: number;
+  note?: string;
+  link?: string;
+  at: string;
+  by: string;
+}
+
+/** A kept result, with the id the store gave it. */
+export interface KeptResult extends ResultRow {
+  id: number;
+}
+
+/** One result recorded, done whole: its row and its answer under its idempotency key. The project's revision does not move. */
+export interface ResultWrite {
+  key: string;
+  requestHash: string;
+  /** When the command was asked: the time its key and answer are kept from. */
+  at: string;
+  /** Keys answered before this time are forgotten in the same transaction (G7). */
+  since: string;
+  row: ResultRow;
+  /** What the command answers, from the kept result: kept under `key`. */
+  answer: (kept: KeptResult) => unknown;
+}
+
+export type ResultOutcome =
+  | { kind: 'written'; result: KeptResult; answer: unknown }
+  | { kind: 'replay'; recalled: Recalled }
+  /** The project is retired, or not there. */
+  | { kind: 'gone' }
+  /** The pin holds as many results, or tasks, as it may (G21): nothing was written. */
+  | { kind: 'full'; bound: 'results' | 'tasks' };
+
+/** What one task's results add up to under a pin, before the rate and its interval are worked out. */
+export interface TaskTotals {
+  task: string;
+  records: number;
+  trials: number;
+  successes: number;
+  /** Cost totals and the trials of the results that reported them; absent when none did. */
+  tokens?: { total: number; trials: number };
+  usd?: { total: number; trials: number };
+}
+
 /** What two project names are compared by (G17); one rule for the Registry and its clients. */
 export { projectNameKey as nameKey } from '@flowbench/contracts';
 
@@ -168,6 +221,12 @@ export interface RegistryStore {
   fixDone(fix: string): Promise<string | undefined>;
   /** Records that the one-time data fix `fix` is done, with what it did, so it never runs again on this store. */
   markFixDone(fix: string, record: string): Promise<void>;
+  /** Records one result (ADR-0064), checking its key, the project and the bounds inside one transaction. */
+  recordResult(w: ResultWrite): Promise<ResultOutcome>;
+  /** A project's results under the pin `harness`, newest first, below id `before`, at most `limit`. */
+  results(project: string, harness: string, before: number | undefined, limit: number): Promise<KeptResult[]>;
+  /** A project's results under the pin `harness`, added up per task, in task order. */
+  resultTotals(project: string, harness: string): Promise<TaskTotals[]>;
   /** Whether the store can do its work now (readiness). */
   check(): Promise<Probe>;
   close(): void;

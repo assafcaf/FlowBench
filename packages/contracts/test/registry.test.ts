@@ -9,13 +9,16 @@ import {
   RegistryCommands,
   RegistryEvent,
   RegistryQueries,
+  RecordResult,
   RequestEnvelope,
   WorkflowDocument,
   isRegistryCommand,
   isRegistryQuery,
   readAnswer,
+  readEvent,
   republishReason,
   runPlanReadable,
+  successInterval,
   RUN_PLAN_FORMAT,
   VersionSummary,
 } from '../src/index.js';
@@ -90,5 +93,46 @@ describe('why a version cannot run (ADR-0058, P7-2)', () => {
     const r = readAnswer(VersionSummary, { project: 'p', version: 1, hash: `sha256:${'a'.repeat(64)}`, note: '', publishedAt: '2026-12-07T08:00:00.000Z', by: 'x', runnable: false, compiler: 'c', republish: 'a-newer-reason' });
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.error.message).toContain('A version cannot run for a reason this FlowBench does not know ("a-newer-reason"): update FlowBench.');
+  });
+});
+
+describe('results on a version (ADR-0064)', () => {
+  it('gives the 95% Wilson interval of a success rate, inside 0 and 1 and exact at none or all (REG90)', () => {
+    // reference values: Wilson (1927), as statsmodels' proportion_confint(method="wilson") gives them
+    const near = (a: number, b: number): void => {
+      expect(Math.abs(a - b)).toBeLessThan(5e-5);
+    };
+    const half = successInterval(5, 10);
+    expect(half.rate).toBe(0.5);
+    near(half.low, 0.2366);
+    near(half.high, 0.7634);
+    const none = successInterval(0, 10);
+    expect(none.low).toBe(0);
+    near(none.high, 0.2775);
+    const all = successInterval(10, 10);
+    near(all.low, 0.7225);
+    expect(all.high).toBe(1);
+    const one = successInterval(1, 1);
+    near(one.low, 0.2065);
+    for (const [s, t] of [
+      [1, 0],
+      [3, 2],
+      [-1, 2],
+      [0.5, 2],
+      [1, 2.5],
+    ] as const)
+      expect(() => successInterval(s, t)).toThrow(RangeError);
+  });
+
+  it('records a result as a command whose body is proven, and keeps the event union open (REG91)', () => {
+    expect(isRegistryCommand('result.record')).toBe(true);
+    expect(isRegistryQuery('result.summary') && isRegistryQuery('result.list')).toBe(true);
+    const body = { project: 'x', version: 2, task: 'open the drawer', trials: 10, successes: 3 };
+    expect(RecordResult.parse(body)).toEqual(body);
+    expect(RecordResult.safeParse({ ...body, successes: 11 }).success).toBe(false);
+    expect(RecordResult.safeParse({ ...body, cost: {} }).success).toBe(false);
+    expect(RecordResult.safeParse({ ...body, link: 'javascript:alert(1)' }).success).toBe(false);
+    // a reader skips an event type a newer Registry adds (ADR-0055)
+    expect(readEvent(RegistryEvent, { type: 'ResultRecorded', seq: 4 })).toEqual({ ok: true, value: { unknownType: 'ResultRecorded' } });
   });
 });

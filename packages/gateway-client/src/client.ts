@@ -284,6 +284,18 @@ export class GatewayClient {
   projectDelete(key: string, body: { project: string; expectedRevision: number }): Promise<Result<RegistryAnswer<'project.delete'>>> {
     return this.reg('project.delete', RegistryAnswers['project.delete'], body, key);
   }
+  /** ADR-0064: record a result against a version's harness; the same key again records it once. */
+  resultRecord(key: string, body: { project: string; version: number; harness?: string; task: string; trials: number; successes: number; cost?: { tokens?: number; usd?: number }; note?: string; link?: string }): Promise<Result<RegistryAnswer<'result.record'>>> {
+    return this.reg('result.record', RegistryAnswers['result.record'], body, key);
+  }
+  /** ADR-0064: a version's results rolled up per task, with each rate's 95% interval. */
+  resultSummary(project: string, version: number): Promise<Result<RegistryAnswer<'result.summary'>>> {
+    return this.reg('result.summary', RegistryAnswers['result.summary'], { project, version });
+  }
+  /** ADR-0064: a version's results, newest first, a page at a time. */
+  resultList(body: { project: string; version: number; before?: number; limit?: number }): Promise<Result<RegistryAnswer<'result.list'>>> {
+    return this.reg('result.list', RegistryAnswers['result.list'], body);
+  }
   /** The body is the contract's `project.import` (proven by the Registry). */
   projectImport(key: string, body: unknown): Promise<Result<RegistryAnswer<'project.import'>>> {
     return this.reg('project.import', RegistryAnswers['project.import'], body, key);

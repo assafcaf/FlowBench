@@ -31,7 +31,17 @@ function fakeGateway(logs: Record<string, EngineEvent[]>, later: Record<string, 
   const starts: unknown[] = [];
   const mine = (id: string): MyRun => ({ runId: id, project: 'p1', version: 3, createdAt: AT, engine: { runId: id, status: 'running', seq: 1, workflow: 'main', project: 'p1', startedAt: AT } });
   const asked: unknown[] = [];
+  const recorded: Array<{ key: string; body: unknown }> = [];
+  const pin = `sha256:${'2'.repeat(64)}`;
   const gw: Door = {
+    resultRecord: (key, body) => {
+      recorded.push({ key, body });
+      if (body.harness !== undefined && body.harness !== pin) return Promise.resolve(fail('refused', 'v3 of p1 is another harness.', { harness: pin }) as never);
+      return Promise.resolve(ok({ id: recorded.length, ...body, harness: pin, at: AT, by: 'ana' }) as never);
+    },
+    resultSummary: (project, version) =>
+      Promise.resolve(project === 'p1' ? ok({ project, version, harness: pin, tasks: [{ task: 't', records: 1, trials: 4, successes: 3, rate: 0.75, low: 0.3, high: 0.95 }], all: { records: 1, trials: 4, successes: 3, rate: 0.75, low: 0.3, high: 0.95 } }) : fail('not_found', `There is no project ${project}.`)),
+    resultList: (body) => Promise.resolve(ok({ items: recorded.slice(0, body.limit).map((r, i) => ({ id: i + 1, ...(r.body as object), harness: pin, at: AT, by: 'ana' })), ...(recorded.length > (body.limit ?? 50) ? { next: 1 } : {}) }) as never),
     catalogList: (body) => {
       const at = projects.findIndex((p) => p.project === body?.after) + 1;
       const page = projects.slice(at, at + 1).map((p) => ({ ...p, hash: `sha256:${'1'.repeat(64)}`, runnable: true }));
@@ -73,7 +83,7 @@ function fakeGateway(logs: Record<string, EngineEvent[]>, later: Record<string, 
     deleteRun: (runId, branches) =>
       Promise.resolve(runId === 'run-b' ? fail('conflict', 'The run is still going. Abandon it first, then delete it.') : ok({ runId, removed: { lines: 4, files: true, branches: branches ? ['flowbench/run-x'] : [] } })),
   };
-  return { gw, commands, starts, asked };
+  return { gw, commands, starts, asked, recorded };
 }
 
 const ctx = (gateway: Door): RunsCtx => ({ cwd: '/', url: 'http://app.test', gateway });
@@ -236,5 +246,23 @@ describe('run tools on the Gateway', () => {
     };
     const r = await callRunTool(createClient(c), c, 'start_run', { repo: 'shop' });
     expect(r).toMatchObject({ ok: false, error: expect.stringContaining('saved version of a project') });
+  });
+
+  it('record_result and get_results: a result goes to the Registry with a key, and a version reads back its rates (ADR-0064)', async () => {
+    const f = fakeGateway({});
+    let r = await tool(f.gw, 'record_result', { project: 'p1', version: 3, task: 't', trials: 4, successes: 3, tokens: 900, usd: 0.2, note: 'n', link: 'https://e.example/1', key: 'k1' });
+    expect(r).toMatchObject({ ok: true, recorded: { id: 1, task: 't', harness: `sha256:${'2'.repeat(64)}` } });
+    expect(f.recorded[0]).toEqual({ key: 'k1', body: { project: 'p1', version: 3, task: 't', trials: 4, successes: 3, cost: { tokens: 900, usd: 0.2 }, note: 'n', link: 'https://e.example/1' } });
+    await tool(f.gw, 'record_result', { project: 'p1', version: 3, task: 't', trials: 1, successes: 1 });
+    expect(f.recorded[1]?.key).toMatch(/^[0-9a-f-]{36}$/);
+    expect(f.recorded[1]?.body).toEqual({ project: 'p1', version: 3, task: 't', trials: 1, successes: 1 });
+    r = await tool(f.gw, 'record_result', { project: 'p1', version: 3, task: 't', trials: 1, successes: 1, harness: `sha256:${'9'.repeat(64)}` });
+    expect(r).toMatchObject({ ok: false, error: 'v3 of p1 is another harness.', details: { harness: `sha256:${'2'.repeat(64)}` } });
+    r = await tool(f.gw, 'get_results', { project: 'p1', version: 3, newest: 1 });
+    expect(r).toMatchObject({ ok: true, tasks: [{ task: 't', rate: 0.75 }], newest: [{ id: 1 }], more: true });
+    r = await tool(f.gw, 'get_results', { project: 'p1', version: 3, newest: 0 });
+    expect(r).not.toHaveProperty('newest');
+    r = await tool(f.gw, 'get_results', { project: 'nope', version: 1 });
+    expect(r).toMatchObject({ ok: false, error: 'There is no project nope.' });
   });
 });

@@ -45,6 +45,15 @@ export const REGISTRY_LIMITS = {
   problemChars: 2_000,
   /** G7: an idempotency key. */
   keyChars: 200,
+  /** G21: a result's task name. */
+  taskChars: 200,
+  /** G21: trials in one result. */
+  trials: 1_000_000,
+  /** G21: results one harness pin of a project may hold, and the tasks among them. */
+  results: 100_000,
+  resultTasks: 1_000,
+  /** G21: a result's link to its evidence. */
+  linkChars: 2_000,
 } as const;
 
 /** The page size when a list names none (G2). */
@@ -143,6 +152,39 @@ export const ImportProject = z.strictObject({
   draft: WorkflowDocument,
 }).meta({ direction: 'command' });
 
+/* ─────────── results (ADR-0064): what a version's harness achieved, recorded by whoever ran it ─────────── */
+
+/** What a result is about: a task, in the words of whoever ran it (G21). */
+export const ResultTask = z.string().trim().min(1).max(REGISTRY_LIMITS.taskChars);
+/** What the trials of one result cost, as far as the runner knows: tokens, US dollars, or both. */
+export const ResultCost = z
+  .strictObject({ tokens: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).exactOptional(), usd: z.number().min(0).max(1e12).exactOptional() })
+  .refine((c) => c.tokens !== undefined || c.usd !== undefined, { error: 'a cost names tokens, usd or both' });
+export type ResultCost = z.infer<typeof ResultCost>;
+/** Where a result's evidence lives: an http(s) address. */
+export const ResultLink = z.url({ protocol: /^https?$/u }).max(REGISTRY_LIMITS.linkChars);
+
+/**
+ * Record one result against a version (ADR-0064): `trials` tries of `task`, `successes` of them
+ * succeeded. It is kept under the version's harness pin, so versions with one harness share it.
+ * `harness`, when given, is the pin the caller ran: another pin is refused. The project's revision
+ * does not move.
+ */
+export const RecordResult = z
+  .strictObject({
+    project: ProjectId,
+    version: VersionNumber,
+    harness: DocHash.exactOptional(),
+    task: ResultTask,
+    trials: z.number().int().min(1).max(REGISTRY_LIMITS.trials),
+    successes: z.number().int().min(0).max(REGISTRY_LIMITS.trials),
+    cost: ResultCost.exactOptional(),
+    note: Note.exactOptional(),
+    link: ResultLink.exactOptional(),
+  })
+  .refine((r) => r.successes <= r.trials, { error: 'successes cannot be more than trials' })
+  .meta({ direction: 'command' });
+
 export const RegistryCommands = {
   'project.create': CreateProject,
   'draft.save': SaveDraft,
@@ -153,6 +195,7 @@ export const RegistryCommands = {
   'project.delete': DeleteProject,
   'project.import': ImportProject,
   'project.starter': StarterProject,
+  'result.record': RecordResult,
 } as const;
 export type RegistryCommandType = keyof typeof RegistryCommands;
 
@@ -175,6 +218,10 @@ export const RegistryQueries = {
   'version.build': OfVersion,
   /** Every live project at its newest version, in id order (what Find and MCP search). */
   'catalog.list': z.strictObject({ after: ProjectId.optional(), limit: Limit }),
+  /** The results kept under a version's harness pin, newest first: `before` is the last id of the page before (ADR-0064). */
+  'result.list': z.strictObject({ project: ProjectId, version: VersionNumber, before: z.number().int().min(1).optional(), limit: Limit }),
+  /** A version's results rolled up per task, with each success rate's 95% interval (ADR-0064). */
+  'result.summary': OfVersion,
   /** The Registry's events after `after` (0 = from the start), in order. */
   'events.read': z.strictObject({ after: z.number().int().min(0), limit: Limit }),
 } as const;
@@ -274,6 +321,64 @@ export type VersionBuild = z.infer<typeof VersionBuild>;
 export const CatalogEntry = z.strictObject({ project: ProjectId, name: Name, version: VersionNumber, hash: DocHash, runnable: z.boolean(), doc: WorkflowDocument });
 export type CatalogEntry = z.infer<typeof CatalogEntry>;
 
+/** One result as the Registry keeps it (ADR-0064): `id` rises with each record in the Registry; `version` is the one it was recorded against. */
+export const RecordedResult = z.strictObject({
+  id: z.number().int().min(1),
+  project: ProjectId,
+  version: VersionNumber,
+  harness: DocHash,
+  task: ResultTask,
+  trials: z.number().int().min(1),
+  successes: z.number().int().min(0),
+  cost: ResultCost.exactOptional(),
+  note: Note.exactOptional(),
+  link: z.string().min(1).exactOptional(),
+  at: Instant,
+  by: z.string().min(1),
+});
+export type RecordedResult = z.infer<typeof RecordedResult>;
+
+/** A cost total and the trials it covers: only results that reported that cost count. */
+const CostTotal = z.strictObject({ total: z.number().min(0), trials: z.number().int().min(1) });
+/** What every result of one task (or all of them) adds up to. `low` and `high`: the 95% Wilson interval of `rate`. */
+export const ResultTotals = z.strictObject({
+  records: z.number().int().min(1),
+  trials: z.number().int().min(1),
+  successes: z.number().int().min(0),
+  rate: z.number().min(0).max(1),
+  low: z.number().min(0).max(1),
+  high: z.number().min(0).max(1),
+  tokens: CostTotal.exactOptional(),
+  usd: CostTotal.exactOptional(),
+});
+export type ResultTotals = z.infer<typeof ResultTotals>;
+/** A version's results per task, in task order, and over all of them (`all` is absent when there are none). */
+export const ResultSummary = z.strictObject({
+  project: ProjectId,
+  version: VersionNumber,
+  harness: DocHash,
+  tasks: z.array(z.strictObject({ task: ResultTask, ...ResultTotals.shape })).max(REGISTRY_LIMITS.resultTasks),
+  all: ResultTotals.exactOptional(),
+});
+export type ResultSummary = z.infer<typeof ResultSummary>;
+
+/** The z value of a two-sided 95% interval. */
+const Z95 = 1.959963984540054;
+/**
+ * The 95% Wilson score interval of `successes` out of `trials` (Wilson 1927): unlike the normal
+ * approximation it stays inside [0, 1] and is honest at 0 or all successes and with few trials.
+ * One function for every client (ADR-0064), so a rate reads the same everywhere.
+ */
+export function successInterval(successes: number, trials: number): { rate: number; low: number; high: number } {
+  if (!Number.isInteger(trials) || trials < 1 || !Number.isInteger(successes) || successes < 0 || successes > trials) throw new RangeError(`An interval needs whole trials ≥ 1 and successes between 0 and trials; it got ${String(successes)} of ${String(trials)}.`);
+  const p = successes / trials;
+  const z2 = Z95 * Z95;
+  const centre = (p + z2 / (2 * trials)) / (1 + z2 / trials);
+  const half = (Z95 / (1 + z2 / trials)) * Math.sqrt((p * (1 - p)) / trials + z2 / (4 * trials * trials));
+  // at 0 or all successes the bound is exact; rounding must not push it past
+  return { rate: p, low: successes === 0 ? 0 : Math.max(0, centre - half), high: successes === trials ? 1 : Math.min(1, centre + half) };
+}
+
 /** A page of a list. `next` is the cursor of the page after it (pass it as `after` or `before`); no `next`, no more. */
 const pageOf = <T extends z.ZodType, C extends z.ZodType>(item: T, cursor: C) => z.strictObject({ items: z.array(item).max(REGISTRY_LIMITS.page), next: cursor.optional() });
 
@@ -291,7 +396,8 @@ export const RegistryEvent = z.discriminatedUnion('type', [
   ev('DraftReset', { version: VersionNumber, hash: DocHash }),
   ev('ProjectRenamed', { name: Name }),
   ev('ProjectDeleted', {}),
-]);
+  // open (ADR-0055): every reader reads it with `readEvent`, which skips a type it does not know, so a minor may add one (ADR-0064's ResultRecorded is next)
+]).meta({ open: true });
 export type RegistryEvent = z.infer<typeof RegistryEvent>;
 export type RegistryEventType = RegistryEvent['type'];
 
@@ -315,6 +421,9 @@ export const RegistryAnswers = {
   'version.plan': VersionPlan,
   'version.build': VersionBuild,
   'catalog.list': pageOf(CatalogEntry, ProjectId),
+  'result.record': RecordedResult,
+  'result.list': pageOf(RecordedResult, z.number().int().min(1)),
+  'result.summary': ResultSummary,
   /** `head`: the newest seq the Registry holds (0 when it holds none), where a reader of what comes next starts; an older Registry leaves it out. */
   'events.read': z.strictObject({ items: z.array(RegistryEvent).max(REGISTRY_LIMITS.page), last: z.number().int().min(0), head: z.number().int().min(0).optional() }),
 } as const satisfies Record<RegistryCommandType | RegistryQueryType, z.ZodType>;

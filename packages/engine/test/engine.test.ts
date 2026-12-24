@@ -521,6 +521,26 @@ describe('a step past its token limit (ADR-0069)', () => {
     expect(d.run.state.insts.get('main:a')?.halt?.why).toMatch(/past its limit of 1,000\.$/);
   });
 
+  it('a turn past its limit that also left the run checkout off its branch halts for the branch, whose way on is rebranch', async () => {
+    const RUN = PIN.place.branch;
+    const d = await drive(planOf([agent('a', { maxTokens: 1_000 })], [['a']]), (i, files) => {
+      const r = spending(i, files);
+      return r?.kind === 'turn' ? { ...r, head: { commit: 'c'.repeat(40), branch: 'tests/x' }, offBranch: { expected: RUN, on: 'tests/x', commits: 1 } } : r;
+    });
+    const st = present(d.run.state.insts.get('main:a'), 'step a');
+    expect(st.halt).toMatchObject({ kind: 'worker', offBranch: { on: 'tests/x' } });
+    expect(haltActionsOf(d, 'main:a')).toEqual(['rebranch']);
+  });
+
+  it('starts every new instance at 0: a retried try spends from nothing', async () => {
+    const d = await drive(planOf([agent('a', { maxTokens: 1_000 })], [['a']]), spending);
+    await d.run.resumeHalt({ halt: haltOf(d.run.state, 'main:a'), action: 'retry' });
+    await d.settle();
+    expect(d.seen.filter((i) => i.kind === 'turn')).toHaveLength(2);
+    expect(fold(d.log.of('r1')).insts.get('main:a')?.spent).toBe(d.run.state.insts.get('main:a')?.spent);
+    expect(d.run.state.insts.get('main:a')?.spent).toBe(1_500);
+  });
+
   it('goes on when the try spent no more than its limit, and a step with no limit is never stopped for tokens', async () => {
     const within = await drive(planOf([agent('a', { maxTokens: 1_500 })], [['a']]), spending);
     expect(within.run.state.ended?.result).toBe('success');

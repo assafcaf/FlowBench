@@ -640,4 +640,3 @@ export function DeleteEntity({ kind, name }: { kind: EntityKind; name: Slug }) {
     </div>
   );
 }
-

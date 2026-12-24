@@ -542,8 +542,9 @@ export const TOOLS: ToolDef[] = [
       connection: z.string().optional().describe('Same as id (older name).'),
       from: z.string().optional(),
       to: z.string().optional(),
-      maxAttempts: z.number().int().describe('1–20.'),
+      maxAttempts: z.number().int().describe('1–20, or up to 100 with maxTokens.'),
       onExhausted: z.string().nullable().optional(),
+      maxTokens: z.number().int().nullable().optional().describe('Token budget (1,000–100,000,000) for what the steps the loop runs over spend; once spent it goes back no more. null clears it.'),
     },
     readOnly: false,
     run: (ctx, a) =>
@@ -555,6 +556,7 @@ export const TOOLS: ToolDef[] = [
           ...(a.to ? { to: str(a, 'to') } : {}),
           maxAttempts: a.maxAttempts as number,
           ...(a.onExhausted !== undefined ? { onExhausted: a.onExhausted as string | null } : {}),
+          ...(a.maxTokens !== undefined ? { maxTokens: a.maxTokens as number | null } : {}),
         });
         return { did: `Loop "${r.id}" allows ${String(a.maxAttempts)} attempts.`, connection: r.id, notes: r.notes };
       }),

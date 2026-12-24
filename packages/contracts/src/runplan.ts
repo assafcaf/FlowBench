@@ -38,6 +38,8 @@ const Loop = z.strictObject({
   resets: z.array(z.string().min(1)),
   to: id,
   exhausted: z.union([z.literal('halt'), id]),
+  /** ADR-0069: what the steps it runs over may spend, in tokens, before it goes back no more. */
+  maxTokens: z.number().int().positive().optional(),
 });
 
 const Route = z.union([z.strictObject({ go: z.strictObject({ skip: z.array(z.string().min(1)) }) }), z.strictObject({ loop: Loop }), z.strictObject({ halt: z.literal(true) })]);

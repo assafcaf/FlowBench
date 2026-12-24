@@ -358,7 +358,7 @@ function triesIn(texts: string[]): string[] {
 }
 
 function loopOf(m: Model, wf: Slug, c: Connection): PlanLoop {
-  return { key: keyOf(wf, c.id), max: c.maxAttempts ?? 1, resets: m.loopResets(wf, c), to: c.to.step, exhausted: c.onExhausted ?? 'halt' };
+  return { key: keyOf(wf, c.id), max: c.maxAttempts ?? 1, resets: m.loopResets(wf, c), to: c.to.step, exhausted: c.onExhausted ?? 'halt', ...(c.maxTokens !== undefined ? { maxTokens: c.maxTokens } : {}) };
 }
 
 function routeOf(m: Model, wf: Slug, id: Slug, port: string, ports: string[]): PlanRoute {

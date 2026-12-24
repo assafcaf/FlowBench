@@ -20,7 +20,8 @@ import { Model } from '../compile/model.js';
 import { runPlanOf } from '../compile/plan.js';
 
 export { RULES, KNOWN_TOOLS, type RuleInfo } from './rules.js';
-export { MAX_ATTEMPTS, MAX_DEPTH, MAX_FANOUT } from './connections.js';
+export { MAX_ATTEMPTS, MAX_ATTEMPTS_BUDGET, MAX_DEPTH, MAX_FANOUT } from './connections.js';
+export { TOKEN_LIMIT } from './content.js';
 export { emittedNames } from './references.js';
 export { pluginEnv, pluginAuth } from './plugins.js';
 export { libraryServers, machineDemand, type MachineCheck } from './machine.js';

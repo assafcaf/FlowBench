@@ -294,6 +294,7 @@ export const ConnectionSchema = z.strictObject({
   to: PortRefSchema,
   when: z.string().exactOptional(),
   maxAttempts: z.number().exactOptional(),
+  maxTokens: z.number().exactOptional(),
   onExhausted: slug().exactOptional(),
   forEach: portName().exactOptional(),
   fanOut: z.number().exactOptional(),

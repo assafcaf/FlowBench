@@ -4,7 +4,7 @@
  * View only shows values as text, and the kind only in the header.
  */
 import { nameOf as stepNameOf } from '../store/names';
-import { MAX_ATTEMPTS, MAX_FANOUT } from '@flowbench/core';
+import { MAX_ATTEMPTS, MAX_ATTEMPTS_BUDGET, MAX_FANOUT, TOKEN_LIMIT } from '@flowbench/core';
 import type { Connection, Slug, WorkflowFile } from '@flowbench/schema';
 import { useMemo } from 'react';
 import { editor } from '../store/editor';
@@ -99,12 +99,16 @@ export function ConnectionDetails({ doc, wf, conn }: { doc: WorkflowFile; wf: Sl
         locked ? (
           <>
             <Row label="Tries">Up to {conn.maxAttempts ?? 3}</Row>
+            {conn.maxTokens ? <Row label="Token budget">{conn.maxTokens.toLocaleString('en-US')}</Row> : null}
             <Row label="Then">{target ? <StepChip step={target} workflow={wf} /> : 'Stop and ask you'}</Row>
           </>
         ) : (
           <>
             <Row label="Tries">
-              <Stepper ariaLabel="Most tries" min={1} max={MAX_ATTEMPTS} value={conn.maxAttempts} hint="Empty: 3 tries." onChange={(v) => editConn(wf, conn.id, (c) => (v === undefined ? delete c.maxAttempts : (c.maxAttempts = v)))} />
+              <Stepper ariaLabel="Most tries" min={1} max={conn.maxTokens !== undefined ? MAX_ATTEMPTS_BUDGET : MAX_ATTEMPTS} value={conn.maxAttempts} hint={conn.maxTokens !== undefined ? `Up to ${MAX_ATTEMPTS_BUDGET} with a token budget.` : 'Empty: 3 tries.'} onChange={(v) => editConn(wf, conn.id, (c) => (v === undefined ? delete c.maxAttempts : (c.maxAttempts = v)))} />
+            </Row>
+            <Row label="Token budget">
+              <Stepper ariaLabel="Token budget" min={TOKEN_LIMIT.min} max={TOKEN_LIMIT.max} value={conn.maxTokens} hint="What the steps it goes back over may spend in all; once spent, it goes back no more. Empty: no budget." onChange={(v) => editConn(wf, conn.id, (c) => (v === undefined ? delete c.maxTokens : (c.maxTokens = v)))} />
             </Row>
             <Row label="Then">
               {target ? (

@@ -5,7 +5,7 @@ import { downstreamOf, hasWork, isStarted } from '../graph/index.js';
 import { delegatedPaths } from '../text/delegate.js';
 import { paramRefs } from '../text/params.js';
 import { HOOK_EVENTS, KNOWN_TOOLS, MODEL_ALIASES, MODEL_ID_RE } from './rules.js';
-import { stepAt, type Ctx } from './context.js';
+import { connAt, stepAt, type Ctx } from './context.js';
 import { must } from '../fault.js';
 
 /** The variables an artifact path may name (`ArtifactType.path`): the compiler fills {step}, the engine the rest. */
@@ -260,6 +260,10 @@ function checkTokenLimits(ctx: Ctx): void {
       if (s.kind === 'agent' && outOfRange(s.limits?.maxTokens))
         ctx.report('F37', stepAt(wf, wi, s, '/limits/maxTokens'), `"${s.name}" may spend ${tokenWords(s.limits.maxTokens)} tokens a try. Set a limit ${range}, or none.`);
     }
+    wf.connections.forEach((c, ci) => {
+      if (c.kind === 'loop' && outOfRange(c.maxTokens))
+        ctx.report('F37', connAt(wf, wi, ci, '/maxTokens'), `The loop ${c.id} may spend ${tokenWords(c.maxTokens)} tokens. Set a budget ${range}, or none.`);
+    });
   }
 }
 

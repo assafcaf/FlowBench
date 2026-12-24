@@ -305,6 +305,12 @@ export interface RunState {
   loops: Map<string, number>;
   /** The step each loop was last sent from: a loop whose step is reset by another loop starts again. */
   loopFrom: Map<string, InstanceId>;
+  /**
+   * ADR-0069: what the steps each loop runs over spent (input + cache writes + output of their ended
+   * turns, nested workflows and copies included), keyed like `loops`. It starts again when an outer
+   * loop resets the loop's own step, as its count does; its own going back keeps it.
+   */
+  loopSpent: Map<string, number>;
   /** Items Retry sends to be done again (a conflict): they run even after `join: first` is met. */
   redo: Set<InstanceId>;
   /**
@@ -390,6 +396,7 @@ export function emptyState(): RunState {
     items: new Map(),
     loops: new Map(),
     loopFrom: new Map(),
+    loopSpent: new Map(),
     redo: new Set(),
     copiesOpen: new Set(),
     notes: new Map(),
@@ -542,6 +549,45 @@ function forget(s: RunState, id: InstanceId): void {
       s.loops.delete(k);
       s.loopFrom.delete(k);
     }
+  }
+  for (const k of [...s.loopSpent.keys()]) {
+    const at = k.lastIndexOf('|');
+    const scope = k.slice(0, at);
+    const from = loopSource(s, scope, k.slice(at + 1));
+    if (gone(scope) || (from !== undefined && gone(instId(scope, from)))) s.loopSpent.delete(k);
+  }
+}
+
+/** The loops of a workflow, each with the step it goes back from. */
+function loopsIn(s: RunState, workflow: string): Array<{ from: string; loop: PlanLoop }> {
+  const out: Array<{ from: string; loop: PlanLoop }> = [];
+  for (const [id, step] of Object.entries(s.plan.workflows[workflow]?.steps ?? {})) {
+    const routes: PlanRoute[] = step.kind === 'gate' ? Object.values(step.routes) : step.kind === 'script' || step.kind === 'check' ? [step.pass, step.fail] : [];
+    for (const r of routes) if ('loop' in r) out.push({ from: id, loop: r.loop });
+  }
+  return out;
+}
+
+function loopSource(s: RunState, scope: ScopeId, key: string): string | undefined {
+  const sc = s.scopes.get(scope);
+  return sc ? loopsIn(s, sc.workflow).find((x) => x.loop.key === key)?.from : undefined;
+}
+
+/**
+ * ADR-0069: a turn's spend counts toward every loop that runs over its step: the loops of its own
+ * workflow whose reset steps hold it, and those of each workflow it is nested in, through the block
+ * that opened its scope.
+ */
+function loopSpend(s: RunState, id: InstanceId, n: number): void {
+  let inst: InstanceId | undefined = id;
+  while (inst !== undefined) {
+    const p = parseInst(inst);
+    const sc = s.scopes.get(p.scope);
+    if (sc) {
+      const key = `${sc.workflow}.${p.step}`;
+      for (const { loop } of loopsIn(s, sc.workflow)) if (loop.maxTokens !== undefined && loop.resets.includes(key)) s.loopSpent.set(`${p.scope}|${loop.key}`, (s.loopSpent.get(`${p.scope}|${loop.key}`) ?? 0) + n);
+    }
+    inst = openerOf(p.scope);
   }
 }
 
@@ -736,7 +782,11 @@ export function apply(s: RunState, e: EngineEvent): RunState {
         if (r.session) st.session = r.session;
         else delete st.session;
         st.turn = r;
-        if (r.tokens) st.spent = (st.spent ?? 0) + spentOf(r.tokens);
+        if (r.tokens) {
+          const n = spentOf(r.tokens);
+          st.spent = (st.spent ?? 0) + n;
+          loopSpend(s, st.id, n);
+        }
         delete st.untracked;
         if (st.turnFacts) st.turnFacts.to = e.at;
         // what this try changed against what was there before it began
@@ -874,7 +924,10 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       const back = s.insts.get(b.from)?.attempt;
       // ADR-0063: what a step that keeps its session worked in, read before the reset forgets it
       const keep = keptSessions(s, b.resets);
+      // ADR-0069: the loop's own spend stays when it goes back; only an outer loop's reset starts it again
+      const spent = s.loopSpent.get(b.loop);
       for (const r of b.resets) forget(s, r);
+      if (spent !== undefined) s.loopSpent.set(b.loop, spent);
       for (const [k, session] of keep) s.kept.set(k, session);
       if (back !== undefined) s.sentBack.set(b.to, { loop: b.loop.slice(b.loop.lastIndexOf('|') + 1), back });
       s.loops.set(b.loop, b.count);

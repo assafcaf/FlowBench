@@ -289,8 +289,13 @@ function route(s: RunState, sc: ScopeState, wf: PlanWf, r: PlanRoute, inst: Inst
 function loop(s: RunState, sc: ScopeState, wf: PlanWf, l: PlanLoop, from: InstanceId, feedback: string | undefined): Ev[] {
   const key = `${sc.id}|${l.key}`;
   const count = (s.loops.get(key) ?? 0) + 1;
-  if (count <= l.max) return [wentBack(sc, l, key, count, from, feedback)];
-  if (l.exhausted === 'halt') return [{ type: 'Halted', inst: from, kind: 'loop', why: `Sent back ${times(l.max)}; no tries left`, loop: key }];
+  const broke = overBudget(s, key, l);
+  if (count <= l.max && broke === undefined) return [wentBack(sc, l, key, count, from, feedback)];
+  if (l.exhausted === 'halt') {
+    // ADR-0069: the words say which bound ended it
+    if (broke !== undefined) return [{ type: 'Halted', inst: from, kind: 'loop', budget: { spent: broke, limit: must(l.maxTokens, s.runId, `the budget of ${key}`) }, why: `Spent ${tokenWords(broke)} tokens against its budget of ${tokenWords(must(l.maxTokens, s.runId, `the budget of ${key}`))}; no budget left`, loop: key }];
+    return [{ type: 'Halted', inst: from, kind: 'loop', why: `Sent back ${times(l.max)}; no tries left`, loop: key }];
+  }
   const to = instId(sc.id, l.exhausted);
   const at = (id: string) => wf.stages.findIndex((x) => x.includes(id));
   const upTo = Math.max(at(l.exhausted), at(parseInst(from).step));
@@ -306,7 +311,15 @@ function loop(s: RunState, sc: ScopeState, wf: PlanWf, l: PlanLoop, from: Instan
 
 /** Whether `r` is a loop that still has a try: its answer goes back, carrying its words as feedback. */
 function sendsBack(s: RunState, sc: ScopeState, r: PlanRoute | undefined): boolean {
-  return r !== undefined && 'loop' in r && (s.loops.get(`${sc.id}|${r.loop.key}`) ?? 0) < r.loop.max;
+  if (r === undefined || !('loop' in r)) return false;
+  const key = `${sc.id}|${r.loop.key}`;
+  return (s.loops.get(key) ?? 0) < r.loop.max && overBudget(s, key, r.loop) === undefined;
+}
+
+/** ADR-0069: what a loop with a budget has spent, when that is all of it; undefined while it has some left. */
+function overBudget(s: RunState, key: string, l: PlanLoop): number | undefined {
+  const spent = s.loopSpent.get(key) ?? 0;
+  return l.maxTokens !== undefined && spent >= l.maxTokens ? spent : undefined;
 }
 
 export function wentBack(sc: ScopeState, l: PlanLoop, key: string, count: number, from: InstanceId, feedback: string | undefined): Ev {

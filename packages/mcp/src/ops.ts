@@ -563,7 +563,7 @@ export function connect(doc: WorkflowFile, wfId: Slug | undefined, spec: Connect
   if (kind !== 'dispatch' && (spec.forEach !== undefined || spec.fanOut !== undefined || spec.join !== undefined))
     throw new ToolError(`forEach, fanOut and join are only for dispatch connections; this one is a ${kind}.`);
   if (kind === 'loop' && spec.maxAttempts === undefined)
-    throw new ToolError('A loop needs maxAttempts (1–20): how many times the run may go back before it stops or goes to onExhausted.');
+    throw new ToolError('A loop needs maxAttempts (1–20, or up to 100 with maxTokens): how many times the run may go back before it stops or goes to onExhausted.');
   if (spec.onExhausted !== undefined) stepOf(wf, spec.onExhausted);
   const dropped = dst.kind === 'end' && src.kind !== 'trigger' ? dropStartingHandoff(wf, dst, to.port) : undefined;
 
@@ -668,7 +668,7 @@ export function disconnect(doc: WorkflowFile, wfId: Slug | undefined, o: { id?: 
 export function setLoop(
   doc: WorkflowFile,
   wfId: Slug | undefined,
-  o: { id?: Slug; connection?: Slug; from?: string; to?: string; maxAttempts: number; onExhausted?: Slug | null },
+  o: { id?: Slug; connection?: Slug; from?: string; to?: string; maxAttempts: number; onExhausted?: Slug | null; maxTokens?: number | null },
 ): ConnectResult {
   const wf = wfOf(doc, wfId);
   let hits: Connection[] = [];
@@ -677,8 +677,12 @@ export function setLoop(
   } catch (e) {
     if (o.connection || o.id || !o.from || !o.to) throw e;
   }
-  if (!hits.length)
-    return connect(doc, wfId, { from: o.from!, to: o.to!, kind: 'loop', maxAttempts: o.maxAttempts, ...(o.onExhausted ? { onExhausted: o.onExhausted } : {}) });
+  if (!hits.length) {
+    const made = connect(doc, wfId, { from: o.from!, to: o.to!, kind: 'loop', maxAttempts: o.maxAttempts, ...(o.onExhausted ? { onExhausted: o.onExhausted } : {}) });
+    const c = wf.connections.find((x) => x.id === made.id);
+    if (c && typeof o.maxTokens === 'number') c.maxTokens = o.maxTokens;
+    return made;
+  }
   if (hits.length > 1) throw new ToolError(`${hits.length} connections match; give id (one of ${hits.map((c) => c.id).join(', ')}).`, hits.map((c) => c.id));
   const c = hits[0]!;
   if (o.onExhausted) stepOf(wf, o.onExhausted);
@@ -690,5 +694,8 @@ export function setLoop(
   c.maxAttempts = o.maxAttempts;
   if (o.onExhausted === null) delete c.onExhausted;
   else if (o.onExhausted !== undefined) c.onExhausted = o.onExhausted;
+  // ADR-0069: a token budget for what the loop runs over; null clears it
+  if (o.maxTokens === null) delete c.maxTokens;
+  else if (o.maxTokens !== undefined) c.maxTokens = o.maxTokens;
   return { id: c.id, notes };
 }

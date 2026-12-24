@@ -11,7 +11,7 @@ import { checkEvent, type EffectInput, type EffectResult, type EngineEvent } fro
 import type { PlanWf, RunPlanContract as RunPlan } from '@flowbench/contracts';
 import { Run, fold, instId, parseInst, type WorkerCtx } from '../src/index.js';
 import { MemLog, clock, present, PIN } from './support.js';
-import { ACTIVE, STARTED_KINDS, TERMINAL, apply, emptyState, haltActions, inFlight, runHaltActions, type RunState } from '../src/state.js';
+import { ACTIVE, STARTED_KINDS, TERMINAL, apply, emptyState, haltActions, inFlight, loopOf, runHaltActions, type RunState } from '../src/state.js';
 
 export function rng(seed: number): () => number {
   let a = seed >>> 0;
@@ -281,6 +281,7 @@ export function check(run: Run, log: MemLog, pending: Pending[], stopping: reado
   function fail(m: string): never {
     throw new InvariantError(m);
   }
+  let prev: EngineEvent | undefined;
   for (const e of evs) {
     // I13 every line the engine wrote is one the contract reads back (finding F2)
     const proven = checkEvent(e);
@@ -345,6 +346,13 @@ export function check(run: Run, log: MemLog, pending: Pending[], stopping: reado
       fail(`I16: ${e.type} after a run-level effect failed, with no run halt between`);
     // I3 a loop never goes round more often than the workflow allows
     if (e.type === 'LoopWentBack' && e.count > e.max) fail(`I3: ${e.loop} went back ${e.count} times, max ${e.max}`);
+    // I19 a loop never goes back once its token budget is spent, but for the one more try a person's Retry gives (ADR-0069)
+    if (e.type === 'LoopWentBack' && prev?.type !== 'HaltResumed') {
+      const l = loopOf(s, e.from, e.loop);
+      const spent = s.loopSpent.get(e.loop) ?? 0;
+      if (l?.maxTokens !== undefined && spent >= l.maxTokens) fail(`I19: ${e.loop} went back after spending ${String(spent)} of its ${String(l.maxTokens)} tokens`);
+    }
+    prev = e;
     apply(s, e);
     // I14 while the run is stopped no instance is working, and while it runs none is stopped (G8: one status, no flag beside it)
     for (const i of s.insts.values()) if ((s.stopped && i.status === 'working') || (!s.stopped && i.status === 'stopped')) fail(`I14: ${i.id} is ${i.status} while the run is ${s.stopped ? 'stopped' : 'running'}`);

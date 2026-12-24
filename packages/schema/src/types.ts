@@ -476,7 +476,9 @@ export interface Connection {
   /** Free-text condition for prose. Derived for check/gate ports; never needed there. */
   when?: string;
   /* loop only */
-  maxAttempts?: number; // 1..20
+  maxAttempts?: number; // 1..20, or 1..100 with maxTokens
+  /** ADR-0069: what the steps the loop runs over may spend, in tokens (1,000..100,000,000), before it goes back no more. */
+  maxTokens?: number;
   /** Step to go to when attempts run out. Default: halt the run and ask the human. */
   onExhausted?: Slug;
   /* dispatch only */

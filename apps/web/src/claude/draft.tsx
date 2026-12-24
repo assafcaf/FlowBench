@@ -13,12 +13,12 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { editor, useEditor } from '../store/editor';
-import { draftChanges, type DraftChange } from '../store/persist';
+import { draftChanges, layoutOnly, type DraftChange } from '../store/persist';
 import { entityHref, href, isEditable, stepHref, wireHref, workflowHref } from '../store/route';
 import type { EntityKind } from '../ui/types';
 import { COLLECTION } from '../ui/types';
 import { draftFrom, openAsDraft, useDraftFrom, useVersions, versions } from '../store/versions';
-import { republishVersion } from '../store/projects';
+import { projects, republishVersion, useProjects } from '../store/projects';
 import { Icon } from '../ui/Icon';
 import { Popover } from '../ui/layer';
 import { Button } from '../ui/controls';
@@ -48,6 +48,9 @@ const latest = () => draftFrom()?.n ?? 1;
 export function update(): void {
   const st = editor().getState();
   if (!st.draft) return;
+  // ADR-0067: in a proposal, Save version publishes it; with nothing changed, the editor stays in it
+  const editing = projects.getState().editing;
+  if (editing && (st.doc === st.draft.base || layoutOnly(st.draft.base, st.doc))) return st.toast(`No changes in proposal ${editing.proposal} yet: nothing to publish.`);
   const saves = st.saves;
   st.commitDraft();
   if (editor().getState().saves !== saves) return;
@@ -64,6 +67,8 @@ export function discard(): void {
   const st = editor().getState();
   if (!st.draft) return;
   const changed = st.doc !== st.draft.base;
+  // ADR-0067: in a proposal, closing the draft leaves the proposal as saved (the store says so)
+  if (projects.getState().editing) return st.discardDraft();
   st.discardDraft();
   const v = `v${latest()}`;
   if (!changed) return st.toast(`Closed the draft: still ${v}.`);
@@ -132,7 +137,8 @@ export function VersionControls() {
   const here = from?.n ?? list[0]?.n ?? 1;
   // ADR-0065: the version the draft stands on, and its branch when it is not main
   const v = `${versionWord(here)}${from && from.branch !== 'main' ? ` · ${from.branch}` : ''}`;
-  const word = draft ? draftWords(changes.length) : v;
+  const editing = useProjects((r) => r.editing);
+  const word = editing && draft ? `Proposal ${editing.proposal}${changes.length ? ` · ${changes.length === 1 ? '1 change' : `${String(changes.length)} changes`}` : ''}` : draft ? draftWords(changes.length) : v;
   // Opening the menu moves focus to its first item; closing it brings focus back to the chip.
   useEffect(() => {
     if (open) pop.current?.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)')?.focus();
@@ -190,7 +196,7 @@ export function VersionControls() {
                       discard();
                     }}
                   >
-                    {DISCARD_DRAFT}
+                    {editing ? 'Back to the draft' : DISCARD_DRAFT}
                   </button>
                 </div>
               </>
@@ -260,11 +266,14 @@ export function SaveVersion() {
   const next = (newest?.n ?? 1) + 1;
   const why = notRunnableReason(useEditor((s) => s.doc));
   const changes = useDraftChanges();
-  const again = newest?.republish === 'plan-unreadable' && changes === 0;
-  const saves = again ? `No changes: publishes ${versionWord(next - 1)} again as ${versionWord(next)}, built by today's compiler (its kept plan is in a format this FlowBench cannot read)` : why ? `Saves as ${versionWord(next)}. It won't run yet: ${why}` : `Saves as ${versionWord(next)}`;
+  const editing = useProjects((r) => r.editing);
+  const again = !editing && newest?.republish === 'plan-unreadable' && changes === 0;
+  const saves = editing
+    ? `Publishes proposal ${editing.proposal} as ${versionWord(next)} on ${editing.branch}${why ? `. It won't run yet: ${why}` : ''}`
+    : again ? `No changes: publishes ${versionWord(next - 1)} again as ${versionWord(next)}, built by today's compiler (its kept plan is in a format this FlowBench cannot read)` : why ? `Saves as ${versionWord(next)}. It won't run yet: ${why}` : `Saves as ${versionWord(next)}`;
   return (
     <button type="button" className="fb-btn is-primary" disabled={running} title={running ? 'Wait for the assistant to finish, or Stop it' : saves} onClick={update}>
-      {SAVE_VERSION}
+      {editing ? 'Publish proposal' : SAVE_VERSION}
     </button>
   );
 }

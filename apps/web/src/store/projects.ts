@@ -55,9 +55,11 @@ interface ProjectsState {
   protected: ProtectedPart[];
   /** ADR-0067: the open project's proposals beside its draft, the one saved last first. */
   proposals: ProposalSummary[];
+  /** ADR-0067: the proposal the editor works in instead of the draft, or null. */
+  editing: { proposal: string; basedOn: number; branch: string } | null;
 }
 
-export const projects = createStore<ProjectsState>()(() => ({ current: '', items: [], docs: {}, protected: [], proposals: [] }));
+export const projects = createStore<ProjectsState>()(() => ({ current: '', items: [], docs: {}, protected: [], proposals: [], editing: null }));
 export const useProjects = <T,>(sel: (r: ProjectsState) => T): T => useStore(projects, sel);
 
 /** Names two or more live projects share (compared as the Registry compares them, G17), each with
@@ -95,6 +97,12 @@ let applying = false;
 let chain: Promise<void> = Promise.resolve();
 let timer: ReturnType<typeof setTimeout> | undefined;
 let pending = false;
+/**
+ * ADR-0067: the proposal the editor works in, when it does: autosave goes to it, Save version
+ * publishes it, and leaving it shows the project's draft again. `base` is the version it started
+ * from (what the draft's changes are counted against).
+ */
+let working: { name: string; revision: number; basedOn: number; branch: string; base: WorkflowFile } | undefined;
 
 /** One project, read: its versions newest first, what the editor shows, and the draft. */
 export interface Loaded {
@@ -275,6 +283,8 @@ export async function bootRegistry(o: { storage?: KeyStore | undefined; preferre
 
 /** Points the app at a read project (no write follows from it). */
 function take(l: Loaded): void {
+  working = undefined;
+  if (projects.getState().editing) projects.setState({ editing: null });
   open = { id: l.id, revision: l.revision, name: l.name, basedOn: l.basedOn, branch: l.branch };
   serverDoc = l.doc;
   versions.getState().set(l.versions);
@@ -306,6 +316,20 @@ function enqueue(job: () => Promise<void>, what: string, retry: () => void): Pro
 
 async function failed(e: unknown, what: string, retry: () => void): Promise<void> {
   const st = editor().getState();
+  if (e instanceof RegistryError && e.code === 'not_found' && open && working && !e.message.startsWith('There is no live project')) {
+    st.toast(`${what}: proposal ${working.name} was published or closed elsewhere, so this change is not kept in it.`, { label: 'Back to the draft', run: () => void leaveProposal() });
+    return;
+  }
+  if (e instanceof RegistryError && e.code === 'conflict' && open && working) {
+    const name = working.name;
+    try {
+      await showProposal(name);
+      st.toast(`${what}: proposal ${name} changed somewhere else (an agent, another tab or person). It now shows what the Registry holds; your last change was not saved.`);
+    } catch (again) {
+      st.toast(`${what}: proposal ${name} changed somewhere else and could not be read again. ${said(again)}`, { label: 'Back to the draft', run: () => void leaveProposal() });
+    }
+    return;
+  }
   if (e instanceof RegistryError && e.code === 'conflict' && open) {
     try {
       apply(await readProject(open.id));
@@ -361,6 +385,13 @@ async function save(): Promise<void> {
   const p = open;
   const doc = editor().getState().doc;
   if (!p || doc === serverDoc) return;
+  if (working) {
+    const w = working;
+    const s = await client.saveProposal(p.id, w.name, w.revision, doc);
+    w.revision = s.revision;
+    serverDoc = doc;
+    return;
+  }
   const s = await client.saveDraft(p.id, p.revision, doc);
   p.revision = s.revision;
   serverDoc = doc;
@@ -372,6 +403,7 @@ const saveNow = () => void enqueue(save, 'Your change was not saved', saveNow);
 async function publish(doc: WorkflowFile, note: string): Promise<void> {
   const p = open;
   if (!p) return;
+  if (working) return publishWorking(p, working, doc, note);
   if (doc !== serverDoc) {
     const s = await client.saveDraft(p.id, p.revision, doc);
     p.revision = s.revision;
@@ -438,6 +470,7 @@ export function publishProposal(name: string, revision: number, note: string): P
   const job = chain.then(async () => {
     const p = open;
     if (!p) throw new Error('No project is open, so there is no proposal to publish.');
+    if (working?.name === name) throw new Error(`You are editing proposal ${name}: Save version publishes it.`);
     const v = await client.publishProposal(p.id, name, revision, p.revision, note.slice(0, 2000));
     p.revision += 1;
     const kept = await client.getVersion(p.id, v.version);
@@ -464,9 +497,176 @@ export function publishProposal(name: string, revision: number, note: string): P
 export async function closeProposal(name: string, revision: number): Promise<void> {
   const p = open;
   if (!p) throw new Error('No project is open.');
+  if (working?.name === name) throw new Error(`You are editing proposal ${name}: go back to the draft first.`);
   await client.closeProposal(p.id, name, revision);
   proposalReads++;
   projects.setState({ proposals: projects.getState().proposals.filter((x) => x.proposal !== name) });
+}
+
+/* ───────── the editor on a proposal (ADR-0067) ───────── */
+
+/** The editor shows proposal `name` as an open draft over the version it started from. */
+async function showProposal(name: string): Promise<void> {
+  const p = open;
+  if (!p) throw new Error('No project is open.');
+  const { doc: raw, ...pr } = await client.getProposal(p.id, name);
+  if (open !== p) return;
+  const doc = fromDoc(raw);
+  const base = versionOf(versions.getState().list, pr.basedOn)?.doc ?? (await readVersionDoc(p.id, pr.basedOn));
+  if (open !== p) return;
+  clearTimeout(timer);
+  pending = false;
+  working = { name, revision: pr.revision, basedOn: pr.basedOn, branch: pr.branch, base };
+  serverDoc = doc;
+  applying = true;
+  try {
+    const st = editor().getState();
+    st.replace(doc, true);
+    editor().setState({ draft: { base, since: Date.parse(pr.savedAt) } });
+  } finally {
+    applying = false;
+  }
+  projects.setState({ editing: { proposal: name, basedOn: pr.basedOn, branch: pr.branch } });
+}
+
+/**
+ * Work in proposal `name` in the editor: its changes autosave to it, Save version publishes it,
+ * and "Back to the draft" leaves it as saved. Refused while the project's draft is open, so a
+ * draft is never replaced. Resolves true when the editor shows it.
+ */
+export function editProposal(name: string): Promise<boolean> {
+  let shown = false;
+  const job = async (): Promise<void> => {
+    if (working?.name === name) {
+      shown = true;
+      return;
+    }
+    if (editor().getState().draft && !working) {
+      editor().getState().toast(`Proposal ${name} was not opened: the project's draft is open. Save or discard it first.`);
+      return;
+    }
+    if (working && pending) {
+      clearTimeout(timer);
+      await save();
+    }
+    await showProposal(name);
+    shown = working?.name === name;
+  };
+  const again = (): void => void editProposal(name);
+  return enqueue(job, `Proposal ${name} could not be opened`, again).then(() => shown);
+}
+
+/**
+ * Propose from version `n`: a new proposal `name` holding it, opened in the editor. A version
+ * that is not its branch's newest starts a new branch of the same name (the Registry refuses a
+ * proposal behind its branch's head, ADR-0067 §3).
+ */
+export async function proposeFrom(n: number, name: string): Promise<boolean> {
+  const p = open;
+  if (!p) throw new Error('No project is open.');
+  const list = versions.getState().list;
+  const v = versionOf(list, n);
+  if (!v) throw new Error(`v${String(n)} is no longer kept.`);
+  const head = list.filter((x) => branchOf(x) === branchOf(v))[0]?.n;
+  await flushRegistry();
+  await client.openProposal(p.id, name, n, head === n ? undefined : name);
+  void refreshProposals().catch(() => {});
+  return editProposal(name);
+}
+
+/** Leave the proposal as it was last saved (it stays open for later) and show the project's draft again. */
+export function leaveProposal(keep?: WorkflowFile): Promise<void> {
+  const job = async (): Promise<void> => {
+    const p = open;
+    const w = working;
+    if (!p || !w) return;
+    const doc = keep ?? editor().getState().doc;
+    clearTimeout(timer);
+    pending = false;
+    let lost = false;
+    try {
+      if (doc !== serverDoc) {
+        try {
+          const s = await client.saveProposal(p.id, w.name, w.revision, doc);
+          w.revision = s.revision;
+          serverDoc = doc;
+        } catch (e) {
+          // published or closed meanwhile: there is nothing left to keep the change in
+          if (!(e instanceof RegistryError && e.code === 'not_found')) throw e;
+          lost = true;
+        }
+      }
+      apply(await readProject(p.id));
+    } catch (e) {
+      // not left: the editor shows the proposal again, as it was before the close (also over a draft Edit opened meanwhile)
+      if (working === w) {
+        applying = true;
+        try {
+          const st = editor().getState();
+          if (st.draft || !st.restoreDraft()) {
+            st.replace(doc, true);
+            editor().setState({ draft: { base: w.base, since: Date.now() } });
+          }
+        } finally {
+          applying = false;
+        }
+        // what was not saved is saved again, to the proposal
+        if (editor().getState().doc !== serverDoc) {
+          pending = true;
+          timer = setTimeout(saveNow, 300);
+        }
+      }
+      throw e;
+    }
+    editor().getState().toast(lost ? `Back to the project's draft. Proposal ${w.name} was published or closed elsewhere, so your last change was not kept.` : `Back to the project's draft. Proposal ${w.name} is kept: publish or close it on the Versions page.`);
+  };
+  // Try again leaves with what the editor shows then (the proposal, perhaps changed since)
+  return enqueue(job, 'The draft could not be shown again', () => void leaveProposal());
+}
+
+/** Save version in a proposal: it is published as the next version, and the editor goes back to the project's draft. */
+async function publishWorking(p: NonNullable<typeof open>, w: NonNullable<typeof working>, doc: WorkflowFile, note: string): Promise<void> {
+  if (doc !== serverDoc) {
+    const s = await client.saveProposal(p.id, w.name, w.revision, doc);
+    w.revision = s.revision;
+    serverDoc = doc;
+  }
+  let v: Awaited<ReturnType<RegistryClient['publishProposal']>>;
+  try {
+    v = await client.publishProposal(p.id, w.name, w.revision, p.revision, note.slice(0, 2000));
+  } catch (e) {
+    // refused (its branch moved on, it holds its parent, the project moved, …): the editor goes on in the proposal as the Registry holds it
+    await showProposal(w.name).catch(() => {});
+    if (e instanceof RegistryError && (e.code === 'refused' || e.code === 'conflict')) {
+      editor().getState().toast(`Proposal ${w.name} was not published. ${said(e)} Your changes are kept in it.`);
+      return;
+    }
+    throw e;
+  }
+  p.revision += 1;
+  apply(await readProject(p.id));
+  const kept = versionOf(versions.getState().list, v.version);
+  const why = kept && !kept.verdict.runnable ? kept.verdict.problems[0]?.message : undefined;
+  editor().getState().toast(`Saved ${versionWord(v.version)} from proposal ${w.name}${v.runnable ? '' : `. It won't run yet${why ? `: ${why}` : ''}`}. Back to the project's draft.`);
+  void refreshProjects().catch(() => {});
+}
+
+/** The proposal the editor shows was saved or closed elsewhere. */
+function heardProposal(w: NonNullable<typeof working>, closed: boolean, revision: number): void {
+  // after the writes this tab already sent, so its own save is known by then
+  const job = async (): Promise<void> => {
+    if (working !== w || (!closed && revision <= w.revision)) return;
+    const st = editor().getState();
+    const still = (run: () => void) => () => {
+      if (working === w) run();
+    };
+    if (closed) {
+      st.toast(`Proposal ${w.name} was published or closed elsewhere: a change made here now is not kept.`, { label: 'Back to the draft', run: still(() => void leaveProposal()) });
+      return;
+    }
+    st.toast(`Proposal ${w.name} was changed elsewhere (an agent, another tab or person).`, { label: 'Show it', run: still(() => void enqueue(() => showProposal(w.name), 'The proposal could not be read again', () => {})) });
+  };
+  void enqueue(job, 'A change made elsewhere could not be shown', () => {});
 }
 
 /** Where a version came from, as the Registry answered it. */
@@ -528,6 +728,12 @@ export function syncRegistry(store: StoreApi<EditorState>, loaded: Loaded, delay
     if (was && !st.draft) {
       clearTimeout(timer);
       pending = false;
+      // ADR-0067: closing the draft of a proposal leaves it as it stood before the close
+      if (working && st.saves === prev.saves) return void leaveProposal(prev.doc);
+    }
+    // ADR-0067: a proposal is written only from its open draft (never a version shown on the way out)
+    if (working && !st.draft && !(was && st.saves !== prev.saves)) return;
+    if (was && !st.draft) {
       if (st.saves !== prev.saves) {
         const doc = st.doc;
         const note = changeSummary(was.base, doc);
@@ -562,6 +768,8 @@ export async function showAssistantDraft(turn: string): Promise<boolean> {
   const job = async (): Promise<void> => {
     const p = open;
     if (!p || !editor().getState().draft) return;
+    // ADR-0067: the Assistant writes the project's draft, not the proposal the editor shows
+    if (working) return editor().getState().toast(`The assistant changed the project's draft. You are in proposal ${working.name}: go back to the draft to see it.`, { label: 'Back to the draft', run: () => void leaveProposal() });
     const d = await client.getDraft(p.id);
     const st = editor().getState();
     // Already shown as a change from elsewhere (the Registry's event came first): it is shown.
@@ -645,8 +853,18 @@ function heard(id: string, revision: number): void {
     const p = open;
     if (p?.id !== id || revision <= p.revision) return;
     const st = editor().getState();
-    if (unsaved()) {
+    if (unsaved() && !working) {
       st.toast('This project changed elsewhere (another tab, person or the assistant). Your unsaved change is still here.', { label: 'Reload', run: () => void reopen() });
+      return;
+    }
+    if (working) {
+      // the editor shows a proposal: the project's change is taken in, and shown once the person goes back to the draft
+      const l = await readProject(id);
+      if (open !== p || !working || l.revision <= p.revision) return;
+      p.revision = l.revision;
+      p.name = l.name;
+      versions.getState().set(l.versions);
+      projects.setState({ protected: l.protected });
       return;
     }
     const l = await readProject(id);
@@ -691,9 +909,15 @@ export function followRegistry(subscribe: Subscribe, after: number): () => void 
     // ADR-0067: a proposal's own change leaves the project and its draft as they were
     if (e.value.type === 'ProposalOpened' || e.value.type === 'ProposalSaved' || e.value.type === 'ProposalClosed') {
       if (open?.id === e.value.body.project) void refreshProposals().catch(() => {});
+      const w = working;
+      if (w && open?.id === e.value.body.project && e.value.body.proposal === w.name && e.value.type !== 'ProposalOpened') heardProposal(w, e.value.type === 'ProposalClosed', e.value.body.proposalRevision);
       return;
     }
-    if (e.value.type === 'VersionPublished' && e.value.body.proposal !== undefined && open?.id === e.value.body.project) void refreshProposals().catch(() => {});
+    if (e.value.type === 'VersionPublished' && e.value.body.proposal !== undefined && open?.id === e.value.body.project) {
+      void refreshProposals().catch(() => {});
+      const w = working;
+      if (w && e.value.body.proposal === w.name) heardProposal(w, true, 0);
+    }
     // ADR-0064: a result is not a change to the design; only that project's results are read again
     if (e.value.type === 'ResultRecorded' || e.value.type === 'ResultWithdrawn') {
       resultsChanged(e.value.body.project);

@@ -9,10 +9,10 @@ import type { ProposalSummary } from '@flowbench/contracts';
 import type { WorkflowFile } from '@flowbench/schema';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ago, when } from '../home/bits';
-import { closeProposal, publishProposal, readProposal, useProposals } from '../store/projects';
+import { closeProposal, editProposal, publishProposal, readProposal, useProjects, useProposals } from '../store/projects';
 import { href, proposalHref, versionHref } from '../store/route';
 import { branchOf, openAsDraft, useVersions, versionOf, versions } from '../store/versions';
-import { editor } from '../store/editor';
+import { editor, useEditor } from '../store/editor';
 import { RegistryError } from '../registry/client';
 import type { SavedVersion } from '../store/persist';
 import { Icon } from '../ui/Icon';
@@ -123,7 +123,12 @@ export function ProposalPage({ name }: { name: string }) {
             {p.branch !== 'main' || new Set(list.map(branchOf)).size > 1 ? ` on ${p.branch}` : ''} · saved {ago(Date.parse(p.savedAt))}
           </>
         }
-        actions={<Decide p={p} next={(list[0]?.n ?? p.basedOn) + 1} />}
+        actions={
+          <>
+            <EditIt name={p.proposal} />
+            <Decide p={p} next={(list[0]?.n ?? p.basedOn) + 1} />
+          </>
+        }
       />
       {diff ? <DiffView diff={diff} doc={read.doc} /> : <p className="x-lead">v{p.basedOn}, the version it started from, is no longer kept, so there is nothing to compare it with.</p>}
     </div>
@@ -218,4 +223,27 @@ function afterPublish(v: SavedVersion, from: { n: number; branch: string } | nul
   const said = v.verdict.runnable ? `Saved ${versionWord(v.n)}.` : `Saved ${versionWord(v.n)}. It won't run yet${why ? `: ${why}` : '.'}`;
   if (behind) st.toast(`${said} Your draft still starts from ${versionWord(from.n)}.`, { label: `Open ${versionWord(v.n)} as draft`, run: () => void openAsDraft(v.n) });
   else st.toast(said);
+}
+
+/** Work in the proposal in the editor (ADR-0067): its changes save to it; Save version publishes it. */
+function EditIt({ name }: { name: string }) {
+  const inProposal = useProjects((r) => r.editing);
+  const editing = inProposal?.proposal === name;
+  const draft = useEditor((s) => !!s.draft);
+  const why = draft && !inProposal ? "Save or discard the project's draft first" : undefined;
+  return (
+    <button
+      type="button"
+      className="fb-btn is-small"
+      disabled={!!why}
+      title={why ?? `Edit proposal ${name}: changes save to it, and Publish proposal publishes it`}
+      onClick={() => {
+        void editProposal(name).then((shown) => {
+          if (shown) location.hash = href({ screen: 'workflow' });
+        });
+      }}
+    >
+      <Icon name="edit" size={14} /> {editing ? 'Go on editing' : 'Edit'}
+    </button>
+  );
 }

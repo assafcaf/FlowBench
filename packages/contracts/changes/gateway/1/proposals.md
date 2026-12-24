@@ -1,0 +1,1 @@
+Proposals (ADR-0067). A grant also reaches `proposal.open`, `proposal.get` and `proposal.save` on `POST /v1/registry`; the Gateway sets `via: "grant"` on its open and save and `keep: "protected"` on its save. Publishing and closing a proposal stay a person's. The refusal for anything else names the five calls. No shape changes.

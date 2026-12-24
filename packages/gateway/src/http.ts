@@ -442,7 +442,8 @@ function optionalKey(req: IncomingMessage): Result<string | undefined> {
 
 /** A request made with a grant (GW13): only `POST /v1/registry` for a call in `GRANT_CALLS`. */
 async function asGranted(o: ApiOptions, req: IncomingMessage, res: ServerResponse, path: string, method: string, by: Acting): Promise<Answered> {
-  const only = `A grant reaches only the project draft: POST /v1/registry with ${[...GRANT_CALLS].join(' or ')}.`;
+  const calls = [...GRANT_CALLS];
+  const only = `A grant reaches only the project's draft and proposals: POST /v1/registry with ${calls.slice(0, -1).join(', ')} or ${calls.at(-1) ?? ''}.`;
   if (path !== '/v1/registry' || method !== 'POST') return send(res, 403, refuse(REASONS.grantScope, 'refused', only).error);
   const key = optionalKey(req);
   if (!key.ok) return error(res, key.error);

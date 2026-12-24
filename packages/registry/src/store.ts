@@ -128,6 +128,8 @@ export interface Write {
   draft?: { doc: WorkflowDocument; text: string };
   /** Versions the change adds, each with its document's text as sent. */
   versions: ReadonlyArray<{ row: VersionRow; text: string }>;
+  /** ADR-0067: the proposal the change publishes, closed in it, at the proposal revision it was worked out from. */
+  closeProposal?: { proposal: string; expected: number };
   event: EventToWrite;
 }
 
@@ -142,7 +144,61 @@ export type WriteOutcome =
   /** `uniqueName` was asked and another live project has that name: every live project's name, to suggest a free one. */
   | { kind: 'nameTaken'; names: string[] }
   /** `expected` was 'first' and a live project exists: nothing was written. */
-  | { kind: 'notFirst' };
+  | { kind: 'notFirst' }
+  /** ADR-0067: the proposal to close is not open, or not at its expected revision. */
+  | { kind: 'proposalMoved' };
+
+/** An open proposal as the store keeps it (ADR-0067); its document is read on its own. */
+export interface ProposalRow {
+  project: string;
+  proposal: string;
+  revision: number;
+  basedOn: number;
+  branch: string;
+  hash: string;
+  by: string;
+  /** Set when a grant opened it. */
+  via?: 'grant';
+  openedAt: string;
+  savedAt: string;
+}
+
+/**
+ * One change to a proposal, done whole, without moving the project's revision (ADR-0067): opened
+ * (`expected: 'new'`), saved, or closed (`row: null`).
+ */
+export interface ProposalWrite {
+  key: string;
+  requestHash: string;
+  answer: unknown;
+  at: string;
+  since: string;
+  project: string;
+  proposal: string;
+  expected: number | 'new';
+  /** The proposal after the change, or null when it is closed. */
+  row: ProposalRow | null;
+  /** Its document's text as sent, when the change sets it. */
+  text?: string;
+  /** For a save that must keep protected parts: the list it was compared against, which must still be the project's. */
+  protectedSeen?: readonly ProtectedPart[];
+  /** The event it writes, from the project's revision (unmoved). */
+  event: (revision: number) => EventToWrite;
+}
+
+export type ProposalOutcome =
+  | { kind: 'written' }
+  | { kind: 'replay'; recalled: Recalled }
+  /** The project is retired or not there. */
+  | { kind: 'gone' }
+  /** The proposal is not open (`revision` absent) or not at `expected`. */
+  | { kind: 'stale'; revision?: number }
+  /** A new proposal's name is open already. */
+  | { kind: 'taken' }
+  /** The project holds as many open proposals, or opened with a grant, as it may (G24). */
+  | { kind: 'full'; bound: 'proposals' | 'grantProposals' }
+  /** The project's protected parts changed since the save was compared against them. */
+  | { kind: 'protectedMoved' };
 
 /** A result as the store keeps it (ADR-0064), before it has its id. */
 export interface ResultRow {
@@ -271,6 +327,11 @@ export interface RegistryStore {
   fixDone(fix: string): Promise<string | undefined>;
   /** Records that the one-time data fix `fix` is done, with what it did, so it never runs again on this store. */
   markFixDone(fix: string, record: string): Promise<void>;
+  /** ADR-0067: a project's open proposals in name order, and one with its document. */
+  proposals(project: string): Promise<ProposalRow[]>;
+  proposal(project: string, proposal: string): Promise<{ row: ProposalRow; doc: WorkflowDocument } | undefined>;
+  /** ADR-0067: one change to a proposal, checked inside one transaction. */
+  writeProposal(w: ProposalWrite): Promise<ProposalOutcome>;
   /** Records one result (ADR-0064), checking its key, the project and the bounds inside one transaction. */
   recordResult(w: ResultWrite): Promise<ResultOutcome>;
   /** A project's results under the pin `harness`, newest first, below id `before`, at most `limit`. */

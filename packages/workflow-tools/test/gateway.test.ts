@@ -164,4 +164,15 @@ describe('the Gateway adapter of the drafts port', () => {
     const g = await gateway(() => json(200, { revision: 2, doc: DOC, protected: [judge, { kind: 'later', what: 'x' }] }));
     expect(await drafts(g.url).read('demo')).toEqual({ ok: true, value: { doc: DOC, revision: 2, protected: [judge] } });
   });
+
+  it('reads and saves a named proposal instead of the draft when it is given one (WT18)', async () => {
+    const g = await gateway((req) => json(200, (JSON.parse(req.body) as { type: string }).type === 'proposal.get' ? { proposal: 'idea', revision: 3, doc: DOC } : { proposal: 'idea', revision: 4 }));
+    const d = gatewayDrafts({ url: g.url, grant, timeoutMs: 10_000, proposal: 'idea' });
+    expect(await d.read('demo')).toEqual({ ok: true, value: { doc: DOC, revision: 3 } });
+    expect(await d.save('demo', DOC, 3, 'key-2')).toEqual({ ok: true, value: { revision: 4 } });
+    expect(g.seen.map((s) => JSON.parse(s.body) as unknown)).toEqual([
+      { type: 'proposal.get', v: 1, body: { project: 'demo', proposal: 'idea' } },
+      { type: 'proposal.save', v: 1, body: { project: 'demo', expectedRevision: 3, doc: DOC, proposal: 'idea' } },
+    ]);
+  });
 });

@@ -11,7 +11,11 @@ import {
   CreateProject,
   DeleteProject,
   ImportProject,
+  CloseProposal,
+  OpenProposal,
   ProtectProject,
+  PublishProposal,
+  SaveProposal,
   PublishVersion,
   REASONS,
   RecordResult,
@@ -49,6 +53,8 @@ import {
   type Probe,
   type Problem,
   type ProjectSummary,
+  type ProtectedPart,
+  type ProposalSummary,
   type Readiness,
   type RegistryAnswer,
   type RegistryCommandType,
@@ -64,7 +70,7 @@ import type { z } from 'zod';
 import { REQUEST_BOUNDS, canonicalOf, hashText, type Canonical } from './canonical.js';
 import { compileProven, DefinitionsFault, type Definitions } from './definitions.js';
 import { publishesFollowedByRename, publishRenames } from './names.js';
-import { nameKey, unreadablePlan, type KeptResult, type ProjectRow, type Reason, type RegistryStore, type ResultRow, type TaskTotals, type VersionHead, type VersionRow, type Write } from './store.js';
+import { nameKey, unreadablePlan, type KeptResult, type ProjectRow, type ProposalOutcome, type ProposalRow, type ProposalWrite, type Reason, type RegistryStore, type ResultRow, type TaskTotals, type VersionHead, type VersionRow, type Write } from './store.js';
 
 export interface RegistryOptions {
   store: RegistryStore;
@@ -132,6 +138,8 @@ const summaryOf = (p: ProjectRow): ProjectSummary => ({
   createdAt: p.createdAt,
   updatedAt: p.updatedAt,
 });
+
+const proposalSummary = (r: ProposalRow): ProposalSummary => ({ ...r });
 
 const headOf = (v: VersionHead): VersionSummary => ({
   project: v.project,
@@ -208,6 +216,14 @@ export class Registry {
         return this.command(r, r.type, RenameProject, (act, b) => this.rename(act, b));
       case 'project.protect':
         return this.command(r, r.type, ProtectProject, (act, b) => this.protect(act, b));
+      case 'proposal.open':
+        return this.command(r, r.type, OpenProposal, (act, b) => this.openProposal(act, b));
+      case 'proposal.save':
+        return this.command(r, r.type, SaveProposal, (act, b) => this.saveProposal(act, b));
+      case 'proposal.publish':
+        return this.command(r, r.type, PublishProposal, (act, b) => this.publishProposal(act, b));
+      case 'proposal.close':
+        return this.command(r, r.type, CloseProposal, (act, b) => this.closeProposal(act, b));
       case 'project.delete':
         return this.command(r, r.type, DeleteProject, (act, b) => this.remove(act, b));
       case 'result.record':
@@ -452,12 +468,7 @@ export class Registry {
     // N7: `next` may be the base version as it is kept, in an older format
     const changed = protectedTouched(parts, now, this.o.upgrade(next)?.doc ?? next);
     if (changed.length === 0) return ok(undefined);
-    return refuse(
-      REASONS.protectedPart,
-      'refused',
-      `This save changes ${changed.map(protectedPartWords).join(', ')}, which a person protected in ${p.project}, so nothing was saved. Keep ${changed.length === 1 ? 'it' : 'them'} as ${changed.length === 1 ? 'it is' : 'they are'} and save again: only a person can change a protected part.`,
-      { parts: changed },
-    );
+    return protectedRefusal(p.project, changed);
   }
 
   /** The project's draft in the current format. */
@@ -465,6 +476,148 @@ export class Registry {
     const draft = await this.o.store.draft(project);
     if (draft === undefined) throw new RegistryFault(`Project ${project} has no draft in the store.`);
     return this.o.upgrade(draft)?.doc ?? draft;
+  }
+
+  /* ─────────── proposals (ADR-0067) ─────────── */
+
+  /**
+   * Where a proposal may start, and the branch it publishes onto: a new name, or an existing one at
+   * its head; no name means the version's own branch, only at its head. Read at `revision`, as
+   * `draft.reset` does; checked again at publish.
+   */
+  private async lineFor(project: string, version: VersionRow, named: string | undefined): Promise<Result<string>> {
+    const branch = named ?? version.branch;
+    const branches = await this.o.store.branches(project);
+    const held = branches.find((x) => x.branch === branch);
+    if (held !== undefined && held.head !== version.version)
+      return fail('refused', named === undefined
+        ? `v${String(version.version)} is not the newest version of ${branch} (v${String(held.head)} is), so a proposal from it cannot be published there. Name a new branch for it, or propose from v${String(held.head)}.`
+        : `${branch} is at v${String(held.head)}, so a proposal on it must start from v${String(held.head)}. Name a new branch, or start from v${String(held.head)}.`);
+    if (held === undefined && branches.length >= REGISTRY_LIMITS.branches)
+      return fail('refused', `${project} holds ${String(REGISTRY_LIMITS.branches)} branches, the most a project may hold, and branches are never deleted. Propose on one of them.`);
+    return ok(branch);
+  }
+
+  private async openProposal(act: Act, b: Body<typeof OpenProposal>): Promise<Result<unknown>> {
+    const p = await this.live(b.project);
+    if (!p.ok) return p;
+    const v = await this.o.store.version(b.project, b.version);
+    if (v === undefined) return noVersion(b.project, b.version, p.value.latest);
+    const line = await this.lineFor(b.project, v, b.branch);
+    if (!line.ok) return line;
+    const row: ProposalRow = { project: b.project, proposal: b.proposal, revision: 1, basedOn: v.version, branch: line.value, hash: v.hash, by: act.by, ...(b.via === undefined ? {} : { via: b.via }), openedAt: act.at, savedAt: act.at };
+    return this.proposalWrite(act, proposalSummary(row), {
+      project: b.project,
+      proposal: b.proposal,
+      expected: 'new',
+      row,
+      text: JSON.stringify(v.doc),
+      event: (revision) => ({ ...this.eventBase(act), type: 'ProposalOpened', body: { project: b.project, revision, proposal: b.proposal, proposalRevision: 1, version: v.version, branch: line.value, ...(b.via === undefined ? {} : { via: b.via }) } }),
+    });
+  }
+
+  /** An open proposal of a live project at `expected`, or why not. */
+  private async openOne(project: string, proposal: string, expected: number): Promise<Result<{ project: ProjectRow; row: ProposalRow; doc: WorkflowDocument }>> {
+    const p = await this.live(project);
+    if (!p.ok) return p;
+    const got = await this.o.store.proposal(project, proposal);
+    if (got === undefined) return fail('not_found', `${project} has no open proposal ${proposal}: it was published or closed, or never opened.`);
+    if (got.row.revision !== expected) return proposalStale(project, proposal, expected, got.row.revision);
+    return ok({ project: p.value, ...got });
+  }
+
+  private async saveProposal(act: Act, b: Body<typeof SaveProposal>): Promise<Result<unknown>> {
+    const checked = docOf(act.type, b.doc, 'doc');
+    if (!checked.ok) return checked;
+    const o = await this.openOne(b.project, b.proposal, b.expectedRevision);
+    if (!o.ok) return o;
+    const { project: p, row } = o.value;
+    // ADR-0067 item 5: an agent never writes into a person's proposal
+    if (b.via === 'grant' && row.via !== 'grant') return refuse(REASONS.grantScope, 'refused', `Proposal ${b.proposal} was opened by a person, so an agent cannot save it. Open a proposal of your own.`);
+    const kept = await this.inFormat({ project: p.project, basedOn: row.basedOn }, b.doc, checked.value);
+    if (kept.c.hash === row.hash) return ok(proposalSummary(row));
+    const parts = p.protected ?? [];
+    if (b.keep === 'protected' && parts.length > 0) {
+      const now = o.value.doc;
+      const changed = protectedTouched(parts, this.o.upgrade(now)?.doc ?? now, this.o.upgrade(kept.doc)?.doc ?? kept.doc);
+      if (changed.length > 0) return protectedRefusal(p.project, changed);
+    }
+    const next: ProposalRow = { ...row, revision: row.revision + 1, hash: kept.c.hash, savedAt: act.at };
+    return this.proposalWrite(act, proposalSummary(next), {
+      project: b.project,
+      proposal: b.proposal,
+      expected: b.expectedRevision,
+      row: next,
+      text: kept.c.text,
+      ...(b.keep === 'protected' ? { protectedSeen: parts } : {}),
+      event: (revision) => ({ ...this.eventBase(act), type: 'ProposalSaved', body: { project: b.project, revision, proposal: b.proposal, proposalRevision: next.revision, hash: next.hash } }),
+    });
+  }
+
+  private async closeProposal(act: Act, b: Body<typeof CloseProposal>): Promise<Result<unknown>> {
+    const o = await this.openOne(b.project, b.proposal, b.expectedRevision);
+    if (!o.ok) return o;
+    return this.proposalWrite(act, { project: b.project, proposal: b.proposal }, {
+      project: b.project,
+      proposal: b.proposal,
+      expected: b.expectedRevision,
+      row: null,
+      event: (revision) => ({ ...this.eventBase(act), type: 'ProposalClosed', body: { project: b.project, revision, proposal: b.proposal, proposalRevision: b.expectedRevision + 1 } }),
+    });
+  }
+
+  private async publishProposal(act: Act, b: Body<typeof PublishProposal>): Promise<Result<unknown>> {
+    const o = await this.openOne(b.project, b.proposal, b.expectedRevision);
+    if (!o.ok) return o;
+    const { row, doc: draft } = o.value;
+    const p = await this.live(b.project, b.projectRevision);
+    if (!p.ok) return p;
+    const was = p.value;
+    if (await this.sameInFormat(was.project, row.basedOn, row.hash)) return fail('refused', `Proposal ${row.proposal} holds v${String(row.basedOn)}, the version it started from. Change something in it first.`);
+    // ADR-0067: the branch's head must still be where the proposal started, so a branch never forks under its name
+    const branches = await this.o.store.branches(was.project);
+    const held = branches.find((x) => x.branch === row.branch);
+    if (held !== undefined && held.head !== row.basedOn)
+      return fail('refused', `${row.branch} moved on to v${String(held.head)} since proposal ${row.proposal} started from v${String(row.basedOn)}, so it cannot be published there. Open a new proposal from v${String(held.head)} and make the change again, or publish it on a new branch.`);
+    if (held === undefined && branches.length >= REGISTRY_LIMITS.branches)
+      return fail('refused', `${was.project} holds ${String(REGISTRY_LIMITS.branches)} branches, the most a project may hold, and branches are never deleted, so ${row.branch} cannot start. Close this proposal and propose on an existing branch.`);
+    const n = was.latest + 1;
+    if (n > REGISTRY_LIMITS.versions) return fail('refused', `${was.project} holds ${String(REGISTRY_LIMITS.versions)} versions, the most a project may hold. Make a new project from this proposal.`);
+    const doc = proven(draft);
+    if (doc.hash !== row.hash) throw new RegistryFault(`Proposal ${row.proposal} of ${was.project} hashes to ${doc.hash}, but its row says ${row.hash}.`);
+    const version = await this.versionRow(was.project, n, draft, doc, b.note, act.by, act.at, { parent: row.basedOn, branch: row.branch });
+    const project: ProjectRow = { ...was, revision: was.revision + 1, latest: n, latestHash: doc.hash, updatedAt: act.at };
+    return this.write(act, headOf(version), {
+      expected: was.revision,
+      project,
+      versions: [{ row: version, text: doc.text }],
+      closeProposal: { proposal: row.proposal, expected: row.revision },
+      event: { ...this.eventBase(act), type: 'VersionPublished', body: { project: was.project, revision: project.revision, version: n, hash: doc.hash, runnable: version.runnable, parent: row.basedOn, branch: row.branch, proposal: row.proposal } },
+    });
+  }
+
+  private async proposalWrite(act: Act, answer: unknown, change: Omit<ProposalWrite, 'key' | 'requestHash' | 'answer' | 'at' | 'since'>): Promise<Result<unknown>> {
+    const out: ProposalOutcome = await this.o.store.writeProposal({ ...change, key: act.key, requestHash: act.requestHash, answer, at: act.at, since: keptSince(act.at) });
+    switch (out.kind) {
+      case 'written':
+        return ok(answer);
+      case 'replay':
+        return this.replayed(act, out.recalled.requestHash, out.recalled.answer);
+      case 'gone':
+        return fail('not_found', `There is no live project ${change.project} in the Registry.`);
+      case 'stale':
+        return out.revision === undefined
+          ? fail('not_found', `${change.project} has no open proposal ${change.proposal}: it was published or closed meanwhile.`)
+          : proposalStale(change.project, change.proposal, typeof change.expected === 'number' ? change.expected : 0, out.revision);
+      case 'taken':
+        return fail('refused', `${change.project} already has an open proposal ${change.proposal}. Pick another name, or work in that one.`);
+      case 'full':
+        return out.bound === 'proposals'
+          ? fail('refused', `${change.project} holds ${String(REGISTRY_LIMITS.proposals)} open proposals, the most a project may hold. Publish or close one first.`)
+          : fail('refused', `${change.project} holds ${String(REGISTRY_LIMITS.grantProposals)} proposals opened by agents, the most it may hold. A person publishes or closes one first.`);
+      case 'protectedMoved':
+        return fail('conflict', `The protected parts of ${change.project} changed while this save was checked, so nothing was saved. Read them again (describe), then save again.`);
+    }
   }
 
   /** ADR-0066: a person sets the whole list of parts an agent's save may not change. */
@@ -491,7 +644,7 @@ export class Registry {
    * which may be on another branch), that version itself, so a draft that differs from it only in
    * format is no change.
    */
-  private async inFormat(p: ProjectRow, doc: WorkflowDocument, c: Canonical): Promise<{ doc: WorkflowDocument; c: Canonical; asVersion: boolean }> {
+  private async inFormat(p: Pick<ProjectRow, 'project' | 'basedOn'>, doc: WorkflowDocument, c: Canonical): Promise<{ doc: WorkflowDocument; c: Canonical; asVersion: boolean }> {
     const up = this.o.upgrade(doc);
     const draft = up ? { doc: up.doc, c: proven(up.doc) } : { doc, c };
     const base = await this.baseRow(p);
@@ -510,7 +663,7 @@ export class Registry {
   }
 
   /** The version the draft started from (ADR-0065). */
-  private async baseRow(p: ProjectRow): Promise<VersionRow> {
+  private async baseRow(p: Pick<ProjectRow, 'project' | 'basedOn'>): Promise<VersionRow> {
     const base = await this.o.store.version(p.project, p.basedOn);
     if (base === undefined) throw new RegistryFault(`Project ${p.project} names v${String(p.basedOn)} as the version its draft started from, which the store does not hold.`);
     return base;
@@ -758,6 +911,25 @@ export class Registry {
         const answer: RegistryAnswer<'draft.get'> = { project: p.value.project, revision: p.value.revision, basedOn: p.value.basedOn, hash: p.value.draftHash, doc, savedAt: p.value.savedAt, branch: p.value.branch, ...(p.value.protected === undefined || p.value.protected.length === 0 ? {} : { protected: p.value.protected }) };
         return ok(answer);
       }
+      case 'proposal.list': {
+        const b = RegistryQueries[type].safeParse(raw);
+        if (!b.success) return badQuery(type, b.error);
+        const p = await this.live(b.data.project);
+        if (!p.ok) return p;
+        const answer: RegistryAnswer<'proposal.list'> = { items: (await s.proposals(b.data.project)).map(proposalSummary) };
+        return ok(answer);
+      }
+      case 'proposal.get': {
+        const b = RegistryQueries[type].safeParse(raw);
+        if (!b.success) return badQuery(type, b.error);
+        const p = await this.live(b.data.project);
+        if (!p.ok) return p;
+        const got = await s.proposal(b.data.project, b.data.proposal);
+        if (got === undefined) return fail('not_found', `${b.data.project} has no open proposal ${b.data.proposal}: it was published or closed, or never opened.`);
+        const parts = p.value.protected ?? [];
+        const answer: RegistryAnswer<'proposal.get'> = { ...proposalSummary(got.row), doc: got.doc, ...(parts.length === 0 ? {} : { protected: parts }) };
+        return ok(answer);
+      }
       case 'version.list': {
         const b = RegistryQueries[type].safeParse(raw);
         if (!b.success) return badQuery(type, b.error);
@@ -889,6 +1061,8 @@ export class Registry {
         return nameTaken(change.project.name, out.names);
       case 'notFirst':
         return NOT_FIRST;
+      case 'proposalMoved':
+        return fail('conflict', `Proposal ${change.closeProposal?.proposal ?? ''} of ${change.project.project} changed or was closed while it was published, so nothing was published. Read it again.`);
     }
   }
 
@@ -1106,6 +1280,21 @@ function nameTaken(name: string, names: readonly string[]): Failure {
   while (used.has(nameKey(`${base} ${String(n)}`))) n++; // ends: each pass skips one used name, and there are names.length of them
   const suggestion = `${base} ${String(n)}`;
   return fail('refused', `A project named "${name.trim()}" already exists. Pick another name, such as "${suggestion}".`, { suggestion });
+}
+
+/** ADR-0066: a save that changed protected parts, naming each. */
+function protectedRefusal(project: string, changed: ProtectedPart[]): Failure {
+  return refuse(
+    REASONS.protectedPart,
+    'refused',
+    `This save changes ${changed.map(protectedPartWords).join(', ')}, which a person protected in ${project}, so nothing was saved. Keep ${changed.length === 1 ? 'it' : 'them'} as ${changed.length === 1 ? 'it is' : 'they are'} and save again: only a person can change a protected part.`,
+    { parts: changed },
+  );
+}
+
+/** ADR-0067: a proposal that moved since it was read. */
+function proposalStale(project: string, proposal: string, expected: number, now: number): Failure {
+  return fail('conflict', `Proposal ${proposal} of ${project} changed since you read it: you read revision ${String(expected)}, it is now at ${String(now)}. Read it again, then make your change.`, { revision: now });
 }
 
 function stale(project: string, expected: number, now: number): Failure {

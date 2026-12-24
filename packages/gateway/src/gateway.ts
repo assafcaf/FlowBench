@@ -90,8 +90,8 @@ export interface GatewayOptions {
 /** P20: a grant lasts an hour, longer than any one Assistant turn; it is never renewed. */
 export const GRANT_MS = 60 * 60 * 1000;
 
-/** GW13: the only requests a grant may make: the Registry's draft of a project, read and saved. */
-export const GRANT_CALLS: ReadonlySet<string> = new Set(['draft.get', 'draft.save']);
+/** GW13: the only requests a grant may make: the Registry's draft of a project, read and saved, and its proposals opened, read and saved (ADR-0067). */
+export const GRANT_CALLS: ReadonlySet<string> = new Set(['draft.get', 'draft.save', 'proposal.open', 'proposal.get', 'proposal.save']);
 
 /**
  * ADR-0066: a call as a grant may make it. A save made with a grant must keep the project's
@@ -100,9 +100,21 @@ export const GRANT_CALLS: ReadonlySet<string> = new Set(['draft.get', 'draft.sav
  * the list unnoticed.
  */
 export function asGrantCall<C extends { type: string; body: unknown }>(call: C): C {
-  if (call.type !== 'draft.save' || call.body === null || typeof call.body !== 'object' || Array.isArray(call.body)) return call;
-  return { ...call, body: { ...call.body, keep: 'protected' } };
+  const narrowed = GRANT_NARROWS[call.type];
+  if (narrowed === undefined || call.body === null || typeof call.body !== 'object' || Array.isArray(call.body)) return call;
+  return { ...call, body: { ...call.body, ...narrowed } };
 }
+
+/**
+ * What the Gateway sets on each command a grant may send (ADR-0066, ADR-0067): a save keeps the
+ * protected parts, and a proposal opened or saved is marked as an agent's, so it counts against the
+ * agents' bound and reaches only agents' proposals.
+ */
+export const GRANT_NARROWS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  'draft.save': { keep: 'protected' },
+  'proposal.open': { via: 'grant' },
+  'proposal.save': { keep: 'protected', via: 'grant' },
+};
 
 /** Who a grant acts for (GW13), and the one run it may control when it is a run talk's (GW21). */
 export interface Granted {

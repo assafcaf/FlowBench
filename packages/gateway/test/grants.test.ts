@@ -1,7 +1,7 @@
 /** A turn's grant (GW13): the person's, for the project's draft only, while it lasts. */
 import { RUN_TALK_PROFILE, RegistryCommands, fail, ok, type RequestEnvelope } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
-import { GRANT_CALLS, GRANT_MS, asGrantCall } from '../src/index.js';
+import { GRANT_CALLS, GRANT_MS, GRANT_NARROWS, asGrantCall } from '../src/index.js';
 import { TableRegistry, newKey, startOf, world } from './support.js';
 
 const SUMMARY = { project: 'p1', name: 'P one', revision: 2, latest: 1, basedOn: 1, draftChanged: true, createdAt: '2026-12-02T10:00:00.000Z', updatedAt: '2026-12-02T10:00:00.000Z' };
@@ -34,10 +34,13 @@ describe("a turn's grant (GW13)", () => {
     const w = await world();
     try {
       const grant = w.gw.gateway.mintGrant('assaf');
-      const only = { status: 403, body: { code: 'refused', message: 'A grant reaches only the project draft: POST /v1/registry with draft.get or draft.save.' } };
+      const only = { status: 403, body: { code: 'refused', message: "A grant reaches only the project's draft and proposals: POST /v1/registry with draft.get, draft.save, proposal.open, proposal.get or proposal.save." } };
       expect(await w.call('/v1/runs', { session: grant })).toMatchObject(only);
       expect(await w.call('/v1/me', { session: grant })).toMatchObject(only);
       expect(await w.call('/v1/registry', { method: 'POST', session: grant, key: newKey(), body: { type: 'version.publish', v: 1, body: {} } })).toMatchObject(only);
+      // ADR-0067: an agent proposes; only a person publishes or closes a proposal
+      expect(await w.call('/v1/registry', { method: 'POST', session: grant, key: newKey(), body: { type: 'proposal.publish', v: 1, body: {} } })).toMatchObject(only);
+      expect(await w.call('/v1/registry', { method: 'POST', session: grant, key: newKey(), body: { type: 'proposal.close', v: 1, body: {} } })).toMatchObject(only);
       expect(await w.call('/v1/registry', { method: 'POST', session: grant, body: { nonsense: true } })).toMatchObject({ status: 400 });
       expect(await w.call('/v1/registry', { method: 'POST', session: grant, key: 'bad key with spaces', body: {} })).toMatchObject({ status: 400 });
       expect(await w.call('/v1/registry', { method: 'POST', session: grant, headers: { 'flowbench-client': '!' }, body: {} })).toMatchObject({ status: 400 });
@@ -124,7 +127,7 @@ describe("a run talk's grant (GW21, ADR-0060)", () => {
       w.gw.gateway.openedConversation('dana', { ...conv, id: 'c-dana', profile: RUN_TALK_PROFILE, ref: runId });
       w.gw.gateway.openedConversation('assaf', { ...conv, id: 'c-edit', profile: 'editor', ref: runId });
       w.gw.gateway.openedConversation('assaf', { ...conv, id: 'c-bad', profile: RUN_TALK_PROFILE, ref: 'not a run!' });
-      const draftOnly = { status: 403, body: { message: 'A grant reaches only the project draft: POST /v1/registry with draft.get or draft.save.' } };
+      const draftOnly = { status: 403, body: { message: "A grant reaches only the project's draft and proposals: POST /v1/registry with draft.get, draft.save, proposal.open, proposal.get or proposal.save." } };
       for (const [person, c] of [['dana', 'c-dana'], ['assaf', 'c-edit'], ['assaf', 'c-bad'], ['dana', 'c-talk']] as const) {
         const g = w.gw.gateway.mintGrant(person, c);
         expect(await w.call(`/v1/runs/${runId}/commands`, { method: 'POST', session: g, key: newKey(), body: { type: 'control', body: { change: { what: 'pause', paused: false } } } })).toMatchObject(draftOnly);
@@ -136,7 +139,11 @@ describe("a run talk's grant (GW21, ADR-0060)", () => {
 
   it('makes every save a grant may send keep the protected parts, and reaches no command it does not narrow (ADR-0066)', () => {
     // a later grant call must be narrowed in asGrantCall first: this fails when GRANT_CALLS gains a command
-    expect([...GRANT_CALLS].filter((t) => t in RegistryCommands)).toEqual(['draft.save']);
+    expect([...GRANT_CALLS].filter((t) => t in RegistryCommands)).toEqual(Object.keys(GRANT_NARROWS));
+    // ADR-0067: an agent's proposal is marked as one; publishing and closing stay a person's
+    expect(asGrantCall({ type: 'proposal.open', v: 1, body: { project: 'p1', proposal: 'a', version: 1 } }).body).toEqual({ project: 'p1', proposal: 'a', version: 1, via: 'grant' });
+    expect(asGrantCall({ type: 'proposal.save', v: 1, body: { project: 'p1' } }).body).toEqual({ project: 'p1', keep: 'protected', via: 'grant' });
+    expect(GRANT_CALLS.has('proposal.publish') || GRANT_CALLS.has('proposal.close')).toBe(false);
     const save = { type: 'draft.save', v: 1, body: { project: 'p1', expectedRevision: 1, doc: DOC, keep: 'nothing' } };
     expect(asGrantCall(save).body).toEqual({ project: 'p1', expectedRevision: 1, doc: DOC, keep: 'protected' });
     const read = { type: 'draft.get', v: 1, body: { project: 'p1' } };

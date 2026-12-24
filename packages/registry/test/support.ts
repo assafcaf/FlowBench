@@ -105,7 +105,7 @@ export function rig(o: { store?: RegistryStore; definitions?: Definitions & { ca
 
 /** A request envelope. Commands get a fresh idempotency key unless one is given. */
 export function envelope(type: string, body: unknown, more: { key?: string; person?: string } = {}): Record<string, unknown> {
-  const command = !['project.list', 'project.get', 'draft.get', 'version.list', 'version.get', 'version.plan', 'catalog.list', 'events.read', 'version.build', 'result.list', 'result.summary'].includes(type);
+  const command = !['project.list', 'project.get', 'draft.get', 'version.list', 'version.get', 'version.plan', 'catalog.list', 'events.read', 'version.build', 'result.list', 'result.summary', 'proposal.list', 'proposal.get'].includes(type);
   return {
     id: `r${String(++keys)}`,
     type,

@@ -104,6 +104,7 @@ The Registry keeps projects, one shared draft each, and frozen published version
 - [ADR-0064](../decisions/0064-a-version-keeps-the-results-people-record-against-its-harness.md): A version keeps the results people record against its harness pin; recording one does not move the project's revision
 - [ADR-0065](../decisions/0065-a-version-names-the-version-it-came-from-and-its-branch.md): A version names the version it came from (`parent`) and its branch; branching is `draft.reset` with a new `branch`; numbers stay one sequence
 - [ADR-0066](../decisions/0066-a-person-protects-parts-of-a-project-from-agents.md): A person protects parts of a project (entities, workflows, steps with their connections, parameters); a save with `keep: "protected"`, which the Gateway sets on every grant save, may not change them; the Registry checks it inside the write
+- [ADR-0067](../decisions/0067-a-project-holds-proposals-beside-its-draft.md): A project holds proposals beside its draft, each with its own revision, published on its own onto its branch; agents may open and save proposals, only a person publishes or closes one
 
 **Traps:**
 
@@ -113,6 +114,7 @@ The Registry keeps projects, one shared draft each, and frozen published version
 - Results (`result.record`) are kept by harness pin, not version number: two versions with one pin show the same results. They never touch the project's revision, so they never make an editor's save stale; their events (`ResultRecorded`, `ResultWithdrawn`) make an open tab read only results again.
 - The draft's resting state is the version it started from (`basedOn`), which may not be the newest (ADR-0065). Compare a draft with that version, never with `latest`; `draftChanged` still means "differs from the newest" for older readers. A project's `latest` is the newest on any branch.
 - Protected parts (ADR-0066) live on the project, not in the document: an agent that edits the document must not be able to drop the mark. The comparison (`protectedTouched` in contracts) reads the document loosely, so a new library collection is protectable with no change. A new grant call must be narrowed in `asGrantCall` (gateway) first; a test fails otherwise.
+- A proposal's writes go through `writeProposal` (its own transaction), never `write`: they must not move or check the project's revision. Only `proposal.publish` is a project write. Proposal events carry the project's revision unmoved, so a reader that treats every event as "the project is at revision n" stays right.
 
 ## Web app and run experience (FLOW-34)
 

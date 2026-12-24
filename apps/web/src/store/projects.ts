@@ -316,6 +316,10 @@ function enqueue(job: () => Promise<void>, what: string, retry: () => void): Pro
 
 async function failed(e: unknown, what: string, retry: () => void): Promise<void> {
   const st = editor().getState();
+  if (e instanceof RegistryError && e.code === 'not_found' && open && working) {
+    st.toast(`${what}: proposal ${working.name} was published or closed elsewhere, so this change is not kept in it.`, { label: 'Back to the draft', run: () => void leaveProposal() });
+    return;
+  }
   if (e instanceof RegistryError && e.code === 'conflict' && open && working) {
     const name = working.name;
     try {
@@ -509,6 +513,7 @@ async function showProposal(name: string): Promise<void> {
   if (open !== p) return;
   const doc = fromDoc(raw);
   const base = versionOf(versions.getState().list, pr.basedOn)?.doc ?? (await readVersionDoc(p.id, pr.basedOn));
+  if (open !== p) return;
   clearTimeout(timer);
   pending = false;
   working = { name, revision: pr.revision, basedOn: pr.basedOn, branch: pr.branch, base };
@@ -578,17 +583,33 @@ export function leaveProposal(keep?: WorkflowFile): Promise<void> {
     const doc = keep ?? editor().getState().doc;
     clearTimeout(timer);
     pending = false;
-    if (doc !== serverDoc) {
-      try {
-        const s = await client.saveProposal(p.id, w.name, w.revision, doc);
-        w.revision = s.revision;
-      } catch (e) {
-        // published or closed meanwhile: there is nothing left to keep it in
-        if (!(e instanceof RegistryError && e.code === 'not_found')) throw e;
+    let lost = false;
+    try {
+      if (doc !== serverDoc) {
+        try {
+          const s = await client.saveProposal(p.id, w.name, w.revision, doc);
+          w.revision = s.revision;
+          serverDoc = doc;
+        } catch (e) {
+          // published or closed meanwhile: there is nothing left to keep the change in
+          if (!(e instanceof RegistryError && e.code === 'not_found')) throw e;
+          lost = true;
+        }
       }
+      apply(await readProject(p.id));
+    } catch (e) {
+      // not left: the editor shows the proposal again, as it was before the close
+      if (working === w && !editor().getState().draft) {
+        applying = true;
+        try {
+          editor().getState().restoreDraft();
+        } finally {
+          applying = false;
+        }
+      }
+      throw e;
     }
-    apply(await readProject(p.id));
-    editor().getState().toast(`Back to the project's draft. Proposal ${w.name} is kept: publish or close it on the Versions page.`);
+    editor().getState().toast(lost ? `Back to the project's draft. Proposal ${w.name} was published or closed elsewhere, so your last change was not kept.` : `Back to the project's draft. Proposal ${w.name} is kept: publish or close it on the Versions page.`);
   };
   return enqueue(job, 'The draft could not be shown again', () => void leaveProposal(keep));
 }
@@ -604,8 +625,12 @@ async function publishWorking(p: NonNullable<typeof open>, w: NonNullable<typeof
   try {
     v = await client.publishProposal(p.id, w.name, w.revision, p.revision, note.slice(0, 2000));
   } catch (e) {
-    // refused (its branch moved on, it holds its parent, …): the editor goes on in the proposal as the Registry holds it
+    // refused (its branch moved on, it holds its parent, the project moved, …): the editor goes on in the proposal as the Registry holds it
     await showProposal(w.name).catch(() => {});
+    if (e instanceof RegistryError && (e.code === 'refused' || e.code === 'conflict')) {
+      editor().getState().toast(`Proposal ${w.name} was not published. ${said(e)} Your changes are kept in it.`);
+      return;
+    }
     throw e;
   }
   p.revision += 1;
@@ -618,13 +643,20 @@ async function publishWorking(p: NonNullable<typeof open>, w: NonNullable<typeof
 
 /** The proposal the editor shows was saved or closed elsewhere. */
 function heardProposal(w: NonNullable<typeof working>, closed: boolean, revision: number): void {
-  if (!closed && revision <= w.revision) return; // this tab's own save
-  const st = editor().getState();
-  if (closed) {
-    st.toast(`Proposal ${w.name} was published or closed elsewhere.`, { label: 'Back to the draft', run: () => void leaveProposal() });
-    return;
-  }
-  st.toast(`Proposal ${w.name} was changed elsewhere (an agent, another tab or person).`, { label: 'Show it', run: () => void enqueue(() => showProposal(w.name), 'The proposal could not be read again', () => {}) });
+  // after the writes this tab already sent, so its own save is known by then
+  const job = async (): Promise<void> => {
+    if (working !== w || (!closed && revision <= w.revision)) return;
+    const st = editor().getState();
+    const still = (run: () => void) => () => {
+      if (working === w) run();
+    };
+    if (closed) {
+      st.toast(`Proposal ${w.name} was published or closed elsewhere: a change made here now is not kept.`, { label: 'Back to the draft', run: still(() => void leaveProposal()) });
+      return;
+    }
+    st.toast(`Proposal ${w.name} was changed elsewhere (an agent, another tab or person).`, { label: 'Show it', run: still(() => void enqueue(() => showProposal(w.name), 'The proposal could not be read again', () => {})) });
+  };
+  void enqueue(job, 'A change made elsewhere could not be shown', () => {});
 }
 
 /** Where a version came from, as the Registry answered it. */
@@ -688,6 +720,10 @@ export function syncRegistry(store: StoreApi<EditorState>, loaded: Loaded, delay
       pending = false;
       // ADR-0067: closing the draft of a proposal leaves it as it stood before the close
       if (working && st.saves === prev.saves) return void leaveProposal(prev.doc);
+    }
+    // ADR-0067: a proposal is written only from its open draft (never a version shown on the way out)
+    if (working && !st.draft && !(was && st.saves !== prev.saves)) return;
+    if (was && !st.draft) {
       if (st.saves !== prev.saves) {
         const doc = st.doc;
         const note = changeSummary(was.base, doc);
@@ -867,7 +903,11 @@ export function followRegistry(subscribe: Subscribe, after: number): () => void 
       if (w && open?.id === e.value.body.project && e.value.body.proposal === w.name && e.value.type !== 'ProposalOpened') heardProposal(w, e.value.type === 'ProposalClosed', e.value.body.proposalRevision);
       return;
     }
-    if (e.value.type === 'VersionPublished' && e.value.body.proposal !== undefined && open?.id === e.value.body.project) void refreshProposals().catch(() => {});
+    if (e.value.type === 'VersionPublished' && e.value.body.proposal !== undefined && open?.id === e.value.body.project) {
+      void refreshProposals().catch(() => {});
+      const w = working;
+      if (w && e.value.body.proposal === w.name) heardProposal(w, true, 0);
+    }
     // ADR-0064: a result is not a change to the design; only that project's results are read again
     if (e.value.type === 'ResultRecorded' || e.value.type === 'ResultWithdrawn') {
       resultsChanged(e.value.body.project);

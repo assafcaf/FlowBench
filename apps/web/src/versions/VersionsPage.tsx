@@ -24,7 +24,7 @@ import { InstallHarness } from './InstallHarness';
 import { hasBuild, VersionResults } from './Results';
 import { Button } from '../ui/controls';
 import { versionWord } from '../ui/stateWords';
-import { proposeFrom, republishVersion, useProposals } from '../store/projects';
+import { proposeFrom, republishVersion, useProjects, useProposals } from '../store/projects';
 import { ProposalList } from './Proposals';
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -97,7 +97,8 @@ function ProposeFrom({ n, small }: { n: number; small?: boolean }) {
   const [said, setSaid] = useState<string>();
   const v = versionOf(list, n);
   const head = v ? list.filter((x) => branchOf(x) === branchOf(v))[0]?.n === n : false;
-  const why = editorHasDraft() ? "Save or discard the project's draft first" : !v ? `v${n} is no longer kept` : undefined;
+  const inProposal = useProjects((r) => r.editing);
+  const why = editorHasDraft() && !inProposal ? "Save or discard the project's draft first" : !v ? `v${n} is no longer kept` : undefined;
   if (!naming)
     return (
       <button type="button" className={`fb-btn${small ? ' is-small is-quiet' : ' is-small'}`} disabled={!!why} title={why ?? `Propose a change from v${n}, beside the draft: it is published on its own, by a person`} onClick={() => setNaming(true)}>

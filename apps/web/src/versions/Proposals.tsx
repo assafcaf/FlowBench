@@ -227,9 +227,10 @@ function afterPublish(v: SavedVersion, from: { n: number; branch: string } | nul
 
 /** Work in the proposal in the editor (ADR-0067): its changes save to it; Save version publishes it. */
 function EditIt({ name }: { name: string }) {
-  const editing = useProjects((r) => r.editing?.proposal === name);
+  const inProposal = useProjects((r) => r.editing);
+  const editing = inProposal?.proposal === name;
   const draft = useEditor((s) => !!s.draft);
-  const why = draft && !editing ? "Save or discard the project's draft first" : undefined;
+  const why = draft && !inProposal ? "Save or discard the project's draft first" : undefined;
   return (
     <button
       type="button"

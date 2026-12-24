@@ -13,7 +13,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { editor, useEditor } from '../store/editor';
-import { draftChanges, type DraftChange } from '../store/persist';
+import { draftChanges, layoutOnly, type DraftChange } from '../store/persist';
 import { entityHref, href, isEditable, stepHref, wireHref, workflowHref } from '../store/route';
 import type { EntityKind } from '../ui/types';
 import { COLLECTION } from '../ui/types';
@@ -48,6 +48,9 @@ const latest = () => draftFrom()?.n ?? 1;
 export function update(): void {
   const st = editor().getState();
   if (!st.draft) return;
+  // ADR-0067: in a proposal, Save version publishes it; with nothing changed, the editor stays in it
+  const editing = projects.getState().editing;
+  if (editing && (st.doc === st.draft.base || layoutOnly(st.draft.base, st.doc))) return st.toast(`No changes in proposal ${editing.proposal} yet: nothing to publish.`);
   const saves = st.saves;
   st.commitDraft();
   if (editor().getState().saves !== saves) return;
@@ -270,7 +273,7 @@ export function SaveVersion() {
     : again ? `No changes: publishes ${versionWord(next - 1)} again as ${versionWord(next)}, built by today's compiler (its kept plan is in a format this FlowBench cannot read)` : why ? `Saves as ${versionWord(next)}. It won't run yet: ${why}` : `Saves as ${versionWord(next)}`;
   return (
     <button type="button" className="fb-btn is-primary" disabled={running} title={running ? 'Wait for the assistant to finish, or Stop it' : saves} onClick={update}>
-      {SAVE_VERSION}
+      {editing ? 'Publish proposal' : SAVE_VERSION}
     </button>
   );
 }

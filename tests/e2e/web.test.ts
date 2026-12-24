@@ -469,7 +469,7 @@ describe.skipIf(!pw)('the editor on a proposal (ADR-0067)', () => {
       await chip.locator('text=Proposal faster-review').waitFor();
       await p.locator('.fb-toast button[aria-label="Dismiss"]').click({ timeout: 5000 }).catch(() => undefined);
       await p.screenshot({ path: join(SHOTS, 'editor-proposal.png') });
-      expect(await p.locator('.fb-head button:has-text("Save version")').getAttribute('title')).toMatch(/Publishes proposal faster-review as v2 on main/u);
+      expect(await p.locator('.fb-head button:has-text("Publish proposal")').getAttribute('title')).toMatch(/Publishes proposal faster-review as v2 on main/u);
       await chip.click();
       await p.click('[role="menu"] button:has-text("Back to the draft")');
       await p.locator('text=Proposal faster-review is kept').waitFor();

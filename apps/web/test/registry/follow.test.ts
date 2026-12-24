@@ -9,7 +9,8 @@ import type { TopicFrame } from '@flowbench/gateway-client';
 import { REGISTRY_TOPIC } from '@flowbench/contracts';
 import type { WorkflowFile } from '@flowbench/schema';
 import { createEditor, editor, installEditor } from '../../src/store/editor';
-import { fromDoc, registryClient, type Transport } from '../../src/registry/client';
+import { fromDoc, registryClient, RegistryError, type Transport } from '../../src/registry/client';
+import { update } from '../../src/claude/draft';
 import { followUnknown, type HashPort } from '../../src/routes';
 import { href, parseLocation } from '../../src/store/route';
 import * as P from '../../src/store/projects';
@@ -284,6 +285,7 @@ describe('the editor on a proposal (ADR-0067)', () => {
     const now = await other.getProposal(id, 'second');
     await other.saveProposal(id, 'second', now.revision, { ...fromDoc(now.doc), harness: { ...fromDoc(now.doc).harness, description: 'the agent' } });
     await deliver();
+    await P.flushRegistry();
     expect(toast()).toMatch(/Proposal second was changed elsewhere/u);
     st().edit((x) => void (x.harness.description = 'mine'));
     await P.flushRegistry();
@@ -296,6 +298,93 @@ describe('the editor on a proposal (ADR-0067)', () => {
     await P.flushRegistry();
     expect(P.projects.getState().editing).toBeNull();
     await P.closeProposal('second', (await other.getProposal(id, 'second')).revision);
+  });
+
+  it('a leave that fails stays in the proposal, and Edit afterwards never writes the version over it', async () => {
+    const st = () => editor().getState();
+    const n = versions.getState().list[0]!.n;
+    expect(await P.proposeFrom(n, 'flaky')).toBe(true);
+    st().edit((x) => void (x.harness.description = 'flaky work'));
+    await P.flushRegistry();
+    let fail = true;
+    const down: Transport = async (req, key) => {
+      if (req.type === 'proposal.save' && fail) {
+        fail = false;
+        throw new RegistryError({ code: 'unavailable', message: 'The Registry can’t be reached.', retryable: true }, true);
+      }
+      return r.transport(req, key);
+    };
+    P.setRegistryClient(registryClient(down));
+    try {
+      st().edit((x) => void (x.harness.description = 'flaky work, more'));
+      st().discardDraft(); // Back to the draft, while the Registry can't be reached
+      await P.flushRegistry();
+      expect(P.projects.getState().editing?.proposal).toBe('flaky');
+      expect(st().draft).not.toBeNull();
+      expect(describe_(st().doc)).toBe('flaky work, more');
+      expect(toast()).toMatch(/The draft could not be shown again/u);
+      // the change is still saved to the proposal, never the version under it
+      await P.flushRegistry();
+      st().edit((x) => void (x.harness.description = 'flaky work, kept'));
+      await P.flushRegistry();
+      expect(describe_(fromDoc((await other.getProposal(id, 'flaky')).doc))).toBe('flaky work, kept');
+    } finally {
+      P.setRegistryClient(registryClient(r.transport));
+    }
+    st().discardDraft();
+    await P.flushRegistry();
+    await P.closeProposal('flaky', (await other.getProposal(id, 'flaky')).revision);
+    // Save version with nothing changed stays in the proposal
+    expect(await P.proposeFrom(n, 'unchanged')).toBe(true);
+    update();
+    expect(toast()).toMatch(/No changes in proposal unchanged yet: nothing to publish/u);
+    expect(P.projects.getState().editing?.proposal).toBe('unchanged');
+    st().discardDraft();
+    await P.flushRegistry();
+    await P.closeProposal('unchanged', 1);
+  });
+
+  it('a proposal published elsewhere is said; a change made then is not kept, and leaving says so', async () => {
+    const st = () => editor().getState();
+    const n = versions.getState().list[0]!.n;
+    expect(await P.proposeFrom(n, 'theirs-too')).toBe(true);
+    st().edit((x) => void (x.harness.description = 'theirs too'));
+    await P.flushRegistry();
+    const pr = await other.getProposal(id, 'theirs-too');
+    await other.publishProposal(id, 'theirs-too', pr.revision, (await other.getProject(id)).revision, 'published elsewhere');
+    await deliver();
+    await P.flushRegistry();
+    expect(toast()).toMatch(/Proposal theirs-too was published or closed elsewhere/u);
+    st().edit((x) => void (x.harness.description = 'too late'));
+    await P.flushRegistry();
+    expect(toast()).toMatch(/proposal theirs-too was published or closed elsewhere, so this change is not kept in it/u);
+    st().discardDraft();
+    await P.flushRegistry();
+    expect(P.projects.getState().editing).toBeNull();
+    expect(toast()).toMatch(/your last change was not kept/u);
+    expect(versions.getState().list[0]?.note).toBe('published elsewhere');
+  });
+
+  it('a publish the Registry refuses keeps the editor in the proposal, with its changes', async () => {
+    const st = () => editor().getState();
+    const n = versions.getState().list[0]!.n;
+    expect(await P.proposeFrom(n, 'late')).toBe(true);
+    st().edit((x) => void (x.harness.description = 'late idea'));
+    await P.flushRegistry();
+    // another proposal from the same version is published first: main moved on
+    await other.openProposal(id, 'early', n);
+    await other.saveProposal(id, 'early', 1, { ...versions.getState().list[0]!.doc, harness: { ...versions.getState().list[0]!.doc.harness, description: 'early idea' } });
+    await other.publishProposal(id, 'early', 2, (await other.getProject(id)).revision, 'early');
+    await deliver();
+    await P.flushRegistry();
+    st().commitDraft(); // Save version
+    await P.flushRegistry();
+    expect(toast()).toMatch(/Proposal late was not published\. main moved on/u);
+    expect(P.projects.getState().editing?.proposal).toBe('late');
+    expect(describe_(st().doc)).toBe('late idea');
+    st().discardDraft();
+    await P.flushRegistry();
+    await P.closeProposal('late', (await other.getProposal(id, 'late')).revision);
   });
 
   it('a proposal is not opened over an open draft', async () => {

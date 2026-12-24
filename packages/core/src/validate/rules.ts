@@ -35,6 +35,7 @@ export const RULES: Readonly<Record<RuleId, RuleInfo>> = Object.fromEntries(
     r('C21', 'forEach/fanOut/join only on dispatch; maxAttempts/onExhausted only on loop'),
     r('F35', 'An agent step that keeps its session between tries does not work in a worktree (each try has its own folder)'),
     r('F36', 'An agent step that keeps its session between tries is gone back to by a loop of its workflow', 'warning'),
+    r('F37', 'A token limit (an agent\'s or a step\'s `limits.maxTokens`) is a whole number from 1,000 to 100,000,000 (ADR-0069)'),
     r('F9', "forEach names an output of the dispatch source; fanOut from 1 to 16; an artifact's item pattern is a regular expression"),
     r('F10', 'Dispatch depth at most 3 below the main session; an agent that dispatches keeps the Agent tool'),
     r('C18', 'Peers are other agent steps of the same workflow'),

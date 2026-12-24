@@ -14,7 +14,7 @@ import { PLAN_LIMITS, type EffectInput, type EngineEventBody, type InstanceId, t
 import { must, offBranchWhy } from './fault.js';
 import { childScope, instId, label, parseInst } from './ids.js';
 import { TERMINAL, idleScope, toolCalls, type InstState, type RunState, type ScopeState } from './state.js';
-import { STOP_WORDS, endedWithout, expand, lastLines, times } from './text.js';
+import { STOP_WORDS, endedWithout, expand, lastLines, times, tokenWords } from './text.js';
 
 /**
  * Every tool server a turn of `p` is given (ADR-0047): each bound need's servers, named in the
@@ -536,6 +536,11 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
         ...cwd,
       }),
     ];
+  }
+  // ADR-0069: a try past its token limit halts at the end of the turn that took it there, its work left in place
+  if (p.maxTokens !== undefined && (st.spent ?? 0) > p.maxTokens) {
+    const spent = st.spent ?? 0;
+    return [{ type: 'Halted', inst: st.id, kind: 'step', budget: { spent, limit: p.maxTokens }, why: `${who} spent ${tokenWords(spent)} tokens on this try, past its limit of ${tokenWords(p.maxTokens)}.` }];
   }
   if (t.stopReason !== 'end_turn') return [{ type: 'Halted', inst: st.id, kind: 'step', why: `${who} ${STOP_WORDS[t.stopReason] ?? `stopped (${t.stopReason})`}` }];
   if (t.error) return [{ type: 'Halted', inst: st.id, kind: 'step', why: t.error }];

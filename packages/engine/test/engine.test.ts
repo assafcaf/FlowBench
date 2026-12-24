@@ -498,6 +498,36 @@ const script = (id: string, extra: Partial<Extract<PlanWf['steps'][string], { ki
 });
 const noOutputs = { text: 'Do it.', outputs: [], checks: [], params: [] };
 const why = (d: { run: Run }, inst: string) => d.run.state.insts.get(inst)?.halt?.why;
+const haltActionsOf = (d: { run: Run }, inst: string) => haltActions(d.run.state, present(d.run.state.insts.get(inst), inst)).map((a) => a.action);
+
+describe('a step past its token limit (ADR-0069)', () => {
+  // each turn spends input 100 + cache writes 900 + output 500 = 1,500; cache reads never count
+  const spending = (i: EffectInput, files: Map<string, number>): EffectResult | undefined => {
+    if (i.kind !== 'turn') return undefined;
+    for (const p of i.outputs) files.set(p, files.size + 1);
+    return { kind: 'turn', stopReason: 'end_turn', last: 'Done.', session: 's1', hashes: Object.fromEntries(i.outputs.map((p) => [p, String(files.get(p))])), tokens: { input: 100, output: 500, cacheWrite: 900, cacheRead: 50_000 } };
+  };
+
+  it('halts at the end of the turn that took the try past it, naming what it spent, and each way on is a new try with the same limit', async () => {
+    const d = await drive(planOf([agent('a', { maxTokens: 1_000 })], [['a']]), spending);
+    const st = d.run.state.insts.get('main:a');
+    expect(st?.halt).toMatchObject({ kind: 'step', why: 'a-a spent 1,500 tokens on this try, past its limit of 1,000.' });
+    expect(haltActionsOf(d, 'main:a')).toEqual(['retry', 'continue']);
+    expect(d.log.of('r1').find((e) => e.type === 'Halted')).toMatchObject({ budget: { spent: 1_500, limit: 1_000 } });
+    await d.run.resumeHalt({ halt: haltOf(d.run.state, 'main:a'), action: 'continue', note: 'Finish up.' });
+    await d.settle();
+    // the continued try spent 1,500 again, from 0, so it halts again rather than at once
+    expect(d.seen.filter((i) => i.kind === 'turn')).toHaveLength(2);
+    expect(d.run.state.insts.get('main:a')?.halt?.why).toMatch(/past its limit of 1,000\.$/);
+  });
+
+  it('goes on when the try spent no more than its limit, and a step with no limit is never stopped for tokens', async () => {
+    const within = await drive(planOf([agent('a', { maxTokens: 1_500 })], [['a']]), spending);
+    expect(within.run.state.ended?.result).toBe('success');
+    const none = await drive(planOf([agent('a')], [['a']]), spending);
+    expect(none.run.state.ended?.result).toBe('success');
+  });
+});
 
 describe('a person commits what an ended run left (ADR-0048 item 6, QA P11-1)', () => {
   const SHA = 'b'.repeat(40);

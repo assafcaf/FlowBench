@@ -1,0 +1,1 @@
+ADR-0069 (FLOW-172): a plan agent step may carry `maxTokens`, what one try of it may spend (input + cache writes + output of its ended turns). A try past it halts at the end of its turn (a step halt) whose `Halted` carries `budget {spent, limit}`. All optional: a plan without `maxTokens`, and a log without `budget`, read as before.

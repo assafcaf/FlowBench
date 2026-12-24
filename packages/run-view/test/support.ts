@@ -113,7 +113,7 @@ export interface Driven {
 /** Start a run of `plan` on the real engine; `answer` overrides the default worker answers (undefined = the default). */
 export async function drive(
   plan: RunPlanContract,
-  o: { workflow?: string; answer?: Answer; inputs?: Record<string, string>; quiet?: boolean; start?: { restartOf?: string; continues?: { run: string; commit: string; carry: string[] } } } = {},
+  o: { workflow?: string; answer?: Answer; inputs?: Record<string, string>; quiet?: boolean; start?: { restartOf?: string; continues?: { run: string; commit: string; carry: string[] }; trial?: { set: string; index: number; of: number } } } = {},
 ): Promise<Driven> {
   const files = new Map<string, number>();
   const asks = questionFiles(plan);

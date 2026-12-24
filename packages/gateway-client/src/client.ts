@@ -17,6 +17,7 @@ import {
   CLIENT_HEADER,
   CONTRACT_HEADER,
   CommandAnswer,
+  StartAnswer,
   EventPage,
   GATEWAY_CONTRACT,
   IDEMPOTENCY_HEADER,
@@ -184,8 +185,8 @@ export class GatewayClient {
   }
 
   /** GW5: start a run of a published version. `key`: the same for a retry of this start. */
-  start(key: string, request: StartRequestInput): Promise<Result<CommandAnswer>> {
-    return this.call('POST', '/v1/runs', CommandAnswer, request, key);
+  start(key: string, request: StartRequestInput): Promise<Result<StartAnswer>> {
+    return this.call('POST', '/v1/runs', StartAnswer, request, key);
   }
 
   /** gateway/1.8 (ADR-0048 item 3): everything a start would check, with nothing written. */

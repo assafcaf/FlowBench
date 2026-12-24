@@ -128,6 +128,7 @@ export interface RunSummary {
   title?: string;              // the first line of its input: "Add CSV export to reports"
   n?: number;                  // #12: per project and workflow, in start order, never reused
   restartOf?: string;          // the rid this run restarts from scratch
+  trial?: { set: string; index: number; of: number }; // ADR-0069: one of a set of trials of its version: "Trial 2 of 5"
   restartedAs?: string;        // the rid that restarted this one
   continues?: string;          // the rid this run continues on a newer version (docs/runs-update.md)
   continuedAs?: string;        // the rid that continues this one on a newer version

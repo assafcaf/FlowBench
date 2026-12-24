@@ -2,7 +2,7 @@ import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
-import { GATEWAY_LIMITS, IMPORT_CONTRACT } from '@flowbench/contracts';
+import { GATEWAY_LIMITS, IMPORT_CONTRACT, StartAnswer } from '@flowbench/contracts';
 import { DATABASE_FILE } from '../src/index.js';
 import { TableRegistry, V1, newKey, plan, settled, folderOf, startOf, world, type EngineFront } from './support.js';
 
@@ -229,6 +229,85 @@ describe('a person\'s runs (GW4, GW5, GW6)', () => {
       const id = (again.body as Started).runId;
       await settled(w, id);
       expect((await w.call('/v1/runs', { session })).body).toMatchObject({ runs: [{ runId: id }] });
+    } finally {
+      await w.close();
+    }
+  });
+
+  it('a start may ask for a set of trials: N runs of the version from one request, each on its own branch, named as its set; the same key answers the same set (ADR-0069)', async () => {
+    const w = await world();
+    try {
+      const session = await w.signIn('assaf');
+      const key = newKey();
+      const body = startOf(w.base, { trials: 3 });
+      const r = await w.call('/v1/runs', { method: 'POST', session, key, body });
+      expect(r.status).toBe(200);
+      const a = r.body as Started & { trials: { set: string; runs: string[] } };
+      expect(a.trials.runs).toHaveLength(3);
+      // the answer is the contract's, as the gateway client reads it
+      expect(StartAnswer.safeParse(r.body).success).toBe(true);
+      expect(a.runId).toBe(a.trials.runs[0]);
+      expect(a.trials.set).toMatch(/^set-/);
+      const branch = (body['place'] as { branch: string }).branch;
+      for (const [i, id] of a.trials.runs.entries()) {
+        await settled(w, id);
+        const first = (await w.call(`/v1/runs/${id}/events?limit=1`, { session })).body as { events: Array<Record<string, unknown>> };
+        expect(first.events[0]).toMatchObject({ type: 'RunStarted', trial: { set: a.trials.set, index: i + 1, of: 3 }, place: { branch: `${branch}-t${String(i + 1)}` } });
+        expect(await w.call(`/v1/runs/${id}`, { session })).toMatchObject({ status: 200, body: { engine: { trial: { set: a.trials.set, index: i + 1, of: 3 } } } });
+      }
+      expect(await w.call('/v1/runs', { method: 'POST', session, key, body })).toEqual(r);
+      expect(((await w.call('/v1/runs', { session })).body as { runs: unknown[] }).runs).toHaveLength(3);
+      // out of range: one run is no set, and more than ten is refused before anything is asked
+      expect(await w.call('/v1/runs', { method: 'POST', session, key: newKey(), body: startOf(w.base, { trials: 1 }) })).toMatchObject({ status: 400 });
+      expect(await w.call('/v1/runs', { method: 'POST', session, key: newKey(), body: startOf(w.base, { trials: 11 }) })).toMatchObject({ status: 400 });
+    } finally {
+      await w.close();
+    }
+  });
+
+  it('a set of trials the engine would refuse starts none of them (ADR-0069)', async () => {
+    const w = await world();
+    try {
+      const session = await w.signIn('assaf');
+      const key = newKey();
+      const wrong = { ...startOf(w.base, { trials: 2 }), place: { repo: 'other', base: w.base, branch: 'b' } };
+      const refused = await w.call('/v1/runs', { method: 'POST', session, key, body: wrong });
+      expect(refused).toMatchObject({ status: 422, body: { code: 'refused', message: expect.stringMatching(/^None of the 2 trials started: /) as string } });
+      expect(await w.call('/v1/runs', { session })).toMatchObject({ status: 200, body: { runs: [] } });
+      // asked again, the same refusal, and still no run; every record of the set is marked refused
+      expect(await w.call('/v1/runs', { method: 'POST', session, key, body: wrong })).toEqual(refused);
+      const db = new Database(join(w.gwData, DATABASE_FILE));
+      expect(db.prepare('SELECT refused_at FROM runs WHERE key LIKE ?').all(`assaf:${key} t%`).map((r) => (r as { refused_at: number | null }).refused_at !== null)).toEqual([true, true]);
+      db.close();
+      // the key used for another request is a conflict, naming the person's key
+      expect(await w.call('/v1/runs', { method: 'POST', session, key, body: startOf(w.base, { trials: 2 }) })).toMatchObject({ status: 409, body: { message: expect.stringContaining(`"${key}" was used for another request`) as string } });
+    } finally {
+      await w.close();
+    }
+  });
+
+  it('a trial the engine refuses after others began gives the set up: the runs that began are abandoned, and the key never answers half a set (ADR-0069)', async () => {
+    let commands = 0;
+    const w = await world({
+      engineFront: (method, path) => {
+        if (method !== 'POST' || path !== '/v1/commands') return undefined;
+        commands++;
+        // the second start is refused; the first started, and is abandoned after
+        return commands === 2 ? { status: 422, body: { code: 'refused', message: 'The machine is full.', retryable: false } } : undefined;
+      },
+    });
+    try {
+      const session = await w.signIn('assaf');
+      const key = newKey();
+      const body = startOf(w.base, { trials: 2 });
+      expect(await w.call('/v1/runs', { method: 'POST', session, key, body })).toMatchObject({ status: 422, body: { code: 'refused', message: 'Trial 2 of 2 could not start, so the set was given up: The machine is full.' } });
+      const runs = ((await w.call('/v1/runs', { session })).body as { runs: Array<{ runId: string }> }).runs;
+      expect(runs).toHaveLength(1);
+      const id = runs[0]?.runId ?? '';
+      await settled(w, id);
+      const evs = ((await w.call(`/v1/runs/${id}/events`, { session })).body as { events: Array<{ type: string; why?: string }> }).events;
+      expect(evs.find((e) => e.type === 'RunEnded')).toMatchObject({ result: 'abandoned', why: expect.stringContaining('Trial 2 of its set could not start') as string });
+      expect(await w.call('/v1/runs', { method: 'POST', session, key, body })).toMatchObject({ status: 409, body: { message: expect.stringContaining('started 1 of a set of 2 trials, and the set was given up') as string } });
     } finally {
       await w.close();
     }

@@ -82,6 +82,12 @@ describe('RV29 a run that continues another carries its finished steps', () => {
     expect(run(again).restartOf).toBe('r0');
     expect(run(again).continues).toBeUndefined();
   });
+
+  it('RV29b: a run that is one of a set of trials names it on its summary (ADR-0069); one that is not names none', async () => {
+    const trial = { set: 'set-abc', index: 2, of: 5 };
+    expect(run(await drive(planOf([agent('design')], [['design']]), { start: { trial } })).trial).toEqual(trial);
+    expect(run(await drive(planOf([agent('design')], [['design']]))).trial).toBeUndefined();
+  });
 });
 
 describe('RV30 a message between agents is a notice in the receiver lane', () => {

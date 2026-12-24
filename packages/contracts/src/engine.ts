@@ -100,6 +100,14 @@ export type Binding = z.infer<typeof Binding>;
 /** A machine secret's name (machine `SecretName`): what a push grant names, never a value. */
 const PUSH_SECRET = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/, 'a secret name is letters, digits and "_", starting with a letter or "_"');
 
+/**
+ * ADR-0069: a run that is one of a set of trials of one version, started by one request: the set's
+ * id, which trial this is (1-based) and how many the set holds.
+ */
+export const TRIALS = { min: 2, max: 10 } as const;
+export const Trial = z.strictObject({ set: z.string().regex(/^set-[A-Za-z0-9_-]{1,96}$/), index: z.number().int().min(1).max(TRIALS.max), of: z.number().int().min(TRIALS.min).max(TRIALS.max) }).refine((t) => t.index <= t.of, { error: 'a trial\'s index is at most the size of its set' });
+export type Trial = z.infer<typeof Trial>;
+
 /** ADR-0055: every command is read strictly (z.strictObject): a field the engine does not know is refused, never dropped. */
 export const StartRun = z.strictObject({
   runId: z.string().min(1),
@@ -149,6 +157,8 @@ export const StartRun = z.strictObject({
   key: z.string().min(1).max(200).optional(),
   /** ADR-0048: the harness the engine lays down on the run branch before the run starts. Absent: the base holds it already (a run started before ADR-0048). */
   dress: StartDress.optional(),
+  /** ADR-0069: one of a set of trials of this version, started together. Kept in the log; it changes nothing the run does. */
+  trial: Trial.optional(),
 });
 export type StartRun = z.infer<typeof StartRun>;
 /** A start command as a caller writes it: inputs and params may be left out (they default to none). */
@@ -591,6 +601,8 @@ export const EngineEventBody = z.discriminatedUnion('type', [
     key: nonEmpty.optional(),
     /** ADR-0048: the harness laid down on the run branch, by its hash and size; the effects themselves the engine keeps beside its log, proven against the hash (an overlay, never in the branch's history). */
     dress: z.strictObject({ hash: StartDress.shape.hash, effects: z.number().int().nonnegative() }).optional(),
+    /** ADR-0069: one of a set of trials (`StartRun.trial`). */
+    trial: Trial.optional(),
   }),
   z.strictObject({ type: z.literal('ScopeOpened'), scope: nonEmpty, workflow: nonEmpty, parent: inst.optional(), copy: Copy.optional() }),
   z.strictObject({ type: z.literal('StepSkipped'), inst }),

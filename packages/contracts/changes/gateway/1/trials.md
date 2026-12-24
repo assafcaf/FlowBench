@@ -1,0 +1,1 @@
+ADR-0069 (FLOW-172): `POST /v1/runs` may ask for `trials` (2 to 10): one set of runs of the version, proven once, all started or none. The answer (`StartAnswer`) names the first run and, for a set, `trials {set, runs}`.

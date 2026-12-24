@@ -1,0 +1,1 @@
+ADR-0069 (FLOW-172): `StartRun` and `RunStarted` may carry `trial {set, index, of}`: the run is one of a set of trials of its version, started together. It changes nothing the run does. Optional: a log without it reads as before.

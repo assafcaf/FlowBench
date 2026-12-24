@@ -235,6 +235,7 @@ export class Run {
         ...(c.continues ? { continues: { run: c.continues.run, commit: c.continues.commit, carry: [...c.continues.carry] } } : {}),
         ...(c.key !== undefined ? { key: c.key } : {}),
         ...(c.dress !== undefined ? { dress: { hash: c.dress.hash, effects: c.dress.effects.length } } : {}),
+        ...(c.trial !== undefined ? { trial: { ...c.trial } } : {}),
       },
     ]);
     await this.pumpNow();

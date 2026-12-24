@@ -121,6 +121,8 @@ export interface Halt {
   tracked?: RunFilesTracked;
   /** ADR-0049 amendment 3: a checkout of the run on another branch than its own; `rebranch` puts it back. */
   offBranch?: OffBranch;
+  /** ADR-0069: a step's try past its token limit, or a loop whose budget ended it: what was spent, against what. */
+  budget?: { spent: number; limit: number };
 }
 
 /** A halt's id: `halt` and the seq of its `Halted` event, so a replay names it the same. */
@@ -558,14 +560,31 @@ function forget(s: RunState, id: InstanceId): void {
   }
 }
 
-/** The loops of a workflow, each with the step it goes back from. */
-function loopsIn(s: RunState, workflow: string): Array<{ from: string; loop: PlanLoop }> {
-  const out: Array<{ from: string; loop: PlanLoop }> = [];
-  for (const [id, step] of Object.entries(s.plan.workflows[workflow]?.steps ?? {})) {
-    const routes: PlanRoute[] = step.kind === 'gate' ? Object.values(step.routes) : step.kind === 'script' || step.kind === 'check' ? [step.pass, step.fail] : [];
-    for (const r of routes) if ('loop' in r) out.push({ from: id, loop: r.loop });
+interface BudgetLoop {
+  from: string;
+  loop: PlanLoop;
+  resets: ReadonlySet<string>;
+}
+
+/** The loops with a token budget of each plan workflow, worked out once per plan (plans are never changed in place). */
+const BUDGETED = new WeakMap<object, BudgetLoop[]>();
+
+/** The loops with a token budget of a workflow, each with the step it goes back from and its reset steps. */
+function loopsIn(s: RunState, workflow: string): BudgetLoop[] {
+  const wf = s.plan.workflows[workflow];
+  if (!wf) return [];
+  let out = BUDGETED.get(wf);
+  if (out === undefined) {
+    out = [];
+    for (const [id, step] of Object.entries(wf.steps)) for (const r of routesOf(step)) if ('loop' in r && r.loop.maxTokens !== undefined) out.push({ from: id, loop: r.loop, resets: new Set(r.loop.resets) });
+    BUDGETED.set(wf, out);
   }
   return out;
+}
+
+/** The routes a step decides between: a gate's answers, a script's or a check's pass and fail. */
+function routesOf(step: PlanStep): PlanRoute[] {
+  return step.kind === 'gate' ? Object.values(step.routes) : step.kind === 'script' || step.kind === 'check' ? [step.pass, step.fail] : [];
 }
 
 function loopSource(s: RunState, scope: ScopeId, key: string): string | undefined {
@@ -585,7 +604,7 @@ function loopSpend(s: RunState, id: InstanceId, n: number): void {
     const sc = s.scopes.get(p.scope);
     if (sc) {
       const key = `${sc.workflow}.${p.step}`;
-      for (const { loop } of loopsIn(s, sc.workflow)) if (loop.maxTokens !== undefined && loop.resets.includes(key)) s.loopSpent.set(`${p.scope}|${loop.key}`, (s.loopSpent.get(`${p.scope}|${loop.key}`) ?? 0) + n);
+      for (const { loop, resets } of loopsIn(s, sc.workflow)) if (resets.has(key)) s.loopSpent.set(`${p.scope}|${loop.key}`, (s.loopSpent.get(`${p.scope}|${loop.key}`) ?? 0) + n);
     }
     inst = openerOf(p.scope);
   }
@@ -957,7 +976,7 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       st.status = 'halted';
       // a 1.0 log names no kind: its conflict and loop halts say so by what they carry
       const kind: HaltKind = b.kind ?? (b.redo !== undefined ? 'conflict' : b.loop !== undefined ? 'loop' : 'step');
-      st.halt = { id: haltId(e.seq), kind, why: b.why, ...(b.loop ? { loop: b.loop } : {}), ...(b.redo ? { redo: b.redo } : {}), ...(b.tracked ? { tracked: b.tracked } : {}), ...(b.offBranch ? { offBranch: b.offBranch } : {}) };
+      st.halt = { id: haltId(e.seq), kind, why: b.why, ...(b.loop ? { loop: b.loop } : {}), ...(b.redo ? { redo: b.redo } : {}), ...(b.tracked ? { tracked: b.tracked } : {}), ...(b.offBranch ? { offBranch: b.offBranch } : {}), ...(b.budget ? { budget: b.budget } : {}) };
       putInst(s, st);
       // a scope this halt leaves with no turn or script at work holds no worker: its next start is a new one (ADR-0061 amendment 1)
       for (const sc of scopeChain(parseInst(b.inst).scope)) if (!atWork(s, sc)) s.copiesOpen.delete(sc);
@@ -1137,8 +1156,7 @@ export function loopOf(s: RunState, id: InstanceId, scoped: string): PlanLoop | 
   const step = planStep(s, id);
   if (!step) return undefined;
   const p = parseInst(id);
-  const routes: PlanRoute[] = step.kind === 'gate' ? Object.values(step.routes) : step.kind === 'script' || step.kind === 'check' ? [step.pass, step.fail] : [];
-  for (const r of routes) if ('loop' in r && `${p.scope}|${r.loop.key}` === scoped) return r.loop;
+  for (const r of routesOf(step)) if ('loop' in r && `${p.scope}|${r.loop.key}` === scoped) return r.loop;
   return undefined;
 }
 

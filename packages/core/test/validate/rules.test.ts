@@ -106,7 +106,7 @@ describe('rule edges beyond the fixtures', () => {
   it('C2: out of range', () => {
     const f = base();
     conn(f, 'c4').maxAttempts = 25;
-    expect(must(validate(f)[0], 'validate(f)[0]').message).toBe('The loop from "Approve plan" back to "Plan" allows 25 tries. Set a whole number from 1 to 20.');
+    expect(must(validate(f)[0], 'validate(f)[0]').message).toBe('The loop from "Approve plan" back to "Plan" allows 25 tries. Set a whole number from 1 to 20, or up to 100 with a token budget.');
   });
 
   it('F9: fanOut out of range; C21: attempts on a handoff', () => {

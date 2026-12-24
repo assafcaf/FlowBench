@@ -586,6 +586,28 @@ describe('a loop with a token budget (ADR-0069)', () => {
     expect(d.run.state.insts.get('main:c')?.halt?.why).toMatch(/^Spent 4,500 tokens/);
   });
 
+  it('an inner loop\'s budget starts again when an outer loop sends the run back over it, and a budget spent may jump where the workflow says', async () => {
+    const plan = planOf(
+      [
+        agent('a'),
+        { id: 'c', key: 'main.c', name: 'Check', kind: 'check', script: 'v', args: [], tries: [], pass: { go: { skip: [] } }, fail: { loop: { key: 'main.inner', max: 50, resets: ['main.a', 'main.c'], to: 'a', exhausted: 'g', maxTokens: 2_000 } } },
+        { id: 'g', key: 'main.g', name: 'Review', kind: 'gate', question: 'Good?', answers: ['approve', 'reject'], commentOn: [], show: [], routes: { approve: { go: { skip: [] } }, reject: { loop: { key: 'main.outer', max: 2, resets: ['main.a', 'main.c', 'main.g'], to: 'a', exhausted: 'halt' } } } },
+      ],
+      [['a'], ['c'], ['g']],
+    );
+    const d = await drive(plan, spend);
+    const ask = () => present([...d.run.state.items.values()].find((x) => !x.answered), 'an open question');
+    // 1,500 goes back; 3,000 spends the inner budget of 2,000, so the run jumps to the review
+    expect(d.seen.filter((i) => i.kind === 'turn')).toHaveLength(2);
+    expect(ask().kind).toBe('gate');
+    await d.run.answer({ item: ask().id, answer: 'reject' });
+    await d.settle();
+    // the inner budget is whole again on the second pass: two more turns, not one
+    expect(d.seen.filter((i) => i.kind === 'turn')).toHaveLength(4);
+    expect(d.run.state.loopSpent.get('main|main.inner')).toBe(3_000);
+    expect(ask().kind).toBe('gate');
+  });
+
   it('a loop with no budget never counts tokens', async () => {
     const plan = planOf([agent('a'), { id: 'c', key: 'main.c', name: 'Check', kind: 'check', script: 'v', args: [], tries: [], pass: { go: { skip: [] } }, fail: { loop: { key: 'main.back', max: 4, resets: ['main.a', 'main.c'], to: 'a', exhausted: 'halt' } } }], [['a'], ['c']]);
     const d = await drive(plan, spend);

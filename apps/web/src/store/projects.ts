@@ -316,7 +316,7 @@ function enqueue(job: () => Promise<void>, what: string, retry: () => void): Pro
 
 async function failed(e: unknown, what: string, retry: () => void): Promise<void> {
   const st = editor().getState();
-  if (e instanceof RegistryError && e.code === 'not_found' && open && working) {
+  if (e instanceof RegistryError && e.code === 'not_found' && open && working && !e.message.startsWith('There is no live project')) {
     st.toast(`${what}: proposal ${working.name} was published or closed elsewhere, so this change is not kept in it.`, { label: 'Back to the draft', run: () => void leaveProposal() });
     return;
   }
@@ -598,20 +598,30 @@ export function leaveProposal(keep?: WorkflowFile): Promise<void> {
       }
       apply(await readProject(p.id));
     } catch (e) {
-      // not left: the editor shows the proposal again, as it was before the close
-      if (working === w && !editor().getState().draft) {
+      // not left: the editor shows the proposal again, as it was before the close (also over a draft Edit opened meanwhile)
+      if (working === w) {
         applying = true;
         try {
-          editor().getState().restoreDraft();
+          const st = editor().getState();
+          if (st.draft || !st.restoreDraft()) {
+            st.replace(doc, true);
+            editor().setState({ draft: { base: w.base, since: Date.now() } });
+          }
         } finally {
           applying = false;
+        }
+        // what was not saved is saved again, to the proposal
+        if (editor().getState().doc !== serverDoc) {
+          pending = true;
+          timer = setTimeout(saveNow, 300);
         }
       }
       throw e;
     }
     editor().getState().toast(lost ? `Back to the project's draft. Proposal ${w.name} was published or closed elsewhere, so your last change was not kept.` : `Back to the project's draft. Proposal ${w.name} is kept: publish or close it on the Versions page.`);
   };
-  return enqueue(job, 'The draft could not be shown again', () => void leaveProposal(keep));
+  // Try again leaves with what the editor shows then (the proposal, perhaps changed since)
+  return enqueue(job, 'The draft could not be shown again', () => void leaveProposal());
 }
 
 /** Save version in a proposal: it is published as the next version, and the editor goes back to the project's draft. */

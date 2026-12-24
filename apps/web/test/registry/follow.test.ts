@@ -323,10 +323,17 @@ describe('the editor on a proposal (ADR-0067)', () => {
       expect(st().draft).not.toBeNull();
       expect(describe_(st().doc)).toBe('flaky work, more');
       expect(toast()).toMatch(/The draft could not be shown again/u);
-      // the change is still saved to the proposal, never the version under it
+      // what was not saved is saved to the proposal again, never the version under it
+      await new Promise((go) => setTimeout(go, 350));
       await P.flushRegistry();
+      expect(describe_(fromDoc((await other.getProposal(id, 'flaky')).doc))).toBe('flaky work, more');
       st().edit((x) => void (x.harness.description = 'flaky work, kept'));
       await P.flushRegistry();
+      expect(describe_(fromDoc((await other.getProposal(id, 'flaky')).doc))).toBe('flaky work, kept');
+      // Try again leaves with what the editor shows now, never the older document
+      st().ui.toast?.action?.run();
+      await P.flushRegistry();
+      expect(P.projects.getState().editing).toBeNull();
       expect(describe_(fromDoc((await other.getProposal(id, 'flaky')).doc))).toBe('flaky work, kept');
     } finally {
       P.setRegistryClient(registryClient(r.transport));

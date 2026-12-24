@@ -236,7 +236,7 @@ function EditIt({ name }: { name: string }) {
       type="button"
       className="fb-btn is-small"
       disabled={!!why}
-      title={why ?? `Edit proposal ${name}: changes save to it, and Save version publishes it`}
+      title={why ?? `Edit proposal ${name}: changes save to it, and Publish proposal publishes it`}
       onClick={() => {
         void editProposal(name).then((shown) => {
           if (shown) location.hash = href({ screen: 'workflow' });

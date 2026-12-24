@@ -1206,6 +1206,7 @@ export class RunFold {
       harnessHash: this.core.harness,
       ...(title !== undefined ? { title } : {}),
       ...(this.core.restartOf !== undefined ? { restartOf: this.core.restartOf } : {}),
+      ...(this.core.trial !== undefined ? { trial: { ...this.core.trial } } : {}),
       ...(this.core.continues !== undefined ? { continues: this.core.continues.run } : {}),
       ...(finished ? this.uncommitted() : {}),
       driver: 'engine',

@@ -44,6 +44,8 @@ import {
   type ImportPart,
   type SessionAnswer,
   type StartRequest,
+  type StartAnswer,
+  type Trial,
   REASONS,
   refuse,
   type InstallAnswer,
@@ -329,7 +331,7 @@ export class Gateway {
    * Start a run of a published version (GW5). The same key and request answer the same run;
    * the same key for another request is a conflict (GW6).
    */
-  async start(by: Acting, key: string, req: StartRequest): Promise<Result<CommandAnswer>> {
+  async start(by: Acting, key: string, req: StartRequest): Promise<Result<StartAnswer>> {
     // a proven start request nests a few levels at most, well inside the fingerprint's bound
     const fp = fingerprint(req);
     // a run it builds on must be the person's own, like any run they act on
@@ -346,6 +348,7 @@ export class Gateway {
       const startable = Object.values(plan.value.plan.workflows).filter((w) => w.isRoot).map((w) => w.id).join(', ');
       return fail('invalid', `${req.project} v${String(req.version)} cannot start "${workflow}" on its own. Start one of: ${startable}.`);
     }
+    if (req.trials !== undefined) return this.startTrials(by, key, fp, workflow, plan.value, req, req.trials);
     const scoped = scope(by.person, key);
     const rec = this.d.store.claim(scoped, { run: this.d.runId(), person: by.person, fingerprint: fp, project: req.project, version: req.version, createdAt: this.d.now() });
     if (rec.fingerprint !== fp) return reused(key);
@@ -362,17 +365,67 @@ export class Gateway {
     return ok({ runId: answer.value.runId, seq: answer.value.seq });
   }
 
-  /** Plan the dress of a claimed start and send it to the engine. */
-  private async launch(by: Acting, scoped: string, runId: string, workflow: string, p: RunnableVersion, req: StartRequest): Promise<Result<CommandAnswer>> {
-    // ADR-0048: the harness is laid over the run's checkout, planned from its base, never written into the person's repository
-    let dress: StartDress | undefined;
-    if (this.d.compiler !== undefined) {
-      const planned = await this.dressOf(req.project, req.version, p.harness, { repo: req.place.repo, at: req.place.base, ...(req.dress !== undefined ? { dress: req.dress } : {}) });
-      if (!planned.ok) return planned;
-      const stop = whyNot(planned.value);
-      if (stop !== undefined) return fail('refused', stop, { conflicts: planned.value.conflicts.map((c) => c.path) });
-      dress = planned.value.dress;
+  /**
+   * ADR-0069: N runs of one version from one request, proven once: the dress is planned once from
+   * the shared base, and the engine admits the plan on the repository before any run starts. Each
+   * run's key is the request's with `#i`, so the same key and request answer the same set; the set's
+   * id comes from the first run's. A start the engine refuses after others of the set began (it
+   * should not: they share one base and one set of picks) abandons those, so none is left running.
+   */
+  private async startTrials(by: Acting, key: string, fp: string, workflow: string, p: RunnableVersion, req: StartRequest, n: number): Promise<Result<StartAnswer>> {
+    const claims: Array<{ scoped: string; rec: RunRecord }> = [];
+    for (let i = 1; i <= n; i++) {
+      const scoped = scope(by.person, `${key}#${String(i)}`);
+      const rec = this.d.store.claim(scoped, { run: this.d.runId(), person: by.person, fingerprint: fp, project: req.project, version: req.version, createdAt: this.d.now() });
+      if (rec.fingerprint !== fp) return reused(key);
+      if (rec.deletedAt !== undefined) return fail('conflict', `The idempotency key "${key}" started run ${rec.run}, which you deleted. Use a new key to start a new set.`);
+      claims.push({ scoped, rec });
     }
+    const first = claims[0];
+    if (first === undefined) return fail('invalid', 'A set of trials holds at least two runs.');
+    const set = `set-${first.rec.run.replace(/^run-/, '')}`;
+    const dress = await this.dressFor(p, req);
+    const refuseAll = async <T>(answer: Result<T>): Promise<Result<StartAnswer>> => {
+      for (const c of claims) if ((await this.whereIs(c.rec)) === 'none') this.d.store.refuse(c.scoped, c.rec.run, this.d.now());
+      return answer.ok ? fail('refused', 'The set of trials could not start.') : answer;
+    };
+    if (!dress.ok) return refuseAll(dress);
+    const admitted = await this.d.engine.check({ repo: req.place.repo, project: req.project, plan: p.plan, bindings: req.bindings, ...(dress.value.hooked !== undefined ? { hooked: dress.value.hooked } : {}), ...(req.continues !== undefined ? { continues: req.continues } : {}) });
+    if (!admitted.ok) return refuseAll(admitted);
+    if (admitted.value.problems.length) return refuseAll(fail('refused', `None of the ${String(n)} trials started: ${admitted.value.problems.join(' ')}`));
+    const started: Array<{ scoped: string; run: string; seq: number }> = [];
+    for (const [i, c] of claims.entries()) {
+      const answer = await this.launch(by, c.scoped, c.rec.run, workflow, p, req, dress.value, { set, index: i + 1, of: n });
+      if (!answer.ok) {
+        for (const s of started) await this.d.engine.command({ id: this.d.requestId(), type: 'abandon', v: 1, at: iso(this.d.now()), by, idempotencyKey: `${s.scoped}#abandon`, runId: s.run, body: { why: `Trial ${String(i + 1)} of this set could not start, so the set was given up: ${answer.error.message}` } });
+        return refuseAll(answer);
+      }
+      this.d.store.started(c.scoped, c.rec.run, answer.value.store);
+      started.push({ scoped: c.scoped, run: answer.value.runId, seq: answer.value.seq });
+    }
+    return ok({ runId: first.rec.run, seq: started[0]?.seq ?? 0, trials: { set, runs: started.map((s) => s.run) } });
+  }
+
+  /** ADR-0048: the harness laid over a start's checkout, planned from its base (none without a Compiler). */
+  private async dressFor(p: RunnableVersion, req: StartRequest): Promise<Result<Laid>> {
+    if (this.d.compiler === undefined) return ok({});
+    const planned = await this.dressOf(req.project, req.version, p.harness, { repo: req.place.repo, at: req.place.base, ...(req.dress !== undefined ? { dress: req.dress } : {}) });
+    if (!planned.ok) return planned;
+    const stop = whyNot(planned.value);
+    if (stop !== undefined) return fail('refused', stop, { conflicts: planned.value.conflicts.map((c) => c.path) });
+    return ok({ ...(planned.value.dress !== undefined ? { dress: planned.value.dress } : {}), ...(planned.value.hooked !== undefined ? { hooked: planned.value.hooked } : {}) });
+  }
+
+  /** Plan the dress of a claimed start and send it to the engine. */
+  private async launch(by: Acting, scoped: string, runId: string, workflow: string, p: RunnableVersion, req: StartRequest, laid?: Laid, trial?: Trial): Promise<Result<CommandAnswer>> {
+    // ADR-0048: the harness is laid over the run's checkout, planned from its base, never written into the person's repository
+    let planned = laid;
+    if (planned === undefined) {
+      const made = await this.dressFor(p, req);
+      if (!made.ok) return made;
+      planned = made.value;
+    }
+    const dress = planned.dress;
     return this.d.engine.command({
       id: this.d.requestId(),
       type: 'start',
@@ -388,7 +441,8 @@ export class Gateway {
         versionHash: p.hash,
         harness: p.harness,
         workflow,
-        place: req.place,
+        // ADR-0069: each trial on its own branch, named after the one asked for
+        place: trial !== undefined ? { ...req.place, branch: `${req.place.branch}-t${String(trial.index)}` } : req.place,
         bindings: req.bindings,
         inputs: req.inputs,
         params: req.params,
@@ -398,6 +452,7 @@ export class Gateway {
         ...(dress !== undefined ? { dress } : {}),
         // ADR-0048 amendment 5: the grant by its secret's name; the engine reads the origin itself
         ...(req.push !== undefined ? { push: { secret: req.push.secret } } : {}),
+        ...(trial !== undefined ? { trial } : {}),
       },
     });
   }
@@ -647,6 +702,12 @@ function reused(key: string): Result<never> {
 export function installBranch(project: string, workflow: string, version: number): string {
   const seg = (s: string): string => s.replace(/[^A-Za-z0-9._-]/g, '-');
   return `flowbench/install-${seg(project)}-${seg(workflow)}-v${String(version)}`;
+}
+
+/** A start's dress as planned (none without a Compiler), with whose hooks it declares. */
+interface Laid {
+  dress?: StartDress;
+  hooked?: string[];
 }
 
 function whyNot(d: PlannedDress): string | undefined {

@@ -360,6 +360,8 @@ export interface RunState {
   head?: Head;
   /** The run this one restarts, if any (F6). */
   restartOf?: string;
+  /** ADR-0069: the set of trials this run is one of (RunStarted). */
+  trial?: { set: string; index: number; of: number };
   /** The run's repository as its host names it (RunStarted, ADR-0047 amendment 1). */
   repository?: string;
   /** The run this one goes on from (F6): its steps in `carry` are recorded as carried, not run. */
@@ -663,6 +665,7 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       s.params = { ...b.params };
       s.secrets = { ...b.secrets };
       if (b.restartOf !== undefined) s.restartOf = b.restartOf;
+      if (b.trial !== undefined) s.trial = { ...b.trial };
       if (b.repository !== undefined) s.repository = b.repository;
       if (b.continues) s.continues = { run: b.continues.run, commit: b.continues.commit, carry: new Set(b.continues.carry) };
       putScope(s, { id: b.workflow, workflow: b.workflow });

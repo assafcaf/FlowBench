@@ -10,7 +10,7 @@
 import { z } from 'zod';
 import { Actor, type ErrorCode } from './envelope.js';
 import { RepoPath, RepoSnapshot } from './compiler.js';
-import { Author, Binding, DRESS_LIMITS, EngineCommands, StartDress } from './engine.js';
+import { Author, Binding, DRESS_LIMITS, EngineCommands, StartDress, Trial } from './engine.js';
 import { RunPlanSchema } from './runplan.js';
 import { VERSIONS } from './versions.gen.js';
 
@@ -107,6 +107,8 @@ export const RunSummary = z.strictObject({
   imported: z.literal(true).optional(),
   /** 1.9: where the run's own folder is on the engine's disk (ADR-0049), so an operator can find it; absent for an imported run. */
   folder: z.string().min(1).optional(),
+  /** ADR-0069: one of a set of trials of its version (`RunStarted.trial`). */
+  trial: Trial.optional(),
 });
 export type RunSummary = z.infer<typeof RunSummary>;
 

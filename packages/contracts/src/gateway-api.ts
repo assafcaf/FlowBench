@@ -12,7 +12,7 @@
  * `/v1/engine/setup…`), as the engine answers them.
  */
 import { z } from 'zod';
-import { Author, Binding, EngineCommands, RunPlace, StartRun } from './engine.js';
+import { Author, Binding, EngineCommands, RunPlace, StartRun, TRIALS, Trial } from './engine.js';
 import { CheckContinues, KeptPick, KeptValue, RepoAt, RunCredential, RunId, RunPush, RunSummary, type EngineCommandType } from './engine-api.js';
 import { DressOptions } from './compiler.js';
 import { VERSIONS } from './versions.gen.js';
@@ -98,8 +98,21 @@ export const StartRequest = z.strictObject({
   dress: z.strictObject({ set: DressOptions.shape.set, replace: z.boolean().optional() }).optional(),
   /** ADR-0048 amendment 5: the machine secret the person granted in the Run dialog for pushes to the run's origin, by name. Absent: none. */
   push: z.strictObject({ secret: StartRun.shape.push.unwrap().shape.secret }).optional(),
+  /**
+   * gateway/1.x (ADR-0069): start the version this many times as one set of trials, proven once:
+   * each run on its own branch, from the same base, picks and inputs. All start, or none.
+   */
+  trials: z.number().int().min(TRIALS.min).max(TRIALS.max).optional(),
 }).meta({ direction: 'command' });
 export type StartRequest = z.infer<typeof StartRequest>;
+
+/** `POST /v1/runs`'s answer: the run (the first of a set), and (ADR-0069) a set's id and its runs in order. */
+export const StartAnswer = z.strictObject({
+  runId: RunId,
+  seq: z.number().int().nonnegative(),
+  trials: z.strictObject({ set: Trial.shape.set, runs: z.array(RunId).min(TRIALS.min).max(TRIALS.max) }).optional(),
+});
+export type StartAnswer = z.infer<typeof StartAnswer>;
 
 /**
  * `POST /v1/runs/preflight` (gateway/1.8, ADR-0048 item 3): everything a start checks, with nothing

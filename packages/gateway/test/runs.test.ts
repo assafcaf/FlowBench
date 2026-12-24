@@ -234,6 +234,49 @@ describe('a person\'s runs (GW4, GW5, GW6)', () => {
     }
   });
 
+  it('a start may ask for a set of trials: N runs of the version from one request, each on its own branch, named as its set; the same key answers the same set (ADR-0069)', async () => {
+    const w = await world();
+    try {
+      const session = await w.signIn('assaf');
+      const key = newKey();
+      const body = startOf(w.base, { trials: 3 });
+      const r = await w.call('/v1/runs', { method: 'POST', session, key, body });
+      expect(r.status).toBe(200);
+      const a = r.body as Started & { trials: { set: string; runs: string[] } };
+      expect(a.trials.runs).toHaveLength(3);
+      expect(a.runId).toBe(a.trials.runs[0]);
+      expect(a.trials.set).toMatch(/^set-/);
+      const branch = (body['place'] as { branch: string }).branch;
+      for (const [i, id] of a.trials.runs.entries()) {
+        await settled(w, id);
+        const first = (await w.call(`/v1/runs/${id}/events?limit=1`, { session })).body as { events: Array<Record<string, unknown>> };
+        expect(first.events[0]).toMatchObject({ type: 'RunStarted', trial: { set: a.trials.set, index: i + 1, of: 3 }, place: { branch: `${branch}-t${String(i + 1)}` } });
+        expect(await w.call(`/v1/runs/${id}`, { session })).toMatchObject({ status: 200, body: { engine: { trial: { set: a.trials.set, index: i + 1, of: 3 } } } });
+      }
+      expect(await w.call('/v1/runs', { method: 'POST', session, key, body })).toEqual(r);
+      expect(((await w.call('/v1/runs', { session })).body as { runs: unknown[] }).runs).toHaveLength(3);
+      // out of range: one run is no set, and more than ten is refused before anything is asked
+      expect(await w.call('/v1/runs', { method: 'POST', session, key: newKey(), body: startOf(w.base, { trials: 1 }) })).toMatchObject({ status: 400 });
+      expect(await w.call('/v1/runs', { method: 'POST', session, key: newKey(), body: startOf(w.base, { trials: 11 }) })).toMatchObject({ status: 400 });
+    } finally {
+      await w.close();
+    }
+  });
+
+  it('a set of trials the engine would refuse starts none of them (ADR-0069)', async () => {
+    const w = await world();
+    try {
+      const session = await w.signIn('assaf');
+      const key = newKey();
+      const wrong = { ...startOf(w.base, { trials: 2 }), place: { repo: 'other', base: w.base, branch: 'b' } };
+      expect(await w.call('/v1/runs', { method: 'POST', session, key, body: wrong })).toMatchObject({ status: 422, body: { code: 'refused' } });
+      expect(await w.call('/v1/runs', { session })).toMatchObject({ status: 200, body: { runs: [] } });
+      expect(await w.call('/v1/runs', { method: 'POST', session, key, body: wrong })).toMatchObject({ status: 422 });
+    } finally {
+      await w.close();
+    }
+  });
+
   it('a start refused before schema 4 left a record naming a run the engine never had: the engine\'s answer marks it refused, once (QA P6-4)', async () => {
     const w = await world();
     try {

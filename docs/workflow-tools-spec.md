@@ -62,6 +62,7 @@ The Gateway scopes the idempotency key by person (GW6) and passes the call to th
 | `FLOWBENCH_TOOLS_PROJECT` | `--project` | The Registry's project id (1–64 lower-case letters, digits, `-`) | required |
 | `FLOWBENCH_TOOLS_GRANT_FILE` | `--grant-file` | Absolute path of the file holding the person's grant for this conversation | required |
 | `FLOWBENCH_TOOLS_READ_ONLY` | `--read-only` | `true`/`1`: every edit tool refuses | `false` |
+| `FLOWBENCH_TOOLS_PROPOSAL` | `--proposal` | The proposal the tools act on instead of the draft (WT18, ADR-0067) | none: the draft |
 | `FLOWBENCH_TOOLS_MODE_FILE` | `--mode-file` | Absolute path of the file holding the turn's mode (`ask` or `edit`), written by the Assistant (WT16) | none: edits follow `--read-only` alone |
 | `FLOWBENCH_TOOLS_TIMEOUT_MS` | — | How long one Gateway request may take (WTA3) | `30000` |
 
@@ -86,6 +87,7 @@ The Gateway scopes the idempotency key by person (GW6) and passes the call to th
 | WT15 | The configuration is read under `FLOWBENCH_TOOLS_` (a misspelt variable is refused); flags set their variables; an unknown argument is refused by its position, never echoed. | `packages/workflow-tools/test/config.test.ts` › fills every default; `packages/workflow-tools/test/config.test.ts` › refuses what is missing, misspelt; `packages/workflow-tools/test/config.test.ts` › sets the variables its flags name; `packages/workflow-tools/test/config.test.ts` › refuses an unknown argument by its position | — |
 | WT16 | With a mode file, an edit tool reads it before anything else and runs only while it says `edit`; a missing or unreadable file, or any other text, refuses the edit with a plain message. Read tools run in any mode. | `packages/workflow-tools/test/tools.test.ts` › edits only while the turn's mode file says edit; `packages/workflow-tools/test/config.test.ts` › sets the variables its flags name | — |
 | WT17 | `describe` names the parts a person protected (ADR-0066), in words, with a note to keep them; a save the Registry refuses for touching one (`protected-part`) is a tool error naming the parts to keep. A part of a kind the server does not know is left out of `describe`; the Registry still keeps it. | `packages/workflow-tools/test/tools.test.ts` › describe names the parts a person protected, and a save refused for touching one says which to keep (WT17); `packages/workflow-tools/test/gateway.test.ts` › reads the parts a person protected with the draft, leaving out a kind it does not know (WT17) | — |
+| WT18 | With a proposal name (`--proposal`, `FLOWBENCH_TOOLS_PROPOSAL`), the tools read and save that proposal (`proposal.get`, `proposal.save`) instead of the draft (ADR-0067); a name outside the branch name rules is refused at start. | `packages/workflow-tools/test/gateway.test.ts` › reads and saves a named proposal instead of the draft when it is given one (WT18); `packages/workflow-tools/test/config.test.ts` › takes the proposal to act on instead of the draft, by name (WT18) | — |
 
 ## 6. Failure model
 

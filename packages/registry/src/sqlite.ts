@@ -28,6 +28,9 @@ import {
   type KeptResult,
   unreadablePlan,
   type ProjectRow,
+  type ProposalOutcome,
+  type ProposalRow,
+  type ProposalWrite,
   type Rebuild,
   type Recalled,
   type RegistryStore,
@@ -182,8 +185,11 @@ function keptParts(text: string, project: string): ProtectedPart[] {
 /** A project row as the statements name its columns: the protected parts as JSON text, or null for none. */
 const projectParams = (p: ProjectRow): Record<string, unknown> => {
   const { protected: parts, ...rest } = p;
-  return { ...rest, protectedParts: parts === undefined || parts.length === 0 ? null : JSON.stringify(parts) };
+  return { ...rest, protectedParts: partsText(parts) };
 };
+
+/** The protected parts as the column keeps them: JSON text, or null for none. */
+const partsText = (parts: readonly ProtectedPart[] | undefined): string | null => (parts === undefined || parts.length === 0 ? null : JSON.stringify(parts));
 
 const headOf = (r: z.infer<typeof HeadSql>): VersionHead => ({
   project: r.project,
@@ -240,6 +246,32 @@ const resultOf = (r: z.infer<typeof ResultSql>): KeptResult => ({
   ...(r.withdrawn === null ? {} : { withdrawn: json(WithdrawnJson, r.withdrawn, `the withdrawal of result ${String(r.id)}`) }),
 });
 const CountSql = z.strictObject({ n: z.number().int().min(0) });
+const PROPOSAL_COLUMNS = 'project, proposal, revision, based_on, branch, draft_hash, by_whom, via, opened_at, saved_at';
+const ProposalSql = z.strictObject({
+  project: z.string(),
+  proposal: z.string(),
+  revision: z.number().int().min(1),
+  based_on: z.number().int().min(1),
+  branch: z.string(),
+  draft_hash: z.string(),
+  by_whom: z.string(),
+  via: z.literal('grant').nullable(),
+  opened_at: z.string(),
+  saved_at: z.string(),
+});
+const ProposalDocSql = z.strictObject({ ...ProposalSql.shape, draft_doc: z.string() });
+const proposalOf = (r: z.infer<typeof ProposalSql>): ProposalRow => ({
+  project: r.project,
+  proposal: r.proposal,
+  revision: r.revision,
+  basedOn: r.based_on,
+  branch: r.branch,
+  hash: r.draft_hash,
+  by: r.by_whom,
+  ...(r.via === null ? {} : { via: r.via }),
+  openedAt: r.opened_at,
+  savedAt: r.saved_at,
+});
 const TotalsSql = z.strictObject({
   task: z.string(),
   grp: z.string().nullable(),
@@ -260,6 +292,7 @@ export class SqliteRegistryStore implements RegistryStore {
   private readonly db: Database.Database;
   private readonly keepBuild: (harness: string, build: KeptBuild) => void;
   private readonly writeAll: (change: Write) => WriteOutcome;
+  private readonly writeProposalTx: (w: ProposalWrite) => ProposalOutcome;
   private readonly writeResult: (w: ResultWrite) => ResultOutcome;
   private readonly writeWithdraw: (w: WithdrawWrite) => WithdrawOutcome;
 
@@ -349,6 +382,20 @@ export class SqliteRegistryStore implements RegistryStore {
         );
         CREATE INDEX IF NOT EXISTS results_pin ON results (project, harness, id);
         CREATE INDEX IF NOT EXISTS results_task ON results (project, harness, task);
+        CREATE TABLE IF NOT EXISTS proposals (
+          project    TEXT    NOT NULL REFERENCES projects (project),
+          proposal   TEXT    NOT NULL,
+          revision   INTEGER NOT NULL CHECK (revision > 0),
+          based_on   INTEGER NOT NULL CHECK (based_on > 0),
+          branch     TEXT    NOT NULL,
+          draft_hash TEXT    NOT NULL,
+          draft_doc  TEXT    NOT NULL,
+          by_whom    TEXT    NOT NULL,
+          via        TEXT    CHECK (via IS NULL OR via = 'grant'),
+          opened_at  TEXT    NOT NULL,
+          saved_at   TEXT    NOT NULL,
+          PRIMARY KEY (project, proposal)
+        ) WITHOUT ROWID;
       `);
         // a new file gets its index in the same commit (FLOW-117); an older file's tables lack the column it names, so it gets it below, once its schema is proven
         if (proven(SchemaRow, this.db.prepare(`SELECT v FROM meta WHERE k = 'schema'`).get(), 'its schema version').v === SCHEMA_VERSION) this.db.exec(REQUESTS_AT_INDEX);
@@ -379,6 +426,9 @@ export class SqliteRegistryStore implements RegistryStore {
       `UPDATE projects SET name = @name, revision = @revision, latest = @latest, latest_hash = @latestHash, based_on = @basedOn, branch = @branch, protected_parts = @protectedParts, draft_hash = @draftHash, saved_at = @savedAt, updated_at = @updatedAt, deleted_at = @deletedAt WHERE project = @project AND revision = @expected`,
     );
     const updateDraft = this.db.prepare('UPDATE projects SET draft_doc = ? WHERE project = ?');
+    const proposalRevision = this.db.prepare('SELECT revision FROM proposals WHERE project = ? AND proposal = ?');
+    const deleteProposal = this.db.prepare('DELETE FROM proposals WHERE project = ? AND proposal = ?');
+    const deleteProposals = this.db.prepare('DELETE FROM proposals WHERE project = ?');
     const insertVersion = this.db.prepare(
       `INSERT INTO versions (${HEAD_COLUMNS}, compiled, doc) VALUES (@project, @version, @hash, @note, @publishedAt, @by, @compiler, @runnable, @parent, @branch, @compiled, @doc)`,
     );
@@ -411,9 +461,17 @@ export class SqliteRegistryStore implements RegistryStore {
         if (now === undefined) throw new RegistryStoreError(`Project ${p.project} is not in the database, so it cannot change from revision ${String(change.expected)}.`);
         const at = proven(RevisionSql, now, `the revision of ${p.project}`).revision;
         if (at !== change.expected) return { kind: 'stale', revision: at };
+        // ADR-0067: checked before anything is written, so a refusal leaves the transaction empty
+        if (change.closeProposal !== undefined) {
+          const open = proposalRevision.get(p.project, change.closeProposal.proposal);
+          if (open === undefined || proven(RevisionSql, open, 'a proposal revision').revision !== change.closeProposal.expected) return { kind: 'proposalMoved' };
+        }
         const changed = updateProject.run({ ...projectParams(p), expected: change.expected }).changes;
         if (changed !== 1) throw new RegistryStoreError(`Project ${p.project} changed ${String(changed)} rows where one was expected.`);
         if (change.draft !== undefined) updateDraft.run(change.draft.text, p.project);
+        if (change.closeProposal !== undefined) deleteProposal.run(p.project, change.closeProposal.proposal);
+        // ADR-0067 item 7: a retired project's proposals go with it, in the same write
+        if (p.deletedAt !== null) deleteProposals.run(p.project);
       }
       for (const { row, text } of change.versions) {
         const { build, rebuilt: _r, republish: _p, ...head } = row;
@@ -430,6 +488,52 @@ export class SqliteRegistryStore implements RegistryStore {
       return { kind: 'written', seq };
     });
     this.writeAll = (change) => tx.immediate(change);
+
+    const liveProject = this.db.prepare('SELECT revision, protected_parts FROM projects WHERE project = ? AND deleted_at IS NULL');
+    const LiveSql = z.strictObject({ revision: z.number().int().min(1), protected_parts: z.string().nullable() });
+    const countProposals = this.db.prepare('SELECT COUNT(*) AS n FROM proposals WHERE project = ?');
+    const countGrantProposals = this.db.prepare(`SELECT COUNT(*) AS n FROM proposals WHERE project = ? AND via = 'grant'`);
+    const insertProposal = this.db.prepare(
+      `INSERT INTO proposals (${PROPOSAL_COLUMNS}, draft_doc) VALUES (@project, @proposal, @revision, @basedOn, @branch, @hash, @by, @via, @openedAt, @savedAt, @doc)`,
+    );
+    const updateProposal = this.db.prepare('UPDATE proposals SET revision = @revision, draft_hash = @hash, saved_at = @savedAt WHERE project = @project AND proposal = @proposal AND revision = @expected');
+    const updateProposalDoc = this.db.prepare('UPDATE proposals SET draft_doc = ? WHERE project = ? AND proposal = ?');
+    const proposalTx = this.db.transaction((w: ProposalWrite): ProposalOutcome => {
+      forget.run(w.since);
+      const kept = recall.get(w.key, w.since);
+      if (kept !== undefined) {
+        const r = proven(RecallSql, kept, `the answer kept for a request key`);
+        return { kind: 'replay', recalled: { requestHash: r.request_hash, answer: json(z.unknown(), r.answer, 'a kept answer') } };
+      }
+      const live = liveProject.get(w.project);
+      if (live === undefined) return { kind: 'gone' };
+      const project = proven(LiveSql, live, `project ${w.project}`);
+      const open = proposalRevision.get(w.project, w.proposal);
+      const at = open === undefined ? undefined : proven(RevisionSql, open, 'a proposal revision').revision;
+      if (w.expected === 'new') {
+        if (at !== undefined) return { kind: 'taken' };
+        if (proven(CountSql, countProposals.get(w.project), 'a count of proposals').n >= REGISTRY_LIMITS.proposals) return { kind: 'full', bound: 'proposals' };
+        if (w.row?.via === 'grant' && proven(CountSql, countGrantProposals.get(w.project), 'a count of proposals').n >= REGISTRY_LIMITS.grantProposals) return { kind: 'full', bound: 'grantProposals' };
+      } else if (at !== w.expected) return at === undefined ? { kind: 'stale' } : { kind: 'stale', revision: at };
+      // compared as this Registry reads the list (a kind it does not know is left out, as when it was compared)
+      if (w.protectedSeen !== undefined && JSON.stringify(project.protected_parts === null ? [] : keptParts(project.protected_parts, w.project)) !== JSON.stringify(w.protectedSeen)) return { kind: 'protectedMoved' };
+      const row = w.row;
+      if (row === null) deleteProposal.run(w.project, w.proposal);
+      else if (w.expected === 'new') {
+        if (w.text === undefined) throw new RegistryStoreError(`A new proposal (${w.proposal}) must come with its document.`);
+        insertProposal.run({ ...row, via: row.via ?? null, doc: w.text });
+      } else {
+        const changed = updateProposal.run({ project: w.project, proposal: w.proposal, revision: row.revision, hash: row.hash, savedAt: row.savedAt, expected: w.expected }).changes;
+        if (changed !== 1) throw new RegistryStoreError(`Proposal ${w.proposal} of ${w.project} changed ${String(changed)} rows where one was expected.`);
+        if (w.text !== undefined) updateProposalDoc.run(w.text, w.project, w.proposal);
+      }
+      const event = w.event(project.revision);
+      const seq = proven(SeqSql, lastSeq.get(), 'the last event seq').seq + 1;
+      insertEvent.run(seq, event.id, JSON.stringify({ ...event, seq }));
+      insertRequest.run(w.key, w.requestHash, JSON.stringify(w.answer), w.at);
+      return { kind: 'written' };
+    });
+    this.writeProposalTx = (w) => proposalTx.immediate(w);
 
     const liveRevision = this.db.prepare('SELECT revision FROM projects WHERE project = ? AND deleted_at IS NULL');
     const pinCount = this.db.prepare('SELECT COUNT(*) AS n FROM results WHERE project = ? AND harness = ?');
@@ -714,6 +818,28 @@ export class SqliteRegistryStore implements RegistryStore {
       // OR IGNORE: a second process that did the same fix meanwhile keeps the first record.
       this.db.prepare('INSERT OR IGNORE INTO meta (k, v) VALUES (?, ?)').run(`fix:${fix}`, record);
     });
+  }
+
+  proposals(project: string): Promise<ProposalRow[]> {
+    return settle(() =>
+      this.db
+        .prepare(`SELECT ${PROPOSAL_COLUMNS} FROM proposals WHERE project = ? ORDER BY proposal`)
+        .all(project)
+        .map((row) => proposalOf(proven(ProposalSql, row, `a proposal of ${project}`))),
+    );
+  }
+
+  proposal(project: string, proposal: string): Promise<{ row: ProposalRow; doc: WorkflowDocument } | undefined> {
+    return settle(() => {
+      const raw = this.db.prepare(`SELECT ${PROPOSAL_COLUMNS}, draft_doc FROM proposals WHERE project = ? AND proposal = ?`).get(project, proposal);
+      if (raw === undefined) return undefined;
+      const r = proven(ProposalDocSql, raw, `proposal ${proposal} of ${project}`);
+      return { row: proposalOf(r), doc: json(WorkflowDocument, r.draft_doc, `the document of proposal ${proposal} of ${project}`) };
+    });
+  }
+
+  writeProposal(w: ProposalWrite): Promise<ProposalOutcome> {
+    return settle(() => this.writeProposalTx(w));
   }
 
   recordResult(w: ResultWrite): Promise<ResultOutcome> {

@@ -66,7 +66,7 @@ export async function startTools(tools: ToolSet, machine: Machine, transport: Tr
   const c = toolsConfig(env.value);
   if (!c.ok) return c;
   const cfg = c.value;
-  const drafts = gatewayDrafts({ url: cfg.gatewayUrl, grant: grantFromFile(cfg.grantFile, machine.platform !== 'win32'), timeoutMs: cfg.timeoutMs });
+  const drafts = gatewayDrafts({ url: cfg.gatewayUrl, grant: grantFromFile(cfg.grantFile, machine.platform !== 'win32'), timeoutMs: cfg.timeoutMs, ...(cfg.proposal !== undefined ? { proposal: cfg.proposal } : {}) });
   const server = buildServer({ tools, drafts, project: cfg.project, readOnly: cfg.readOnly, ...(cfg.modeFile !== undefined ? { editing: modeFromFile(cfg.modeFile) } : {}) });
   await server.connect(transport);
   return { ok: true, value: { project: cfg.project, readOnly: cfg.readOnly, close: () => server.close() } };

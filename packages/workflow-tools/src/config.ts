@@ -30,6 +30,8 @@ const Schema = z.object({
   FLOWBENCH_TOOLS_READ_ONLY: flag.default(false),
   /** WT16: the file holding the turn's mode (`ask` or `edit`), read on each edit. */
   FLOWBENCH_TOOLS_MODE_FILE: absolute.optional(),
+  /** WT18 (ADR-0067): the proposal the tools act on instead of the draft. */
+  FLOWBENCH_TOOLS_PROPOSAL: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,39}$/, 'must be a proposal name: 1 to 40 lower-case letters, digits, ".", "_" or "-", starting with a letter or digit').optional(),
   FLOWBENCH_TOOLS_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(600_000).default(DEFAULT_TIMEOUT_MS),
 });
 
@@ -41,6 +43,8 @@ export interface ToolsConfig {
   readOnly: boolean;
   /** WT16: edits are allowed only while this file says `edit`. */
   modeFile?: string;
+  /** WT18: the proposal the tools read and save instead of the draft. */
+  proposal?: string;
   timeoutMs: number;
 }
 
@@ -50,11 +54,12 @@ const FLAGS: Readonly<Record<string, string>> = {
   '--project': 'FLOWBENCH_TOOLS_PROJECT',
   '--grant-file': 'FLOWBENCH_TOOLS_GRANT_FILE',
   '--mode-file': 'FLOWBENCH_TOOLS_MODE_FILE',
+  '--proposal': 'FLOWBENCH_TOOLS_PROPOSAL',
 };
 
 /**
  * WT15: the command line over the environment. `--read-only` sets the read-only flag; `--project
- * <id>`, `--gateway <url>`, `--grant-file <path>` and `--mode-file <path>` (or `--name=value`) set their variable. An
+ * <id>`, `--gateway <url>`, `--grant-file <path>`, `--mode-file <path>` and `--proposal <name>` (or `--name=value`) set their variable. An
  * unknown argument is refused by its position; a flag with no value, by the flag's name.
  */
 export function withArgs(env: Readonly<Record<string, string | undefined>>, argv: readonly string[]): Result<Record<string, string | undefined>> {
@@ -69,7 +74,7 @@ export function withArgs(env: Readonly<Record<string, string | undefined>>, argv
     const name = eq === -1 ? arg : arg.slice(0, eq);
     const variable = FLAGS[name];
     // named by position, never by text: a stray argument may be a value that must not be echoed (SE2)
-    if (variable === undefined) return fail('invalid', `Argument ${String(i + 1)} is not a flag of this server. Use --read-only, --project, --gateway, --grant-file or --mode-file.`);
+    if (variable === undefined) return fail('invalid', `Argument ${String(i + 1)} is not a flag of this server. Use --read-only, --project, --gateway, --grant-file, --mode-file or --proposal.`);
     const value = eq === -1 ? argv[(i += 1)] : arg.slice(eq + 1);
     if (value === undefined || value === '') return fail('invalid', `The flag ${name} needs a value.`);
     out[variable] = value;
@@ -87,6 +92,7 @@ export function toolsConfig(env: Readonly<Record<string, string | undefined>>): 
     grantFile: c.FLOWBENCH_TOOLS_GRANT_FILE,
     readOnly: c.FLOWBENCH_TOOLS_READ_ONLY,
     ...(c.FLOWBENCH_TOOLS_MODE_FILE !== undefined ? { modeFile: c.FLOWBENCH_TOOLS_MODE_FILE } : {}),
+    ...(c.FLOWBENCH_TOOLS_PROPOSAL !== undefined ? { proposal: c.FLOWBENCH_TOOLS_PROPOSAL } : {}),
     timeoutMs: c.FLOWBENCH_TOOLS_TIMEOUT_MS,
   });
 }

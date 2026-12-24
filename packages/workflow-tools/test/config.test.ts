@@ -33,6 +33,13 @@ describe('the command line over the environment (WT15)', () => {
     expect(toolsConfig({ ...BASE, FLOWBENCH_TOOLS_MODE_FILE: 'mode' }).ok).toBe(false);
   });
 
+  it('takes the proposal to act on instead of the draft, by name (WT18)', () => {
+    const p = withArgs(BASE, ['--proposal', 'tighter-judge']);
+    expect(p.ok && toolsConfig(p.value)).toMatchObject({ ok: true, value: { proposal: 'tighter-judge' } });
+    expect(toolsConfig({ ...BASE, FLOWBENCH_TOOLS_PROPOSAL: 'Not A Name' }).ok).toBe(false);
+    expect('proposal' in (toolsConfig(BASE) as { value: object }).value).toBe(false);
+  });
+
   it('refuses an unknown argument by its position, never echoing it, and a flag with no value by its name', () => {
     const r = withArgs({}, ['--project', 'demo', 'fbg_secret']);
     expect(r.ok ? '' : r.error.message).toContain('Argument 3');

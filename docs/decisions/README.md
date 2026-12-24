@@ -74,6 +74,7 @@ Each file here records one decision: its context, what was decided, what follows
 | [0064-a-version-keeps-the-results-people-record-against-its-harness.md](0064-a-version-keeps-the-results-people-record-against-its-harness.md) | A version keeps the results people record against its harness pin; recording one does not move the project's revision | Accepted |
 | [0065-a-version-names-the-version-it-came-from-and-its-branch.md](0065-a-version-names-the-version-it-came-from-and-its-branch.md) | A version names the version it came from and the branch it is on; branching is starting the draft from a version | Accepted |
 | [0066-a-person-protects-parts-of-a-project-from-agents.md](0066-a-person-protects-parts-of-a-project-from-agents.md) | A person protects parts of a project; an agent's save may not change them, checked by the Registry inside the write | Accepted |
+| [0067-a-project-holds-proposals-beside-its-draft.md](0067-a-project-holds-proposals-beside-its-draft.md) | A project holds proposals beside its draft, each with its own revision, published on its own | Accepted |
 
 ## Decisions to write next
 

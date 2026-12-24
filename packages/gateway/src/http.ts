@@ -285,6 +285,8 @@ async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse, 
     if (body === ANSWERED) return body;
     const call = check(RegistryCall, body.json);
     if (!call.ok) return error(res, call.error);
+    // ADR-0067 (as GW21): `via` says an agent sent it, so only the Gateway sets it, on a grant's request
+    if (isGrantMarked(call.value.body)) return error(res, { code: 'invalid', message: 'A request of your own may not name via: the Gateway sets it on what an agent sends.', retryable: false });
     return reply(res, await o.gateway.registry(by, key.value, call.value));
   }
 
@@ -442,7 +444,8 @@ function optionalKey(req: IncomingMessage): Result<string | undefined> {
 
 /** A request made with a grant (GW13): only `POST /v1/registry` for a call in `GRANT_CALLS`. */
 async function asGranted(o: ApiOptions, req: IncomingMessage, res: ServerResponse, path: string, method: string, by: Acting): Promise<Answered> {
-  const only = `A grant reaches only the project draft: POST /v1/registry with ${[...GRANT_CALLS].join(' or ')}.`;
+  const calls = [...GRANT_CALLS];
+  const only = `A grant reaches only the project's draft and proposals: POST /v1/registry with ${calls.slice(0, -1).join(', ')} or ${calls.at(-1) ?? ''}.`;
   if (path !== '/v1/registry' || method !== 'POST') return send(res, 403, refuse(REASONS.grantScope, 'refused', only).error);
   const key = optionalKey(req);
   if (!key.ok) return error(res, key.error);
@@ -491,4 +494,9 @@ function idempotencyKey(req: IncomingMessage): Result<string> {
 function reply<T>(res: ServerResponse, r: Result<T>, refusedStatus?: number): Answered {
   if (r.ok) return send(res, 200, r.value);
   return refusedStatus !== undefined && r.error.code === 'refused' ? send(res, refusedStatus, r.error) : error(res, r.error);
+}
+
+/** Whether a Registry call's body names `via`, which only the Gateway sets (ADR-0067). */
+function isGrantMarked(body: unknown): boolean {
+  return body !== null && typeof body === 'object' && !Array.isArray(body) && 'via' in body;
 }

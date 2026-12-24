@@ -619,6 +619,8 @@ export function followRegistry(subscribe: Subscribe, after: number): () => void 
       if (open) heard(open.id, open.revision + 1);
       return;
     }
+    // ADR-0067: a proposal's own change leaves the project and its draft as they were
+    if (e.value.type === 'ProposalOpened' || e.value.type === 'ProposalSaved' || e.value.type === 'ProposalClosed') return;
     // ADR-0064: a result is not a change to the design; only that project's results are read again
     if (e.value.type === 'ResultRecorded' || e.value.type === 'ResultWithdrawn') {
       resultsChanged(e.value.body.project);

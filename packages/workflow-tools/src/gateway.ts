@@ -45,6 +45,8 @@ export interface GatewayDraftsOptions {
   grant: () => Promise<Result<string>>;
   /** How long one request may take, in ms (WTA3). */
   timeoutMs: number;
+  /** WT18 (ADR-0067): read and save this proposal instead of the project's draft. */
+  proposal?: string;
 }
 
 /** A grant read from its file on use (ADR-0023); a file that cannot be used is named, never shown. */
@@ -61,7 +63,7 @@ export function grantFromFile(path: string, posix: boolean): () => Promise<Resul
 export function gatewayDrafts(o: GatewayDraftsOptions): Drafts {
   return {
     async read(project: string): Promise<Result<DraftRead>> {
-      const r = await call(o, { type: 'draft.get', v: 1, body: { project } }, {});
+      const r = await call(o, o.proposal === undefined ? { type: 'draft.get', v: 1, body: { project } } : { type: 'proposal.get', v: 1, body: { project, proposal: o.proposal } }, {});
       if (!r.ok) return r;
       const a = readAnswer(DraftAnswer, r.value);
       if (!a.ok) return broken(o.url, 'a draft', a.error.message);
@@ -74,7 +76,8 @@ export function gatewayDrafts(o: GatewayDraftsOptions): Drafts {
     },
 
     async save(project: string, doc: Doc, expectedRevision: number, idempotencyKey: string): Promise<Result<{ revision: number }>> {
-      const r = await call(o, { type: 'draft.save', v: 1, body: { project, expectedRevision, doc } }, { [IDEMPOTENCY_HEADER]: idempotencyKey });
+      const body = { project, expectedRevision, doc };
+      const r = await call(o, o.proposal === undefined ? { type: 'draft.save', v: 1, body } : { type: 'proposal.save', v: 1, body: { ...body, proposal: o.proposal } }, { [IDEMPOTENCY_HEADER]: idempotencyKey });
       if (!r.ok) return r;
       const a = readAnswer(SaveAnswer, r.value);
       return a.ok ? ok({ revision: a.value.revision }) : broken(o.url, 'a save', a.error.message);

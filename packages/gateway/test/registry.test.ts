@@ -33,6 +33,9 @@ describe('the Registry through the Gateway (GW9)', () => {
         const r = await w.call('/v1/registry', { method: 'POST', session: assaf, key: newKey(), body: { type: 'draft.save', v: 1, body: {}, ...extra } });
         expect(r).toMatchObject({ status: 400, body: { code: 'invalid' } });
       }
+      // ADR-0067: nor say an agent sent it (only the Gateway sets via, on a grant's request)
+      const via = await w.call('/v1/registry', { method: 'POST', session: assaf, key: newKey(), body: { type: 'proposal.open', v: 1, body: { project: 'p1', proposal: 'a', version: 1, via: 'grant' } } });
+      expect(via).toMatchObject({ status: 400, body: { code: 'invalid', message: expect.stringContaining('may not name via') as unknown } });
       expect(w.registry.requests).toEqual([]);
     } finally {
       await w.close();

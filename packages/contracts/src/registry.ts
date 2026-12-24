@@ -70,6 +70,9 @@ export const REGISTRY_LIMITS = {
   /** G23: a protected part's collection key, and its names and ids. */
   partKeyChars: 64,
   partChars: 200,
+  /** G24: open proposals one project may hold, and of them, opened with a grant (ADR-0067). */
+  proposals: 20,
+  grantProposals: 5,
 } as const;
 
 /** The page size when a list names none (G2). */
@@ -276,6 +279,25 @@ export const RecordResult = z
 /** Withdraw a result recorded by mistake (ADR-0064): it stays, marked, and no summary counts it. Once withdrawn it stays withdrawn. */
 export const WithdrawResult = z.strictObject({ project: ProjectId, result: z.number().int().min(1), reason: z.string().trim().min(1).max(REGISTRY_LIMITS.noteChars) }).meta({ direction: 'command' });
 
+/* ─────────── proposals (ADR-0067): named drafts beside the project's draft, each published on its own ─────────── */
+
+/** A proposal's name: the rules of a branch name (ADR-0065), unique among a project's open proposals. */
+export const ProposalName = BranchName;
+/** Set by the Gateway on what a grant sends (an agent's): absent for a person's own request. */
+const Via = z.literal('grant');
+
+/**
+ * Open a proposal holding version `version`'s document, to publish onto `branch` (a new name; an
+ * existing one only at its head; absent: the version's own branch, only when the version is its head).
+ */
+export const OpenProposal = z.strictObject({ project: ProjectId, proposal: ProposalName, version: VersionNumber, branch: BranchName.exactOptional(), via: Via.exactOptional() }).meta({ direction: 'command' });
+/** Replace a proposal's document from the proposal's revision; as `draft.save` (N7, G14, `keep`). */
+export const SaveProposal = z.strictObject({ project: ProjectId, proposal: ProposalName, expectedRevision: Revision, doc: WorkflowDocument, keep: z.literal('protected').exactOptional(), via: Via.exactOptional() }).meta({ direction: 'command' });
+/** Publish a proposal as the next version and close it: `expectedRevision` is the proposal's, `projectRevision` the project's. */
+export const PublishProposal = z.strictObject({ project: ProjectId, proposal: ProposalName, expectedRevision: Revision, projectRevision: Revision, note: Note }).meta({ direction: 'command' });
+/** Close a proposal without publishing it. */
+export const CloseProposal = z.strictObject({ project: ProjectId, proposal: ProposalName, expectedRevision: Revision }).meta({ direction: 'command' });
+
 export const RegistryCommands = {
   'project.create': CreateProject,
   'draft.save': SaveDraft,
@@ -289,6 +311,10 @@ export const RegistryCommands = {
   'project.starter': StarterProject,
   'result.record': RecordResult,
   'result.withdraw': WithdrawResult,
+  'proposal.open': OpenProposal,
+  'proposal.save': SaveProposal,
+  'proposal.publish': PublishProposal,
+  'proposal.close': CloseProposal,
 } as const;
 export type RegistryCommandType = keyof typeof RegistryCommands;
 
@@ -318,6 +344,10 @@ export const RegistryQueries = {
    * names a context key: each task is split by its value (results without it form their own row).
    */
   'result.summary': z.strictObject({ project: ProjectId, version: VersionNumber, by: ContextKey.optional() }),
+  /** A project's open proposals, without their documents (at most 20: one page). */
+  'proposal.list': OfProject,
+  /** One open proposal with its document. */
+  'proposal.get': z.strictObject({ project: ProjectId, proposal: ProposalName }),
   /** The Registry's events after `after` (0 = from the start), in order. */
   'events.read': z.strictObject({ after: z.number().int().min(0), limit: Limit }),
 } as const;
@@ -383,6 +413,23 @@ export const Republish = mustUnderstand(['build-missing', 'does-not-compile', 'p
 export type Republish = z.infer<typeof Republish>;
 /** The reason as this FlowBench acts on it: an older Registry's `build-missing` is `does-not-compile`. */
 export const republishReason = (r: Republish): 'does-not-compile' | 'plan-unreadable' => (r === 'build-missing' ? 'does-not-compile' : r);
+
+/** An open proposal (ADR-0067): `revision` is its own; `by` the person it was opened for; `via` set when a grant opened it. */
+export const ProposalSummary = z.strictObject({
+  project: ProjectId,
+  proposal: ProposalName,
+  revision: Revision,
+  basedOn: VersionNumber,
+  branch: BranchName,
+  hash: DocHash,
+  by: z.string().min(1),
+  via: Via.exactOptional(),
+  openedAt: Instant,
+  savedAt: Instant,
+});
+export type ProposalSummary = z.infer<typeof ProposalSummary>;
+/** `protected`: the project's protected parts (ADR-0066), so an agent working in a proposal sees them as it does in the draft. */
+export const Proposal = z.strictObject({ ...ProposalSummary.shape, doc: WorkflowDocument, protected: ProtectedParts.exactOptional() });
 
 export const VersionSummary = z.strictObject({
   project: ProjectId,
@@ -507,7 +554,7 @@ export const RegistryEvent = z.discriminatedUnion('type', [
   ev('DraftSaved', { hash: DocHash }),
   /** `republishOf`: the version it publishes again, unchanged (`version.republish`). */
   /** `parent`, `branch` (ADR-0065): where it came from and the branch it is on. */
-  ev('VersionPublished', { version: VersionNumber, hash: DocHash, runnable: z.boolean(), republishOf: VersionNumber.optional(), parent: VersionNumber.exactOptional(), branch: BranchName.exactOptional() }),
+  ev('VersionPublished', { version: VersionNumber, hash: DocHash, runnable: z.boolean(), republishOf: VersionNumber.optional(), parent: VersionNumber.exactOptional(), branch: BranchName.exactOptional(), proposal: ProposalName.exactOptional() }),
   ev('DraftReset', { version: VersionNumber, hash: DocHash, branch: BranchName.exactOptional() }),
   ev('ProjectRenamed', { name: Name }),
   /** ADR-0066: the list of parts the project protects from agents, as set. */
@@ -518,6 +565,10 @@ export const RegistryEvent = z.discriminatedUnion('type', [
    * the design: `revision` is the project's, unmoved, so a tab holding it reads nothing again but
    * that pin's results.
    */
+  /** ADR-0067: a proposal's own changes. `revision` is the project's, unmoved; `proposalRevision` the proposal's after the change. */
+  ev('ProposalOpened', { proposal: ProposalName, proposalRevision: Revision, version: VersionNumber, branch: BranchName, via: Via.exactOptional() }),
+  ev('ProposalSaved', { proposal: ProposalName, proposalRevision: Revision, hash: DocHash }),
+  ev('ProposalClosed', { proposal: ProposalName, proposalRevision: Revision }),
   ev('ResultRecorded', { version: VersionNumber, harness: DocHash, result: z.number().int().min(1) }),
   ev('ResultWithdrawn', { version: VersionNumber, harness: DocHash, result: z.number().int().min(1) }),
   // open (ADR-0055): every reader reads it with `readEvent`, which skips a type it does not know, so a minor may add one
@@ -551,6 +602,12 @@ export const RegistryAnswers = {
   'result.withdraw': RecordedResult,
   'result.list': pageOf(RecordedResult, z.number().int().min(1)),
   'result.summary': ResultSummary,
+  'proposal.open': ProposalSummary,
+  'proposal.save': ProposalSummary,
+  'proposal.publish': VersionSummary,
+  'proposal.close': z.strictObject({ project: ProjectId, proposal: ProposalName }),
+  'proposal.list': z.strictObject({ items: z.array(ProposalSummary).max(REGISTRY_LIMITS.proposals) }),
+  'proposal.get': Proposal,
   /** `head`: the newest seq the Registry holds (0 when it holds none), where a reader of what comes next starts; an older Registry leaves it out. */
   /** Strict: a page holding a type this reader does not know fails here. Read pages with `readRegistryEvents`, which skips it (ADR-0055). */
   'events.read': z.strictObject({ items: z.array(RegistryEvent).max(REGISTRY_LIMITS.page), last: z.number().int().min(0), head: z.number().int().min(0).optional() }),

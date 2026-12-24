@@ -401,7 +401,8 @@ function view(s: RunState) {
 
 /** I19: a turn's spend, toward every loop with a budget whose reset steps hold its step, at its level and each level above. */
 function spendOn(s: RunState, budgets: Map<string, number>, inst: string, n: number): void {
-  for (let at: string | undefined = inst; at !== undefined; ) {
+  let at = inst;
+  for (;;) {
     const p = parseInst(at);
     const wf = s.scopes.get(p.scope)?.workflow;
     for (const step of Object.values((wf ? s.plan.workflows[wf]?.steps : undefined) ?? {})) {

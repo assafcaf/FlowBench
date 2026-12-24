@@ -23,6 +23,8 @@ export function InstallHarness({ n, onClose }: { n: number; onClose: () => void 
   const [folder, setFolder] = useState('');
   const [author, setAuthor] = useState<Author>(savedAuthor);
   const [ask, setAsk] = useState(false);
+  // ADR-0068: off by default; an install-time choice that never changes the version
+  const [way, setWay] = useState(false);
   const [done, setDone] = useState<InstallAnswer | undefined>();
   const { busy, err, setErr, run } = useServerAction();
 
@@ -48,7 +50,7 @@ export function InstallHarness({ n, onClose }: { n: number; onClose: () => void 
     setDone(undefined);
     const given = ask ? { name: author.name.trim(), email: author.email.trim() } : undefined;
     const ok = await run(
-      async () => setDone(await installHarness({ project, version: n, folder, ...(given ? { author: given } : {}) })),
+      async () => setDone(await installHarness({ project, version: n, folder, ...(given ? { author: given } : {}), ...(way ? { wayOfWorking: 'skill' as const } : {}) })),
       'Could not install the harness.',
       (e) => e instanceof Error && NO_AUTHOR.test(e.message) && setAsk(true),
     );
@@ -83,6 +85,7 @@ export function InstallHarness({ n, onClose }: { n: number; onClose: () => void 
           </Button>
         </div>
       ) : null}
+      {folders !== undefined && folders.length > 0 ? <WayOfWorking on={way} disabled={busy} onChange={(v) => (setWay(v), setDone(undefined))} /> : null}
       {ask ? (
         <div className="x-row" data-author="ask">
           <span className="x-quiet x-why">The repository's git settings name no author. Who is it?</span>
@@ -103,6 +106,19 @@ export function InstallHarness({ n, onClose }: { n: number; onClose: () => void 
         </p>
       ) : null}
     </section>
+  );
+}
+
+/** ADR-0068: the suggested way of working, a skill written from the workflow, installed only when asked for. */
+export function WayOfWorking({ on, disabled, onChange }: { on: boolean; disabled: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <label className="x-row x-check" data-way-of-working>
+      <input type="checkbox" checked={on} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
+      <span>
+        Add a suggested way of working
+        <span className="x-quiet"> A skill that walks a person or an agent through the workflow step by step. It changes nothing in the version.</span>
+      </span>
+    </label>
   );
 }
 

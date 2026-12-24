@@ -1,0 +1,1 @@
+`install.reads` and `install.plan` may say `wayOfWorking: "skill"` (ADR-0068, FLOW-171): the installable harness then carries the suggested way of working, a skill `<namespace>way-of-working`. Absent: the installable harness is unchanged. Never part of the document, so pins and stored builds do not move.

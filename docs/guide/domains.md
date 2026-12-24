@@ -45,6 +45,7 @@ Runs a published version on a repository. Each run is an append-only event log. 
 - [ADR-0060](../decisions/0060-a-person-steers-a-running-run-without-changing-what-it-runs.md): A person steers a running run's pace without changing what it runs
 - [ADR-0062](../decisions/0062-the-engines-clone-survives-a-hard-reboot.md): The engine's clone is written durably and checked once at a run's first effect; damage halts with Retry, never repaired (Proposed)
 - [ADR-0063](../decisions/0063-a-loops-re-entered-step-keeps-its-session-only-when-its-author-says-so.md): A loop's re-entered step keeps its session only when its author says so; a session that cannot be continued halts with Retry (Accepted)
+- [ADR-0068](../decisions/0068-an-installed-harness-may-carry-a-suggested-way-of-working.md): An installed harness may carry a suggested way of working; a goal-and-limits agent step reads as a loose step
 
 **Traps:**
 
@@ -86,6 +87,7 @@ Turns a workflow document into a run plan and a harness for each agent's harness
 - Classify compiled files by author: what the workflow declares is intent (in the pin); what enforces it is plumbing (laid at dress).
 - A rule the agent can't follow (for example it needs Bash it doesn't have) is a compile error, never a mid-run surprise.
 - A step with `session: keep` needs a harness that can continue a session (T11, `SESSION_RESUME`, proven by the pinned agents' recorded `initialize`; a new agent pin records it again) and an agent that never works in a worktree (F35). Only `keep` reaches the plan: a new default must add nothing to compiled output, or every stored build is re-pinned (ADR-0058).
+- An install-time choice (the suggested way of working, `CompileOptions.wayOfWorking`) is a compile option honoured only in the installable form, never a document field, so pins never move. A name it emits goes into `emittedNames` (validate/references.ts) so collisions are found.
 
 ## Registry, Library and authoring (FLOW-33)
 

@@ -75,6 +75,7 @@ Each file here records one decision: its context, what was decided, what follows
 | [0065-a-version-names-the-version-it-came-from-and-its-branch.md](0065-a-version-names-the-version-it-came-from-and-its-branch.md) | A version names the version it came from and the branch it is on; branching is starting the draft from a version | Accepted |
 | [0066-a-person-protects-parts-of-a-project-from-agents.md](0066-a-person-protects-parts-of-a-project-from-agents.md) | A person protects parts of a project; an agent's save may not change them, checked by the Registry inside the write | Accepted |
 | [0067-a-project-holds-proposals-beside-its-draft.md](0067-a-project-holds-proposals-beside-its-draft.md) | A project holds proposals beside its draft, each with its own revision, published on its own | Accepted |
+| [0068-an-installed-harness-may-carry-a-suggested-way-of-working.md](0068-an-installed-harness-may-carry-a-suggested-way-of-working.md) | An installed harness may carry a suggested way of working; a goal-and-limits agent step reads as a loose step | Accepted |
 
 ## Decisions to write next
 

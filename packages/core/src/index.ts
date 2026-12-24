@@ -9,7 +9,7 @@ export { targetOf, policyOf, ownerOf, PAYLOAD_DIRS, PAYLOAD_FILES } from './dres
 export { runPlan, runPlanOf, RUN_PLAN_FORMAT, type RunPlan, type PlanWf, type PlanStep, type PlanAgent, type PlanScript, type PlanGate, type PlanWorkflow, type PlanEnd, type PlanRoute, type PlanLoop, type PlanItems, type PlanBrief, type PlanTrigger, type RunPolicy } from './compile/index.js';
 export { COMPILER_VERSION, DRESSED_WORKFLOW } from './compile/index.js';
 export { treeHash } from './compile/files.js';
-export { compile, resolveTargets, targetConfigs, agentHarnesses, harnessOfAgent, runHarnesses, parseTargetList, isTargetId, piTools, piToolList, type ResolvedTarget } from './compile/index.js';
+export { compile, resolveTargets, targetConfigs, agentHarnesses, harnessOfAgent, runHarnesses, parseTargetList, isTargetId, piTools, piToolList, looseStep, turnLimitOf, WAY_OF_WORKING, type ResolvedTarget } from './compile/index.js';
 export { modelFor } from './compile/targets/exec.js';
 export { hookAgent } from './compile/perms.js';
 export * from './search/index.js';

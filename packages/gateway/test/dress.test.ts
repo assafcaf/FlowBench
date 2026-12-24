@@ -316,6 +316,23 @@ describe('Install harness (GW20)', () => {
     }
   });
 
+  it('with the suggested way of working asked for, carries its skill, a forward commit on the same branch (ADR-0068)', async () => {
+    const repo = clone();
+    const w = await world({ hold: true, repo, compiler, registry: registryOf({ p1: mini }) });
+    try {
+      const s = await w.signIn('assaf');
+      const branch = installBranch('p1', mini.root, 1);
+      const plain = await w.call('/v1/installs', { method: 'POST', session: s, body: { project: 'p1', version: 1, repo: 'demo', at: 'main', author: ME } });
+      expect((plain.body as { files: Array<{ path: string }> }).files.map((f) => f.path)).not.toContain('.claude/skills/way-of-working/SKILL.md');
+      const way = await w.call('/v1/installs', { method: 'POST', session: s, body: { project: 'p1', version: 1, repo: 'demo', at: 'main', author: ME, wayOfWorking: 'skill' } });
+      expect(way.body).toMatchObject({ ok: true, branch, made: true });
+      expect((way.body as { files: Array<{ path: string }> }).files.map((f) => f.path)).toContain('.claude/skills/way-of-working/SKILL.md');
+      expect((await w.call('/v1/installs', { method: 'POST', session: s, body: { project: 'p1', version: 1, repo: 'demo', at: 'main', wayOfWorking: 'always' } })).status).toBe(400);
+    } finally {
+      await w.close();
+    }
+  });
+
   it('a file of the person’s in the harness’s place stops it, naming it, and nothing is written', async () => {
     const repo = clone();
     const w = await world({ hold: true, repo, compiler, registry: registryOf({ p1: mini }) });

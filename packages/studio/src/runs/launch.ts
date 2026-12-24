@@ -186,7 +186,7 @@ export type EnginePreflight = (o: {
  * harness as one commit of the person's on its own branch, from `at` of the folder's repository,
  * made in the engine's clone and mirrored. Their working tree and other branches stay as they are.
  */
-export type EngineInstall = (o: { dir: string; project: string; version: number; at: string; author?: { name: string; email: string } }) => Promise<InstallAnswer>;
+export type EngineInstall = (o: { dir: string; project: string; version: number; at: string; author?: { name: string; email: string }; wayOfWorking?: 'skill' }) => Promise<InstallAnswer>;
 
 /**
  * What continuing a run reads through the Gateway (@flowbench/stack `engineRuns`): the run's whole
@@ -779,10 +779,11 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
    * starting from the commit the folder is on. Nothing in the folder changes.
    */
   async function install(b: Record<string, unknown>): Promise<InstallAnswer> {
-    const { project, version, folder, author } = b;
+    const { project, version, folder, author, wayOfWorking } = b;
     if (typeof project !== 'string' || !PROJECT.test(project)) throw new RunError(400, 'Send the project id.');
     if (typeof version !== 'number' || !Number.isInteger(version) || version < 1) throw new RunError(400, 'Send the saved version number.');
     if (typeof folder !== 'string') throw new RunError(400, 'Send the folder.');
+    if (wayOfWorking !== undefined && wayOfWorking !== 'skill') throw new RunError(400, 'The way of working is "skill" or left out.');
     const who = author === undefined ? undefined : Author.safeParse(author);
     if (who !== undefined && !who.success) throw new RunError(400, 'Give a name and an email address for the commit.');
     if (!o.install) throw new RunError(503, NO_ENGINE);
@@ -791,7 +792,7 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
     const g = gitInfo(dir);
     if (!g.repo) throw new RunError(409, `${basename(dir)} is not a git repository. Make it one yourself (git init there), then install again.`);
     if (g.head === undefined) throw new RunError(409, `${basename(dir)} has no commit yet, and the harness is installed on top of one. Commit something there.`);
-    return o.install({ dir, project, version, at: g.head, ...(who?.success === true ? { author: who.data } : {}) });
+    return o.install({ dir, project, version, at: g.head, ...(who?.success === true ? { author: who.data } : {}), ...(wayOfWorking === 'skill' ? { wayOfWorking } : {}) });
   }
 
   return { plan, launch, install };

@@ -193,10 +193,10 @@ export class Compiler {
    * bindings, settings, repository) is an input. It is the harness an engine run dresses: every tool
    * server through ACP, none in `.mcp.json` (ADR-0047).
    */
-  private build(doc: WorkflowDocument, targets: readonly string[] | undefined, form: Form = 'run'): Built {
+  private build(doc: WorkflowDocument, targets: readonly string[] | undefined, form: Form = 'run', way?: 'skill'): Built {
     // the installable harness (compiler-spec §2): its tool servers in .mcp.json, so its own hash
     const servers = form === 'installable' ? 'harness' : 'engine';
-    const r = this.core.compile(doc, { kit: this.o.kit, compilerVersion: COMPILER_VERSION, servers, ...(targets === undefined ? {} : { targets: [...targets] }) });
+    const r = this.core.compile(doc, { kit: this.o.kit, compilerVersion: COMPILER_VERSION, servers, ...(targets === undefined ? {} : { targets: [...targets] }), ...(form === 'installable' && way !== undefined ? { wayOfWorking: way } : {}) });
     const problems = problemsOf(r.diagnostics);
     if (!r.ok || r.tree === undefined) {
       const [first, ...rest] = problems;
@@ -227,7 +227,7 @@ export class Compiler {
    * build is the harness once it hashes to the pin, and nothing is compiled. Without it, the document
    * is compiled and its intent must hash to the pin.
    */
-  private pinned(b: { doc: WorkflowDocument; targets?: string[] | undefined; harness: string; build?: HarnessBuild | undefined }, form: Form = 'run'): Result<{ tree: FileTree } | { not: NotCompiled }> {
+  private pinned(b: { doc: WorkflowDocument; targets?: string[] | undefined; harness: string; build?: HarnessBuild | undefined; wayOfWorking?: 'skill' | undefined }, form: Form = 'run'): Result<{ tree: FileTree } | { not: NotCompiled }> {
     let tree: FileTree;
     if (b.build !== undefined) {
       const kept = treeOf(b.build);
@@ -249,12 +249,13 @@ export class Compiler {
     }
     if (form === 'run') return ok({ tree });
     // the pin proves the version; what is installed is the other form, with its own hash, never compared with the pin
-    const installable = this.build(b.doc, b.targets, 'installable');
+    // ADR-0068: the suggested way of working is chosen at install, so it never moves the pin
+    const installable = this.build(b.doc, b.targets, 'installable', b.wayOfWorking);
     if (!installable.ok) return ok({ not: installable.not });
     return ok({ tree: installable.tree });
   }
 
-  private reads(b: Body<'dress.reads'>, form: Form = 'run'): Result<unknown> {
+  private reads(b: Body<'dress.reads'> | Body<'install.reads'>, form: Form = 'run'): Result<unknown> {
     const tree = this.pinned(b, form);
     if (!tree.ok) return tree;
     if ('not' in tree.value) return ok(tree.value.not);

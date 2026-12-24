@@ -124,7 +124,7 @@ function exec(c: Command, io: IO): number | Promise<number> {
 
     case 'validate': {
       const r = readWorkflow(c.file);
-      const diags = r.ok ? validate(r.json, { targets: c.targets }) : r.diagnostics;
+      const diags = r.ok ? validate(r.json, { targets: c.targets, ...(c.way ? { wayOfWorking: true } : {}) }) : r.diagnostics;
       if (c.json) json(io, diags);
       else for (const l of validateLines(c.file, diags)) io.out(l);
       return hasErrors(diags) ? 1 : 0;
@@ -133,7 +133,7 @@ function exec(c: Command, io: IO): number | Promise<number> {
     case 'compile': {
       const r = readWorkflow(c.file);
       if (!r.ok) return failed(io, c.json, c.file, r.diagnostics);
-      const res = compile(r.json, { kit: KIT, compilerVersion: COMPILER_VERSION, ...(c.targets ? { targets: c.targets } : {}) });
+      const res = compile(r.json, { kit: KIT, compilerVersion: COMPILER_VERSION, ...(c.targets ? { targets: c.targets } : {}), ...(c.way ? { wayOfWorking: 'skill' as const } : {}) });
       if (!res.ok || !res.tree) return failed(io, c.json, c.file, res.diagnostics);
       const tree = res.tree;
       const warnings = res.diagnostics;
@@ -160,7 +160,7 @@ function exec(c: Command, io: IO): number | Promise<number> {
       if (!isDir(target)) throw new InputError(`${c.target} is not a folder. Give the path to the repo to ${c.cmd}.`);
       let harness: FileTree | undefined;
       if (c.cmd === 'dress') {
-        const r = loadTree(c.harness, c.targets);
+        const r = loadTree(c.harness, c.targets, c.way);
         if (!r.ok) return failed(io, c.json, c.harness, r.diagnostics);
         harness = r.tree;
       }
@@ -210,9 +210,9 @@ function exec(c: Command, io: IO): number | Promise<number> {
       return runIn(resolve(c.target), c.command, c.input, io);
 
     case 'diff': {
-      const a = loadTree(c.a, c.targets);
+      const a = loadTree(c.a, c.targets, c.way);
       if (!a.ok) return failed(io, c.json, c.a, a.diagnostics);
-      const b = loadTree(c.b, c.targets);
+      const b = loadTree(c.b, c.targets, c.way);
       if (!b.ok) return failed(io, c.json, c.b, b.diagnostics);
       const d = diffTrees(a.tree, b.tree);
       if (c.json) json(io, d);

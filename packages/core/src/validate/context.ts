@@ -56,9 +56,13 @@ export class Ctx {
   /** QA P15-5: whether each harness runs its hooks in an engine run on the machine checked against, when there is one (its readiness). */
   readonly machineHooks: ReadonlyMap<string, HookEnforcement>;
 
-  constructor(input: WorkflowFile, opts: { targets?: readonly string[]; machine?: { readiness: { harnesses: ReadonlyArray<{ harness: string; toolServers?: ToolServers | undefined; hooks?: HookEnforcement | undefined }> } } } = {}) {
+  /** ADR-0068: the harness carries the suggested way of working (an installable harness asked for it). */
+  readonly wayOfWorking: boolean;
+
+  constructor(input: WorkflowFile, opts: { targets?: readonly string[]; wayOfWorking?: boolean | undefined; machine?: { readiness: { harnesses: ReadonlyArray<{ harness: string; toolServers?: ToolServers | undefined; hooks?: HookEnforcement | undefined }> } } } = {}) {
     const file = withStepNames(input);
     this.file = file;
+    this.wayOfWorking = opts.wayOfWorking === true;
     this.machineToolServers = new Map((opts.machine?.readiness.harnesses ?? []).flatMap((h) => (h.toolServers === undefined ? [] : [[h.harness, h.toolServers] as const])));
     this.machineHooks = new Map((opts.machine?.readiness.harnesses ?? []).flatMap((h) => (h.hooks === undefined ? [] : [[h.harness, h.hooks] as const])));
     this.targetIds = targetConfigs(file, opts.targets).map((t) => t.id);

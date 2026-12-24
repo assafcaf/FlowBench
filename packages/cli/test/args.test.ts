@@ -27,6 +27,16 @@ describe('parseCommand', () => {
     expect(usage(['undress', 'r', '--target', 'pi'])).toThrow(/does not take --target/);
   });
 
+  it('--way-of-working goes with validate, compile, dress and diff only', () => {
+    expect(parseCommand(['compile', 'w.json', '--out', 'h', '--way-of-working'])).toMatchObject({ cmd: 'compile', way: true });
+    expect(parseCommand(['compile', 'w.json', '--out', 'h'])).not.toHaveProperty('way');
+    expect(parseCommand(['dress', 'w.json', 'r', '--way-of-working'])).toMatchObject({ cmd: 'dress', way: true });
+    expect(parseCommand(['diff', 'a', 'b', '--way-of-working'])).toMatchObject({ cmd: 'diff', way: true });
+    expect(parseCommand(['diff', 'a', '--repo', 'r', '--way-of-working'])).toMatchObject({ cmd: 'dress', way: true });
+    expect(parseCommand(['validate', 'w.json', '--way-of-working'])).toMatchObject({ cmd: 'validate', way: true });
+    expect(usage(['undress', 'r', '--way-of-working'])).toThrow(/does not take --way-of-working/);
+  });
+
   it('compile needs --out', () => {
     expect(parseCommand(['compile', 'w.json', '--out', 'h', '--force'])).toEqual({ cmd: 'compile', file: 'w.json', out: 'h', force: true, json: false });
     expect(parseCommand(['compile', 'w.json', '-o', 'h']).cmd).toBe('compile');

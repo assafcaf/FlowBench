@@ -4,7 +4,8 @@
  * "More" (Figma's properties panel, n8n's Parameters vs Settings). View only renders values as text.
  */
 import { nameOf as stepNameOf } from '../store/names';
-import { buildGraph, downstreamOf, namesIn, needsOf, workflowPorts } from '@flowbench/core';
+import { buildGraph, downstreamOf, looseStep, namesIn, needsOf, workflowPorts } from '@flowbench/core';
+import { looseWords } from '../ui/loose';
 import type { AgentStep, Slug, Step, WorkflowFile } from '@flowbench/schema';
 import { useMemo, type ReactNode } from 'react';
 import { editor } from '../store/editor';
@@ -437,7 +438,19 @@ function AgentMain({ doc, wf, step }: { doc: WorkflowFile; wf: Slug; step: Agent
       {step.skills?.length ? <SkillRules wf={wf} step={step} which="skills" /> : null}
       {step.rules?.length ? <SkillRules wf={wf} step={step} which="rules" /> : null}
       {step.doneWhen?.length ? <DoneWhen wf={wf} step={step} /> : null}
+      <Loose doc={doc} step={step} />
     </>
+  );
+}
+
+/** ADR-0068: a done-when and a turn limit make a loose step; one line says what that means. */
+export function Loose({ doc, step }: { doc: WorkflowFile; step: AgentStep }) {
+  const loose = looseStep(new Map(doc.library.agents.map((a) => [a.name, a])), step);
+  if (!loose) return null;
+  return (
+    <p className="x-loose" data-loose={loose.turns}>
+      <Icon name="loop" size={14} /> {looseWords(loose)}
+    </p>
   );
 }
 

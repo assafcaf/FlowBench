@@ -62,7 +62,9 @@ text; a definition this app cannot compile does too, with a notice in the transc
 The compiler emits the workflow and nothing about how it is run: agent files (role, rules, tools),
 library skills, permissions, MCP servers, scripts, rules, artifacts, the manifest and
 `.flowbench/workflow.json`. No orchestrator skill, no job files, no launchers, no "How you are run"
-section, no block in CLAUDE.md or AGENTS.md. Every word an agent reads is the workflow's (its agent
+section, no block in CLAUDE.md or AGENTS.md. (A harness installed for use outside FlowBench may
+carry a suggested way of working, a skill only a person loads (ADR-0068); the form a run dresses never
+does.) Every word an agent reads is the workflow's (its agent
 file and the step's brief, `packages/core/src/compile/brief.ts`) or the person's. Whether a step is
 done, asks or is stuck comes from the session (its stop reason), the files it wrote and the checks
 the engine runs, so this holds for any ACP harness. A run's agent processes also get only the tools

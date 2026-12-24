@@ -196,6 +196,8 @@ export interface InstallSpec {
   version: number;
   at: string;
   author?: { name: string; email: string };
+  /** ADR-0068: also install the suggested way of working. */
+  wayOfWorking?: 'skill';
 }
 
 /** Part 2b: the Gateway's install of a version's installable harness on its own branch of the folder's repository. */
@@ -203,7 +205,7 @@ export function engineInstall(o: Pick<StartOptions, 'gateway' | 'keeper' | 'repo
   const ask = sessioned(o);
   return async (s) => {
     const repo = await repoOf(o, s.dir);
-    return ask((client) => client.install({ project: s.project, version: s.version, repo, at: s.at, ...(s.author !== undefined ? { author: s.author } : {}) }));
+    return ask((client) => client.install({ project: s.project, version: s.version, repo, at: s.at, ...(s.author !== undefined ? { author: s.author } : {}), ...(s.wayOfWorking !== undefined ? { wayOfWorking: s.wayOfWorking } : {}) }));
   };
 }
 

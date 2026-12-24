@@ -81,7 +81,7 @@ export const searchRuns = async (project: string | undefined, q: string, _f: Fet
  * flowbench/install- branch of the folder's repository, made by the engine and shown there. Nothing
  * in the folder changes.
  */
-export const installHarness = async (b: { project: string; version: number; folder: string; author?: { name: string; email: string } }, f: Fetch = fetch): Promise<InstallAnswer> =>
+export const installHarness = async (b: { project: string; version: number; folder: string; author?: { name: string; email: string }; wayOfWorking?: 'skill' }, f: Fetch = fetch): Promise<InstallAnswer> =>
   (await launchCall<{ install: InstallAnswer }>('/install', post(b), f)).install;
 
 export const listFolders = async (project?: string, f: Fetch = fetch): Promise<RunFolder[]> => (await readFolders(project, f)).folders;

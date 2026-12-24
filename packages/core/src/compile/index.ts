@@ -16,12 +16,15 @@ import { Model, O } from './model.js';
 import { runPlanOf, type RunPlan } from './plan.js';
 import { resolveTargets } from './targets/config.js';
 import { ADAPTERS } from './targets/index.js';
-import { emitExecShared } from './targets/shared.js';
+import { AGENTS_SKILLS, emitExecShared } from './targets/shared.js';
+import { emitWayOfWorking, WAY_OF_WORKING } from './way.js';
+import { explicitOnly } from './targets/codex.js';
 import { must } from '../fault.js';
 
 export { Model } from './model.js';
 export { writeJson, tag, Tagged, treeHash } from './files.js';
 export { piTools, piToolList } from './targets/pi.js';
+export { looseStep, turnLimitOf, WAY_OF_WORKING } from './way.js';
 export { resolveTargets, targetConfigs, agentHarnesses, harnessOfAgent, runHarnesses, parseTargetList, isTargetId, type ResolvedTarget } from './targets/config.js';
 
 export function compile(input: unknown, opts: CompileOptions): CompileResult {
@@ -29,7 +32,10 @@ export function compile(input: unknown, opts: CompileOptions): CompileResult {
   if (!parsed.ok) return { ok: false, diagnostics: parsed.diagnostics };
   // ADR-0063: `session: fresh` is the default said aloud: it compiles to the same bytes, and pin, as saying nothing
   const file = withoutDefaultSessions(parsed.value);
-  const diagnostics = validateWorkflow(file, opts.targets === undefined ? {} : { targets: opts.targets });
+  const servers = opts.servers ?? 'harness';
+  // ADR-0068: only the installable harness carries the suggested way of working
+  const way = opts.wayOfWorking === 'skill' && servers === 'harness';
+  const diagnostics = validateWorkflow(file, { ...(opts.targets === undefined ? {} : { targets: opts.targets }), ...(way ? { wayOfWorking: true } : {}) });
   if (hasErrors(diagnostics)) return { ok: false, diagnostics };
 
   const targets = resolveTargets(file, opts.targets);
@@ -50,13 +56,19 @@ export function compile(input: unknown, opts: CompileOptions): CompileResult {
   if (targets.some((t) => t.orchestration === 'exec')) files.push(...emitExecShared(m));
   // each target's own layer
   for (const t of targets) {
-    files.push(...ADAPTERS[t.id].emit(m, { perms, target: t, servers: opts.servers ?? 'harness' }));
+    files.push(...ADAPTERS[t.id].emit(m, { perms, target: t, servers }));
   }
   const config = emitConfig(m);
   if (config) files.push(config);
   const { manifest, tagged } = buildManifest(m, { sourceHash: src, compilerVersion: opts.compilerVersion, kitVersion }, perms);
+  if (way) {
+    const roots = [...(targets.some((t) => t.id === 'claude') ? ['payload/claude/skills'] : []), ...(targets.some((t) => t.orchestration === 'exec') ? [AGENTS_SKILLS] : [])];
+    files.push(...emitWayOfWorking(m, manifest, roots));
+    // Codex reads no disable-model-invocation: only a person loads it there too
+    if (targets.some((t) => t.id === 'codex')) files.push(explicitOnly(m.ns + WAY_OF_WORKING, O.compiler(WAY_OF_WORKING)));
+  }
   const ids = targets.map((t) => t.id);
-  files.push(...emitManifest(tagged), emitReadme(m, perms, targets.map((t) => ({ id: t.id, readme: ADAPTERS[t.id].readme })), opts.servers ?? 'harness'), ...emitVersions(m), emitHarnessJson(file), emitDressedWorkflow(file));
+  files.push(...emitManifest(tagged), emitReadme(m, perms, targets.map((t) => ({ id: t.id, readme: ADAPTERS[t.id].readme })), servers, way), ...emitVersions(m), emitHarnessJson(file), emitDressedWorkflow(file));
 
   // kit files, copied as they are
   for (const path of Object.keys(opts.kit.files).sort()) {

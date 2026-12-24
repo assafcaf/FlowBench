@@ -40,7 +40,8 @@ export function codexRules(m: Model, p: Perms): FileEntry {
 }
 
 /** `agents/openai.yaml` beside a skill: Codex starts it only when it is named (`$name`). */
-const explicitOnly = (skill: string, o = O.compiler('codex-skill')) =>
+/** Codex reads no `disable-model-invocation`: a skill only a person loads says so in `agents/openai.yaml`. */
+export const explicitOnly = (skill: string, o = O.compiler('codex-skill')): FileEntry =>
   entryOf(`${AGENTS_SKILLS}/${skill}/agents/openai.yaml`, new LineWriter().add('policy:', o).add('  allow_implicit_invocation: false', o));
 
 export const codex: TargetAdapter = {

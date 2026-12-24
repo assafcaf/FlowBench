@@ -229,6 +229,7 @@ export function emittedNames(ctx: Ctx): Emitted[] {
       out.push({ path: `.claude/skills/${ns}${cmd}/`, label: `the command of Trigger "${s.name}"`, name: ns + cmd, type: 'skill', at: stepAt(wf, wi, s, '/command') });
     }
   }
+  if (ctx.wayOfWorking) out.push({ path: `.claude/skills/${ns}way-of-working/`, label: 'the suggested way of working', name: `${ns}way-of-working`, type: 'skill', at: { pointer: '/root' } });
   for (const { wf, wi } of ctx.workflows()) {
     out.push({ path: `.claude/skills/${ns}${wf.id}-run/`, label: `the orchestrator of "${wf.name}"`, name: `${ns}${wf.id}-run`, type: 'skill', at: { workflow: wf.id, pointer: `/workflows/${wi}/id` } });
   }

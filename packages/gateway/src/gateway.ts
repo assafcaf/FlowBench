@@ -461,7 +461,7 @@ export class Gateway {
     const at = there.ok ? there.value.commit : req.at;
     const planned = await planRunDress(
       { engine: this.d.engine, compiler, requestId: this.d.requestId, now: this.d.now },
-      { repo: req.repo, at, doc: doc.value, harness: plan.value.harness, build: build.value, install: { project: req.project, workflow, version: req.version } },
+      { repo: req.repo, at, doc: doc.value, harness: plan.value.harness, build: build.value, install: { project: req.project, workflow, version: req.version }, ...(req.wayOfWorking === undefined ? {} : { wayOfWorking: req.wayOfWorking }) },
     );
     if (!planned.ok) return planned;
     const p = planned.value;

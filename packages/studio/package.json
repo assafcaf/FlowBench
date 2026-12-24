@@ -16,7 +16,7 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@agentclientprotocol/claude-agent-acp": "0.113.0",
+    "@agentclientprotocol/claude-agent-acp": "0.119.0",
     "@agentclientprotocol/sdk": "2.12.1",
     "@flowbench/contracts": "*",
     "@flowbench/core": "*",

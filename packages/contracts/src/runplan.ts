@@ -120,6 +120,11 @@ const Agent = z.strictObject({
    * the brief's `again` and the loop's feedback. Absent: each try starts a new session (`fresh`).
    */
   session: z.literal('keep').optional(),
+  /**
+   * ADR-0069: what one try of the step may spend (input + cache writes + output, per ended turn).
+   * Past it, the step halts (`budget`) at the end of the turn. Absent: no limit.
+   */
+  maxTokens: z.number().int().positive().optional(),
 });
 
 const Script = z.strictObject({

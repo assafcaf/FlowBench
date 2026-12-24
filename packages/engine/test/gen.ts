@@ -44,6 +44,8 @@ export function generate(seed: number): RunPlan {
           ...(items ? { items } : {}),
           brief: { text: items ? `Do ${sid} for {run}, item {item}: {line}.` : `Do ${sid} for {run}.`, outputs: [`.work/runs/{run}/${id}-${inCopy ? '{copy}-' : ''}${sid}${items ? '-{item}' : ''}.md`], checks: r() < 0.3 ? [{ name: 'lint', script: 'lint', args: [] }] : [], params: [], ...(canAsk ? { question: `.work/runs/{run}/questions/${id}-${inCopy ? '{copy}-' : ''}${sid}${items ? '-{item}' : ''}.md` } : {}) },
           talksTo: [],
+          // ADR-0069: some steps have a token limit a second turn of a try passes (each sim turn spends 15); no draw, so the plans stay as they were
+          ...(i % 4 === 1 ? { maxTokens: 20 } : {}),
         };
       } else if (x < 0.6) {
         steps[sid] = { id: sid, key, name: `Check ${sid}`, kind: 'check', script: 'verify', args: [], tries: [], pass: r() < 0.8 ? { go: { skip: [] } } : any(), fail: r() < 0.7 ? lp : any() };

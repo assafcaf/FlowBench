@@ -662,7 +662,7 @@ export const EngineEventBody = z.discriminatedUnion('type', [
   }),
   z.strictObject({ type: z.literal('Jumped'), from: inst, to: inst, skipped: z.array(inst) }),
   /** A step stops and the person decides (ADR-0051). Its id is `halt<seq>`; `kind` (1.1; a 1.0 log's is read from `redo` and `loop`). */
-  z.strictObject({ type: z.literal('Halted'), inst, why: nonEmpty, kind: HaltKind.optional(), loop: nonEmpty.optional(), redo: inst.optional(), tracked: RunFilesTracked.optional(), offBranch: OffBranch.optional() }),
+  z.strictObject({ type: z.literal('Halted'), inst, why: nonEmpty, kind: HaltKind.optional(), budget: z.strictObject({ spent: z.number().int().nonnegative(), limit: z.number().int().positive() }).optional(), loop: nonEmpty.optional(), redo: inst.optional(), tracked: RunFilesTracked.optional(), offBranch: OffBranch.optional() }),
   /** 1.0 only: the Retry a 1.0 log holds. It is read as `HaltResumed`; the engine no longer writes it. */
   z.strictObject({ type: z.literal('RetryPressed'), inst, note: str.optional(), key: nonEmpty.optional() }),
   /** 1.1: the person's way on from halt `halt` of `inst` (the `resumeHalt` command); the note goes to the next turn of the step that works next. */

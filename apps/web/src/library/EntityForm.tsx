@@ -5,6 +5,7 @@
  * properties). Editing keeps every row in the same place and swaps each value for its control.
  * Fields that reference another entity are picked, never typed.
  */
+import { setLimit } from '../store/limits';
 import { TARGET_IDS, type AgentDef, type ArtifactType, type Effort, type PluginDef, type RuleDef, type ScriptDef, type SkillDef, type Slug, type TargetId, type WorkflowFile } from '@flowbench/schema';
 import { harnessOfAgent, isTargetId } from '@flowbench/core';
 import { useState, type ReactNode } from 'react';
@@ -169,7 +170,7 @@ function AgentDefs({ a, edit, more, showMore }: { a: AgentDef; edit: boolean; mo
   // Optional groups that are empty stay folded while editing too, so the page keeps its view
   // layout; one quiet "Show every setting" opens them (round 4, visual F4).
   const opt = (has: boolean) => has || (edit && more);
-  const folded = edit && !more && !(a.disallowedTools?.length && a.permissions?.allow?.length && a.permissions?.ask?.length && a.permissions?.deny?.length && a.hooks?.length && a.workspace && a.memory && a.effort && a.limits?.maxTurns && a.files?.length);
+  const folded = edit && !more && !(a.disallowedTools?.length && a.permissions?.allow?.length && a.permissions?.ask?.length && a.permissions?.deny?.length && a.hooks?.length && a.workspace && a.memory && a.effort && a.limits?.maxTurns && a.limits.maxTokens && a.files?.length);
   return (
     <Defs label={`What ${n} is`}>
       <Def label="Runs on">
@@ -300,7 +301,10 @@ function AgentDefs({ a, edit, more, showMore }: { a: AgentDef; edit: boolean; mo
         {edit ? <Pick<Effort | ''> label="Effort" value={a.effort ?? ''} onChange={(v) => ed((e) => setOpt(e, 'effort', v || undefined))} options={[{ value: '', label: 'Default' }, ...(['low', 'medium', 'high', 'xhigh', 'max'] as const).map((x) => ({ value: x, label: x }))]} /> : a.effort}
       </Def>
       <Def label="Max turns" show={opt(!!a.limits?.maxTurns)}>
-        {edit ? <Stepper ariaLabel="Max turns" min={1} max={500} value={a.limits?.maxTurns} hint="Empty: no limit." onChange={(v) => ed((e) => (v ? (e.limits = { maxTurns: v }) : delete e.limits))} /> : a.limits?.maxTurns}
+        {edit ? <Stepper ariaLabel="Max turns" min={1} max={500} value={a.limits?.maxTurns} hint="Empty: no limit." onChange={(v) => ed((e) => setLimit(e, 'maxTurns', v))} /> : a.limits?.maxTurns}
+      </Def>
+      <Def label="Token limit" show={opt(!!a.limits?.maxTokens)}>
+        {edit ? <Stepper ariaLabel="Token limit" min={1_000} max={100_000_000} value={a.limits?.maxTokens} hint="What one try of a step may spend. Past it, the step stops and asks you. Empty: no limit." onChange={(v) => ed((e) => setLimit(e, 'maxTokens', v))} /> : a.limits?.maxTokens?.toLocaleString('en-US')}
       </Def>
       {folded ? (
         <Def label="">

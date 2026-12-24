@@ -226,8 +226,8 @@ export interface AgentDef {
    *  servers go to the repo's `.mcp.json`). */
   plugins?: Slug[];
   hooks?: HookDef[];
-  /** `maxTurns` frontmatter. */
-  limits?: { maxTurns?: number };
+  /** `maxTurns` frontmatter. `maxTokens`: what one try of a step may spend, enforced by the engine (ADR-0069). */
+  limits?: { maxTurns?: number; maxTokens?: number };
   /** shared = default; worktree = `isolation: worktree`; readonly = Edit/Write/NotebookEdit
    *  added to disallowedTools. */
   workspace?: 'shared' | 'worktree' | 'readonly';
@@ -371,8 +371,8 @@ export interface AgentStep extends StepBase {
   /** What this station does (Markdown). The engine sends it as the step's first message (its brief), never into the agent file. */
   task: string;
   doneWhen?: DoneWhen[];
-  /** Max turns for this station; overrides the agent's. */
-  limits?: { maxTurns?: number };
+  /** Max turns for this station; overrides the agent's. `maxTokens` (ADR-0069): what one try may spend, input + cache writes + output, enforced by the engine at the end of each turn; overrides the agent's. */
+  limits?: { maxTurns?: number; maxTokens?: number };
   /** If false (default) the agent's questions go to whoever dispatched it. */
   canAskHuman?: boolean;
   /** Other agent step ids it may SendMessage with no connection between them (mirrored). */

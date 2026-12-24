@@ -306,6 +306,14 @@ export function check(run: Run, log: MemLog, pending: Pending[], stopping: reado
     if (e.type === 'EffectRequested') {
       // a turn told something goes into the session it was in
       if (e.input.kind === 'turn' && !e.input.fresh && !e.input.session) fail(`I10: ${e.inst} continued with no session`);
+      // I18 a step never takes a turn on a try that has spent past its token limit (ADR-0069)
+      if (e.input.kind === 'turn' && e.inst !== undefined) {
+        const p = parseInst(e.inst);
+        const sc = s.scopes.get(p.scope);
+        const limit = sc ? s.plan.workflows[sc.workflow]?.steps[p.step] : undefined;
+        const spent = s.insts.get(e.inst)?.spent ?? 0;
+        if (limit?.kind === 'agent' && limit.maxTokens !== undefined && spent > limit.maxTokens) fail(`I18: ${e.inst} took a turn after spending ${String(spent)} of ${String(limit.maxTokens)} tokens`);
+      }
       if (asked.has(e.id)) fail(`I4: effect ${e.id} asked twice`);
       asked.add(e.id);
       kinds.set(e.id, e.input.kind);

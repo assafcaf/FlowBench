@@ -322,7 +322,14 @@ function agentPlan(m: Model, info: WfInfo, s: AgentStep, base: PlanBase, runs: R
     ...(fills.length ? { fills } : {}),
     // ADR-0063: only `keep` is written; the default adds nothing, so a plan made before is unchanged (ADR-0058)
     ...(s.session === 'keep' ? { session: 'keep' as const } : {}),
+    // ADR-0069: the limit that applies (the step's, else its agent's); none adds nothing (ADR-0058)
+    ...(tokenLimit(m, s) !== undefined ? { maxTokens: tokenLimit(m, s) } : {}),
   };
+}
+
+/** ADR-0069: what one try of an agent step may spend: its own limit, else its agent's. */
+function tokenLimit(m: Model, s: AgentStep): number | undefined {
+  return s.limits?.maxTokens ?? m.agents.get(s.agent)?.limits?.maxTokens;
 }
 
 /**

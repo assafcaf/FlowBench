@@ -6,6 +6,7 @@
 import { nameOf as stepNameOf } from '../store/names';
 import { buildGraph, downstreamOf, looseStep, namesIn, needsOf, workflowPorts } from '@flowbench/core';
 import { looseWords } from '../ui/loose';
+import { setLimit } from '../store/limits';
 import type { AgentStep, Slug, Step, WorkflowFile } from '@flowbench/schema';
 import { useMemo, type ReactNode } from 'react';
 import { editor } from '../store/editor';
@@ -521,13 +522,17 @@ function AgentMore({ doc, wf, step }: { doc: WorkflowFile; wf: Slug; step: Agent
       {locked ? (
         <>
           {step.limits?.maxTurns ? <Row label="Max turns">{step.limits.maxTurns}</Row> : null}
+          {step.limits?.maxTokens ? <Row label="Token limit">{step.limits.maxTokens.toLocaleString('en-US')}</Row> : null}
           {step.canAskHuman ? <Row label="Questions">Asks you directly</Row> : null}
           {step.session === 'keep' ? <Row label="Each try">Continues the session</Row> : null}
         </>
       ) : (
         <>
           <Field label="Max turns">
-            <Stepper ariaLabel="Max turns" min={1} max={500} value={step.limits?.maxTurns} hint={agent?.limits?.maxTurns ? `Empty: the agent's ${String(agent.limits.maxTurns)}.` : "Empty: the agent's limit."} onChange={(v) => editStep<'agent'>(wf, step.id, (s) => (v ? (s.limits = { maxTurns: v }) : delete s.limits))} />
+            <Stepper ariaLabel="Max turns" min={1} max={500} value={step.limits?.maxTurns} hint={agent?.limits?.maxTurns ? `Empty: the agent's ${String(agent.limits.maxTurns)}.` : "Empty: the agent's limit."} onChange={(v) => editStep<'agent'>(wf, step.id, (s) => setLimit(s, 'maxTurns', v))} />
+          </Field>
+          <Field label="Token limit">
+            <Stepper ariaLabel="Token limit" min={1_000} max={100_000_000} value={step.limits?.maxTokens} hint={agent?.limits?.maxTokens ? `What one try may spend. Empty: the agent's ${agent.limits.maxTokens.toLocaleString('en-US')}.` : 'What one try may spend; past it, the step stops and asks you. Empty: no limit.'} onChange={(v) => editStep<'agent'>(wf, step.id, (s) => setLimit(s, 'maxTokens', v))} />
           </Field>
           <label className="fb-check">
             <input type="checkbox" checked={!!step.canAskHuman} onChange={(e) => editStep<'agent'>(wf, step.id, (s) => (e.target.checked ? (s.canAskHuman = true) : delete s.canAskHuman))} />

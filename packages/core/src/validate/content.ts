@@ -240,6 +240,27 @@ function checkRequired(ctx: Ctx): void {
       ctx.report('F33', { entity: { kind: 'agent', name: a.name }, pointer: `/library/agents/${String(i)}/system` }, `Agent "${a.name}" has no role prompt, so the blocks that run it work from their task alone. Write its role prompt in the Library.`);
     }
   });
+  checkTokenLimits(ctx);
+}
+
+/** ADR-0069: what one try of a step may spend, and a loop's budget, are each 1,000 to 100,000,000 tokens. */
+export const TOKEN_LIMIT = { min: 1_000, max: 100_000_000 } as const;
+const tokenWords = (n: number) => n.toLocaleString('en-US');
+const outOfRange = (n: number | undefined): n is number => n !== undefined && (!Number.isInteger(n) || n < TOKEN_LIMIT.min || n > TOKEN_LIMIT.max);
+
+/** F37: a token limit outside its range. */
+function checkTokenLimits(ctx: Ctx): void {
+  const range = `between ${tokenWords(TOKEN_LIMIT.min)} and ${tokenWords(TOKEN_LIMIT.max)} tokens`;
+  ctx.file.library.agents.forEach((a, i) => {
+    if (outOfRange(a.limits?.maxTokens))
+      ctx.report('F37', { entity: { kind: 'agent', name: a.name }, pointer: `/library/agents/${String(i)}/limits/maxTokens` }, `Agent "${a.name}" may spend ${tokenWords(a.limits.maxTokens)} tokens a try. Set a limit ${range}, or none.`);
+  });
+  for (const { wf, wi, g } of ctx.workflows()) {
+    for (const s of g.steps) {
+      if (s.kind === 'agent' && outOfRange(s.limits?.maxTokens))
+        ctx.report('F37', stepAt(wf, wi, s, '/limits/maxTokens'), `"${s.name}" may spend ${tokenWords(s.limits.maxTokens)} tokens a try. Set a limit ${range}, or none.`);
+    }
+  }
 }
 
 function checkAgentText(ctx: Ctx): void {

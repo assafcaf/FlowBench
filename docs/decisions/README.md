@@ -76,6 +76,7 @@ Each file here records one decision: its context, what was decided, what follows
 | [0066-a-person-protects-parts-of-a-project-from-agents.md](0066-a-person-protects-parts-of-a-project-from-agents.md) | A person protects parts of a project; an agent's save may not change them, checked by the Registry inside the write | Accepted |
 | [0067-a-project-holds-proposals-beside-its-draft.md](0067-a-project-holds-proposals-beside-its-draft.md) | A project holds proposals beside its draft, each with its own revision, published on its own | Accepted |
 | [0068-an-installed-harness-may-carry-a-suggested-way-of-working.md](0068-an-installed-harness-may-carry-a-suggested-way-of-working.md) | An installed harness may carry a suggested way of working; a goal-and-limits agent step reads as a loose step | Accepted |
+| [0069-steps-and-loops-may-carry-a-token-budget-and-a-version-may-be-run-as-trials.md](0069-steps-and-loops-may-carry-a-token-budget-and-a-version-may-be-run-as-trials.md) | Steps and loops may carry a token budget, and a version may be run as a set of trials | Accepted |
 
 ## Decisions to write next
 

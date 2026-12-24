@@ -77,6 +77,8 @@ export interface InstState {
   turnFacts?: TurnFacts;
   check?: number;
   checkTries: number;
+  /** ADR-0069: what this try spent (input + cache writes + output, summed over its ended turns); none yet when absent. */
+  spent?: number;
   /** What the next turn tells its session (the person's answer). */
   say?: string;
   lastCause?: string;
@@ -462,6 +464,11 @@ function giveUp(s: RunState, st: InstState): void {
   delete st.effect;
 }
 
+/** ADR-0069: what a turn spent against a token limit: input, cache writes and output; cache reads re-read what was paid for. */
+export function spentOf(t: { input: number; output: number; cacheWrite?: number | undefined }): number {
+  return t.input + t.output + (t.cacheWrite ?? 0);
+}
+
 /** Engineering standard R6: an event the fold cannot place is corruption or an engine bug, never skipped. */
 function broken(s: RunState, e: EngineEvent, what: string): never {
   throw new EngineFault(s.runId, `${e.type} at seq ${String(e.seq)} ${what}.`);
@@ -729,6 +736,7 @@ export function apply(s: RunState, e: EngineEvent): RunState {
         if (r.session) st.session = r.session;
         else delete st.session;
         st.turn = r;
+        if (r.tokens) st.spent = (st.spent ?? 0) + spentOf(r.tokens);
         delete st.untracked;
         if (st.turnFacts) st.turnFacts.to = e.at;
         // what this try changed against what was there before it began
@@ -1115,6 +1123,8 @@ function resume(s: RunState, st: InstState, action: HaltAction, note: string | u
   st.status = 'ready';
   st.phase = 'retried';
   st.checkTries = 0;
+  // ADR-0069: every way on from a halt is a new try, with its token limit whole again
+  delete st.spent;
   delete st.lastCause;
   if (action === 'untrack') {
     // the files are off the branch: what the step did stands, and it goes on from there (its turn

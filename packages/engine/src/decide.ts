@@ -14,7 +14,7 @@ import { PLAN_LIMITS, type EffectInput, type EngineEventBody, type InstanceId, t
 import { must, offBranchWhy } from './fault.js';
 import { childScope, instId, label, parseInst } from './ids.js';
 import { TERMINAL, idleScope, toolCalls, type InstState, type RunState, type ScopeState } from './state.js';
-import { STOP_WORDS, endedWithout, expand, lastLines, times } from './text.js';
+import { STOP_WORDS, endedWithout, expand, lastLines, times, tokenWords } from './text.js';
 
 /**
  * Every tool server a turn of `p` is given (ADR-0047): each bound need's servers, named in the
@@ -544,6 +544,12 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
   // the run checkout, or the step's own worktree, left on another branch: its step halts, before anything reads or merges its work (ADR-0049 amendment 3)
   const off = strayed(s, st, t, label(st.id, p.name));
   if (off !== undefined) return off;
+  // ADR-0069: a try past its token limit halts at the end of the turn that took it there, its work left in place;
+  // read after the turn's own stop, error and branch checks, whose halts have their own ways on
+  if (p.maxTokens !== undefined && (st.spent ?? 0) > p.maxTokens) {
+    const spent = st.spent ?? 0;
+    return [{ type: 'Halted', inst: st.id, kind: 'step', budget: { spent, limit: p.maxTokens }, why: `${who} spent ${tokenWords(spent)} tokens on this try, past its limit of ${tokenWords(p.maxTokens)}.` }];
+  }
   // its messages first (ADR-0019): each note it wrote anew goes to its receiver if that one works now
   const sent = st.sending;
   if (sent && st.last?.kind === 'deliver') {

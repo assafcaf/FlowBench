@@ -46,6 +46,7 @@ Runs a published version on a repository. Each run is an append-only event log. 
 - [ADR-0062](../decisions/0062-the-engines-clone-survives-a-hard-reboot.md): The engine's clone is written durably and checked once at a run's first effect; damage halts with Retry, never repaired (Proposed)
 - [ADR-0063](../decisions/0063-a-loops-re-entered-step-keeps-its-session-only-when-its-author-says-so.md): A loop's re-entered step keeps its session only when its author says so; a session that cannot be continued halts with Retry (Accepted)
 - [ADR-0068](../decisions/0068-an-installed-harness-may-carry-a-suggested-way-of-working.md): An installed harness may carry a suggested way of working; a goal-and-limits agent step reads as a loose step
+- [ADR-0069](../decisions/0069-steps-and-loops-may-carry-a-token-budget-and-a-version-may-be-run-as-trials.md): Steps and loops may carry a token budget, and a version may be run as a set of trials
 
 **Traps:**
 
@@ -60,6 +61,7 @@ Runs a published version on a repository. Each run is an append-only event log. 
 - Windows: a named pipe drops an answer on a half-closed connection, so answer on the newline. Closing an agent waits for its process to exit (EPERM otherwise).
 - A try a loop sends back starts a new session unless its block says `session: keep` (ADR-0063). A kept session is carried only through `LoopWentBack` and the next `InstanceReady` (`kept`); a turn that carries `keep: true` must never fall back to a new session in a runner: it fails (`SessionNotContinued`) and the step halts with Retry.
 - Shutdown waits for its workers (`Run.shutdown`, ES3, E27): a worker told to stop does nothing more in the checkout, and a stopped turn settles once its agent has exited. A new follow-up after a worker's work checks `ctx.signal` first (FLOW-135).
+- A token budget counts input + cache writes + output of ended turns (never cache reads, which the run view's total includes). ACP's live `usage` is context size, not spend: never budget from it.
 
 ## Compiler and harness (FLOW-31)
 

@@ -79,3 +79,6 @@ export function endedWithout(who: string, missing: string, facts: { ms?: number;
   if (!reply.includes('\n') && reply.length <= INLINE_REPLY) return `${head} Its reply: “${reply}”`;
   return `${head}\n\n${reply}`;
 }
+
+/** A token count in words, with thousands marked: "1,204,000" (ADR-0069). */
+export const tokenWords = (n: number): string => n.toLocaleString('en-US');

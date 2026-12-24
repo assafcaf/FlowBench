@@ -21,7 +21,7 @@
     "@flowbench/engine": "0.1.0",
     "@flowbench/service-node": "0.1.0",
     "@flowbench/workflow-tools": "0.1.0",
-    "@modelcontextprotocol/sdk": "1.32.2",
+    "@modelcontextprotocol/sdk": "1.32.3",
     "zod": "4.6.7"
   },
   "engines": {

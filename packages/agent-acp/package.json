@@ -20,7 +20,7 @@
     "@agentclientprotocol/sdk": "2.12.1",
     "@flowbench/contracts": "0.1.0",
     "@flowbench/engine-node": "0.1.0",
-    "@modelcontextprotocol/sdk": "1.32.2",
+    "@modelcontextprotocol/sdk": "1.32.3",
     "zod": "4.6.7"
   },
   "engines": {

@@ -99,7 +99,7 @@ export const StartRequest = z.strictObject({
   /** ADR-0048 amendment 5: the machine secret the person granted in the Run dialog for pushes to the run's origin, by name. Absent: none. */
   push: z.strictObject({ secret: StartRun.shape.push.unwrap().shape.secret }).optional(),
   /**
-   * gateway/1.x (ADR-0069): start the version this many times as one set of trials, proven once:
+   * gateway/1.28 (ADR-0069): start the version this many times as one set of trials, proven once:
    * each run on its own branch, from the same base, picks and inputs. All start, or none.
    */
   trials: z.number().int().min(TRIALS.min).max(TRIALS.max).optional(),

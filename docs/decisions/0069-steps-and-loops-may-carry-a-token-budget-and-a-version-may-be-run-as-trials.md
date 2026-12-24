@@ -68,7 +68,7 @@ A cap in money is not asked for here. The engine knows tokens, which every harne
 - Engine changes:
   - `Halted` gains `budget {spent, limit}` (engine/1, additive). It stays a step halt (`kind: step`), so a reader that knows no budget still reads it, and its ways on are a step halt's.
   - The plan's agent step gains `maxTokens?`, and its loop gains `maxTokens?` (engine/1).
-  - `RunStarted` gains `trial?` (engine/1). `StartRequest` gains `trial?` (gateway/1).
+  - `RunStarted` gains `trial?` (engine/1). `StartRequest` gains `trials?`, and its answer `trials {set, runs}` (gateway/1).
 - Validation:
   - C2 reads a loop's budget.
   - A new check refuses a `maxTokens` outside its range.

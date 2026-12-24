@@ -368,27 +368,28 @@ export class Gateway {
   /**
    * ADR-0069: N runs of one version from one request, proven once: the dress is planned once from
    * the shared base, and the engine admits the plan on the repository before any run starts. Each
-   * run's key is the request's with `#i`, so the same key and request answer the same set; the set's
-   * id comes from the first run's. A start the engine refuses after others of the set began (it
-   * should not: they share one base and one set of picks) abandons those, so none is left running.
+   * run's key is the request's with ` t<i>` (a space no client key holds, so none collides), so the
+   * same key and request answer the same set; the set's id comes from the first run's. A set some of
+   * whose runs exist and some not was given up (or is starting now): it is never answered as whole.
+   * A start the engine refuses after others of the set began abandons those, so none is left running.
    */
   private async startTrials(by: Acting, key: string, fp: string, workflow: string, p: RunnableVersion, req: StartRequest, n: number): Promise<Result<StartAnswer>> {
-    const claims: Array<{ scoped: string; rec: RunRecord }> = [];
-    for (let i = 1; i <= n; i++) {
-      const scoped = scope(by.person, `${key}#${String(i)}`);
-      const rec = this.d.store.claim(scoped, { run: this.d.runId(), person: by.person, fingerprint: fp, project: req.project, version: req.version, createdAt: this.d.now() });
-      if (rec.fingerprint !== fp) return reused(key);
-      if (rec.deletedAt !== undefined) return fail('conflict', `The idempotency key "${key}" started run ${rec.run}, which you deleted. Use a new key to start a new set.`);
-      claims.push({ scoped, rec });
-    }
-    const first = claims[0];
-    if (first === undefined) return fail('invalid', 'A set of trials holds at least two runs.');
+    const claimOf = (i: number) => {
+      const scoped = scope(by.person, `${key} t${String(i)}`);
+      return { scoped, rec: this.d.store.claim(scoped, { run: this.d.runId(), person: by.person, fingerprint: fp, project: req.project, version: req.version, createdAt: this.d.now() }) };
+    };
+    const first = claimOf(1);
+    const claims = [first, ...Array.from({ length: n - 1 }, (_, i) => claimOf(i + 2))];
+    const refuseAll = async (answer: Result<never>): Promise<Result<never>> => {
+      for (const c of claims) if (c.rec.fingerprint === fp && (await this.whereIs(c.rec)) === 'none') this.d.store.refuse(c.scoped, c.rec.run, this.d.now());
+      return answer;
+    };
+    if (claims.some((c) => c.rec.fingerprint !== fp)) return refuseAll(reused(key));
+    if (claims.some((c) => c.rec.deletedAt !== undefined)) return fail('conflict', `The idempotency key "${key}" started a set of trials, and you deleted one of its runs. Use a new key to start a new set.`);
+    const had = (await Promise.all(claims.map((c) => this.whereIs(c.rec)))).filter((w) => w === 'here' || w === 'elsewhere').length;
+    if (had > 0 && had < n) return fail('conflict', `The idempotency key "${key}" started ${String(had)} of a set of ${String(n)} trials, and the set was given up. Use a new key to start a new set.`);
     const set = `set-${first.rec.run.replace(/^run-/, '')}`;
     const dress = await this.dressFor(p, req);
-    const refuseAll = async <T>(answer: Result<T>): Promise<Result<StartAnswer>> => {
-      for (const c of claims) if ((await this.whereIs(c.rec)) === 'none') this.d.store.refuse(c.scoped, c.rec.run, this.d.now());
-      return answer.ok ? fail('refused', 'The set of trials could not start.') : answer;
-    };
     if (!dress.ok) return refuseAll(dress);
     const admitted = await this.d.engine.check({ repo: req.place.repo, project: req.project, plan: p.plan, bindings: req.bindings, ...(dress.value.hooked !== undefined ? { hooked: dress.value.hooked } : {}), ...(req.continues !== undefined ? { continues: req.continues } : {}) });
     if (!admitted.ok) return refuseAll(admitted);
@@ -397,13 +398,18 @@ export class Gateway {
     for (const [i, c] of claims.entries()) {
       const answer = await this.launch(by, c.scoped, c.rec.run, workflow, p, req, dress.value, { set, index: i + 1, of: n });
       if (!answer.ok) {
-        for (const s of started) await this.d.engine.command({ id: this.d.requestId(), type: 'abandon', v: 1, at: iso(this.d.now()), by, idempotencyKey: `${s.scoped}#abandon`, runId: s.run, body: { why: `Trial ${String(i + 1)} of this set could not start, so the set was given up: ${answer.error.message}` } });
-        return refuseAll(answer);
+        const left: string[] = [];
+        for (const s of started) {
+          const gone = await this.d.engine.command({ id: this.d.requestId(), type: 'abandon', v: 1, at: iso(this.d.now()), by, idempotencyKey: `${s.scoped} abandon`, runId: s.run, body: { why: `Trial ${String(i + 1)} of its set could not start, so the set was given up: ${answer.error.message}` } });
+          if (!gone.ok) left.push(s.run);
+        }
+        const still = left.length ? ` These runs of the set could not be given up and may still run: ${left.join(', ')}.` : '';
+        return refuseAll(fail(answer.error.code, `Trial ${String(i + 1)} of ${String(n)} could not start, so the set was given up: ${answer.error.message}${still}`));
       }
       this.d.store.started(c.scoped, c.rec.run, answer.value.store);
       started.push({ scoped: c.scoped, run: answer.value.runId, seq: answer.value.seq });
     }
-    return ok({ runId: first.rec.run, seq: started[0]?.seq ?? 0, trials: { set, runs: started.map((s) => s.run) } });
+    return ok({ runId: first.rec.run, seq: Math.min(...started.map((s) => s.seq)), trials: { set, runs: started.map((s) => s.run) } });
   }
 
   /** ADR-0048: the harness laid over a start's checkout, planned from its base (none without a Compiler). */

@@ -16,7 +16,7 @@ describe('a loose step', () => {
     expect(renderToStaticMarkup(<Loose doc={doc} step={{ ...goal, limits: {}, agent: 'nobody' }} />)).toBe('');
     expect(renderToStaticMarkup(<Loose doc={doc} step={{ ...step, doneWhen: [], limits: { maxTurns: 5 } }} />)).toBe('');
     const own = renderToStaticMarkup(<Loose doc={doc} step={{ ...goal, limits: { maxTurns: 12 } }} />);
-    expect(shown(own)).toBe('Own order · ≤12 turns: works toward its done-when in its own order, within 12 turns.');
-    expect(looseWords({ turns: 60, from: 'agent' })).toBe("Own order · ≤60 turns: works toward its done-when in its own order, within 60 turns (the agent's limit).");
+    expect(shown(own)).toBe('Own order · ≤12 turns: works toward its Done when criteria in its own order, within 12 turns.');
+    expect(looseWords({ turns: 60, from: 'agent' })).toBe("Own order · ≤60 turns: works toward its Done when criteria in its own order, within 60 turns (the agent's limit).");
   });
 });

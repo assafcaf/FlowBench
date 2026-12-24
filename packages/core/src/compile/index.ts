@@ -17,7 +17,8 @@ import { runPlanOf, type RunPlan } from './plan.js';
 import { resolveTargets } from './targets/config.js';
 import { ADAPTERS } from './targets/index.js';
 import { AGENTS_SKILLS, emitExecShared } from './targets/shared.js';
-import { emitWayOfWorking } from './way.js';
+import { emitWayOfWorking, WAY_OF_WORKING } from './way.js';
+import { explicitOnly } from './targets/codex.js';
 import { must } from '../fault.js';
 
 export { Model } from './model.js';
@@ -63,6 +64,8 @@ export function compile(input: unknown, opts: CompileOptions): CompileResult {
   if (way) {
     const roots = [...(targets.some((t) => t.id === 'claude') ? ['payload/claude/skills'] : []), ...(targets.some((t) => t.orchestration === 'exec') ? [AGENTS_SKILLS] : [])];
     files.push(...emitWayOfWorking(m, manifest, roots));
+    // Codex reads no disable-model-invocation: only a person loads it there too
+    if (targets.some((t) => t.id === 'codex')) files.push(explicitOnly(m.ns + WAY_OF_WORKING, O.compiler(WAY_OF_WORKING)));
   }
   const ids = targets.map((t) => t.id);
   files.push(...emitManifest(tagged), emitReadme(m, perms, targets.map((t) => ({ id: t.id, readme: ADAPTERS[t.id].readme })), servers, way), ...emitVersions(m), emitHarnessJson(file), emitDressedWorkflow(file));

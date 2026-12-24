@@ -94,7 +94,7 @@ export function refText(step: Step): string {
   switch (step.kind) {
     case 'agent':
       // room for a loose step's "≤n" (ADR-0068) when it has a done-when
-      return `${step.agent} +9${step.doneWhen?.length ? ' ≤999' : ''}`;
+      return `${step.agent} +9${step.doneWhen?.length ? ' ≤999 turns' : ''}`;
     case 'script':
     case 'check':
       return step.script;

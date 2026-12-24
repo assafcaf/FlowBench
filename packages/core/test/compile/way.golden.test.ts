@@ -1,7 +1,7 @@
 /**
  * The suggested way of working (ADR-0068): a skill in the installable harness only, asked for at
  * install, written from the manifest. `fixtures/pad-like/way-of-working.md` is its golden
- * (`npm run golden:update` rewrites it).
+ * (`npm run golden:update` rewrites it: this file's name holds "golden").
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -53,9 +53,12 @@ describe('the way-of-working skill', () => {
     const targets = ['claude', 'codex', 'pi'];
     const tree = build(forTargets(MULTI, targets), { targets, wayOfWorking: 'skill' });
     const paths = tree.files.filter((f) => f.path.includes('way-of-working')).map((f) => f.path);
-    expect(paths).toEqual([SKILL.replace('claude', 'agents'), SKILL].sort());
+    expect(paths).toEqual(['payload/agents/skills/way-of-working/SKILL.md', 'payload/agents/skills/way-of-working/agents/openai.yaml', SKILL]);
+    // Codex reads no disable-model-invocation: it is told in agents/openai.yaml that only a person loads it
     const codex = build(forTargets(MULTI, ['codex']), { targets: ['codex'], wayOfWorking: 'skill' });
-    expect(codex.files.filter((f) => f.path.includes('way-of-working')).map((f) => f.path)).toEqual(['payload/agents/skills/way-of-working/SKILL.md']);
+    expect(fileOf(codex, 'payload/agents/skills/way-of-working/agents/openai.yaml')).toContain('allow_implicit_invocation: false');
+    const pi = build(forTargets(MULTI, ['pi']), { targets: ['pi'], wayOfWorking: 'skill' });
+    expect(pi.files.filter((f) => f.path.includes('way-of-working')).map((f) => f.path)).toEqual(['payload/agents/skills/way-of-working/SKILL.md']);
   });
 
   it('refuses a library skill of the same name, only when the skill is asked for', () => {
@@ -70,6 +73,16 @@ describe('the way-of-working skill', () => {
     expect(on.diagnostics.some((d) => d.rule === 'F3' && /the suggested way of working/i.test(d.message))).toBe(true);
     expect(compile(clash, { kit: KIT_STUB, compilerVersion: COMPILER_VERSION }).ok).toBe(true);
     expect(compile(clash, { kit: KIT_STUB, compilerVersion: COMPILER_VERSION, servers: 'engine', wayOfWorking: 'skill' }).ok).toBe(true);
+  });
+
+  it('refuses a command of the same name, only when the skill is asked for', () => {
+    const clash = structuredClone(SRC);
+    const t = must(clash.workflows.flatMap((w) => w.steps).find((s) => s.kind === 'trigger' && s.on !== 'called'), 'trigger');
+    if (t.kind !== 'trigger') throw new Error('not a trigger');
+    t.command = 'way-of-working';
+    const on = compile(clash, { kit: KIT_STUB, compilerVersion: COMPILER_VERSION, wayOfWorking: 'skill' });
+    expect(on.diagnostics.some((d) => d.rule === 'F3' && /the suggested way of working/i.test(d.message))).toBe(true);
+    expect(compile(clash, { kit: KIT_STUB, compilerVersion: COMPILER_VERSION }).ok).toBe(true);
   });
 });
 

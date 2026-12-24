@@ -255,7 +255,7 @@ export class Compiler {
     return ok({ tree: installable.tree });
   }
 
-  private reads(b: Body<'dress.reads'>, form: Form = 'run'): Result<unknown> {
+  private reads(b: Body<'dress.reads'> | Body<'install.reads'>, form: Form = 'run'): Result<unknown> {
     const tree = this.pinned(b, form);
     if (!tree.ok) return tree;
     if ('not' in tree.value) return ok(tree.value.not);

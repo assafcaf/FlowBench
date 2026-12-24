@@ -144,7 +144,6 @@ function BlockNodeView({ id, data, selected }: NodeProps<BlockNodeT>) {
           {extra ? <span className="x-more">+{extra}</span> : null}
           {loose ? (
             <span className="x-loose" data-loose={loose.turns} title={looseWords(loose)}>
-              <Icon name="loop" size={14} />
               <span aria-hidden="true">{looseMark(loose)}</span>
               <span className="sr">{looseWords(loose)}</span>
             </span>

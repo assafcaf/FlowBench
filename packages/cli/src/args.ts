@@ -6,7 +6,7 @@ import { parseArgs } from 'node:util';
 import { needKey } from '@flowbench/core';
 
 export const USAGE = `Usage:
-  flowbench validate <workflow.json> [--target t,...] [--json]
+  flowbench validate <workflow.json> [--target t,...] [--way-of-working] [--json]
   flowbench compile  <workflow.json> --out <dir> [--target t,...] [--way-of-working] [--force] [--json]
   flowbench dress    <harness-dir|workflow.json> <repo> [--target t,...] [--way-of-working] [--apply] [--force] [--allow-dirty] [--no-git] [--set name=value]... [--use need=plugin]... [--json]
   flowbench undress  <repo> [--apply] [--force] [--json]
@@ -39,7 +39,7 @@ export interface DressFlags {
 
 export type Command =
   | { cmd: 'help' }
-  | { cmd: 'validate'; file: string; json: boolean; targets?: string[] }
+  | { cmd: 'validate'; file: string; json: boolean; targets?: string[]; way?: boolean }
   | { cmd: 'compile'; file: string; out: string; force: boolean; json: boolean; targets?: string[]; way?: boolean }
   | ({ cmd: 'dress'; harness: string; target: string } & DressFlags)
   | ({ cmd: 'undress'; target: string } & Omit<DressFlags, 'set' | 'targets' | 'way'>)
@@ -70,7 +70,7 @@ const OPTIONS = {
 
 /** Which options each command takes; any other one is a usage error. */
 const ALLOWED: Record<(typeof COMMANDS)[number], ReadonlyArray<keyof typeof OPTIONS>> = {
-  validate: ['json', 'target'],
+  validate: ['json', 'target', 'way-of-working'],
   compile: ['out', 'force', 'json', 'target', 'way-of-working'],
   doctor: ['json'],
   run: [],
@@ -137,7 +137,7 @@ export function parseCommand(argv: string[]): Command {
   switch (cmd) {
     case 'validate':
       if (p.length !== 1) count('validate', p.length, 'one workflow.json');
-      return { cmd, file: p[0]!, json, ...parseTargets(o.target) };
+      return { cmd, file: p[0]!, json, ...parseTargets(o.target), ...way };
     case 'compile':
       if (p.length !== 1) count('compile', p.length, 'one workflow.json');
       if (!o.out) throw new UsageError('compile needs --out <dir>: the folder to write the harness into.');

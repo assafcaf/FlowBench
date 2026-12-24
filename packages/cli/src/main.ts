@@ -124,7 +124,7 @@ function exec(c: Command, io: IO): number | Promise<number> {
 
     case 'validate': {
       const r = readWorkflow(c.file);
-      const diags = r.ok ? validate(r.json, { targets: c.targets }) : r.diagnostics;
+      const diags = r.ok ? validate(r.json, { targets: c.targets, ...(c.way ? { wayOfWorking: true } : {}) }) : r.diagnostics;
       if (c.json) json(io, diags);
       else for (const l of validateLines(c.file, diags)) io.out(l);
       return hasErrors(diags) ? 1 : 0;

@@ -96,6 +96,19 @@ describe('install.plan: the installable harness', () => {
     expect(refused(c.handle(req('install.reads', { doc: doc('mini'), harness: plain.pin, wayOfWorking: 'always', locks: [] })), 'invalid')).toMatch(/wayOfWorking/);
   });
 
+  it('ADR-0068: a run dressed over an install that carries the suggested way of working does not keep it', () => {
+    const target = tempDir();
+    writeTree(target, { 'README.md': '# A repo\n' });
+    const { pin, answer } = install(doc('mini'), target, MINE, { wayOfWorking: 'skill' });
+    apply(target, answer.effects);
+    const reads = ask(c, 'dress.reads', { doc: doc('mini'), harness: pin, locks: snapshotOf(target, []).locks });
+    if (!reads.runnable) throw new Error('did not compile');
+    const run = ask(c, 'dress.plan', { doc: doc('mini'), harness: pin, repo: snapshotOf(target, reads.files), options: {} });
+    if (!run.runnable) throw new Error('did not compile');
+    apply(target, run.effects);
+    expect(treeOf(target)['.claude/skills/way-of-working/SKILL.md']).toBeUndefined();
+  });
+
   it('is refused when the document no longer compiles to the pinned harness', () => {
     const target = tempDir();
     const other = `sha256:${'0'.repeat(64)}`;

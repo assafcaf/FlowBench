@@ -95,7 +95,7 @@ function Sidebar({ rail, setRail }: { rail: boolean; setRail: (v: boolean) => vo
   // One row per place; Versions sit under Project settings (as the header's crumb says).
   const on = (s: string) =>
     route.screen === s ||
-    (s === 'runs' && route.screen === 'run') || (s === 'library' && route.screen === 'entity') || (s === 'project' && (route.screen === 'versions' || route.screen === 'version'));
+    (s === 'runs' && route.screen === 'run') || (s === 'library' && route.screen === 'entity') || (s === 'project' && (route.screen === 'versions' || route.screen === 'version' || route.screen === 'proposal'));
   const scoped = inProject(route);
   // Folded to icons, each icon names itself in a tooltip on hover and focus (RailTip).
   const tip = (label: string): Record<string, string> => (rail ? { 'data-tip': label, 'aria-label': label } : {});

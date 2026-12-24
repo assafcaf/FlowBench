@@ -33,6 +33,8 @@ export type Route =
   | { screen: 'versions' }
   /** One version: what changed from the one before it, or from `vs` (`…/versions/3`, `…/versions/3/vs/1`). */
   | { screen: 'version'; n: number; vs?: number }
+  /** ADR-0067: one proposal beside the draft, compared with the version it started from (`…/versions/proposal/<name>`). */
+  | { screen: 'proposal'; name: string }
   /** Every project: open, create, delete. Not in a project. `create` (`#/projects/new`): the
    *  new-project name field has the focus (the switcher's New project). */
   | { screen: 'projects'; create?: true }
@@ -105,6 +107,7 @@ function parseParts(parts: string[], scoped: boolean): Route {
     case 'versions': {
       const n = num(a);
       if (a === undefined) return { screen: 'versions' };
+      if (a === 'proposal') return b !== undefined && c === undefined ? { screen: 'proposal', name: b } : nf();
       if (n === undefined) return nf();
       const vs = b === 'vs' ? num(c) : undefined;
       return vs !== undefined && d === undefined ? { screen: 'version', n, vs } : { screen: 'version', n };
@@ -170,6 +173,8 @@ function inner(r: Route): string {
       return 'versions';
     case 'version':
       return `versions/${r.n}${r.vs !== undefined ? `/vs/${r.vs}` : ''}`;
+    case 'proposal':
+      return `versions/proposal/${encodeURIComponent(r.name)}`;
     case 'runs':
       return 'runs';
     case 'run':
@@ -207,6 +212,7 @@ export const runHref = (rid: string, project?: string, item?: string): string =>
 
 export const entityHref = (kind: EntityKind, name: Slug, edit = false): string => href({ screen: 'entity', kind, name, edit });
 export const workflowHref = (id: Slug, via?: Slug[]): string => href({ screen: 'workflow', workflow: id, ...(via?.length ? { via } : {}) });
+export const proposalHref = (name: string): string => href({ screen: 'proposal', name });
 export const versionHref = (n: number, vs?: number): string => href({ screen: 'version', n, ...(vs !== undefined ? { vs } : {}) });
 
 /** A block on its workflow's canvas: `…/workflow/<path>/step/<id>` (opens it selected). */

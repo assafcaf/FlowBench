@@ -162,6 +162,82 @@ describe('a change made elsewhere reaches an open tab (FLOW-120)', () => {
   });
 });
 
+describe('proposals beside the draft (ADR-0067)', () => {
+  it('an agent’s proposal shows on this tab with nothing of the design read again, and a person publishes or closes it while the draft stays as it is', async () => {
+    await settled();
+    const st = editor().getState();
+    st.setUi({ toast: null });
+    const was = st.doc;
+    const n = versions.getState().list[0]!.n;
+    const reads = () => r.sent.filter((x) => x.type === 'project.get' || x.type === 'draft.get' || x.type === 'version.list').length;
+    const before = reads();
+    // an agent opens and saves a proposal (the Gateway marks it via:'grant')
+    await other.ask('proposal.open', { project: id, proposal: 'idea', version: n, via: 'grant' });
+    await deliver();
+    await expect.poll(() => P.projects.getState().proposals.map((x) => [x.proposal, x.via, x.revision])).toEqual([['idea', 'grant', 1]]);
+    await other.ask('proposal.save', { project: id, proposal: 'idea', expectedRevision: 1, doc: changed(was, 'proposed') as never, via: 'grant' });
+    await deliver();
+    await expect.poll(() => P.projects.getState().proposals[0]?.revision).toBe(2);
+    expect(reads()).toBe(before);
+    const read = await P.readProposal('idea');
+    expect([describe_(read.doc), read.summary.basedOn, read.summary.branch]).toEqual(['proposed', n, 'main']);
+    // nothing to publish in a proposal that holds its parent
+    await other.ask('proposal.open', { project: id, proposal: 'same', version: n });
+    await deliver();
+    await expect.poll(() => P.projects.getState().proposals.length).toBe(2);
+    await expect(P.publishProposal('same', 1, '')).rejects.toThrow(/holds v\d+, the version it started from/u);
+    // close: gone here and in the Registry
+    await P.closeProposal('same', 1);
+    expect(P.projects.getState().proposals.map((x) => x.proposal)).toEqual(['idea']);
+    // publish: the next version, from the proposal's parent, on its branch; the draft is not touched
+    const v = await P.publishProposal('idea', 2, 'from the idea');
+    expect([v.n, v.parent, v.note, describe_(v.doc)]).toEqual([n + 1, n, 'from the idea', 'proposed']);
+    expect(versions.getState().list[0]?.n).toBe(n + 1);
+    expect(P.projects.getState().proposals).toEqual([]);
+    expect(await other.listProposals(id)).toEqual([]);
+    expect(editor().getState().doc).toBe(was);
+    expect(versions.getState().from?.n).toBe(n);
+    // the tab's own publish is not news, and the draft still saves from the revision it holds
+    await deliver();
+    await settled();
+    expect(toast()).toBe('');
+    st.startDraft();
+    st.edit((x) => void (x.harness.description = 'after the proposal'));
+    await P.flushRegistry();
+    expect(describe_(fromDoc((await other.getDraft(id)).doc))).toBe('after the proposal');
+    editor().getState().discardDraft();
+    await P.flushRegistry();
+  });
+
+  it('a list read that answers late never replaces a newer one', async () => {
+    let held: (() => void) | undefined;
+    let holdNext = true;
+    const slow: Transport = async (req, key) => {
+      const answer = await r.transport(req, key);
+      if (req.type === 'proposal.list' && holdNext) {
+        holdNext = false;
+        await new Promise<void>((go) => (held = go));
+      }
+      return answer;
+    };
+    P.setRegistryClient(registryClient(slow));
+    try {
+      const first = P.refreshProposals(); // reads no proposals, and answers late
+      await expect.poll(() => held).toBeDefined();
+      await other.ask('proposal.open', { project: id, proposal: 'later', version: versions.getState().list[0]!.n });
+      await P.refreshProposals();
+      expect(P.projects.getState().proposals.map((x) => x.proposal)).toEqual(['later']);
+      held?.();
+      await first;
+      expect(P.projects.getState().proposals.map((x) => x.proposal)).toEqual(['later']);
+      await P.closeProposal('later', 1);
+      expect(P.projects.getState().proposals).toEqual([]);
+    } finally {
+      P.setRegistryClient(registryClient(r.transport));
+    }
+  });
+});
+
 /**
  * FLOW-121: a link to a project made elsewhere a moment ago, followed before this tab heard of it
  * (no `deliver()`): the list is read once before the link is refused. `project.list` reads go

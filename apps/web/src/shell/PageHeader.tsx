@@ -122,6 +122,8 @@ function useTitle(route: Route): { crumbs: Crumb[]; title: ReactNode } {
         crumbs: [setCrumb(), { label: 'Versions', href: href({ screen: 'versions' }) }],
         title: route.vs !== undefined ? `v${route.n} vs v${route.vs}` : `v${route.n}`,
       };
+    case 'proposal':
+      return { crumbs: [setCrumb(), { label: 'Versions', href: href({ screen: 'versions' }) }], title: `Proposal ${route.name}` };
     case 'projects':
       return { crumbs: [], title: titled('project', 'Projects') };
     case 'settings':

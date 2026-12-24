@@ -105,3 +105,13 @@ div.fb-buildnote ul { padding-left: var(--sp-5); }
 .fb-vbranch { display: inline-flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; }
 .fb-vbranch .fb-input { width: 14em; }
 .fb-vbranch .x-why { flex-basis: 100%; font-size: var(--fs-sm); color: var(--fg-2); }
+
+/* ADR-0067: proposals beside the draft, above the versions */
+.fb-props { margin-bottom: var(--sp-6); max-width: 880px; }
+.fb-props .x-sh .x-lead { margin: 0; }
+.fb-pdecide { display: inline-flex; align-items: center; flex-wrap: wrap; gap: var(--sp-1h); }
+.fb-pdecide .fb-input { height: var(--h-sm); width: 240px; }
+.fb-pdecide .x-why { flex-basis: 100%; font-size: var(--fs-sm); color: var(--failed-fg); }
+.fb-pdecide .x-l { font-size: var(--fs-sm); color: var(--fg-3); }
+.fb-pdecide .x-ask { display: inline-flex; align-items: center; gap: var(--sp-1h); }
+.fb-pdecide .x-q { font-size: var(--fs-sm); color: var(--fg-2); }

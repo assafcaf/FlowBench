@@ -21,6 +21,7 @@ The web app no longer keeps projects, drafts or versions in the browser. The Reg
 | Protect a part from agents (Project settings) | `project.protect` with the whole list; its own change, not part of the draft (ADR-0066) |
 | Open an earlier version as a draft | `draft.reset` to that version first (so the version it makes names it as its parent, ADR-0065), then the app saves its document, with the harness version after the newest's, as the draft |
 | Branch from here (Versions page) | `draft.reset` to that version with a new `branch`, then as Open as draft |
+| Proposals (Versions page, ADR-0067) | `proposal.list` above the versions; a proposal's page reads `proposal.get` and draws it against the version it started from. **Publish as vN** is `proposal.publish` with the project's revision too, **Close** is `proposal.close`. The draft is not touched by either. `ProposalOpened`, `ProposalSaved` and `ProposalClosed` (and a `VersionPublished` that names a proposal) read the list again, nothing else. |
 | New project, Import .json, Open the example | `project.create` (v1 is the document) |
 | Delete a project | `project.delete`. The Registry retires the project, and its id is never used again. |
 | `PUT /__flowbench/claude/catalog` from the browser | Removed. MCP and Find read `catalog.list` from the Registry. |

@@ -153,6 +153,14 @@ export function registryClient(transport: Transport = fetchTransport(), newKey: 
     },
     /** ADR-0064: a version's results per task, with the rate and its 95% interval. */
     resultSummary: (project: string, version: number) => ask('result.summary', { project, version }),
+    /** ADR-0067: the project's open proposals, and one with its document. */
+    listProposals: async (project: string) => (await ask('proposal.list', { project })).items,
+    getProposal: (project: string, proposal: string) => ask('proposal.get', { project, proposal }),
+    openProposal: (project: string, proposal: string, version: number, branch?: string) => ask('proposal.open', { project, proposal, version, ...(branch === undefined ? {} : { branch }) }),
+    saveProposal: (project: string, proposal: string, expectedRevision: number, doc: WorkflowFile) => ask('proposal.save', { project, proposal, expectedRevision, doc: asDoc(doc) }),
+    /** Publishes it as the next version and closes it: `expectedRevision` is the proposal's, `projectRevision` the project's. */
+    publishProposal: (project: string, proposal: string, expectedRevision: number, projectRevision: number, note: string) => ask('proposal.publish', { project, proposal, expectedRevision, projectRevision, note }),
+    closeProposal: (project: string, proposal: string, expectedRevision: number) => ask('proposal.close', { project, proposal, expectedRevision }),
     catalog: () => all<RegistryAnswer<'catalog.list'>['items'][number], string>((after) => ask('catalog.list', { limit: 100, ...(after ? { after } : {}) })),
   };
 }

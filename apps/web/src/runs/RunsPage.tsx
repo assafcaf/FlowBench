@@ -14,6 +14,7 @@
  * `branch:`) asks the server, which also looks in inputs, answers and transcripts and says where a
  * word matched. Each row's ⋯ restarts or deletes the run.
  */
+import { trialWords } from '../versions/trials';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNow } from './useNow';
 import { launchOrder, lastFolder, rowLine, workflowsOf } from './listModel';
@@ -54,6 +55,7 @@ function RunRow({ r, items, now, byRid, onAct }: { r: RunSummary; items: NeedsIt
             {r.title ? <span>{runName(r)}</span> : null}
             <span>{r.folderName}</span>
             {r.restartOf ? <span>Restart of {of?.n ? `#${of.n}` : 'an earlier run'}</span> : null}
+            {r.trial ? <span>{trialWords(r.trial)}</span> : null}
             {as ? <span>Restarted as #{as.n}</span> : null}
           </span>
           {r.match ? (

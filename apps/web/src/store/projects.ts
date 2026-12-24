@@ -350,6 +350,13 @@ async function reopen(): Promise<void> {
 
 const newest = (): SavedVersion | undefined => versions.getState().list[0];
 
+/** ADR-0069: record a set of trials as one result on version `n` of the open project (the person's click). */
+export async function recordResult(body: Omit<Parameters<typeof client.recordResult>[0], 'project'>, key: string): Promise<void> {
+  const p = open;
+  if (!p) throw new Error('No project is open, so there is no version to record a result on.');
+  await client.recordResult({ project: p.id, ...body }, key);
+}
+
 /**
  * P7-2 (ADR-0058): version `n`, whose kept plan is in a format this FlowBench cannot read, published
  * again as the next version, its workflow unchanged, with today's build. Waits for the writes

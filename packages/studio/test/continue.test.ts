@@ -254,6 +254,8 @@ describe('CONT3–4: the start', () => {
     const { launcher, started, asked } = setup(d, { events: log({ branch: 'flowbench/run-e', head: headOf(d, 'flowbench/run-e'), done: ['start', 'write'] }) });
     const p = await launcher.plan(cont(edit((x) => (x.workflows[0]!.steps[3]!['question'] = 'Ship this note?'))));
     expect(p.ok).toBe(true);
+    // ADR-0069: a continued run runs once
+    await expect(launcher.launch({ token: p.token, inputs: { request: 'ignored' }, trials: 3 })).rejects.toThrow('A run that continues another runs once. Start it without trials.');
     const r = await launcher.launch({ token: p.token, inputs: { request: 'ignored' } });
     expect(r).toMatchObject({ ok: true });
     const s = started[0]!;

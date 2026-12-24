@@ -161,17 +161,18 @@ export function TextArea({ value, onChange, rows = 4, placeholder, mono, ariaLab
   return <textarea className={`fb-input fb-area${mono ? ' is-mono' : ''}`} rows={rows} value={value} placeholder={placeholder} aria-label={ariaLabel} onChange={(e) => onChange(e.target.value)} />;
 }
 
-export function Stepper({ value, min, max, onChange, ariaLabel, hint }: { value: number | undefined; min: number; max: number; onChange: (v: number | undefined) => void; ariaLabel: string; hint?: string }) {
+export function Stepper({ value, min, max, onChange, ariaLabel, hint, disabled }: { value: number | undefined; min: number; max: number; onChange: (v: number | undefined) => void; ariaLabel: string; hint?: string; disabled?: boolean }) {
   const clamp = (n: number) => Math.min(max, Math.max(min, n));
   return (
     <Hinted hint={hint}>
       {(d) => (
     <div className="fb-stepper" aria-label={ariaLabel}>
-      <button type="button" aria-label="Fewer" onClick={() => onChange(clamp((value ?? min + 1) - 1))} disabled={value !== undefined && value <= min}>
+      <button type="button" aria-label="Fewer" onClick={() => onChange(clamp((value ?? min + 1) - 1))} disabled={!!disabled || (value !== undefined && value <= min)}>
         <Icon name="minus" size={14} />
       </button>
       <input
         inputMode="numeric"
+        disabled={disabled}
         value={value ?? ''}
         aria-label={ariaLabel}
         aria-describedby={d}
@@ -182,7 +183,7 @@ export function Stepper({ value, min, max, onChange, ariaLabel, hint }: { value:
           if (Number.isFinite(n)) onChange(clamp(n));
         }}
       />
-      <button type="button" aria-label="More" onClick={() => onChange(clamp((value ?? min - 1) + 1))} disabled={value !== undefined && value >= max}>
+      <button type="button" aria-label="More" onClick={() => onChange(clamp((value ?? min - 1) + 1))} disabled={!!disabled || (value !== undefined && value >= max)}>
         <Icon name="add" size={14} />
       </button>
     </div>

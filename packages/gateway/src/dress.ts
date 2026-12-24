@@ -46,6 +46,8 @@ export interface DressAsk {
    * is. Another harness on `at` is never taken off for an install: it blocks it.
    */
   install?: Installed;
+  /** ADR-0068: the install also carries the suggested way of working. */
+  wayOfWorking?: 'skill';
 }
 
 /** A conflict between the harness and a file of the person's. */
@@ -136,11 +138,12 @@ export async function planRunDress(d: DressDeps, q: DressAsk): Promise<Result<Pl
   const pin = { doc: q.doc, harness: q.harness, build: q.build };
   const install = q.install;
   const reading = install === undefined ? ('dress.reads' as const) : ('install.reads' as const);
-  const planning = (body: { repo: RepoSnapshot; options: object }) => (install === undefined ? ask(d, 'dress.plan', { ...pin, ...body }) : ask(d, 'install.plan', { ...pin, installed: install, ...body }));
+  const way = install !== undefined && q.wayOfWorking !== undefined ? { wayOfWorking: q.wayOfWorking } : {};
+  const planning = (body: { repo: RepoSnapshot; options: object }) => (install === undefined ? ask(d, 'dress.plan', { ...pin, ...body }) : ask(d, 'install.plan', { ...pin, ...way, installed: install, ...body }));
   const options = { ...(q.set !== undefined && Object.keys(q.set).length > 0 ? { set: { ...q.set } } : {}), ...(q.replace === true ? { force: true } : {}) };
 
   const readFor = async (locks: RepoSnapshot['locks'], also: readonly string[] = []): Promise<Result<RepoReadAnswer>> => {
-    const reads = await ask(d, reading, { ...pin, locks });
+    const reads = await ask(d, reading, { ...pin, ...way, locks });
     if (!reads.ok) return reads;
     if (!reads.value.runnable) return notCompiled(reads.value);
     return d.engine.read({ repo: q.repo, at: commit, paths: [...new Set([...reads.value.files, ...also])].sort() });

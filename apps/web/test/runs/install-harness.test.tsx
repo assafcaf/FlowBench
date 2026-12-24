@@ -6,7 +6,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { installHarness } from '../../src/runs/api';
-import { Outcome } from '../../src/versions/InstallHarness';
+import { Outcome, WayOfWorking } from '../../src/versions/InstallHarness';
 
 const decode = (s: string) => s.replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
 const ANSWER = { ok: true, branch: 'flowbench/install-p1-mini-v3', commit: 'abcdef1234567890abcdef1234567890abcdef12', made: true, harness: { name: 'mini', version: '0.1.0', hash: 'x' }, files: [], conflicts: [], blockers: [] };
@@ -21,6 +21,20 @@ describe('Install harness (part 2b)', () => {
     const a = await installHarness({ project: 'p1', version: 3, folder: '/repos/shop', author: { name: 'Dana', email: 'dana@example.invalid' } }, f);
     expect(a).toEqual(ANSWER);
     expect(seen).toEqual([{ url: '/__flowbench/gateway/v1/launch/install', client: 'web', body: { project: 'p1', version: 3, folder: '/repos/shop', author: { name: 'Dana', email: 'dana@example.invalid' } } }]);
+  });
+
+  it('sends the suggested way of working only when it is asked for, off by default', async () => {
+    const bodies: unknown[] = [];
+    const f = (async (_u: string, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return new Response(JSON.stringify({ ok: true, install: ANSWER }), { headers: { 'content-type': 'application/json' } });
+    }) as typeof fetch;
+    await installHarness({ project: 'p1', version: 3, folder: '/repos/shop', wayOfWorking: 'skill' }, f);
+    expect(bodies).toEqual([{ project: 'p1', version: 3, folder: '/repos/shop', wayOfWorking: 'skill' }]);
+    const off = renderToStaticMarkup(<WayOfWorking on={false} disabled={false} onChange={() => undefined} />);
+    expect(off).toContain('Add a suggested way of working');
+    expect(off).not.toContain('checked');
+    expect(renderToStaticMarkup(<WayOfWorking on disabled={false} onChange={() => undefined} />)).toContain('checked');
   });
 
   it('says where it went, that nothing new was needed, or why nothing was installed', () => {

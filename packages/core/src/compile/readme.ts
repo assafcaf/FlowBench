@@ -29,7 +29,7 @@ export function pluginLines(m: Model): Array<{ text: string; o: ReturnType<typeo
 /* ──────────────── README ──────────────── */
 
 /** `targets`: the selected targets, each with the line its adapter gives the README. */
-export function emitReadme(m: Model, p: Perms, targets: Array<{ id: string; readme?: string }> = [{ id: 'claude' }], servers: 'harness' | 'engine' = 'harness'): FileEntry {
+export function emitReadme(m: Model, p: Perms, targets: Array<{ id: string; readme?: string }> = [{ id: 'claude' }], servers: 'harness' | 'engine' = 'harness', way = false): FileEntry {
   const h = m.file.harness;
   const w = new LineWriter();
   const c = O.compiler('readme');
@@ -66,6 +66,10 @@ export function emitReadme(m: Model, p: Perms, targets: Array<{ id: string; read
   for (const t of rootTriggers(m)) {
     const root = triggerWf(m, t);
     w.add(`- \`${commandOf(m, t)}${t.argumentHint ? ' ' + t.argumentHint : ''}\`: runs "${root.wf.name}".`, O.step(root.wf.id, t.id, 'command'));
+  }
+  if (way) {
+    w.blank(c);
+    w.add(`To work through it without FlowBench, load the skill \`/${m.ns}way-of-working\`: a suggested way of working, its steps in order and where the work goes next. It is a suggestion; FlowBench's engine walks the same steps when it runs the workflow.`, O.compiler('way-of-working'));
   }
   w.blank(c);
   w.add('## Workflows', c);

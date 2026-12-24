@@ -10,12 +10,13 @@
 import { Handle, Position, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
 import { memo, useEffect, useMemo } from 'react';
 import type { Slug, WorkflowFile } from '@flowbench/schema';
-import { needsOf } from '@flowbench/core';
+import { looseStep, needsOf } from '@flowbench/core';
 import { currentWorkflow, editor, useEditor } from '../store/editor';
 import { trailTo } from '../store/ops';
 import { trailFor } from '../shell/wfTree';
 import { Icon, TypeIcon } from '../ui/Icon';
 import { STEP } from '../ui/types';
+import { looseWords } from '../ui/loose';
 import { enterWorkflow } from './actions';
 import { CTL_IN, CTL_IN_B, CTL_IN_T, CTL_OUT, CTL_OUT_B, CTL_OUT_T, IN, OUT } from './connect';
 import type { BlockNode as BlockNodeT } from './derive';
@@ -93,6 +94,8 @@ function BlockNodeView({ id, data, selected }: NodeProps<BlockNodeT>) {
   const extra = refs.length;
   const needs = needsOf(step);
   const missing = main?.missing || refs.some((r) => r.missing);
+  // ADR-0068: a goal and a bound, the order of the work left to its agent; derived, never stored
+  const loose = useMemo(() => looseStep(new Map(doc.library.agents.map((a) => [a.name, a])), step), [doc.library.agents, step]);
   return (
     <div
       className={['fb-block', `k-${step.kind}`, pill ? 'is-pill' : '', decision ? 'is-decision' : '', selected ? 'is-sel' : '', errors ? 'has-err' : warnings ? 'has-warn' : '', stack ? 'is-stacked' : '', peek ? 'is-peek' : '', mark ? `rs-${mark.state}` : ''].filter(Boolean).join(' ')}
@@ -139,6 +142,13 @@ function BlockNodeView({ id, data, selected }: NodeProps<BlockNodeT>) {
             </span>
           ) : null}
           {extra ? <span className="x-more">+{extra}</span> : null}
+          {loose ? (
+            <span className="x-loose" data-loose={loose.turns} title={looseWords(loose)}>
+              <Icon name="loop" size={14} />
+              ≤{loose.turns}
+              <span className="sr">{looseWords(loose)}</span>
+            </span>
+          ) : null}
           {inside !== undefined ? (
             <button
               type="button"

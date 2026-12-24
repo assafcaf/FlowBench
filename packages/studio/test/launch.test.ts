@@ -814,9 +814,11 @@ describe('Install harness (part 2b)', () => {
     const l = createLauncher(runs, { install: (s) => (asked.push(s), Promise.resolve(answer)) });
     expect(await l.install({ project: 'p1', version: 4, folder: d })).toEqual(answer);
     expect(await l.install({ project: 'p1', version: 4, folder: d, author: { name: 'Dana', email: 'dana@example.invalid' } })).toEqual(answer);
+    expect(await l.install({ project: 'p1', version: 4, folder: d, wayOfWorking: 'skill' })).toEqual(answer);
     expect(asked).toEqual([
       { dir: d, project: 'p1', version: 4, at: headOf(d) },
       { dir: d, project: 'p1', version: 4, at: headOf(d), author: { name: 'Dana', email: 'dana@example.invalid' } },
+      { dir: d, project: 'p1', version: 4, at: headOf(d), wayOfWorking: 'skill' },
     ]);
     expect(untouched(d)).toBe(before);
   });
@@ -829,5 +831,6 @@ describe('Install harness (part 2b)', () => {
     await expect(ok.install({ project: 'p1', version: 4, folder: join(TMP, 'elsewhere') })).rejects.toMatchObject({ status: 404 });
     await expect(ok.install({ project: 'p1', version: 4, folder: d, author: { name: 'A <x>', email: 'a' } })).rejects.toMatchObject({ status: 400 });
     await expect(ok.install({ project: 'p1', version: 0, folder: d })).rejects.toMatchObject({ status: 400 });
+    await expect(ok.install({ project: 'p1', version: 4, folder: d, wayOfWorking: 'yes' })).rejects.toMatchObject({ status: 400 });
   });
 });

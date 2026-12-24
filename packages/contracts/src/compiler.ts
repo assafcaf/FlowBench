@@ -261,6 +261,8 @@ export type DressAnswer = z.infer<typeof DressAnswer>;
 const Compile = { doc: WorkflowDocument, targets: Targets.exactOptional() };
 /** What a dress checks against: the pin, and the version's build when the caller has it (ADR-0058: then nothing is compiled). */
 const Pinned = { harness: DocHash, build: HarnessBuild.exactOptional() };
+/** ADR-0068: the installable harness may carry the suggested way of working, chosen at install (never part of the document). */
+const WayOfWorking = { wayOfWorking: z.literal('skill').exactOptional() };
 
 export const CompilerQueries = {
   /** The run plan a document compiles to, with the hash of the harness it runs with (what the Registry keeps). */
@@ -283,14 +285,15 @@ export const CompilerQueries = {
    * its tool servers in `.mcp.json`. Its own artifact with its own hash, never compared with a pin:
    * `harness` pins the version (the document must still compile to the harness it was published
    * with), then the installable form is compiled. `install.reads` is `dress.reads` for it.
+   * `wayOfWorking: "skill"` adds the suggested way of working (ADR-0068), an install-time choice.
    */
-  'install.reads': z.strictObject({ ...Compile, ...Pinned, locks: RepoSnapshot.shape.locks }),
+  'install.reads': z.strictObject({ ...Compile, ...Pinned, ...WayOfWorking, locks: RepoSnapshot.shape.locks }),
   /**
    * How to install the installable harness on a repository: `dress.plan` for it, with `installed`
    * written into the lock. A repository whose lock is another project's installed harness is a
    * blocker, whatever its name.
    */
-  'install.plan': z.strictObject({ ...Compile, ...Pinned, installed: Installed, repo: RepoSnapshot, options: DressOptions }),
+  'install.plan': z.strictObject({ ...Compile, ...Pinned, ...WayOfWorking, installed: Installed, repo: RepoSnapshot, options: DressOptions }),
   /** How to take a harness off a repository: every file it wrote, merge it made and line it added. */
   'undress.plan': z.strictObject({ repo: RepoSnapshot, options: DressOptions }),
 } as const;

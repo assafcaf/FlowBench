@@ -309,6 +309,10 @@ describe('Install harness (GW20)', () => {
 
       const again = await w.call('/v1/installs', { method: 'POST', session: s, body: { project: 'p1', version: 1, repo: 'demo', at: 'main', author: ME } });
       expect(again.body).toMatchObject({ ok: true, branch, commit, made: false });
+      // ADR-0068: the suggested way of working, chosen at install, is a forward commit on the same branch
+      const way = await w.call('/v1/installs', { method: 'POST', session: s, body: { project: 'p1', version: 1, repo: 'demo', at: 'main', author: ME, wayOfWorking: 'skill' } });
+      expect(way.body).toMatchObject({ ok: true, branch, made: true });
+      expect((way.body as { files: Array<{ path: string }> }).files.map((f) => f.path)).toContain('.claude/skills/way-of-working/SKILL.md');
       expect((await w.call('/v1/installs', { method: 'GET', session: s })).status).toBe(405);
       expect((await w.call('/v1/installs', { method: 'POST', session: s, body: { project: 'p1' } })).status).toBe(400);
     } finally {

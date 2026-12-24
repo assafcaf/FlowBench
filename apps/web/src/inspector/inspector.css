@@ -21,6 +21,7 @@
 .fb-rmchip .x-rm, .fb-crits .x-rm { opacity: 0; color: var(--fg-3); }
 .fb-rmchip:hover .x-rm, .fb-rmchip .x-rm:focus-visible, .fb-crits li:hover .x-rm, .fb-crits .x-rm:focus-visible { opacity: 1; }
 @media (hover: none) { .fb-rmchip .x-rm, .fb-crits .x-rm { opacity: 1; } }
+.fb-inspector .x-loose { display: flex; align-items: flex-start; gap: var(--sp-1); margin: 0; color: var(--fg-2); font: var(--text-caption); }
 
 /* ── done when ── */
 .fb-crits { padding: var(--sp-1) 0; }

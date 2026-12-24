@@ -39,8 +39,9 @@ export function readWorkflow(file: string): { ok: true; json: unknown } | { ok: 
 export type Loaded = { ok: true; tree: FileTree; from: 'workflow' | 'harness' } | { ok: false; diagnostics: Diagnostic[] };
 
 /** A harness folder as it is on disk, or a workflow.json compiled in memory. */
-export function loadTree(path: string, targets?: string[]): Loaded {
+export function loadTree(path: string, targets?: string[], way = false): Loaded {
   if (isDir(path)) {
+    if (way) throw new InputError(`${path} is a compiled harness: --way-of-working applies when compiling a workflow.json. Compile it again with --way-of-working, or give the workflow.json.`);
     let tree: FileTree;
     try {
       tree = readHarness(path);
@@ -56,7 +57,7 @@ export function loadTree(path: string, targets?: string[]): Loaded {
   }
   const r = readWorkflow(path);
   if (!r.ok) return r;
-  const c = compile(r.json, { kit: KIT, compilerVersion: COMPILER_VERSION, ...(targets ? { targets } : {}) });
+  const c = compile(r.json, { kit: KIT, compilerVersion: COMPILER_VERSION, ...(targets ? { targets } : {}), ...(way ? { wayOfWorking: 'skill' as const } : {}) });
   return c.ok && c.tree ? { ok: true, tree: c.tree, from: 'workflow' } : { ok: false, diagnostics: c.diagnostics };
 }
 

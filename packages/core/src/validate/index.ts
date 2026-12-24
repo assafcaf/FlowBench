@@ -37,6 +37,8 @@ export interface ValidateOptions {
   targets?: readonly string[];
   /** ADR-0046: the machine to check against (its readiness, and the needs the repo binds); M1–M6. */
   machine?: MachineCheck;
+  /** ADR-0068: the installable harness will carry `<namespace>way-of-working`, so it is a name it emits. */
+  wayOfWorking?: boolean;
 }
 
 /** Semantic rules only, for a value already known to match the schema. */

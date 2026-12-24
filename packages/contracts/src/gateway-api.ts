@@ -169,6 +169,8 @@ export const InstallRequest = z
     at: RepoAt,
     /** The commit's author; else the repository's own git settings. FlowBench is the committer. */
     author: Author.optional(),
+    /** ADR-0068: also install the suggested way of working, a skill written from the workflow. */
+    wayOfWorking: z.literal('skill').optional(),
   })
   .meta({ direction: 'command' });
 export type InstallRequest = z.infer<typeof InstallRequest>;

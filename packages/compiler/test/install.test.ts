@@ -22,12 +22,12 @@ function withPlugin(): WorkflowDocument {
 const MINE = { project: 'p-1', workflow: 'mini', version: 3 };
 
 /** Install `d` on `target` through the contract: the pin, reads, snapshot, plan. */
-function install(d: WorkflowDocument, target: string, installed = MINE) {
+function install(d: WorkflowDocument, target: string, installed = MINE, extra: { wayOfWorking?: 'skill' } = {}) {
   const pin = ask(c, 'plan.compile', { doc: d });
   if (!pin.runnable) throw new Error('did not compile');
-  const reads = ask(c, 'install.reads', { doc: d, harness: pin.harness, locks: snapshotOf(target, []).locks });
+  const reads = ask(c, 'install.reads', { doc: d, harness: pin.harness, ...extra, locks: snapshotOf(target, []).locks });
   if (!reads.runnable) throw new Error('did not compile');
-  const a = ask(c, 'install.plan', { doc: d, harness: pin.harness, installed, repo: snapshotOf(target, reads.files), options: {} });
+  const a = ask(c, 'install.plan', { doc: d, harness: pin.harness, ...extra, installed, repo: snapshotOf(target, reads.files), options: {} });
   if (!a.runnable) throw new Error('did not compile');
   return { answer: a, pin: pin.harness };
 }
@@ -79,6 +79,21 @@ describe('install.plan: the installable harness', () => {
     expect(other.effects).toEqual([]);
     expect(other.blockers.join(' ')).toMatch(/installed harness of another workflow \(project p-1, workflow mini, v1\)/);
     expect(treeOf(target)).toEqual(before);
+  });
+
+  it('ADR-0068: the suggested way of working is chosen at install; the pin never moves, and a later install without it takes it off', () => {
+    const target = tempDir();
+    writeTree(target, { 'README.md': '# A repo\n' });
+    const plain = install(doc('mini'), tempDir());
+    const way = install(doc('mini'), target, MINE, { wayOfWorking: 'skill' });
+    expect(way.pin).toBe(plain.pin);
+    expect(way.answer.harness.hash).not.toBe(plain.answer.harness.hash);
+    apply(target, way.answer.effects);
+    expect(treeOf(target)['.claude/skills/way-of-working/SKILL.md']).toContain('disable-model-invocation: true');
+    const off = install(doc('mini'), target);
+    apply(target, off.answer.effects);
+    expect(treeOf(target)['.claude/skills/way-of-working/SKILL.md']).toBeUndefined();
+    expect(refused(c.handle(req('install.reads', { doc: doc('mini'), harness: plain.pin, wayOfWorking: 'always', locks: [] })), 'invalid')).toMatch(/wayOfWorking/);
   });
 
   it('is refused when the document no longer compiles to the pinned harness', () => {

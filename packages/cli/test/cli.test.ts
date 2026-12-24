@@ -43,6 +43,20 @@ describe('validate', () => {
   });
 });
 
+describe('the suggested way of working', () => {
+  it('compile --way-of-working adds the skill; a compiled folder does not take it', () => {
+    const H = join(TMP, 'harness-way');
+    expect(fb('compile', WF, '--out', H, '--way-of-working').code).toBe(0);
+    expect(readFileSync(join(H, 'payload/claude/skills/way-of-working/SKILL.md'), 'utf8')).toContain('disable-model-invocation: true');
+    const plain = join(TMP, 'harness-plain');
+    expect(fb('compile', WF, '--out', plain).code).toBe(0);
+    expect(existsSync(join(plain, 'payload/claude/skills/way-of-working'))).toBe(false);
+    const r = fb('diff', plain, WF, '--way-of-working');
+    expect(r.code).toBe(2);
+    expect(r.err.join(' ')).toMatch(/--way-of-working applies when compiling a workflow.json/);
+  });
+});
+
 describe('compile → dress → undress', () => {
   const H = join(TMP, 'harness');
   const REPO = join(TMP, 'repo');

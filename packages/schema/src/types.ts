@@ -604,6 +604,12 @@ export interface CompileOptions {
    * `engine`: FlowBench's engine gives every server through ACP, so the harness carries none.
    */
   servers?: 'harness' | 'engine';
+  /**
+   * ADR-0068: `skill` adds the suggested way of working, a skill `<namespace>way-of-working`
+   * written from the workflow. Honoured only with `servers: 'harness'` (the installable harness);
+   * an install-time choice, never part of the document, so pins and stored builds never move.
+   */
+  wayOfWorking?: 'skill';
 }
 
 export interface CompileResult {

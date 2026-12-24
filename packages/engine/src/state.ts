@@ -121,6 +121,8 @@ export interface Halt {
   tracked?: RunFilesTracked;
   /** ADR-0049 amendment 3: a checkout of the run on another branch than its own; `rebranch` puts it back. */
   offBranch?: OffBranch;
+  /** ADR-0069: a step's try past its token limit, or a loop whose budget ended it: what was spent, against what. */
+  budget?: { spent: number; limit: number };
 }
 
 /** A halt's id: `halt` and the seq of its `Halted` event, so a replay names it the same. */
@@ -305,6 +307,12 @@ export interface RunState {
   loops: Map<string, number>;
   /** The step each loop was last sent from: a loop whose step is reset by another loop starts again. */
   loopFrom: Map<string, InstanceId>;
+  /**
+   * ADR-0069: what the steps each loop runs over spent (input + cache writes + output of their ended
+   * turns, nested workflows and copies included), keyed like `loops`. It starts again when an outer
+   * loop resets the loop's own step, as its count does; its own going back keeps it.
+   */
+  loopSpent: Map<string, number>;
   /** Items Retry sends to be done again (a conflict): they run even after `join: first` is met. */
   redo: Set<InstanceId>;
   /**
@@ -390,6 +398,7 @@ export function emptyState(): RunState {
     items: new Map(),
     loops: new Map(),
     loopFrom: new Map(),
+    loopSpent: new Map(),
     redo: new Set(),
     copiesOpen: new Set(),
     notes: new Map(),
@@ -542,6 +551,62 @@ function forget(s: RunState, id: InstanceId): void {
       s.loops.delete(k);
       s.loopFrom.delete(k);
     }
+  }
+  for (const k of [...s.loopSpent.keys()]) {
+    const at = k.lastIndexOf('|');
+    const scope = k.slice(0, at);
+    const from = loopSource(s, scope, k.slice(at + 1));
+    if (gone(scope) || (from !== undefined && gone(instId(scope, from)))) s.loopSpent.delete(k);
+  }
+}
+
+interface BudgetLoop {
+  from: string;
+  loop: PlanLoop;
+  resets: ReadonlySet<string>;
+}
+
+/** The loops with a token budget of each plan workflow, worked out once per plan (plans are never changed in place). */
+const BUDGETED = new WeakMap<object, BudgetLoop[]>();
+
+/** The loops with a token budget of a workflow, each with the step it goes back from and its reset steps. */
+function loopsIn(s: RunState, workflow: string): BudgetLoop[] {
+  const wf = s.plan.workflows[workflow];
+  if (!wf) return [];
+  let out = BUDGETED.get(wf);
+  if (out === undefined) {
+    out = [];
+    for (const [id, step] of Object.entries(wf.steps)) for (const r of routesOf(step)) if ('loop' in r && r.loop.maxTokens !== undefined) out.push({ from: id, loop: r.loop, resets: new Set(r.loop.resets) });
+    BUDGETED.set(wf, out);
+  }
+  return out;
+}
+
+/** The routes a step decides between: a gate's answers, a script's or a check's pass and fail. */
+function routesOf(step: PlanStep): PlanRoute[] {
+  return step.kind === 'gate' ? Object.values(step.routes) : step.kind === 'script' || step.kind === 'check' ? [step.pass, step.fail] : [];
+}
+
+function loopSource(s: RunState, scope: ScopeId, key: string): string | undefined {
+  const sc = s.scopes.get(scope);
+  return sc ? loopsIn(s, sc.workflow).find((x) => x.loop.key === key)?.from : undefined;
+}
+
+/**
+ * ADR-0069: a turn's spend counts toward every loop that runs over its step: the loops of its own
+ * workflow whose reset steps hold it, and those of each workflow it is nested in, through the block
+ * that opened its scope.
+ */
+function loopSpend(s: RunState, id: InstanceId, n: number): void {
+  let inst: InstanceId | undefined = id;
+  while (inst !== undefined) {
+    const p = parseInst(inst);
+    const sc = s.scopes.get(p.scope);
+    if (sc) {
+      const key = `${sc.workflow}.${p.step}`;
+      for (const { loop, resets } of loopsIn(s, sc.workflow)) if (resets.has(key)) s.loopSpent.set(`${p.scope}|${loop.key}`, (s.loopSpent.get(`${p.scope}|${loop.key}`) ?? 0) + n);
+    }
+    inst = openerOf(p.scope);
   }
 }
 
@@ -736,7 +801,11 @@ export function apply(s: RunState, e: EngineEvent): RunState {
         if (r.session) st.session = r.session;
         else delete st.session;
         st.turn = r;
-        if (r.tokens) st.spent = (st.spent ?? 0) + spentOf(r.tokens);
+        if (r.tokens) {
+          const n = spentOf(r.tokens);
+          st.spent = (st.spent ?? 0) + n;
+          loopSpend(s, st.id, n);
+        }
         delete st.untracked;
         if (st.turnFacts) st.turnFacts.to = e.at;
         // what this try changed against what was there before it began
@@ -874,7 +943,10 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       const back = s.insts.get(b.from)?.attempt;
       // ADR-0063: what a step that keeps its session worked in, read before the reset forgets it
       const keep = keptSessions(s, b.resets);
+      // ADR-0069: the loop's own spend stays when it goes back; only an outer loop's reset starts it again
+      const spent = s.loopSpent.get(b.loop);
       for (const r of b.resets) forget(s, r);
+      if (spent !== undefined) s.loopSpent.set(b.loop, spent);
       for (const [k, session] of keep) s.kept.set(k, session);
       if (back !== undefined) s.sentBack.set(b.to, { loop: b.loop.slice(b.loop.lastIndexOf('|') + 1), back });
       s.loops.set(b.loop, b.count);
@@ -904,7 +976,7 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       st.status = 'halted';
       // a 1.0 log names no kind: its conflict and loop halts say so by what they carry
       const kind: HaltKind = b.kind ?? (b.redo !== undefined ? 'conflict' : b.loop !== undefined ? 'loop' : 'step');
-      st.halt = { id: haltId(e.seq), kind, why: b.why, ...(b.loop ? { loop: b.loop } : {}), ...(b.redo ? { redo: b.redo } : {}), ...(b.tracked ? { tracked: b.tracked } : {}), ...(b.offBranch ? { offBranch: b.offBranch } : {}) };
+      st.halt = { id: haltId(e.seq), kind, why: b.why, ...(b.loop ? { loop: b.loop } : {}), ...(b.redo ? { redo: b.redo } : {}), ...(b.tracked ? { tracked: b.tracked } : {}), ...(b.offBranch ? { offBranch: b.offBranch } : {}), ...(b.budget ? { budget: b.budget } : {}) };
       putInst(s, st);
       // a scope this halt leaves with no turn or script at work holds no worker: its next start is a new one (ADR-0061 amendment 1)
       for (const sc of scopeChain(parseInst(b.inst).scope)) if (!atWork(s, sc)) s.copiesOpen.delete(sc);
@@ -1084,8 +1156,7 @@ export function loopOf(s: RunState, id: InstanceId, scoped: string): PlanLoop | 
   const step = planStep(s, id);
   if (!step) return undefined;
   const p = parseInst(id);
-  const routes: PlanRoute[] = step.kind === 'gate' ? Object.values(step.routes) : step.kind === 'script' || step.kind === 'check' ? [step.pass, step.fail] : [];
-  for (const r of routes) if ('loop' in r && `${p.scope}|${r.loop.key}` === scoped) return r.loop;
+  for (const r of routesOf(step)) if ('loop' in r && `${p.scope}|${r.loop.key}` === scoped) return r.loop;
   return undefined;
 }
 

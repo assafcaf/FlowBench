@@ -6,6 +6,8 @@ import type { WorkflowGraph } from '../graph/index.js';
 import { must } from '../fault.js';
 
 export const MAX_ATTEMPTS = 20;
+/** ADR-0069: a loop with a token budget may allow this many tries (the engine's own bound). */
+export const MAX_ATTEMPTS_BUDGET = 100;
 export const MAX_FANOUT = 16;
 export const MAX_DEPTH = 3;
 
@@ -22,7 +24,7 @@ export function checkConnections(ctx: Ctx): void {
         if (f) ctx.report('C21', at, `Connection ${c.id} is ${c.kind === 'after' ? 'an' : 'a'} ${c.kind} but sets ${f}. Only dispatch connections fan out.`, { action: 'remove' });
       }
       if (c.kind !== 'loop') {
-        const f = (['maxAttempts', 'onExhausted'] as const).find((k) => c[k] !== undefined);
+        const f = (['maxAttempts', 'maxTokens', 'onExhausted'] as const).find((k) => c[k] !== undefined);
         if (f) ctx.report('C21', at, `Connection ${c.id} is ${c.kind === 'after' ? 'an' : 'a'} ${c.kind} but sets ${f}. Only loop connections count tries.`, { action: 'remove' });
       }
 
@@ -33,8 +35,9 @@ export function checkConnections(ctx: Ctx): void {
         // C2
         if (c.maxAttempts === undefined) {
           ctx.report('C2', at, `${desc} has no limit on tries. Set how many tries are allowed.`, { action: 'set-max-attempts' });
-        } else if (!Number.isInteger(c.maxAttempts) || c.maxAttempts < 1 || c.maxAttempts > MAX_ATTEMPTS) {
-          ctx.report('C2', { ...at, pointer: `${at.pointer}/maxAttempts` }, `${desc} allows ${c.maxAttempts} tries. Set a whole number from 1 to ${MAX_ATTEMPTS}.`, { action: 'set-max-attempts' });
+        } else if (!Number.isInteger(c.maxAttempts) || c.maxAttempts < 1 || c.maxAttempts > (c.maxTokens !== undefined ? MAX_ATTEMPTS_BUDGET : MAX_ATTEMPTS)) {
+          const most = c.maxTokens !== undefined ? `${MAX_ATTEMPTS_BUDGET} (it has a token budget)` : `${MAX_ATTEMPTS}, or up to ${MAX_ATTEMPTS_BUDGET} with a token budget`;
+          ctx.report('C2', { ...at, pointer: `${at.pointer}/maxAttempts` }, `${desc} allows ${c.maxAttempts} tries. Set a whole number from 1 to ${most}.`, { action: 'set-max-attempts' });
         }
         // C1 / F7
         if (from && from.kind !== 'check' && from.kind !== 'gate') {

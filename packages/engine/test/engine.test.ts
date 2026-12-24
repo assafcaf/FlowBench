@@ -1,6 +1,6 @@
 /** What the engine does, case by case: each test names the rule it holds (docs/engine-spec.md). */
 import { PLAN_LIMITS, type EffectInput, type EffectResult, type EngineEvent } from '@flowbench/contracts';
-import type { PlanAgent, PlanWf, RunPlanContract as RunPlan } from '@flowbench/contracts';
+import type { PlanAgent, PlanStep, PlanWf, RunPlanContract as RunPlan } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
 import { CheckoutOffBranch, RunFilesOnBranch, fold, haltActions, offBranchWhy, runStatus, type Run } from '../src/index.js';
 import { MemLog, haltOf, plainResult, present, runWith, PIN } from './support.js';
@@ -546,6 +546,74 @@ describe('a step past its token limit (ADR-0069)', () => {
     expect(within.run.state.ended?.result).toBe('success');
     const none = await drive(planOf([agent('a')], [['a']]), spending);
     expect(none.run.state.ended?.result).toBe('success');
+  });
+});
+
+describe('a loop with a token budget (ADR-0069)', () => {
+  // each turn spends 1,500 (input 100 + cache writes 900 + output 500); the check always fails
+  const spend = (i: EffectInput, files: Map<string, number>): EffectResult | undefined => {
+    if (i.kind === 'script') return { kind: 'script', passed: false, output: 'not yet' };
+    if (i.kind !== 'turn') return undefined;
+    for (const p of i.outputs) files.set(p, files.size + 1);
+    return { kind: 'turn', stopReason: 'end_turn', last: 'Done.', session: 's1', hashes: Object.fromEntries(i.outputs.map((p) => [p, String(files.get(p))])), tokens: { input: 100, output: 500, cacheWrite: 900, cacheRead: 9_000 } };
+  };
+  const budgeted = (doer: PlanStep, resets: string[], more: Record<string, PlanWf> = {}) =>
+    planOf([doer, { id: 'c', key: 'main.c', name: 'Check', kind: 'check', script: 'v', args: [], tries: [], pass: { go: { skip: [] } }, fail: { loop: { key: 'main.back', max: 50, resets, to: doer.id, exhausted: 'halt', maxTokens: 4_000 } } }], [[doer.id], ['c']], more);
+
+  it('goes back until what the steps it runs over spent reaches its budget, then halts saying so, and Retry gives one more try', async () => {
+    const d = await drive(budgeted(agent('a'), ['main.a', 'main.c']), spend);
+    // 1,500, then 3,000: sent back; 4,500 spends the budget of 4,000 with 47 tries still left
+    expect(d.seen.filter((i) => i.kind === 'turn')).toHaveLength(3);
+    expect(d.run.state.insts.get('main:c')?.halt).toMatchObject({ kind: 'loop', why: 'Spent 4,500 tokens against its budget of 4,000; no budget left' });
+    expect(d.log.of('r1').find((e) => e.type === 'Halted')).toMatchObject({ budget: { spent: 4_500, limit: 4_000 } });
+    expect(fold(d.log.of('r1')).loopSpent.get('main|main.back')).toBe(4_500);
+    await d.run.resumeHalt({ halt: haltOf(d.run.state, 'main:c'), action: 'retry' });
+    await d.settle();
+    expect(d.seen.filter((i) => i.kind === 'turn')).toHaveLength(4);
+    expect(d.run.state.insts.get('main:c')?.halt?.why).toBe('Spent 6,000 tokens against its budget of 4,000; no budget left');
+  });
+
+  it('counts what a nested workflow it runs over spent', async () => {
+    const sub: PlanWf = {
+      id: 'sub',
+      name: 'Sub',
+      stages: [['start'], ['w'], ['end']],
+      steps: { start: { id: 'start', key: 'sub.start', name: 'Start', kind: 'trigger' }, w: { ...agent('w'), key: 'sub.w' }, end: { id: 'end', key: 'sub.end', name: 'End', kind: 'end', result: 'success' } },
+      isRoot: false,
+    };
+    const d = await drive(budgeted({ id: 'n', key: 'main.n', name: 'Nested', kind: 'workflow', workflow: 'sub', copyIn: [] }, ['main.n', 'main.c', 'sub'], { sub }), spend);
+    expect(d.seen.filter((i) => i.kind === 'turn')).toHaveLength(3);
+    expect(d.run.state.insts.get('main:c')?.halt?.why).toMatch(/^Spent 4,500 tokens/);
+  });
+
+  it('an inner loop\'s budget starts again when an outer loop sends the run back over it, and a budget spent may jump where the workflow says', async () => {
+    const plan = planOf(
+      [
+        agent('a'),
+        { id: 'c', key: 'main.c', name: 'Check', kind: 'check', script: 'v', args: [], tries: [], pass: { go: { skip: [] } }, fail: { loop: { key: 'main.inner', max: 50, resets: ['main.a', 'main.c'], to: 'a', exhausted: 'g', maxTokens: 2_000 } } },
+        { id: 'g', key: 'main.g', name: 'Review', kind: 'gate', question: 'Good?', answers: ['approve', 'reject'], commentOn: [], show: [], routes: { approve: { go: { skip: [] } }, reject: { loop: { key: 'main.outer', max: 2, resets: ['main.a', 'main.c', 'main.g'], to: 'a', exhausted: 'halt' } } } },
+      ],
+      [['a'], ['c'], ['g']],
+    );
+    const d = await drive(plan, spend);
+    const ask = () => present([...d.run.state.items.values()].find((x) => !x.answered), 'an open question');
+    // 1,500 goes back; 3,000 spends the inner budget of 2,000, so the run jumps to the review
+    expect(d.seen.filter((i) => i.kind === 'turn')).toHaveLength(2);
+    expect(ask().kind).toBe('gate');
+    await d.run.answer({ item: ask().id, answer: 'reject' });
+    await d.settle();
+    // the inner budget is whole again on the second pass: two more turns, not one
+    expect(d.seen.filter((i) => i.kind === 'turn')).toHaveLength(4);
+    expect(d.run.state.loopSpent.get('main|main.inner')).toBe(3_000);
+    expect(ask().kind).toBe('gate');
+  });
+
+  it('a loop with no budget never counts tokens', async () => {
+    const plan = planOf([agent('a'), { id: 'c', key: 'main.c', name: 'Check', kind: 'check', script: 'v', args: [], tries: [], pass: { go: { skip: [] } }, fail: { loop: { key: 'main.back', max: 4, resets: ['main.a', 'main.c'], to: 'a', exhausted: 'halt' } } }], [['a'], ['c']]);
+    const d = await drive(plan, spend);
+    expect(d.seen.filter((i) => i.kind === 'turn')).toHaveLength(5);
+    expect(d.run.state.loopSpent.size).toBe(0);
+    expect(d.run.state.insts.get('main:c')?.halt?.why).toBe('Sent back 4 times; no tries left');
   });
 });
 

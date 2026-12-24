@@ -11,7 +11,7 @@ import { checkEvent, type EffectInput, type EffectResult, type EngineEvent } fro
 import type { PlanWf, RunPlanContract as RunPlan } from '@flowbench/contracts';
 import { Run, fold, instId, parseInst, type WorkerCtx } from '../src/index.js';
 import { MemLog, clock, present, PIN } from './support.js';
-import { ACTIVE, STARTED_KINDS, TERMINAL, apply, emptyState, haltActions, inFlight, runHaltActions, type RunState } from '../src/state.js';
+import { ACTIVE, STARTED_KINDS, TERMINAL, apply, emptyState, haltActions, inFlight, loopOf, runHaltActions, type RunState } from '../src/state.js';
 
 export function rng(seed: number): () => number {
   let a = seed >>> 0;
@@ -281,6 +281,9 @@ export function check(run: Run, log: MemLog, pending: Pending[], stopping: reado
   function fail(m: string): never {
     throw new InvariantError(m);
   }
+  let prev: EngineEvent | undefined;
+  // I19's own count of what each loop with a budget has spent, kept apart from the engine's fold
+  const budgets = new Map<string, number>();
   for (const e of evs) {
     // I13 every line the engine wrote is one the contract reads back (finding F2)
     const proven = checkEvent(e);
@@ -345,6 +348,24 @@ export function check(run: Run, log: MemLog, pending: Pending[], stopping: reado
       fail(`I16: ${e.type} after a run-level effect failed, with no run halt between`);
     // I3 a loop never goes round more often than the workflow allows
     if (e.type === 'LoopWentBack' && e.count > e.max) fail(`I3: ${e.loop} went back ${e.count} times, max ${e.max}`);
+    // I19 a loop never goes back once its token budget is spent, but for the one more try a person's Retry gives (ADR-0069)
+    if (e.type === 'EffectDone' && e.result.kind === 'turn' && e.result.tokens) {
+      const inst = s.effects.get(e.id)?.inst;
+      if (inst !== undefined && !s.effects.get(e.id)?.result) spendOn(s, budgets, inst, e.result.tokens.input + e.result.tokens.output + (e.result.tokens.cacheWrite ?? 0));
+    }
+    if (e.type === 'LoopWentBack') {
+      const spent = budgets.get(e.loop) ?? 0;
+      if ((s.loopSpent.get(e.loop) ?? 0) !== spent) fail(`I19: the engine counts ${String(s.loopSpent.get(e.loop) ?? 0)} tokens for ${e.loop}, the simulator ${String(spent)}`);
+      const l = loopOf(s, e.from, e.loop);
+      if (prev?.type !== 'HaltResumed' && l?.maxTokens !== undefined && spent >= l.maxTokens) fail(`I19: ${e.loop} went back after spending ${String(spent)} of its ${String(l.maxTokens)} tokens`);
+      // what the loop runs again starts its inner loops' budgets again; its own stays
+      for (const k of [...budgets.keys()]) {
+        if (k === e.loop) continue;
+        const scope = k.slice(0, k.lastIndexOf('|'));
+        if (e.resets.some((r) => inside(scope, childScopeOf(r)) || sourceIn(s, k, r))) budgets.delete(k);
+      }
+    }
+    prev = e;
     apply(s, e);
     // I14 while the run is stopped no instance is working, and while it runs none is stopped (G8: one status, no flag beside it)
     for (const i of s.insts.values()) if ((s.stopped && i.status === 'working') || (!s.stopped && i.status === 'stopped')) fail(`I14: ${i.id} is ${i.status} while the run is ${s.stopped ? 'stopped' : 'running'}`);
@@ -376,4 +397,39 @@ export function check(run: Run, log: MemLog, pending: Pending[], stopping: reado
 
 function view(s: RunState) {
   return { seq: s.seq, insts: [...s.insts.values()].map((i) => [i.id, i.status, i.phase ?? '']), loops: [...s.loops], slots: [...s.slots].map(([g, x]) => [g, [...x]]) };
+}
+
+/** I19: a turn's spend, toward every loop with a budget whose reset steps hold its step, at its level and each level above. */
+function spendOn(s: RunState, budgets: Map<string, number>, inst: string, n: number): void {
+  let at = inst;
+  for (;;) {
+    const p = parseInst(at);
+    const wf = s.scopes.get(p.scope)?.workflow;
+    for (const step of Object.values((wf ? s.plan.workflows[wf]?.steps : undefined) ?? {})) {
+      const routes = step.kind === 'gate' ? Object.values(step.routes) : step.kind === 'check' || step.kind === 'script' ? [step.pass, step.fail] : [];
+      for (const r of routes) if ('loop' in r && r.loop.maxTokens !== undefined && r.loop.resets.includes(`${String(wf)}.${p.step}`)) budgets.set(`${p.scope}|${r.loop.key}`, (budgets.get(`${p.scope}|${r.loop.key}`) ?? 0) + n);
+    }
+    const slash = p.scope.lastIndexOf('/');
+    if (slash < 0) break;
+    at = `${p.scope.slice(0, slash)}:${p.scope.slice(slash + 1)}`;
+  }
+}
+
+/** The scope a reset instance opens (`main:n#2` → `main/n#2`), as the prefix of scopes inside it. */
+const childScopeOf = (inst: string): string => {
+  const at = inst.lastIndexOf(':');
+  return `${inst.slice(0, at)}/${inst.slice(at + 1).replace(/#\d+$/, '')}`;
+};
+
+const inside = (scope: string, c: string): boolean => scope === c || scope.startsWith(`${c}/`) || scope.startsWith(`${c}#`);
+
+/** Whether a budget's loop goes back from the reset instance `r` (its source step is run again). */
+function sourceIn(s: RunState, key: string, r: string): boolean {
+  const at = key.lastIndexOf('|');
+  const scope = key.slice(0, at);
+  const p = parseInst(r);
+  if (p.scope !== scope) return false;
+  const step = s.plan.workflows[s.scopes.get(scope)?.workflow ?? '']?.steps[p.step];
+  const routes = step ? (step.kind === 'gate' ? Object.values(step.routes) : step.kind === 'check' || step.kind === 'script' ? [step.pass, step.fail] : []) : [];
+  return routes.some((x) => 'loop' in x && x.loop.key === key.slice(at + 1));
 }

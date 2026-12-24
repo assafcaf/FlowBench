@@ -22,7 +22,9 @@ export function generate(seed: number): RunPlan {
       const resets = loopTo ? order.slice(order.indexOf(loopTo)).map((o) => `${id}.${o}`) : [];
       // out of tries: halt, or go on at a step the workflow names (an earlier one, or the end)
       const exhausted = r() < 0.6 ? ('halt' as const) : r() < 0.5 ? (earlier[0] ?? 'end') : 'end';
-      const lp = loopTo ? { loop: { key: `${id}.l${i}`, max: n(1, 2), resets, to: loopTo, exhausted } } : { go: { skip: [] } };
+      const tries = n(1, 2);
+      // ADR-0069: every other loop has a token budget, and with it room past 20 tries (no new draw: the same seeds make the same plans)
+      const lp = loopTo ? { loop: { key: `${id}.l${i}`, max: i % 2 === 1 ? 40 + tries : tries, resets, to: loopTo, exhausted, ...(i % 2 === 1 ? { maxTokens: 40 } : {}) } } : { go: { skip: [] } };
       // every Route variant on every branch (finding F2: a pass route that halts was never made)
       const any = (): PlanRoute => {
         const y = r();

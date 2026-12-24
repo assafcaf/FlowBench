@@ -44,7 +44,7 @@ Field by field in `types.ts` (§1). Summary:
 | `script` / `check` | `script, args ({{in.p}} {{out.p}}), writes, timeoutSeconds`; check ports fixed `in → pass, fail` |
 | `gate` | `question, decisions (default approve, reject), approvers` |
 | `workflow` / `end` | `workflow` (id) / `result, deliver` |
-| connection | `id, kind, from{step,port}, to{step,port}, when`; loop: `maxAttempts, onExhausted`; dispatch: `forEach, fanOut, join` |
+| connection | `id, kind, from{step,port}, to{step,port}, when`; loop: `maxAttempts, maxTokens, onExhausted`; dispatch: `forEach, fanOut, join` |
 
 ```json
 { "format": "flowbench.workflow/v1", "root": "ship",
@@ -96,15 +96,15 @@ Messages name steps by name in quotes; the table shows the template.
 | C27 | Every step reachable from a Trigger over starting connections (handoff, dispatch, after, loop; a loop also reaches its `onExhausted` step) | `"Review" can never start: nothing hands off to it. Connect it from an earlier step.` |
 | F5 W | Every step reaches an End | `Nothing after "Notify" leads to an End; the run would stop there.` |
 | F6 | No cycle of non-loop connections | `Plan → Review → Plan form a cycle that is not a loop. Make the connection back a loop with a number of tries.` |
-| C2 | A loop has `maxAttempts` 1–20 | `The loop from "Approve plan" back to "Plan" has no limit on tries. Set how many tries are allowed.` |
+| C2 | A loop has `maxAttempts` 1–20, or 1–100 with a token budget (`maxTokens`, ADR-0069) | `The loop from "Approve plan" back to "Plan" has no limit on tries. Set how many tries are allowed.` |
 | C1/F7 | A loop starts at a check `fail` port or a gate decision (only these decide pass/fail) | `The loop from "Build" starts at a step that cannot decide pass or fail. Start it at a Script · pass/fail "fail" or a Gate decision.` |
 | F8 | A check has both `pass` and `fail` connected | `"Tests pass?" has no connection on "fail". Connect it to a retry loop, a Gate or an End.` |
 | C22 | Every gate decision has exactly one outgoing connection | `Decision "reject" of "Approve plan" is not connected. Connect it (usually a loop back).` (the first decision: "usually a handoff to the next step or an End") |
 | F21 | Nothing before a Gate or a Script · pass/fail reaches the steps after its first decision (approve, pass) without going through it, over starting connections (a loop back is not a way around; an End only collects, so it is not guarded) | `"Plan" reaches "Build" without going through Gate "Approve plan". Route it through the gate, or remove the connection.` (a longer way: `… reaches "Build" through "Sketch" without …`) |
-| C21 | `forEach/fanOut/join` only on dispatch; `maxAttempts/onExhausted` only on loop | `Connection c3 is a handoff but sets fanOut. Only dispatch connections fan out.` |
+| C21 | `forEach/fanOut/join` only on dispatch; `maxAttempts/maxTokens/onExhausted` only on loop | `Connection c3 is a handoff but sets fanOut. Only dispatch connections fan out.` |
 | F35 | An agent step that keeps its session between tries (`session: keep`, ADR-0063) does not run an agent that works in a worktree: each try gets its own | `"Plan" keeps its session between tries, but its agent works in a worktree, and each try gets a new one. Start each try fresh, or give the agent a shared workspace.` |
 | F36 W | An agent step that keeps its session is gone back over by a loop of its own workflow (between where the loop goes back to and where it starts) | `"Plan" keeps its session between tries, but no loop goes back to it, so it has only one try. Connect a loop back to it, or start each try fresh.` |
-| F37 | A token limit (`limits.maxTokens` on an agent or an agent step, ADR-0069) is a whole number from 1,000 to 100,000,000 | `"Implement" may spend 500 tokens a try. Set a limit between 1,000 and 100,000,000 tokens, or none.` |
+| F37 | A token limit (`limits.maxTokens` on an agent or an agent step, or a loop's `maxTokens`, ADR-0069) is a whole number from 1,000 to 100,000,000 | `"Implement" may spend 500 tokens a try. Set a limit between 1,000 and 100,000,000 tokens, or none.` |
 | F9 | `forEach` names an output of the dispatch source; `fanOut` 1–16 | `Dispatch to "Implement" loops over "tasks", which "Plan" does not output.` |
 | F10 | Dispatch depth ≤ 3 from the main session (Claude Code nesting limit [R6]); an agent that dispatches must not disallow `Agent` | `"Implement" would run 4 levels below the main session; Claude Code allows 3. Dispatch it from a higher step.` |
 | C18/C19 | Peers exist, are agent steps in the same workflow, and have no connection with that step | `"Backend" and "Frontend" are peers and also connected. Keep one.` |

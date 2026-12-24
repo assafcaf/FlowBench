@@ -5,6 +5,7 @@
  * in each, the selection, its status. A run whose version is no longer kept here shows the needs-you
  * cards, the step list, then Transcript · Files.
  */
+import { trialWords } from '../versions/trials';
 import { Markdown } from '../ui/Markdown';
 import { useEffect, useMemo, useState } from 'react';
 import { Badge, Button, EmptyState, Menu, PageHead, TabPanel, Tabs } from '../ui';
@@ -292,6 +293,7 @@ export function RunPage({ rid, item, review }: { rid: string; item?: string; rev
                 What you asked
               </button>
             ) : null}
+            {run.trial ? <span className="x-quiet">{trialWords(run.trial)}</span> : null}
             {run.restartOf ? (
               <a className="fb-link" href={runHref(run.restartOf, run.project)}>
                 Restart of {numOf(run.restartOf) ?? 'an earlier run'}

@@ -13,7 +13,7 @@
 import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { basename } from 'node:path';
-import { Author, Republish, harnessName, republishReason, type EngineEvent, type InstallAnswer, type MachineReadiness, type PreflightAnswer, type ReadinessAsk } from '@flowbench/contracts';
+import { Author, Republish, TRIALS, harnessName, republishReason, type EngineEvent, type InstallAnswer, type MachineReadiness, type PreflightAnswer, type ReadinessAsk } from '@flowbench/contracts';
 import { fold, inFlight } from '@flowbench/engine';
 import { planContinue, whyNotContinue } from '@flowbench/run-view';
 import { COMPILER_VERSION, CONFIG_PATH, addMissingKeys, applySet, providersOf, runBindings, envValue, compile, runPlan, resolveTargets, runHarnesses, validate, pluginEnv } from '@flowbench/core';
@@ -163,6 +163,8 @@ export type EngineStart = (o: {
   continues?: { run: string; commit: string; carry: string[] };
   /** ADR-0048 amendment 5: the machine secret the person granted for pushes to the run's origin, by name. */
   push?: { secret: string };
+  /** ADR-0069: run the version this many times from one start, as a set of trials (2..10); the answer is the first run's id. */
+  trials?: number;
 }) => Promise<string>;
 
 /**
@@ -748,6 +750,10 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
     // ADR-0048 amendment 5: a push credential only as the person picked it, from what the check offered
     const grant = b.push === undefined || b.push === null || b.push === '' ? undefined : b.push;
     if (grant !== undefined && (typeof grant !== 'string' || a.plan.push?.host === undefined || !a.plan.push.secrets.some((x) => x.name === grant))) throw new RunError(400, a.plan.push?.host === undefined ? 'This repository takes no push credential. Start without one.' : `Pick the push credential from ${a.plan.push.secrets.map((x) => x.name).join(', ') || 'the secrets in Settings › Runs'}.`);
+    // ADR-0069: a set of trials, as the person asked for it; never a continued run
+    const trials = b.trials === undefined || b.trials === null || b.trials === 1 ? undefined : b.trials;
+    if (trials !== undefined && (typeof trials !== 'number' || !Number.isInteger(trials) || trials < TRIALS.min || trials > TRIALS.max)) throw new RunError(400, `Run it once, or ${String(TRIALS.min)} to ${String(TRIALS.max)} times as a set of trials.`);
+    if (trials !== undefined && a.cont) throw new RunError(400, 'A run that continues another runs once. Start it without trials.');
     const versionSet = Object.fromEntries((kept.body.doc.params ?? []).filter((p) => p.scope === 'target' && p.value !== undefined && p.value !== '').map((p) => [p.name, String(p.value)]));
     let rid: string;
     try {
@@ -764,11 +770,12 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
         ...dressOf({ ...versionSet, ...settings }, kept.body.replace),
         ...(continues ? { continues } : {}),
         ...(grant !== undefined ? { push: { secret: grant } } : {}),
+        ...(trials !== undefined ? { trials } : {}),
       });
     } catch (e) {
       return stop('start', (e as Error).message);
     }
-    set('start', { state: 'done', text: a.cont ? `Run ${rid.slice(4, 10)} continues ${a.cont.run}` : `Run ${rid.slice(4, 10)} started` });
+    set('start', { state: 'done', text: a.cont ? `Run ${rid.slice(4, 10)} continues ${a.cont.run}` : trials !== undefined ? `${String(trials)} trials started, the first is run ${rid.slice(4, 10)}` : `Run ${rid.slice(4, 10)} started` });
     plans.delete(token);
     runs.recents?.addRecent(project, dir);
     return { ok: true, rid };

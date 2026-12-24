@@ -135,6 +135,7 @@ The React app: projects, the editor, the Run dialog (Compile â€º Agents ready â€
 - [ADR-0034](../decisions/0034-assistant-settings-and-find-are-the-assistant-services.md): Assistant settings and Find's rerank are the Assistant service's; the Run dialog asks the engine which harness it runs
 - [ADR-0050](../decisions/0050-one-event-stream-per-browser.md): The browser holds one event stream, shared by its tabs and split by topic
 - [ADR-0053](../decisions/0053-overlays-use-the-browsers-top-layer.md): Menus, popovers and dialogs use the browser's top layer; stacking has one scale
+- [ADR-0069](../decisions/0069-steps-and-loops-may-carry-a-token-budget-and-a-version-may-be-run-as-trials.md): The Run dialog's *Times to run* starts a set of trials; the version page shows each set from the person's runs (`versions/trials.ts`), and only the person's click records one as a result
 
 **Traps:**
 

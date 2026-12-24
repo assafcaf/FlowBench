@@ -153,6 +153,8 @@ export function registryClient(transport: Transport = fetchTransport(), newKey: 
     },
     /** ADR-0064: a version's results per task, with the rate and its 95% interval. */
     resultSummary: (project: string, version: number) => ask('result.summary', { project, version }),
+    /** ADR-0064, ADR-0069: record one result against a version (a set of trials, recorded by the person). */
+    recordResult: (body: BodyOf<'result.record'>, key: string) => ask('result.record', body, key),
     /** ADR-0067: the project's open proposals, and one with its document. */
     listProposals: async (project: string) => (await ask('proposal.list', { project })).items,
     getProposal: (project: string, proposal: string) => ask('proposal.get', { project, proposal }),

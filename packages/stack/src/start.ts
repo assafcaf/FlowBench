@@ -60,6 +60,8 @@ export interface StartSpec {
   continues?: { run: string; commit: string; carry: string[] };
   /** ADR-0048 amendment 5: the machine secret the person granted for pushes to the run's origin, by name. */
   push?: { secret: string };
+  /** ADR-0069: start the version this many times as a set of trials (gateway `StartRequest.trials`); answers the first run. */
+  trials?: number;
 }
 
 /** `FLOWBENCH_ENGINE_REPOS`, proven: a JSON object of names to absolute paths. */
@@ -154,6 +156,7 @@ export function engineStart(o: StartOptions): (s: StartSpec) => Promise<string> 
       ...(c ? { continues: { run: c.run, commit: c.commit, carry: c.carry } } : {}),
       ...(s.dress !== undefined ? { dress: s.dress } : {}),
       ...(s.push !== undefined ? { push: s.push } : {}),
+      ...(s.trials !== undefined ? { trials: s.trials } : {}),
     };
     return (await ask((client) => client.start(key, body))).runId;
   };

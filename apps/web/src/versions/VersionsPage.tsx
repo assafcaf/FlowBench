@@ -22,6 +22,7 @@ import './versions.css';
 import { asShown } from '../store/names';
 import { InstallHarness } from './InstallHarness';
 import { hasBuild, VersionResults } from './Results';
+import { TrialSets } from './TrialSets';
 import { Button } from '../ui/controls';
 import { versionWord } from '../ui/stateWords';
 import { proposeFrom, republishVersion, useProjects, useProposals } from '../store/projects';
@@ -396,6 +397,7 @@ export function VersionPage({ n, vs }: { n: number; vs?: number | undefined }) {
       <BuildNote v={v} full />
       {installing ? <InstallHarness n={v.n} onClose={() => setInstalling(false)} /> : null}
       <VersionResults n={v.n} runs={hasBuild(v)} was={base?.n} wasRuns={base ? hasBuild(base) : false} />
+      <TrialSets n={v.n} workflow={v.doc.workflows.find((w) => w.id === v.doc.root)?.name ?? v.doc.harness.name} />
       {diff ? <DiffView diff={diff} doc={v.doc} /> : <Snapshot doc={v.doc} />}
     </div>
   );

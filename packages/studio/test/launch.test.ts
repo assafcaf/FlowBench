@@ -221,6 +221,19 @@ describe('POST /runs/launch/plan', { timeout: 60_000 }, () => { // real compiles
     await expect(ssh.launcher.launch({ token: r.token, inputs: { request: 'x' }, push: 'GH_PUSH' })).rejects.toThrow('This repository takes no push credential. Start without one.');
   });
 
+  it('starts a set of trials only as the person asked, 2 to 10 runs; once is a single run (ADR-0069)', async () => {
+    const d = repo();
+    const { launcher, started } = setup([d]);
+    const p = await launcher.plan(body(d));
+    for (const bad of [0, 11, 2.5, '3']) await expect(launcher.launch({ token: p.token, inputs: { request: 'x' }, trials: bad })).rejects.toThrow('Run it once, or 2 to 10 times as a set of trials.');
+    const r = await launcher.launch({ token: p.token, inputs: { request: 'x' }, trials: 4 });
+    expect(r).toMatchObject({ ok: true });
+    expect(started[0]?.trials).toBe(4);
+    const q = await launcher.plan(body(d));
+    expect(await launcher.launch({ token: q.token, inputs: { request: 'x' }, trials: 1 })).toMatchObject({ ok: true });
+    expect(started[1]?.trials).toBeUndefined();
+  });
+
   it('checks the version against the machine\'s readiness, by the compiler\'s rules (ADR-0046)', async () => {
     const d = repo();
     const { runs, preflight, asked: preAsked } = setup([d]);

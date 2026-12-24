@@ -1,10 +1,10 @@
 /** The launch's rows, in the Run dialog and in Continue on vN: one stage each, with the one action its fix names. */
 import { Fragment, type ReactNode } from 'react';
-import { Button, Fold } from '../ui/controls';
+import { Button, Fold, Stepper } from '../ui/controls';
 import { Icon } from '../ui/Icon';
 import type { LaunchAct, LaunchStep } from './api';
 import { ACT_LABEL, STAGE_WORD, STATE_SHOW } from './dialogModel';
-import { credentialWords, pushWords, type RunCredential, type RunPush } from '@flowbench/contracts';
+import { TRIALS, credentialWords, pushWords, type RunCredential, type RunPush } from '@flowbench/contracts';
 
 /** Server words with `code` in backticks: the backticks become code, never raw marks. */
 export function Said({ text }: { text: string }): ReactNode {
@@ -95,6 +95,19 @@ export function CredentialList({ credentials }: { credentials: ReadonlyArray<Run
         })}
       </ul>
       <p className="x-quiet x-cap">Starting the run lets its agents use these. A fine-grained token limited to the repositories runs need keeps them to that (Settings › Runs).</p>
+    </section>
+  );
+}
+
+/** ADR-0069: run the version several times from one start, as a set of trials compared on its version page. */
+export function TrialsRow({ times, onChange, disabled }: { times: number; onChange: (n: number) => void; disabled?: boolean }) {
+  return (
+    <section className="x-creds x-trials" aria-label="How many times to run">
+      <label className="x-row">
+        <span className="x-l">Times to run</span>
+        <Stepper ariaLabel="Times to run" min={1} max={TRIALS.max} value={times} disabled={!!disabled} onChange={(v) => onChange(v ?? 1)} />
+      </label>
+      {times > 1 ? <p className="x-quiet x-cap">{times} runs start together, each on its own branch, as one set of trials. The version&apos;s page shows how many ended done and what they spent, and you can record the set as a result.</p> : null}
     </section>
   );
 }

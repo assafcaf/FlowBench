@@ -92,6 +92,15 @@ describe('starting a run through the Gateway (engineStart)', () => {
     expect(body.dress).toEqual({ set: { use_tracker: 'jira' }, replace: true });
   });
 
+  it('ADR-0069: asks the Gateway for a set of trials and answers its first run', async () => {
+    const { dir } = repo('trials');
+    const g = gateway([{ status: 200, json: { runId: 'run-7', seq: 1, trials: { set: 'set-run-7', runs: ['run-7', 'run-8'] } } }]);
+    const keeper = sessionKeeper({ gateway: 'http://gw', token: () => Promise.resolve('t'), fetch: g.fetch });
+    const start = engineStart({ gateway: 'http://gw', keeper, repos: { trials: dir }, random: () => 'abcdef012345', key: () => 'k8', fetch: g.fetch });
+    expect(await start({ ...spec(dir), trials: 2 })).toBe('run-7');
+    expect((g.calls.find((c) => c.url === 'http://gw/v1/runs')?.body as { trials?: number }).trials).toBe(2);
+  });
+
   it('ADR-0059: a commit the plan picked names the branch it came from only when the plan says so', async () => {
     const { dir, head } = repo('picked');
     const g = gateway([{ status: 200, json: { runId: 'run-4', seq: 1 } }, { status: 200, json: { runId: 'run-5', seq: 1 } }]);

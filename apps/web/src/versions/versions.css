@@ -117,3 +117,11 @@ div.fb-buildnote ul { padding-left: var(--sp-5); }
 .fb-pdecide .x-l { font-size: var(--fs-sm); color: var(--fg-3); }
 .fb-pdecide .x-ask { display: inline-flex; align-items: center; gap: var(--sp-1h); }
 .fb-pdecide .x-q { font-size: var(--fs-sm); color: var(--fg-2); }
+
+/* ADR-0069: the sets of trials of a version */
+.fb-trials .x-sets { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-3); }
+.fb-trials .x-set { border-radius: var(--r-lg); box-shadow: inset 0 0 0 1px var(--line); padding: var(--sp-2) var(--sp-3); display: grid; gap: var(--sp-1h); }
+.fb-trials .x-head { display: flex; align-items: baseline; gap: var(--sp-3); flex-wrap: wrap; }
+.fb-trials .x-head .fb-btn { margin-left: auto; }
+.fb-trials .x-runs { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); }
+.fb-trials .x-record { display: flex; align-items: flex-end; gap: var(--sp-3); flex-wrap: wrap; }

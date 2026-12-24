@@ -515,7 +515,8 @@ export class SqliteRegistryStore implements RegistryStore {
         if (proven(CountSql, countProposals.get(w.project), 'a count of proposals').n >= REGISTRY_LIMITS.proposals) return { kind: 'full', bound: 'proposals' };
         if (w.row?.via === 'grant' && proven(CountSql, countGrantProposals.get(w.project), 'a count of proposals').n >= REGISTRY_LIMITS.grantProposals) return { kind: 'full', bound: 'grantProposals' };
       } else if (at !== w.expected) return at === undefined ? { kind: 'stale' } : { kind: 'stale', revision: at };
-      if (w.protectedSeen !== undefined && (project.protected_parts ?? null) !== partsText(w.protectedSeen)) return { kind: 'protectedMoved' };
+      // compared as this Registry reads the list (a kind it does not know is left out, as when it was compared)
+      if (w.protectedSeen !== undefined && JSON.stringify(project.protected_parts === null ? [] : keptParts(project.protected_parts, w.project)) !== JSON.stringify(w.protectedSeen)) return { kind: 'protectedMoved' };
       const row = w.row;
       if (row === null) deleteProposal.run(w.project, w.proposal);
       else if (w.expected === 'new') {

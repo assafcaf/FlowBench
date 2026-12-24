@@ -285,6 +285,8 @@ async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse, 
     if (body === ANSWERED) return body;
     const call = check(RegistryCall, body.json);
     if (!call.ok) return error(res, call.error);
+    // ADR-0067 (as GW21): `via` says an agent sent it, so only the Gateway sets it, on a grant's request
+    if (isGrantMarked(call.value.body)) return error(res, { code: 'invalid', message: 'A request of your own may not name via: the Gateway sets it on what an agent sends.', retryable: false });
     return reply(res, await o.gateway.registry(by, key.value, call.value));
   }
 
@@ -492,4 +494,9 @@ function idempotencyKey(req: IncomingMessage): Result<string> {
 function reply<T>(res: ServerResponse, r: Result<T>, refusedStatus?: number): Answered {
   if (r.ok) return send(res, 200, r.value);
   return refusedStatus !== undefined && r.error.code === 'refused' ? send(res, refusedStatus, r.error) : error(res, r.error);
+}
+
+/** Whether a Registry call's body names `via`, which only the Gateway sets (ADR-0067). */
+function isGrantMarked(body: unknown): boolean {
+  return body !== null && typeof body === 'object' && !Array.isArray(body) && 'via' in body;
 }

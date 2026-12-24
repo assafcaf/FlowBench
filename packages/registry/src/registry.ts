@@ -573,7 +573,8 @@ export class Registry {
     const p = await this.live(b.project, b.projectRevision);
     if (!p.ok) return p;
     const was = p.value;
-    if (await this.sameInFormat(was.project, row.basedOn, row.hash)) return fail('refused', `Proposal ${row.proposal} holds v${String(row.basedOn)}, the version it started from. Change something in it first.`);
+    const parent = await this.o.store.version(was.project, row.basedOn);
+    if (parent?.hash === row.hash || (await this.sameInFormat(was.project, row.basedOn, row.hash))) return fail('refused', `Proposal ${row.proposal} holds v${String(row.basedOn)}, the version it started from. Change something in it first.`);
     // ADR-0067: the branch's head must still be where the proposal started, so a branch never forks under its name
     const branches = await this.o.store.branches(was.project);
     const held = branches.find((x) => x.branch === row.branch);

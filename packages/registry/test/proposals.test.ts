@@ -100,7 +100,26 @@ describe('proposals (ADR-0067)', () => {
     expect([s.version, s.parent, s.branch]).toEqual([4, 1, 'side']);
   });
 
-  it('closes a proposal without publishing it; then it is gone (REG114)', async () => {
+  it('refuses to publish a proposal that holds its parent kept in an older format, opened or saved back to it (REG118)', async () => {
+    const older = (d: WorkflowDocument): WorkflowDocument => ({ ...d, harness: { ...d.harness, legacy: true } });
+    const upgrade = (d: WorkflowDocument) => {
+      if (!('legacy' in d.harness)) return undefined;
+      const { legacy: _dropped, ...harness } = d.harness;
+      return { doc: { ...d, harness }, what: 'legacy dropped' };
+    };
+    const r0 = rig({ upgrade: () => undefined });
+    await r0.must('project.create', { project: 'm', name: 'M', doc: older(doc()), note: '' });
+    const r = rig({ store: r0.store, upgrade, ids: 'later-' });
+    await r.must('proposal.open', { project: 'm', proposal: 'same', version: 1 });
+    const publishIt = async (rev_: number) => refusal(await r.send('proposal.publish', { project: 'm', proposal: 'same', expectedRevision: rev_, projectRevision: await rev(r), note: '' }));
+    expect(await publishIt(1)).toMatchObject({ code: 'refused', message: has('holds v1, the version it started from') });
+    // saved back to its parent, in the current format: still nothing to publish
+    await r.must('proposal.save', { project: 'm', proposal: 'same', expectedRevision: 1, doc: changed(doc(), 'a change') });
+    await r.must('proposal.save', { project: 'm', proposal: 'same', expectedRevision: 2, doc: doc() });
+    expect(await publishIt(3)).toMatchObject({ code: 'refused', message: has('holds v1, the version it started from') });
+  });
+
+  it('closes a proposal without publishing it, and then it is gone (REG114)', async () => {
     const r = await two();
     await r.must('proposal.open', { project: 'm', proposal: 'a', version: 2 });
     const project = await rev(r);
@@ -134,11 +153,13 @@ describe('proposals (ADR-0067)', () => {
     const looser = structuredClone(changed(doc(), 'two')) as WorkflowDocument & { library: { agents: Array<Record<string, unknown>> } };
     (looser.library.agents[0] as Record<string, unknown>)['description'] = 'looser';
     expect(refusal(await propSave(r, 'a', 1, looser, { keep: 'protected', via: 'grant' }))).toMatchObject({ code: 'refused', reason: REASONS.protectedPart });
+    // a save that leaves the protected parts as they are goes through, compared against the list as it stands
+    expect((await propSave(r, 'a', 1, changed(doc(), 'agent idea'), { keep: 'protected', via: 'grant' })).ok).toBe(true);
     // a person's save to their own proposal is not limited
     await r.must('proposal.open', { project: 'm', proposal: 'mine', version: 2 });
     expect((await propSave(r, 'mine', 1, looser)).ok).toBe(true);
     // the store refuses a save compared against a list that changed meanwhile
-    const now = await r.must('proposal.get', { project: 'm', proposal: 'a' });
+    const { doc: _doc, protected: _p, ...now } = await r.must('proposal.get', { project: 'm', proposal: 'a' });
     const w = await r.store.writeProposal({
       key: 'raced', requestHash: 'h', answer: {}, at: '2026-12-24T00:00:00.000Z', since: '2026-12-01T00:00:00.000Z',
       project: 'm', proposal: 'a', expected: now.revision, row: { ...now, revision: now.revision + 1 }, protectedSeen: [],

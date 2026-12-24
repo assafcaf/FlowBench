@@ -444,6 +444,46 @@ describe.skipIf(!pw)('proposals beside the draft (ADR-0067)', () => {
   });
 });
 
+describe.skipIf(!pw)('the editor on a proposal (ADR-0067)', () => {
+  it('proposes from a version on the Versions page: the editor names the proposal, and Back to the draft keeps it', async () => {
+    const browser = await pw!.chromium.launch();
+    const errors: string[] = [];
+    try {
+      const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 }, colorScheme: 'light', deviceScaleFactor: 1 });
+      const send = await registryDoor(ctx);
+      const example = readFileSync(FIXTURE, 'utf8');
+      await ctx.addInitScript((v: string) => {
+        localStorage.clear();
+        localStorage.setItem('flowbench.doc.v1', v);
+      }, example);
+      const p = await ctx.newPage();
+      p.on('pageerror', (e: Error) => errors.push(String(e)));
+      await p.goto(base + '#/versions');
+      await p.waitForSelector('.fb-vlist');
+      const v1 = p.locator('.fb-vlist > li').first();
+      await v1.locator('button:has-text("Propose from here")').click();
+      await v1.locator('input[aria-label="New proposal from v1"]').fill('faster-review');
+      await v1.locator('button:has-text("Propose")').last().click();
+      await p.waitForFunction(() => location.hash.includes('/workflow'));
+      const chip = p.locator('.fb-vmenu .x-vbtn');
+      await chip.locator('text=Proposal faster-review').waitFor();
+      await p.locator('.fb-toast button[aria-label="Dismiss"]').click({ timeout: 5000 }).catch(() => undefined);
+      await p.screenshot({ path: join(SHOTS, 'editor-proposal.png') });
+      expect(await p.locator('.fb-head button:has-text("Save version")').getAttribute('title')).toMatch(/Publishes proposal faster-review as v2 on main/u);
+      await chip.click();
+      await p.click('[role="menu"] button:has-text("Back to the draft")');
+      await p.locator('text=Proposal faster-review is kept').waitFor();
+      await p.locator('.fb-vmenu .x-vbtn:has-text("v1")').waitFor();
+      const listed = (await send('proposal.list', { project: 'p1' })) as { items: Array<{ proposal: string }> };
+      expect(listed.items.map((x) => x.proposal)).toEqual(['faster-review']);
+      await ctx.close();
+    } finally {
+      await browser.close();
+    }
+    expect(errors).toEqual([]);
+  });
+});
+
 describe.skipIf(!pw)('sidebar workflow tree', () => {
   it('open on the canvas, folded on Collapse: one Workflows button whose flyout names every workflow once; the breadcrumb is the full path', async () => {
     const browser = await pw!.chromium.launch();

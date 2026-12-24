@@ -238,6 +238,78 @@ describe('proposals beside the draft (ADR-0067)', () => {
   });
 });
 
+describe('the editor on a proposal (ADR-0067)', () => {
+  it('proposes from a version: changes save to the proposal, never the draft; Save version publishes it and the editor is back on the draft', async () => {
+    await settled();
+    const st = () => editor().getState();
+    const draftBefore = await other.getDraft(id);
+    const n = versions.getState().list[0]!.n;
+    expect(await P.proposeFrom(n, 'my-idea')).toBe(true);
+    expect(P.projects.getState().editing).toEqual({ proposal: 'my-idea', basedOn: n, branch: 'main' });
+    expect(st().draft).not.toBeNull();
+    st().edit((x) => void (x.harness.description = 'in the proposal'));
+    await P.flushRegistry();
+    expect(describe_(fromDoc((await other.getProposal(id, 'my-idea')).doc))).toBe('in the proposal');
+    expect((await other.getDraft(id)).revision).toBe(draftBefore.revision);
+    // the page's own Publish and Close are refused while it is edited here
+    await expect(P.publishProposal('my-idea', 2, '')).rejects.toThrow(/You are editing proposal my-idea/u);
+    await expect(P.closeProposal('my-idea', 2)).rejects.toThrow(/You are editing proposal my-idea/u);
+    // Save version publishes the proposal
+    st().commitDraft();
+    await P.flushRegistry();
+    await expect.poll(() => versions.getState().list[0]?.n).toBe(n + 1);
+    expect(P.projects.getState().editing).toBeNull();
+    expect(st().draft).toBeNull();
+    expect(toast()).toMatch(new RegExp(`Saved v${String(n + 1)} from proposal my-idea`, 'u'));
+    expect(await other.listProposals(id)).toEqual([]);
+    const top = versions.getState().list[0]!;
+    expect([top.parent, describe_(top.doc)]).toEqual([n, 'in the proposal']);
+    await deliver();
+    await settled();
+  });
+
+  it('Back to the draft keeps the proposal as it stood; an agent’s save meanwhile is said, and a change of the person’s then is refused and shown as the Registry holds it', async () => {
+    const st = () => editor().getState();
+    const n = versions.getState().list[0]!.n;
+    expect(await P.proposeFrom(n, 'second')).toBe(true);
+    st().edit((x) => void (x.harness.description = 'kept for later'));
+    st().discardDraft(); // Back to the draft
+    await P.flushRegistry();
+    expect(P.projects.getState().editing).toBeNull();
+    expect(describe_(fromDoc((await other.getProposal(id, 'second')).doc))).toBe('kept for later');
+    expect(toast()).toMatch(/Proposal second is kept/u);
+    // back in it: an agent saves meanwhile
+    expect(await P.editProposal('second')).toBe(true);
+    expect(describe_(st().doc)).toBe('kept for later');
+    const now = await other.getProposal(id, 'second');
+    await other.saveProposal(id, 'second', now.revision, { ...fromDoc(now.doc), harness: { ...fromDoc(now.doc).harness, description: 'the agent' } });
+    await deliver();
+    expect(toast()).toMatch(/Proposal second was changed elsewhere/u);
+    st().edit((x) => void (x.harness.description = 'mine'));
+    await P.flushRegistry();
+    await expect.poll(() => describe_(st().doc)).toBe('the agent');
+    expect(toast()).toMatch(/proposal second changed somewhere else/u);
+    expect(P.projects.getState().editing?.proposal).toBe('second');
+    // the project's draft is never touched; the Assistant's draft change is not shown over the proposal
+    expect(await P.showAssistantDraft('turn-x')).toBe(false);
+    st().discardDraft();
+    await P.flushRegistry();
+    expect(P.projects.getState().editing).toBeNull();
+    await P.closeProposal('second', (await other.getProposal(id, 'second')).revision);
+  });
+
+  it('a proposal is not opened over an open draft', async () => {
+    const st = () => editor().getState();
+    await other.openProposal(id, 'third', versions.getState().list[0]!.n);
+    st().startDraft();
+    expect(await P.editProposal('third')).toBe(false);
+    expect(toast()).toMatch(/Proposal third was not opened: the project's draft is open/u);
+    st().discardDraft();
+    await P.flushRegistry();
+    await other.closeProposal(id, 'third', 1);
+  });
+});
+
 /**
  * FLOW-121: a link to a project made elsewhere a moment ago, followed before this tab heard of it
  * (no `deliver()`): the list is read once before the link is refused. `project.list` reads go

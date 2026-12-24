@@ -24,7 +24,7 @@ import { InstallHarness } from './InstallHarness';
 import { hasBuild, VersionResults } from './Results';
 import { Button } from '../ui/controls';
 import { versionWord } from '../ui/stateWords';
-import { republishVersion } from '../store/projects';
+import { proposeFrom, republishVersion, useProposals } from '../store/projects';
 import { ProposalList } from './Proposals';
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -83,6 +83,56 @@ function BranchFrom({ n, small }: { n: number; small?: boolean }) {
 }
 
 const editorHasDraft = (): boolean => !!editor().getState().draft;
+
+/**
+ * ADR-0067: propose from version `n`: a named proposal beside the draft, opened in the editor. A
+ * version that is not its branch's newest starts a new branch under the proposal's name.
+ */
+function ProposeFrom({ n, small }: { n: number; small?: boolean }) {
+  useEditor((s) => !!s.draft);
+  const list = useVersions();
+  const open = useProposals();
+  const [naming, setNaming] = useState(false);
+  const [name, setName] = useState('');
+  const [said, setSaid] = useState<string>();
+  const v = versionOf(list, n);
+  const head = v ? list.filter((x) => branchOf(x) === branchOf(v))[0]?.n === n : false;
+  const why = editorHasDraft() ? "Save or discard the project's draft first" : !v ? `v${n} is no longer kept` : undefined;
+  if (!naming)
+    return (
+      <button type="button" className={`fb-btn${small ? ' is-small is-quiet' : ' is-small'}`} disabled={!!why} title={why ?? `Propose a change from v${n}, beside the draft: it is published on its own, by a person`} onClick={() => setNaming(true)}>
+        <Icon name="add" size={14} /> Propose from here
+      </button>
+    );
+  const shape = name === '' ? undefined : BranchName.safeParse(name).success ? undefined : 'Lower-case letters, digits, ".", "_" or "-", up to 40, starting with a letter or digit';
+  const taken = open.some((p) => p.proposal === name) ? `${name} is an open proposal already` : !head && list.some((x) => branchOf(x) === name) ? `${name} is a branch already: propose from its newest version` : undefined;
+  const problem = shape ?? taken;
+  return (
+    <form
+      className="fb-vbranch"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!name || problem || why) return;
+        setSaid(undefined);
+        proposeFrom(n, name).then(
+          (shown) => {
+            if (shown) location.hash = href({ screen: 'workflow' });
+          },
+          (err: unknown) => setSaid(err instanceof Error ? err.message : String(err)),
+        );
+      }}
+    >
+      <input className="fb-input" aria-label={`New proposal from v${n}`} placeholder="Proposal name" value={name} autoFocus onChange={(e) => setName(e.target.value.trim())} aria-invalid={!!problem} />
+      <button type="submit" className="fb-btn is-small" disabled={!name || !!problem}>
+        Propose
+      </button>
+      <button type="button" className="fb-btn is-small is-quiet" onClick={() => setNaming(false)}>
+        Cancel
+      </button>
+      {problem || said ? <span className="x-why">{problem ?? said}</span> : !head && name ? <span className="x-why">v{n} is not the newest on {branchOf(v!)}, so it starts the branch {name}</span> : null}
+    </form>
+  );
+}
 
 /** Where a version came from (ADR-0065): its branch when the project has more than one, and its parent when that is not the version before it. */
 function Lineage({ v, branches }: { v: SavedVersion; branches: number }) {
@@ -170,6 +220,7 @@ export function VersionsPage() {
               ) : null}
               {v.n !== (from?.n ?? list[0]?.n) ? <OpenAsDraft n={v.n} small /> : null}
               <BranchFrom n={v.n} small />
+              <ProposeFrom n={v.n} small />
             </span>
           </li>
         ))}
@@ -333,6 +384,7 @@ export function VersionPage({ n, vs }: { n: number; vs?: number | undefined }) {
             {list.length > 1 ? <ComparePicker list={list} b={v.n} {...(base ? { a: base.n } : {})} /> : null}
             {v.n !== (from?.n ?? list[0]?.n) ? <OpenAsDraft n={v.n} /> : null}
             <BranchFrom n={v.n} />
+            <ProposeFrom n={v.n} />
             <button type="button" className="fb-btn is-small is-quiet" aria-expanded={installing} title="Put this version's harness on its own branch of a repository, for Claude Code used directly" onClick={() => setInstalling((x) => !x)}>
               <Icon name="branch" size={14} /> Install harness
             </button>

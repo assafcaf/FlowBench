@@ -25,6 +25,7 @@ import { hasBuild, VersionResults } from './Results';
 import { Button } from '../ui/controls';
 import { versionWord } from '../ui/stateWords';
 import { republishVersion } from '../store/projects';
+import { ProposalList } from './Proposals';
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const MARK_WORD: Record<Mark, string> = { added: 'Added', removed: 'Removed', changed: 'Changed', same: 'Same' };
@@ -143,6 +144,7 @@ export function VersionsPage() {
   );
   return (
     <div className="fb-page fb-vers">
+      <ProposalList />
       <ol className="fb-vlist">
         {rows.map(({ v, prev, diff }, i) => (
           <li key={v.id}>
@@ -358,7 +360,7 @@ function Legend() {
   );
 }
 
-function DiffView({ diff, doc }: { diff: DocDiff; doc: WorkflowFile }) {
+export function DiffView({ diff, doc }: { diff: DocDiff; doc: WorkflowFile }) {
   const changed = diff.workflows.filter((w) => w.mark !== 'same');
   const same = diff.workflows.filter((w) => w.mark === 'same');
   const settings = diff.settings;

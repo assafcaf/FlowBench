@@ -113,6 +113,11 @@ describe('routes', () => {
     expect(href({ screen: 'projects', create: true }, 'ship')).toBe('#/projects/new');
     expect(parseLocation('#/p/ship/versions/3/vs/1').route).toEqual({ screen: 'version', n: 3, vs: 1 });
     expect(parseLocation('#/p/ship/versions/latest').route.screen).toBe('notfound');
+    // ADR-0067: one proposal beside the draft
+    expect(parseLocation('#/p/ship/versions/proposal/tighter-review').route).toEqual({ screen: 'proposal', name: 'tighter-review' });
+    expect(href({ screen: 'proposal', name: 'tighter-review' }, 'ship')).toBe('#/p/ship/versions/proposal/tighter-review');
+    expect(parseLocation('#/p/ship/versions/proposal').route.screen).toBe('notfound');
+    expect(parseLocation('#/p/ship/versions/proposal/a/b').route.screen).toBe('notfound');
     // Not-found inside a project keeps the project.
     expect(parseLocation('#/p/ship/nope').route).toEqual({ screen: 'notfound', path: 'nope', scoped: true });
     expect(href(parseLocation('#/p/ship/nope').route, 'ship')).toBe('#/p/ship/nope');

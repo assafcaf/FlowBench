@@ -106,7 +106,7 @@ export const actionsOf = (plan: { steps: Array<{ path: string; action: string }>
  * the envelope the Gateway would (id, time, actor, key from the `idempotency-key` header).
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export async function registryDoor(ctx: any): Promise<void> {
+export async function registryDoor(ctx: any): Promise<(type: string, body: unknown) => Promise<unknown>> {
   const { Registry, SqliteRegistryStore } = await import('@flowbench/registry');
   const { runPlan } = await import('@flowbench/core');
   const judge = (doc: unknown): unknown => {
@@ -135,6 +135,11 @@ export async function registryDoor(ctx: any): Promise<void> {
     const r = await registry.handle({ id: randomUUID(), type: sent.type, v: sent.v, at: new Date().toISOString(), by: { client: 'web', person: 'e2e' }, ...(key ? { idempotencyKey: key } : {}), body: sent.body });
     await route.fulfill({ status: r.ok ? 200 : (status[r.error.code] ?? 500), contentType: 'application/json', body: JSON.stringify(r.ok ? r.value : r.error) });
   });
+  return async (type, body) => {
+    const r = await registry.handle({ id: randomUUID(), type, v: 1, at: new Date().toISOString(), by: { client: 'gateway', person: 'e2e' }, idempotencyKey: randomUUID(), body });
+    if (!r.ok) throw new Error(r.error.message);
+    return r.value;
+  };
 }
 
 /** The task list the e2e agent writes for Implement: the run's own words, which may look like anything. */

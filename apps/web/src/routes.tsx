@@ -23,6 +23,7 @@ import { listed, openProject, projects } from './store/projects';
 import type { Route } from './store/route';
 import { HomePage } from './home/HomePage';
 import { VersionPage, VersionsPage } from './versions/VersionsPage';
+import { ProposalPage } from './versions/Proposals';
 import { RunsPage } from './runs/RunsPage';
 import { RunPage } from './runs/RunPage';
 import { runsStore } from './runs/store';
@@ -177,6 +178,9 @@ export function Routes() {
       break;
     case 'version':
       screen = <VersionPage n={route.n} vs={route.vs} />;
+      break;
+    case 'proposal':
+      screen = <ProposalPage key={route.name} name={route.name} />;
       break;
     case 'workflow':
       // A workflow the project does not have is not found (not the root under the wrong URL).

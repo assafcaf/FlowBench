@@ -27,7 +27,7 @@ import { editor, type Draft, type EditorState } from './editor';
 import { changeSummary, exampleDoc, layoutOnly, type SavedVersion, type Verdict } from './persist';
 import { adoptDerived, newWorkflow } from '@flowbench/core';
 import { newLayout, slugify } from './ops';
-import { REGISTRY_TOPIC, RegistryEvent, isSkipped, projectNameKey, readEvent, republishReason, type ProtectedPart } from '@flowbench/contracts';
+import { REGISTRY_TOPIC, RegistryEvent, isSkipped, projectNameKey, readEvent, republishReason, type ProposalSummary, type ProtectedPart } from '@flowbench/contracts';
 import type { Subscribe } from '@flowbench/gateway-client';
 import { branchOf, setDraftStarter, versionOf, versions } from './versions';
 import type { Route } from './route';
@@ -53,9 +53,11 @@ interface ProjectsState {
   docs: Record<string, WorkflowFile>;
   /** ADR-0066: the parts of the open project an agent's save may not change. */
   protected: ProtectedPart[];
+  /** ADR-0067: the open project's proposals beside its draft, the one saved last first. */
+  proposals: ProposalSummary[];
 }
 
-export const projects = createStore<ProjectsState>()(() => ({ current: '', items: [], docs: {}, protected: [] }));
+export const projects = createStore<ProjectsState>()(() => ({ current: '', items: [], docs: {}, protected: [], proposals: [] }));
 export const useProjects = <T,>(sel: (r: ProjectsState) => T): T => useStore(projects, sel);
 
 /** Names two or more live projects share (compared as the Registry compares them, G17), each with
@@ -277,8 +279,9 @@ function take(l: Loaded): void {
   serverDoc = l.doc;
   versions.getState().set(l.versions);
   versions.getState().setFrom({ n: l.basedOn, branch: l.branch });
-  projects.setState({ current: l.id, protected: l.protected });
+  projects.setState({ current: l.id, protected: l.protected, ...(projects.getState().current === l.id ? {} : { proposals: [] }) });
   writeText(KEYS.openProject, l.id);
+  void refreshProposals().catch(() => {});
 }
 
 function apply(l: Loaded): void {
@@ -398,6 +401,63 @@ async function discard(): Promise<void> {
   const s = doc === v.doc ? await client.resetDraft(p.id, p.revision, v.n, p.branch === branchOf(v) ? undefined : p.branch) : await client.saveDraft(p.id, p.revision, doc);
   p.revision = s.revision;
   serverDoc = doc;
+}
+
+/* ───────── proposals (ADR-0067) ───────── */
+
+/** The open project's proposals, read again: the one saved last first. */
+export async function refreshProposals(): Promise<void> {
+  const id = open?.id;
+  if (id === undefined) return;
+  const items = await client.listProposals(id);
+  if (open?.id !== id) return;
+  projects.setState({ proposals: [...items].sort((a, b) => b.savedAt.localeCompare(a.savedAt) || a.proposal.localeCompare(b.proposal)) });
+}
+
+/** The open project's proposals. */
+export const useProposals = (): ProposalSummary[] => useProjects((r) => r.proposals);
+
+/** One proposal of the open project, with its document. */
+export async function readProposal(name: string): Promise<{ summary: ProposalSummary; doc: WorkflowFile }> {
+  const p = open;
+  if (!p) throw new Error('No project is open.');
+  const { doc, protected: _protected, ...summary } = await client.getProposal(p.id, name);
+  return { summary, doc: fromDoc(doc) };
+}
+
+/**
+ * A person publishes proposal `name` (read at `revision`) as the next version, and the Registry
+ * closes it. The draft is not touched: it stays on the version it started from. Rejects with the
+ * Registry's reason (the proposal or the project moved, its branch moved on, it holds its parent…).
+ */
+export function publishProposal(name: string, revision: number, note: string): Promise<SavedVersion> {
+  const job = chain.then(async () => {
+    const p = open;
+    if (!p) throw new Error('No project is open, so there is no proposal to publish.');
+    const v = await client.publishProposal(p.id, name, revision, p.revision, note.slice(0, 2000));
+    p.revision += 1;
+    const kept = await client.getVersion(p.id, v.version);
+    const doc = fromDoc(kept.doc);
+    const verdict = await verdictOf(p.id, v.version, v.runnable, kept.problems);
+    const saved: SavedVersion = { id: `${p.id}@v${v.version}`, n: v.version, at: Date.parse(v.publishedAt), note: v.note, hash: v.hash, doc, verdict, ...lineOf(v) };
+    versions.getState().set([saved, ...versions.getState().list]);
+    projects.setState({ proposals: projects.getState().proposals.filter((x) => x.proposal !== name) });
+    void refreshProjects().catch(() => {});
+    return saved;
+  });
+  chain = job.then(
+    () => undefined,
+    () => undefined,
+  );
+  return job;
+}
+
+/** A person closes proposal `name` (read at `revision`) without publishing it. */
+export async function closeProposal(name: string, revision: number): Promise<void> {
+  const p = open;
+  if (!p) throw new Error('No project is open.');
+  await client.closeProposal(p.id, name, revision);
+  projects.setState({ proposals: projects.getState().proposals.filter((x) => x.proposal !== name) });
 }
 
 /** Where a version came from, as the Registry answered it. */
@@ -620,7 +680,11 @@ export function followRegistry(subscribe: Subscribe, after: number): () => void 
       return;
     }
     // ADR-0067: a proposal's own change leaves the project and its draft as they were
-    if (e.value.type === 'ProposalOpened' || e.value.type === 'ProposalSaved' || e.value.type === 'ProposalClosed') return;
+    if (e.value.type === 'ProposalOpened' || e.value.type === 'ProposalSaved' || e.value.type === 'ProposalClosed') {
+      if (open?.id === e.value.body.project) void refreshProposals().catch(() => {});
+      return;
+    }
+    if (e.value.type === 'VersionPublished' && e.value.body.proposal !== undefined && open?.id === e.value.body.project) void refreshProposals().catch(() => {});
     // ADR-0064: a result is not a change to the design; only that project's results are read again
     if (e.value.type === 'ResultRecorded' || e.value.type === 'ResultWithdrawn') {
       resultsChanged(e.value.body.project);

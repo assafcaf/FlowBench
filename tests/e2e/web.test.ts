@@ -367,6 +367,63 @@ describe.skipIf(!pw)('version branches (ADR-0065)', () => {
   });
 });
 
+describe.skipIf(!pw)('proposals beside the draft (ADR-0067)', () => {
+  it('lists an agent’s proposal on the Versions page, draws what it changes, and publishes it as the next version', async () => {
+    const browser = await pw!.chromium.launch();
+    const errors: string[] = [];
+    try {
+      const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 }, colorScheme: 'light', deviceScaleFactor: 1 });
+      const send = await registryDoor(ctx);
+      const example = readFileSync(FIXTURE, 'utf8');
+      await ctx.addInitScript((v: string) => {
+        localStorage.clear();
+        const d = JSON.parse(v) as { harness: { description?: string } };
+        const two = { ...d, harness: { ...d.harness, description: 'two' } };
+        localStorage.setItem('flowbench.projects.v1', JSON.stringify({ current: 'q1', items: [{ id: 'q1', name: 'Kept', updatedAt: 5 }] }));
+        localStorage.setItem('flowbench.doc.v1', JSON.stringify(two));
+        localStorage.setItem('flowbench.history.q1.v1', JSON.stringify([
+          { id: 'b', n: 2, at: 2000, note: 'two', doc: two },
+          { id: 'a', n: 1, at: 1000, note: 'one', doc: d },
+        ]));
+      }, example);
+      const p = await ctx.newPage();
+      p.on('pageerror', (e: Error) => errors.push(String(e)));
+      await p.goto(base + '#/versions');
+      await p.waitForSelector('.fb-vlist');
+      expect(await p.locator('.fb-props').count()).toBe(0);
+      // an agent proposes, through a grant (the Gateway marks it), while the person's tab is open
+      const v2 = (await send('version.get', { project: 'q1', version: 2 })) as { doc: { library: { agents: Array<{ description?: string }> } } };
+      const doc = structuredClone(v2.doc);
+      doc.library.agents[0]!.description = 'A tighter review';
+      await send('proposal.open', { project: 'q1', proposal: 'tighter-review', version: 2, via: 'grant' });
+      await send('proposal.save', { project: 'q1', proposal: 'tighter-review', expectedRevision: 1, doc, via: 'grant' });
+      await p.reload();
+      const row = p.locator('.fb-props li[data-proposal="tighter-review"]');
+      await row.waitFor();
+      expect(await row.textContent()).toMatch(/tighter-review.*by an agent for e2e.*from v2/u);
+      await p.screenshot({ path: join(SHOTS, 'versions-proposals.png') });
+      await row.locator('a.fb-btn:has-text("Review")').click();
+      await p.waitForSelector('.fb-pdecide');
+      expect(await p.locator('.fb-ver .fb-phead').textContent()).toMatch(/by an agent for e2e · from v2/u);
+      await p.locator('#h-dlib').waitFor();
+      await p.screenshot({ path: join(SHOTS, 'proposal-page.png') });
+      await noRuleCodes(p);
+      await p.fill('input[aria-label="What it changes"]', 'A tighter review');
+      await p.click('.fb-pdecide button:has-text("Publish as v3")');
+      await p.waitForFunction(() => location.hash.endsWith('/versions/3'));
+      await p.waitForSelector('.fb-ver');
+      expect(await p.locator('.fb-ver .fb-phead').textContent()).toMatch(/A tighter review.*compared with v2, where it came from/u);
+      await p.goto(base + '#/versions');
+      await p.locator('.fb-vlist .x-vn:has-text("v3")').waitFor();
+      expect(await p.locator('.fb-props').count()).toBe(0);
+      await ctx.close();
+    } finally {
+      await browser.close();
+    }
+    expect(errors).toEqual([]);
+  });
+});
+
 describe.skipIf(!pw)('sidebar workflow tree', () => {
   it('open on the canvas, folded on Collapse: one Workflows button whose flyout names every workflow once; the breadcrumb is the full path', async () => {
     const browser = await pw!.chromium.launch();

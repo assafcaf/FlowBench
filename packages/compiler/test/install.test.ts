@@ -81,7 +81,7 @@ describe('install.plan: the installable harness', () => {
     expect(treeOf(target)).toEqual(before);
   });
 
-  it('ADR-0068: the suggested way of working is chosen at install; the pin never moves, and a later install without it takes it off', () => {
+  it('ADR-0068: the suggested way of working is chosen at install, the pin never moves, and a later install without it takes it off', () => {
     const target = tempDir();
     writeTree(target, { 'README.md': '# A repo\n' });
     const plain = install(doc('mini'), tempDir());

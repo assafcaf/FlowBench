@@ -48,6 +48,15 @@ How leading products do it:
    - The way-of-working skill says at that step that it works toward its done-when in its own order, within n turns.
 6. **README.** The installable README lists the skill when it is there.
 
+## Consequences
+
+- A harness installed with the option on can be followed by hand or by a coordinating agent, and the guide always matches the version it was compiled from.
+- Runs, documents, pins and stored builds are unchanged. A test proves that the engine form is the same bytes with the option and without it.
+- The installable form's hash differs with the option on, as it should: the installable hash is its own and is never compared with the pin.
+- An install without the option, over one with it, takes the skill off again.
+- A library skill or Trigger command named `way-of-working` (with the prefix) cannot be installed with the option on until one of them is renamed.
+- An agent step with done-when and a turn limit now reads differently on the canvas. No document changes.
+
 ## Alternatives considered
 
 - **Always emit the skill in the installable form.** Simpler, but it changes every installable harness on the next install, and some teams want the agents only.

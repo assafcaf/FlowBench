@@ -16,7 +16,7 @@ import { trailTo } from '../store/ops';
 import { trailFor } from '../shell/wfTree';
 import { Icon, TypeIcon } from '../ui/Icon';
 import { STEP } from '../ui/types';
-import { looseWords } from '../ui/loose';
+import { looseMark, looseWords } from '../ui/loose';
 import { enterWorkflow } from './actions';
 import { CTL_IN, CTL_IN_B, CTL_IN_T, CTL_OUT, CTL_OUT_B, CTL_OUT_T, IN, OUT } from './connect';
 import type { BlockNode as BlockNodeT } from './derive';
@@ -145,7 +145,7 @@ function BlockNodeView({ id, data, selected }: NodeProps<BlockNodeT>) {
           {loose ? (
             <span className="x-loose" data-loose={loose.turns} title={looseWords(loose)}>
               <Icon name="loop" size={14} />
-              ≤{loose.turns}
+              <span aria-hidden="true">{looseMark(loose)}</span>
               <span className="sr">{looseWords(loose)}</span>
             </span>
           ) : null}

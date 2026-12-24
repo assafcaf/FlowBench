@@ -397,7 +397,9 @@ describe.skipIf(!pw)('proposals beside the draft (ADR-0067)', () => {
       doc.library.agents[0]!.description = 'A tighter review';
       await send('proposal.open', { project: 'q1', proposal: 'tighter-review', version: 2, via: 'grant' });
       await send('proposal.save', { project: 'q1', proposal: 'tighter-review', expectedRevision: 1, doc, via: 'grant' });
+      await send('proposal.open', { project: 'q1', proposal: 'not-this', version: 2, via: 'grant' });
       await p.reload();
+      await p.locator('.fb-toast button[aria-label="Dismiss"]').click({ timeout: 5000 }).catch(() => undefined);
       const row = p.locator('.fb-props li[data-proposal="tighter-review"]');
       await row.waitFor();
       expect(await row.textContent()).toMatch(/tighter-review.*by an agent for e2e.*from v2/u);
@@ -405,6 +407,22 @@ describe.skipIf(!pw)('proposals beside the draft (ADR-0067)', () => {
       await row.locator('a.fb-btn:has-text("Review")').click();
       await p.waitForSelector('.fb-pdecide');
       expect(await p.locator('.fb-ver .fb-phead').textContent()).toMatch(/by an agent for e2e · from v2/u);
+      // an unknown proposal says so plainly
+      await p.goto(base + '#/versions/proposal/none');
+      await p.locator('text=Proposal none is not open: it was published or closed.').waitFor();
+      // Close asks first, with the focus on Keep it; Escape keeps it
+      await p.goto(base + '#/versions/proposal/not-this');
+      await p.click('.fb-pdecide button:has-text("Close proposal")');
+      await p.locator('[role="group"][aria-label="Close proposal not-this? Its change is not kept."]').waitFor();
+      expect(await p.evaluate(() => document.activeElement?.textContent)).toBe('Keep it');
+      await p.keyboard.press('Escape');
+      await p.click('.fb-pdecide button:has-text("Close proposal")');
+      await p.click('.fb-pdecide button:has-text("Close it")');
+      await p.waitForFunction(() => location.hash.endsWith('/versions'));
+      await p.locator('.fb-props li[data-proposal="tighter-review"]').waitFor();
+      expect(await p.locator('.fb-props li[data-proposal="not-this"]').count()).toBe(0);
+      await p.goto(base + '#/versions/proposal/tighter-review');
+      await p.waitForSelector('.fb-pdecide');
       await p.locator('#h-dlib').waitFor();
       await p.screenshot({ path: join(SHOTS, 'proposal-page.png') });
       await noRuleCodes(p);
@@ -412,6 +430,8 @@ describe.skipIf(!pw)('proposals beside the draft (ADR-0067)', () => {
       await p.click('.fb-pdecide button:has-text("Publish as v3")');
       await p.waitForFunction(() => location.hash.endsWith('/versions/3'));
       await p.waitForSelector('.fb-ver');
+      // the tab stands on v2 with no draft open: it hears it is behind, with the way to v3
+      await p.locator('text=Your draft still starts from v2.').waitFor();
       expect(await p.locator('.fb-ver .fb-phead').textContent()).toMatch(/A tighter review.*compared with v2, where it came from/u);
       await p.goto(base + '#/versions');
       await p.locator('.fb-vlist .x-vn:has-text("v3")').waitFor();

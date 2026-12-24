@@ -208,6 +208,34 @@ describe('proposals beside the draft (ADR-0067)', () => {
     editor().getState().discardDraft();
     await P.flushRegistry();
   });
+
+  it('a list read that answers late never replaces a newer one', async () => {
+    let held: (() => void) | undefined;
+    let holdNext = true;
+    const slow: Transport = async (req, key) => {
+      const answer = await r.transport(req, key);
+      if (req.type === 'proposal.list' && holdNext) {
+        holdNext = false;
+        await new Promise<void>((go) => (held = go));
+      }
+      return answer;
+    };
+    P.setRegistryClient(registryClient(slow));
+    try {
+      const first = P.refreshProposals(); // reads no proposals, and answers late
+      await expect.poll(() => held).toBeDefined();
+      await other.ask('proposal.open', { project: id, proposal: 'later', version: versions.getState().list[0]!.n });
+      await P.refreshProposals();
+      expect(P.projects.getState().proposals.map((x) => x.proposal)).toEqual(['later']);
+      held?.();
+      await first;
+      expect(P.projects.getState().proposals.map((x) => x.proposal)).toEqual(['later']);
+      await P.closeProposal('later', 1);
+      expect(P.projects.getState().proposals).toEqual([]);
+    } finally {
+      P.setRegistryClient(registryClient(r.transport));
+    }
+  });
 });
 
 /**

@@ -405,12 +405,16 @@ async function discard(): Promise<void> {
 
 /* ───────── proposals (ADR-0067) ───────── */
 
+/** Each list read takes a number: only the newest read's answer is shown, whatever order they come back in. */
+let proposalReads = 0;
+
 /** The open project's proposals, read again: the one saved last first. */
 export async function refreshProposals(): Promise<void> {
   const id = open?.id;
   if (id === undefined) return;
+  const mine = ++proposalReads;
   const items = await client.listProposals(id);
-  if (open?.id !== id) return;
+  if (mine !== proposalReads || open?.id !== id) return;
   projects.setState({ proposals: [...items].sort((a, b) => b.savedAt.localeCompare(a.savedAt) || a.proposal.localeCompare(b.proposal)) });
 }
 
@@ -441,6 +445,7 @@ export function publishProposal(name: string, revision: number, note: string): P
     const verdict = await verdictOf(p.id, v.version, v.runnable, kept.problems);
     const saved: SavedVersion = { id: `${p.id}@v${v.version}`, n: v.version, at: Date.parse(v.publishedAt), note: v.note, hash: v.hash, doc, verdict, ...lineOf(v) };
     versions.getState().set([saved, ...versions.getState().list]);
+    proposalReads++; // a list read already out is older than this publish
     projects.setState({ proposals: projects.getState().proposals.filter((x) => x.proposal !== name) });
     void refreshProjects().catch(() => {});
     return saved;
@@ -452,11 +457,15 @@ export function publishProposal(name: string, revision: number, note: string): P
   return job;
 }
 
-/** A person closes proposal `name` (read at `revision`) without publishing it. */
+/**
+ * A person closes proposal `name` (read at `revision`) without publishing it. Not on the write
+ * chain: it names the proposal's revision, never the project's, which it leaves where it is.
+ */
 export async function closeProposal(name: string, revision: number): Promise<void> {
   const p = open;
   if (!p) throw new Error('No project is open.');
   await client.closeProposal(p.id, name, revision);
+  proposalReads++;
   projects.setState({ proposals: projects.getState().proposals.filter((x) => x.proposal !== name) });
 }
 

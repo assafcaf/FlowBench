@@ -112,3 +112,6 @@ div.fb-buildnote ul { padding-left: var(--sp-5); }
 .fb-pdecide { display: inline-flex; align-items: center; flex-wrap: wrap; gap: var(--sp-1h); }
 .fb-pdecide .fb-input { height: var(--h-sm); width: 240px; }
 .fb-pdecide .x-why { flex-basis: 100%; font-size: var(--fs-sm); color: var(--failed-fg); }
+.fb-pdecide .x-l { font-size: var(--fs-sm); color: var(--fg-3); }
+.fb-pdecide .x-ask { display: inline-flex; align-items: center; gap: var(--sp-1h); }
+.fb-pdecide .x-q { font-size: var(--fs-sm); color: var(--fg-2); }

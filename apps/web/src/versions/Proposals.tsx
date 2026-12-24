@@ -7,11 +7,14 @@
  */
 import type { ProposalSummary } from '@flowbench/contracts';
 import type { WorkflowFile } from '@flowbench/schema';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ago, when } from '../home/bits';
 import { closeProposal, publishProposal, readProposal, useProposals } from '../store/projects';
 import { href, proposalHref, versionHref } from '../store/route';
-import { branchOf, useVersions, versionOf } from '../store/versions';
+import { branchOf, openAsDraft, useVersions, versionOf, versions } from '../store/versions';
+import { editor } from '../store/editor';
+import { RegistryError } from '../registry/client';
+import type { SavedVersion } from '../store/persist';
 import { Icon } from '../ui/Icon';
 import { PageHead } from '../ui/PageHead';
 import { versionWord } from '../ui/stateWords';
@@ -58,7 +61,7 @@ export function ProposalList() {
               </span>
             </a>
             <span className="x-acts">
-              <a className="fb-btn is-small is-quiet" href={proposalHref(p.proposal)}>
+              <a className="fb-btn is-small is-quiet" href={proposalHref(p.proposal)} tabIndex={-1} aria-hidden="true">
                 Review
               </a>
             </span>
@@ -69,25 +72,27 @@ export function ProposalList() {
   );
 }
 
-type Read = { state: 'reading' } | { state: 'read'; summary: ProposalSummary; doc: WorkflowFile } | { state: 'gone'; why: string };
+type Read = { state: 'reading' } | { state: 'read'; summary: ProposalSummary; doc: WorkflowFile } | { state: 'gone' } | { state: 'failed'; why: string };
 
 /** One proposal: what it changes against the version it started from, then Publish or Close. */
 export function ProposalPage({ name }: { name: string }) {
   const listed = useProposals().find((p) => p.proposal === name);
   const list = useVersions();
   const [read, setRead] = useState<Read>({ state: 'reading' });
-  // read again when the proposal is saved elsewhere (an agent at work): its revision moves
-  const seen = listed?.revision;
+  const [tries, setTries] = useState(0);
+  // read again when the proposal is saved elsewhere (an agent at work): its revision moves past the one shown
+  const shown = read.state === 'read' ? read.summary.revision : undefined;
+  const moved = listed !== undefined && shown !== undefined && listed.revision > shown ? listed.revision : 0;
   useEffect(() => {
     let live = true;
     readProposal(name).then(
       (r) => live && setRead({ state: 'read', ...r }),
-      (e: unknown) => live && setRead({ state: 'gone', why: e instanceof Error ? e.message : String(e) }),
+      (e: unknown) => live && setRead(e instanceof RegistryError && e.code === 'not_found' ? { state: 'gone' } : { state: 'failed', why: e instanceof Error ? e.message : String(e) }),
     );
     return () => {
       live = false;
     };
-  }, [name, seen]);
+  }, [name, moved, tries]);
   const base = read.state === 'read' ? versionOf(list, read.summary.basedOn) : undefined;
   const diff = useMemo(() => (read.state === 'read' && base ? diffDocs(base.doc, read.doc) : undefined), [read, base]);
   if (read.state === 'reading') return <div className="fb-page fb-vers" aria-busy="true" />;
@@ -95,8 +100,17 @@ export function ProposalPage({ name }: { name: string }) {
     return (
       <div className="fb-page fb-vers">
         <p role="status">
-          {read.why} <a href={href({ screen: 'versions' })}>See the versions</a>
+          Proposal {name} is not open: it was published or closed. <a href={href({ screen: 'versions' })}>See the versions</a>
         </p>
+      </div>
+    );
+  if (read.state === 'failed')
+    return (
+      <div className="fb-page fb-vers">
+        <p role="alert">Proposal {name} could not be read. {read.why}</p>
+        <button type="button" className="fb-btn is-small" onClick={() => setTries((n) => n + 1)}>
+          Try again
+        </button>
       </div>
     );
   const p = read.summary;
@@ -117,11 +131,15 @@ export function ProposalPage({ name }: { name: string }) {
 }
 
 /** Publish (with a note) or close: a person's call, said where they asked. */
-function Decide({ p, next }: { p: ProposalSummary; next: number }) {
+export function Decide({ p, next, closing: asking = false }: { p: ProposalSummary; next: number; closing?: boolean }) {
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
-  const [closing, setClosing] = useState(false);
+  const [closing, setClosing] = useState(asking);
   const [said, setSaid] = useState<string>();
+  const keep = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (closing) keep.current?.focus();
+  }, [closing]);
   const fail = (e: unknown) => {
     setBusy(false);
     setSaid(e instanceof Error ? e.message : String(e));
@@ -133,17 +151,30 @@ function Decide({ p, next }: { p: ProposalSummary; next: number }) {
         e.preventDefault();
         setBusy(true);
         setSaid(undefined);
+        const from = versions.getState().from;
         publishProposal(p.proposal, p.revision, note.trim() || `From proposal ${p.proposal}`).then((v) => {
+          afterPublish(v, from);
           location.hash = versionHref(v.n);
         }, fail);
       }}
     >
-      <input className="fb-input" aria-label="What it changes" placeholder="What it changes" value={note} maxLength={2000} onChange={(e) => setNote(e.target.value)} disabled={busy} />
+      <label className="x-l" htmlFor="fb-pnote">
+        Note
+      </label>
+      <input id="fb-pnote" className="fb-input" aria-label="What it changes" placeholder="What it changes" value={note} maxLength={2000} onChange={(e) => setNote(e.target.value)} disabled={busy} />
       <button type="submit" className="fb-btn is-small is-primary" disabled={busy} title={`Publish proposal ${p.proposal} as the next version on ${p.branch}, and close it`}>
         <Icon name="check" size={14} /> Publish as {versionWord(next)}
       </button>
       {closing ? (
-        <>
+        <span
+          className="x-ask"
+          role="group"
+          aria-label={`Close proposal ${p.proposal}? Its change is not kept.`}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setClosing(false);
+          }}
+        >
+          <span className="x-q">Close {p.proposal}? Its change is not kept.</span>
           <button
             type="button"
             className="fb-btn is-small is-danger"
@@ -157,13 +188,13 @@ function Decide({ p, next }: { p: ProposalSummary; next: number }) {
           >
             Close it
           </button>
-          <button type="button" className="fb-btn is-small is-quiet" onClick={() => setClosing(false)} disabled={busy}>
+          <button ref={keep} type="button" className="fb-btn is-small is-quiet" onClick={() => setClosing(false)} disabled={busy}>
             Keep it
           </button>
-        </>
+        </span>
       ) : (
         <button type="button" className="fb-btn is-small is-quiet" title="Close this proposal without publishing it: its change is not kept" onClick={() => setClosing(true)} disabled={busy}>
-          <Icon name="close" size={14} /> Close
+          Close proposal
         </button>
       )}
       {said !== undefined ? (
@@ -173,4 +204,18 @@ function Decide({ p, next }: { p: ProposalSummary; next: number }) {
       ) : null}
     </form>
   );
+}
+
+/**
+ * After a publish: a version that won't run says so, as Save version does; and a tab whose draft
+ * is not open, standing on the version the proposal started from, hears that it is behind (the
+ * proposal does not move the draft, ADR-0067), with the way to open the new version.
+ */
+function afterPublish(v: SavedVersion, from: { n: number; branch: string } | null): void {
+  const st = editor().getState();
+  const why = v.verdict.runnable ? undefined : v.verdict.problems[0]?.message;
+  const behind = !st.draft && from !== null && from.n === v.parent && from.branch === branchOf(v);
+  const said = v.verdict.runnable ? `Saved ${versionWord(v.n)}.` : `Saved ${versionWord(v.n)}. It won't run yet${why ? `: ${why}` : '.'}`;
+  if (behind) st.toast(`${said} Your draft still starts from ${versionWord(from.n)}.`, { label: `Open ${versionWord(v.n)} as draft`, run: () => void openAsDraft(v.n) });
+  else st.toast(said);
 }
